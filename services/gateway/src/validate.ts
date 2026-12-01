@@ -1,0 +1,154 @@
+// Hand-written request validators. Unknown fields are rejected so a client typo cannot silently drop a limit.
+import type {
+  CompleteRequest,
+  FetchVerifier,
+  InitBlob,
+  InitUploadRequest,
+  PartsRequest,
+  PatchRequest,
+  TokenRequest,
+} from "./api.js";
+import { ApiError } from "./errors.js";
+
+const bad = (msg: string): never => {
+  throw new ApiError("BAD_REQUEST", msg);
+};
+
+const ROLES = ["body", "envelope", "roster", "sidecar", "request"] as const;
+const KINDS = ["member", "link", "request"] as const;
+const HEX64 = /^[0-9a-f]{64}$/;
+const VERIFIER_ID = /^[A-Za-z0-9_-]{1,64}$/;
+const BLOB_ID = /^[a-z2-7]{26}$/;
+
+function rec(v: unknown, what: string, allowed: readonly string[]): Record<string, unknown> {
+  if (typeof v !== "object" || v === null || Array.isArray(v))
+    return bad(`${what} must be an object`);
+  const o = v as Record<string, unknown>;
+  for (const k of Object.keys(o)) if (!allowed.includes(k)) bad(`${what}: unknown field "${k}"`);
+  return o;
+}
+
+function arr(v: unknown, what: string, max: number): unknown[] {
+  if (!Array.isArray(v)) return bad(`${what} must be an array`);
+  if (v.length > max) return bad(`${what} has too many entries`);
+  return v;
+}
+
+function uint(v: unknown, what: string, min = 0, max = Number.MAX_SAFE_INTEGER): number {
+  if (typeof v !== "number" || !Number.isSafeInteger(v) || v < min || v > max)
+    return bad(`${what} must be a whole number in ${min}..${max}`);
+  return v;
+}
+
+function oneOf<T extends string>(v: unknown, what: string, set: readonly T[]): T {
+  if (typeof v !== "string" || !set.includes(v as T))
+    return bad(`${what} must be one of ${set.join(", ")}`);
+  return v as T;
+}
+
+function hex64(v: unknown, what: string): string {
+  if (typeof v !== "string" || !HEX64.test(v))
+    return bad(`${what} must be 64 lowercase hex characters`);
+  return v;
+}
+
+export function parseInit(body: unknown, maxBlobs = 16): InitUploadRequest {
+  const o = rec(body, "request", ["blobs", "roomId"]);
+  const blobs = arr(o.blobs, "blobs", maxBlobs).map((b, i): InitBlob => {
+    const r = rec(b, `blobs[${i}]`, [
+      "role",
+      "size",
+      "sha256",
+      "ttlDays",
+      "downloadLimit",
+      "fetchVerifiers",
+      "deleteVerifier",
+    ]);
+    const out: InitBlob = {
+      role: oneOf(r.role, "role", ROLES),
+      size: uint(r.size, "size", 1),
+      deleteVerifier: hex64(r.deleteVerifier, "deleteVerifier"),
+    };
+    if (r.sha256 !== undefined) out.sha256 = hex64(r.sha256, "sha256");
+    if (r.ttlDays !== undefined) out.ttlDays = uint(r.ttlDays, "ttlDays", 1, 3650);
+    if (r.downloadLimit !== undefined)
+      out.downloadLimit =
+        r.downloadLimit === null ? null : uint(r.downloadLimit, "downloadLimit", 1, 1_000_000);
+    if (r.fetchVerifiers !== undefined) {
+      out.fetchVerifiers = arr(r.fetchVerifiers, "fetchVerifiers", 4096).map(
+        (f, j): FetchVerifier => {
+          const v = rec(f, `fetchVerifiers[${j}]`, ["kind", "id", "h"]);
+          if (typeof v.id !== "string" || !VERIFIER_ID.test(v.id))
+            return bad("fetchVerifiers.id is invalid");
+          return { kind: oneOf(v.kind, "kind", KINDS), id: v.id, h: hex64(v.h, "h") };
+        },
+      );
+    }
+    return out;
+  });
+  if (blobs.length === 0) bad("blobs must not be empty");
+  const out: InitUploadRequest = { blobs };
+  if (o.roomId !== undefined) {
+    if (typeof o.roomId !== "string" || !/^0x[0-9a-f]{64}$/.test(o.roomId))
+      bad("roomId must be 0x + 64 hex");
+    out.roomId = o.roomId as string;
+  }
+  return out;
+}
+
+export function parseParts(body: unknown): PartsRequest {
+  const o = rec(body, "request", ["partNumbers"]);
+  const nums = arr(o.partNumbers, "partNumbers", 100).map((n) => uint(n, "partNumber", 1, 10_000));
+  if (nums.length === 0) bad("partNumbers must not be empty");
+  return { partNumbers: nums };
+}
+
+export function parseComplete(body: unknown): CompleteRequest {
+  const o = rec(body, "request", ["blobs"]);
+  const blobs = arr(o.blobs, "blobs", 64).map((b) => {
+    const r = rec(b, "blob", ["blobId", "parts"]);
+    if (typeof r.blobId !== "string" || !BLOB_ID.test(r.blobId)) return bad("blobId is invalid");
+    const out: CompleteRequest["blobs"][number] = { blobId: r.blobId };
+    if (r.parts !== undefined) {
+      out.parts = arr(r.parts, "parts", 10_000).map((p) => {
+        const q = rec(p, "part", ["partNumber", "etag"]);
+        if (typeof q.etag !== "string" || q.etag.length > 128) return bad("etag is invalid");
+        return { partNumber: uint(q.partNumber, "partNumber", 1, 10_000), etag: q.etag };
+      });
+    }
+    return out;
+  });
+  if (blobs.length === 0) bad("blobs must not be empty");
+  return { blobs };
+}
+
+export function parseToken(body: unknown): TokenRequest {
+  const o = rec(body, "request", ["kind", "token", "session", "proof", "receipt"]);
+  if (typeof o.token !== "string" || o.token.length > 128) return bad("token is invalid");
+  const out: TokenRequest = { kind: oneOf(o.kind, "kind", KINDS), token: o.token };
+  if (o.session !== undefined) {
+    if (typeof o.session !== "string" || !BLOB_ID.test(o.session)) bad("session is invalid");
+    out.session = o.session as string;
+  }
+  if (o.proof !== undefined) out.proof = o.proof;
+  if (o.receipt !== undefined) {
+    if (typeof o.receipt !== "string" || o.receipt.length > 16_384) bad("receipt is invalid");
+    out.receipt = o.receipt as string;
+  }
+  return out;
+}
+
+export function parsePatch(body: unknown): PatchRequest {
+  const o = rec(body, "request", ["ttlDays", "downloadLimit", "withdraw"]);
+  const out: PatchRequest = {};
+  if (o.ttlDays !== undefined) out.ttlDays = uint(o.ttlDays, "ttlDays", 1, 3650);
+  if (o.downloadLimit !== undefined)
+    out.downloadLimit =
+      o.downloadLimit === null ? null : uint(o.downloadLimit, "downloadLimit", 1, 1_000_000);
+  if (o.withdraw !== undefined) {
+    if (o.withdraw !== true) bad("withdraw must be true");
+    out.withdraw = true;
+  }
+  if (Object.keys(out).length === 0) bad("nothing to change");
+  return out;
+}

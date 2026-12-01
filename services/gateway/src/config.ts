@@ -1,0 +1,218 @@
+// Environment-only configuration, parsed once. A bad or contradictory value stops the process (never a silent default
+// for a security setting). Every secret also has a <NAME>_FILE form for Docker secrets.
+import { readFileSync } from "node:fs";
+
+export class ConfigError extends Error {
+  constructor(message: string) {
+    super(`config: ${message}`);
+    this.name = "ConfigError";
+  }
+}
+
+export type Env = Record<string, string | undefined>;
+
+export type StorageConfig =
+  | { kind: "fs" }
+  | {
+      kind: "s3";
+      /** One stable hostname: the browser CSP is fixed at build time, so presigned URLs must not vary by region. */
+      endpoint: string;
+      region: string;
+      bucket: string;
+      accessKeyId: string;
+      secretAccessKey: string;
+      pathStyle: boolean;
+    };
+
+export interface Config {
+  profile: "dev" | "production";
+  host: string;
+  port: number;
+  metricsAddr: string;
+  /** Public origin of this gateway: base of the fs adapter's signed URLs. */
+  publicBaseUrl: string;
+  allowedOrigins: string[];
+  trustedProxies: string[];
+  dataDir: string;
+  storage: StorageConfig;
+  limits: {
+    maxBlobBytes: number;
+    partSize: number;
+    maxParts: number;
+    /** Allowed TTL buckets per blob class (days). `drop` objects never outlive 32 days, `room` objects 367. */
+    ttlDays: Record<"drop" | "room", number[]>;
+    defaultTtlDays: number;
+    maxVerifiersPerBlob: number;
+    uploadSessionTtl: number;
+    partUrlTtl: number;
+    /** Single-request PUT URLs are short-lived and write-once. */
+    singlePutTtl: number;
+    getUrlTtl: number;
+    downloadSessionTtl: number;
+    tombstoneRetention: number;
+    reminderLead: number;
+    verifyOnComplete: boolean;
+    /** Blobs above this are verified in the background (`complete` returns 202). */
+    verifySyncMaxBytes: number;
+    enforcePaddedSizes: boolean;
+  };
+}
+
+const MIB = 1024 * 1024;
+const DAY = 86_400;
+
+function read(env: Env, name: string): string | undefined {
+  const file = env[`${name}_FILE`];
+  if (file !== undefined && env[name] !== undefined)
+    throw new ConfigError(`${name} and ${name}_FILE are both set`);
+  if (file !== undefined) {
+    try {
+      return readFileSync(file, "utf8").trim();
+    } catch {
+      throw new ConfigError(`${name}_FILE is not readable`);
+    }
+  }
+  return env[name];
+}
+
+function int(env: Env, name: string, def: number, min: number, max: number): number {
+  const raw = read(env, name);
+  if (raw === undefined || raw === "") return def;
+  if (!/^\d+$/.test(raw)) throw new ConfigError(`${name} must be a whole number`);
+  const n = Number(raw);
+  if (!Number.isSafeInteger(n) || n < min || n > max)
+    throw new ConfigError(`${name} must be in ${min}..${max}`);
+  return n;
+}
+
+function bool(env: Env, name: string, def: boolean): boolean {
+  const raw = read(env, name);
+  if (raw === undefined || raw === "") return def;
+  if (raw === "true") return true;
+  if (raw === "false") return false;
+  throw new ConfigError(`${name} must be "true" or "false"`);
+}
+
+function list(env: Env, name: string): string[] {
+  const raw = read(env, name);
+  return raw
+    ? raw
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean)
+    : [];
+}
+
+function origin(value: string, name: string): string {
+  let u: URL;
+  try {
+    u = new URL(value);
+  } catch {
+    throw new ConfigError(`${name} has an invalid URL`);
+  }
+  if (u.protocol !== "https:" && u.protocol !== "http:")
+    throw new ConfigError(`${name} must be http(s)`);
+  if (u.pathname !== "/" || u.search || u.hash || u.username || u.password) {
+    throw new ConfigError(`${name} must be an origin only (no path, query or credentials)`);
+  }
+  return u.origin;
+}
+
+export function parseConfig(env: Env): Config {
+  const profileRaw = read(env, "LIRO_PROFILE") ?? "production";
+  if (profileRaw !== "dev" && profileRaw !== "production")
+    throw new ConfigError('LIRO_PROFILE must be "dev" or "production"');
+  const profile = profileRaw;
+
+  const host = read(env, "HOST") ?? "127.0.0.1";
+  const port = int(env, "PORT", 8787, 1, 65535);
+  const publicBaseUrl = origin(
+    read(env, "PUBLIC_BASE_URL") ?? `http://127.0.0.1:${port}`,
+    "PUBLIC_BASE_URL",
+  );
+  if (
+    profile === "production" &&
+    !publicBaseUrl.startsWith("https://") &&
+    read(env, "ALLOW_INSECURE_HTTP") !== "true"
+  ) {
+    throw new ConfigError("PUBLIC_BASE_URL must be https in the production profile");
+  }
+
+  const allowedOrigins = list(env, "ALLOWED_ORIGINS").map((o) => origin(o, "ALLOWED_ORIGINS"));
+  if (allowedOrigins.includes("*")) throw new ConfigError("ALLOWED_ORIGINS must not contain *");
+  if (profile === "production" && allowedOrigins.length === 0)
+    throw new ConfigError("ALLOWED_ORIGINS is required in production");
+
+  const storageKind = read(env, "STORAGE") ?? "fs";
+  let storage: StorageConfig;
+  if (storageKind === "fs") {
+    // Fail closed: the dev adapter (single node, no real presign) must not reach a hosted deployment by accident.
+    if (profile === "production" && read(env, "ALLOW_FS_IN_PRODUCTION") !== "true") {
+      throw new ConfigError(
+        "STORAGE=fs is refused in the production profile (set LIRO_PROFILE=dev, use STORAGE=s3, or set ALLOW_FS_IN_PRODUCTION=true for a single-node self-host)",
+      );
+    }
+    storage = { kind: "fs" };
+  } else if (storageKind === "s3") {
+    const need = (n: string): string => {
+      const v = read(env, n);
+      if (!v) throw new ConfigError(`${n} is required for STORAGE=s3`);
+      return v;
+    };
+    storage = {
+      kind: "s3",
+      endpoint: origin(need("S3_ENDPOINT"), "S3_ENDPOINT"),
+      region: need("S3_REGION"),
+      bucket: need("S3_BUCKET"),
+      accessKeyId: need("S3_ACCESS_KEY_ID"),
+      secretAccessKey: need("S3_SECRET_ACCESS_KEY"),
+      pathStyle: bool(env, "S3_PATH_STYLE", true),
+    };
+  } else {
+    throw new ConfigError('STORAGE must be "fs" or "s3"');
+  }
+
+  const minPart = storage.kind === "s3" ? 5 * MIB : profile === "dev" ? 64 * 1024 : 5 * MIB;
+  const partSize = int(env, "PART_SIZE", 16 * MIB, minPart, 512 * MIB);
+  if (storage.kind === "s3" && partSize % MIB !== 0)
+    throw new ConfigError("PART_SIZE must be a multiple of 1 MiB");
+  const maxBlobBytes = int(env, "MAX_BLOB_BYTES", 5 * 1024 * MIB, 1, Number.MAX_SAFE_INTEGER);
+  const maxParts = 10_000;
+  if (Math.ceil(maxBlobBytes / partSize) > maxParts)
+    throw new ConfigError("MAX_BLOB_BYTES needs more than 10,000 parts at this PART_SIZE");
+
+  const ttlDays = { drop: [1, 3, 7, 15, 30], room: [90, 180, 365] };
+  const defaultTtlDays = int(env, "DEFAULT_TTL_DAYS", 7, 1, 30);
+  if (!ttlDays.drop.includes(defaultTtlDays))
+    throw new ConfigError(`DEFAULT_TTL_DAYS must be one of ${ttlDays.drop.join(",")}`);
+
+  return {
+    profile,
+    host,
+    port,
+    metricsAddr: read(env, "METRICS_ADDR") ?? "127.0.0.1:9464",
+    publicBaseUrl,
+    allowedOrigins,
+    trustedProxies: list(env, "TRUSTED_PROXIES"),
+    dataDir: read(env, "DATA_DIR") ?? "./data",
+    storage,
+    limits: {
+      maxBlobBytes,
+      partSize,
+      maxParts,
+      ttlDays,
+      defaultTtlDays,
+      maxVerifiersPerBlob: int(env, "MAX_VERIFIERS_PER_BLOB", 8, 1, 4096),
+      uploadSessionTtl: int(env, "UPLOAD_SESSION_TTL", DAY, 60, 7 * DAY),
+      partUrlTtl: 3600,
+      singlePutTtl: 600,
+      getUrlTtl: 300,
+      downloadSessionTtl: int(env, "DOWNLOAD_SESSION_TTL", DAY, 60, 7 * DAY),
+      tombstoneRetention: 30 * DAY,
+      reminderLead: 2 * DAY,
+      verifyOnComplete: bool(env, "VERIFY_ON_COMPLETE", true),
+      verifySyncMaxBytes: int(env, "VERIFY_SYNC_MAX_BYTES", 256 * MIB, 1, Number.MAX_SAFE_INTEGER),
+      enforcePaddedSizes: bool(env, "ENFORCE_PADDED_SIZES", false),
+    },
+  };
+}

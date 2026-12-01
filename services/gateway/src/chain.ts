@@ -1,0 +1,87 @@
+// Read-only view of the contract the services need. It follows the V2 contract draft (roleOf, isRevoked over a leaf
+// list, getRoom flags, an 8-field getDocument that returns all zeros for an unknown document). The real reader will be
+// generated from the contract's ABI package; this interface is what the services code against until then.
+
+/** Role bits (draft): UPLOADER 1, GRANTOR 2, GUARDIAN 4, RELAYER 8. */
+export const ROLE = { UPLOADER: 1, GRANTOR: 2, GUARDIAN: 4, RELAYER: 8 } as const;
+/** Room flag bits (draft). */
+export const ROOM_FLAG = {
+  PUBLIC_ROSTER: 1,
+  PUBLIC_ATTESTATION: 2,
+  CHAT_EVENTS: 4,
+  RECEIPTS_REQUIRED: 8,
+  MIGRATED: 1 << 30,
+  PAUSED: 2 ** 31,
+} as const;
+
+export interface DocumentRecord {
+  manifestHash: string; // bytes32 hex; all zeros for an unknown document
+  epoch: bigint;
+  formatVersion: number;
+  /** 0 = unknown document. */
+  status: number;
+  anchoredAt: bigint;
+  anchoredBlock: bigint;
+  /** For epoch 0 the view returns registered* == anchored*. */
+  registeredAt: bigint;
+  registeredBlock: bigint;
+}
+
+export interface ChainReader {
+  /** Never throws for an unknown document: it returns status 0. */
+  getDocument(roomId: string, docId: string): Promise<DocumentRecord>;
+  /** Revocation timestamps per leaf (0 = not revoked). */
+  isRevoked(roomId: string, docId: string, leaves: string[]): Promise<bigint[]>;
+  roleOf(roomId: string, account: string): Promise<number>;
+  getRoomFlags(roomId: string): Promise<number>;
+  latestBlock(): Promise<bigint>;
+}
+
+const ZERO32 = `0x${"0".repeat(64)}`;
+export const UNKNOWN_DOCUMENT: DocumentRecord = {
+  manifestHash: ZERO32,
+  epoch: 0n,
+  formatVersion: 0,
+  status: 0,
+  anchoredAt: 0n,
+  anchoredBlock: 0n,
+  registeredAt: 0n,
+  registeredBlock: 0n,
+};
+
+/** In-memory reader for tests and for running with no chain configured. */
+export class StubChainReader implements ChainReader {
+  private readonly docs = new Map<string, DocumentRecord>();
+  private readonly revoked = new Map<string, bigint>();
+  private readonly roles = new Map<string, number>();
+  private readonly flags = new Map<string, number>();
+  block = 0n;
+
+  setDocument(roomId: string, docId: string, rec: DocumentRecord): void {
+    this.docs.set(`${roomId}:${docId}`, rec);
+  }
+  revoke(roomId: string, docId: string, leaf: string, at = 1n): void {
+    this.revoked.set(`${roomId}:${docId}:${leaf}`, at);
+  }
+  setRole(roomId: string, account: string, bits: number): void {
+    this.roles.set(`${roomId}:${account}`, bits);
+  }
+  setFlags(roomId: string, flags: number): void {
+    this.flags.set(roomId, flags);
+  }
+  async getDocument(roomId: string, docId: string): Promise<DocumentRecord> {
+    return this.docs.get(`${roomId}:${docId}`) ?? UNKNOWN_DOCUMENT;
+  }
+  async isRevoked(roomId: string, docId: string, leaves: string[]): Promise<bigint[]> {
+    return leaves.map((l) => this.revoked.get(`${roomId}:${docId}:${l}`) ?? 0n);
+  }
+  async roleOf(roomId: string, account: string): Promise<number> {
+    return this.roles.get(`${roomId}:${account}`) ?? 0;
+  }
+  async getRoomFlags(roomId: string): Promise<number> {
+    return this.flags.get(roomId) ?? 0;
+  }
+  async latestBlock(): Promise<bigint> {
+    return this.block;
+  }
+}

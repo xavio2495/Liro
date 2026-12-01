@@ -1,0 +1,35 @@
+{
+  "name": "@liro/gateway",
+  "version": "0.0.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./api": {
+      "types": "./dist/api.d.ts",
+      "default": "./dist/api.js"
+    }
+  },
+  "bin": {
+    "liro-gateway": "./dist/main.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json",
+    "start": "node ./dist/main.js"
+  },
+  "dependencies": {
+    "@hono/node-server": "2.1.11",
+    "aws4fetch": "1.0.20",
+    "hono": "4.13.23"
+  }
+}
