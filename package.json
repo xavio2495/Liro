@@ -17,7 +17,8 @@
     "test:file": "vitest run",
     "test:contracts": "cd contracts && forge test",
     "build:contracts": "cd contracts && forge build",
-    "setup:contracts": "cd contracts && forge install foundry-rs/forge-std --no-git"
+    "setup:contracts": "cd contracts && forge install foundry-rs/forge-std --no-git",
+    "demo": "pnpm --filter @liro/envelope demo"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.0.0",
