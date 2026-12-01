@@ -22,8 +22,13 @@ export function exactHybridGas(simulatedGas: bigint): bigint {
   return (simulatedGas * 102n + 99n) / 100n + 2000n;
 }
 
-/** 0.15 uqor per gas: the SDK's client-side default, 50% above the network's 0.1 floor. A raised floor rejects the tx at CheckTx (no fee), never overcharges. */
-export const COSMOS_GAS_PRICE = Object.freeze({ numerator: 15n, denominator: 100n });
+/**
+ * 0.11 uqor per gas: 10% above the network's 0.1 floor (which is also the fee-market base fee). CONFIRMED live on diana
+ * 2026-12-01: an owner-to-alice send at this price (gas limit 193 248, fee 21 258 uqor) was accepted, tx 35CAAC94...,
+ * block 11 110 037, code 0. The SDK's client-side default is 0.15; the 10% margin over the floor keeps a small rise of
+ * the base fee from rejecting the tx at CheckTx (which charges nothing, so the worst case is a retry).
+ */
+export const COSMOS_GAS_PRICE = Object.freeze({ numerator: 11n, denominator: 100n });
 
 // ---- EVM lane (LiroDataRoom calls and the deploy) ---------------------------------------------------------------
 

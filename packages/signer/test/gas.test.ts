@@ -43,6 +43,10 @@ beforeAll(async () => {
   id = await deriveIdentity(MNEMONIC);
 });
 
+const feeFor193k = () =>
+  (193_248n * COSMOS_GAS_PRICE.numerator + COSMOS_GAS_PRICE.denominator - 1n) /
+  COSMOS_GAS_PRICE.denominator;
+
 describe("one gas policy: every buffer is a named constant with a documented value", () => {
   it("the numbers are the documented ones", () => {
     expect(EVM_CALL_GAS_LIMIT_PCT).toBe(130n);
@@ -50,7 +54,8 @@ describe("one gas policy: every buffer is a named constant with a documented val
     expect(LEGACY_PRICE_HEADROOM_PER_MILLE).toBe(1125n);
     expect(EIP1559_MAX_FEE_PCT).toBe(150n);
     expect(EIP1559_TIP_WEI).toBe(1n);
-    expect(COSMOS_GAS_PRICE).toEqual({ numerator: 15n, denominator: 100n });
+    expect(COSMOS_GAS_PRICE).toEqual({ numerator: 11n, denominator: 100n }); // confirmed live: tx 35CAAC94...
+    expect(feeFor193k()).toBe(21_258n); // the measured send: gas 193 248 x 0.11, rounded up
     expect(Object.isFrozen(COSMOS_GAS_PRICE)).toBe(true);
   });
 
