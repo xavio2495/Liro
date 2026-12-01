@@ -76,6 +76,17 @@ export const formatSize = (bytes: number) =>
 			? `${(bytes / 1024 ** 2).toFixed(1)} MB`
 			: `${Math.max(1, Math.round(bytes / 1024))} KB`;
 
+/** Pure functions of the state, so a reactive page can derive them from its own copy of the snapshot. */
+export const canSend = (s: Readonly<FlowState>): boolean =>
+	(s.phase === 'ready' || s.phase === 'error') &&
+	s.files.length > 0 &&
+	(s.mode === 'link' || s.people.length > 0);
+export const disabledReason = (s: Readonly<FlowState>): string | null => {
+	if (s.files.length === 0) return sendCopy.sendDisabled;
+	if (s.mode === 'people' && s.people.length === 0) return sendCopy.sendDisabledPeople;
+	return null;
+};
+
 export class SendFlow {
 	private s: FlowState = {
 		phase: 'empty',
@@ -137,16 +148,10 @@ export class SendFlow {
 	}
 
 	get canSend(): boolean {
-		return (
-			(this.s.phase === 'ready' || this.s.phase === 'error') &&
-			this.s.files.length > 0 &&
-			(this.s.mode === 'link' || this.s.people.length > 0)
-		);
+		return canSend(this.s);
 	}
 	get disabledReason(): string | null {
-		if (this.s.files.length === 0) return sendCopy.sendDisabled;
-		if (this.s.mode === 'people' && this.s.people.length === 0) return sendCopy.sendDisabledPeople;
-		return null;
+		return disabledReason(this.s);
 	}
 
 	addFiles(list: PickedFile[]) {

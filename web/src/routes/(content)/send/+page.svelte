@@ -1,0 +1,454 @@
+<script lang="ts">
+	import { onMount } from 'svelte';
+	import DemoBanner from '#lib/components/DemoBanner.svelte';
+	import { sendCopy } from '#lib/copy/strings.ts';
+	import { fmtDate, fmtDateTime, fmtSize } from '#lib/format.ts';
+	import { getEngine, getGateway } from '#lib/services.ts';
+	import { canSend, disabledReason, memoryCursor, SendFlow } from '#lib/send/flow.ts';
+
+	const flow = new SendFlow({ gateway: getGateway(), engine: getEngine(), cursor: memoryCursor() });
+	let s = $state(flow.state);
+	let over = $state(false);
+	let picker: HTMLInputElement | undefined = $state();
+	let personDraft = $state('');
+	let copied = $state<'link' | 'password' | null>(null);
+	let origin = $state('');
+	let left = $state<number | null>(null);
+
+	onMount(() => {
+		origin = location.origin;
+		const off = flow.subscribe(() => {
+			s = flow.state;
+			left = flow.secondsLeft();
+		});
+		void flow.init();
+		return off;
+	});
+
+	const maxGb = $derived(s.config ? fmtSize(s.config.maxBlobBytes) : '');
+	const total = $derived(s.files.reduce((n, f) => n + f.size, 0));
+	const pct = $derived(
+		s.totalBytes ? Math.min(100, Math.round((s.uploadedBytes / s.totalBytes) * 100)) : 0
+	);
+	const link = $derived(s.result ? `${origin}${s.result.path}` : '');
+
+	function take(list: FileList | null) {
+		if (!list) return;
+		flow.addFiles(Array.from(list).map((f) => ({ name: f.name, size: f.size })));
+	}
+	async function copy(what: 'link' | 'password', text: string) {
+		try {
+			await navigator.clipboard.writeText(text);
+			copied = what;
+			setTimeout(() => (copied = null), 2500);
+		} catch {
+			/* clipboard blocked: the text is on screen to select */
+		}
+	}
+	function addPerson(e: SubmitEvent) {
+		e.preventDefault();
+		flow.addPerson(personDraft);
+		personDraft = '';
+	}
+</script>
+
+<svelte:head>
+	<title>Send · Liro</title>
+</svelte:head>
+
+<h1>{sendCopy.title}</h1>
+<p class="lede">{sendCopy.lede}</p>
+<DemoBanner />
+
+{#if s.phase === 'done' && s.result}
+	<section aria-labelledby="ready-h" class="done">
+		<h2 id="ready-h"><span class="badge pass">{sendCopy.ready.toUpperCase()}</span></h2>
+		<div class="linkrow">
+			<input
+				type="text"
+				readonly
+				value={link}
+				aria-label="Link"
+				onfocus={(e) => e.currentTarget.select()}
+			/>
+			<button type="button" class="btn primary" onclick={() => copy('link', link)}>
+				{copied === 'link' ? sendCopy.copied : sendCopy.copyLink}
+			</button>
+		</div>
+		{#if s.result.passphrase}
+			<div class="linkrow">
+				<input
+					type="text"
+					readonly
+					value={s.result.passphrase}
+					aria-label="Password"
+					onfocus={(e) => e.currentTarget.select()}
+				/>
+				<button
+					type="button"
+					class="btn"
+					onclick={() => copy('password', s.result?.passphrase ?? '')}
+				>
+					{copied === 'password' ? sendCopy.copied : sendCopy.copyPassword}
+				</button>
+			</div>
+			<p class="note">{sendCopy.passwordOnce}</p>
+		{/if}
+		<p>{sendCopy.recordedOn(fmtDateTime(s.result.recordedAt))}</p>
+		<p>{sendCopy.availableUntil(fmtDate(s.result.availableUntil))}</p>
+		<p class="note">
+			{sendCopy.soleSender}. <a href="/docs/quickstart/">{sendCopy.createId}</a>: {sendCopy.createIdNote}
+		</p>
+		<p class="actions">
+			<button type="button" class="btn" onclick={() => flow.reset()}>Send another</button>
+		</p>
+	</section>
+{:else if s.phase === 'sending' || s.phase === 'recording'}
+	<section aria-labelledby="sending-h">
+		<h2 id="sending-h">{sendCopy.sending(s.files.length, fmtSize(total))}</h2>
+		{#if s.phase === 'sending'}
+			<div
+				class="bar"
+				role="progressbar"
+				aria-valuemin="0"
+				aria-valuemax="100"
+				aria-valuenow={pct}
+				aria-label="Upload progress"
+			>
+				<span style:width="{pct}%"></span>
+			</div>
+			<p class="note" aria-live="polite">
+				{sendCopy.progress(pct)}{left !== null ? ` · ${sendCopy.timeLeft(left)}` : ''}
+			</p>
+			<p class="note">{sendCopy.keepOpen}</p>
+			<p>
+				<button type="button" class="btn" onclick={() => flow.cancel()}>{sendCopy.cancel}</button>
+			</p>
+		{:else}
+			<p aria-live="polite">{sendCopy.recording}</p>
+		{/if}
+	</section>
+{:else}
+	{#if s.error}
+		<div class="callout warn" role="alert"><p>{s.error.message}</p></div>
+	{/if}
+
+	<div
+		class="drop"
+		class:over
+		role="group"
+		aria-label={sendCopy.drop}
+		ondragover={(e) => {
+			e.preventDefault();
+			over = true;
+		}}
+		ondragleave={() => (over = false)}
+		ondrop={(e) => {
+			e.preventDefault();
+			over = false;
+			take(e.dataTransfer?.files ?? null);
+		}}
+	>
+		<p>{sendCopy.drop}</p>
+		<button type="button" class="btn primary" onclick={() => picker?.click()}>
+			{sendCopy.choose}
+		</button>
+		<input
+			bind:this={picker}
+			type="file"
+			multiple
+			class="sr-only"
+			tabindex="-1"
+			aria-label={sendCopy.choose}
+			onchange={(e) => take(e.currentTarget.files)}
+		/>
+		{#if s.config}
+			<p class="note">{sendCopy.limits(maxGb, s.config.defaultTtlDays)}</p>
+		{/if}
+	</div>
+	{#if s.fileError}
+		<p class="callout warn" role="alert">{s.fileError}</p>
+	{/if}
+
+	{#if s.files.length > 0}
+		<ul class="files" aria-label="Files to send">
+			{#each s.files as f, i (`${f.name}-${i}`)}
+				<li>
+					<span class="name">{f.name}</span>
+					<span class="size">{fmtSize(f.size)}</span>
+					<button
+						type="button"
+						class="btn"
+						aria-label={sendCopy.remove(f.name)}
+						onclick={() => flow.removeFile(i)}
+					>
+						×
+					</button>
+				</li>
+			{/each}
+		</ul>
+
+		<fieldset class="who">
+			<legend>{sendCopy.who}</legend>
+			<label>
+				<input
+					type="radio"
+					name="who"
+					checked={s.mode === 'link'}
+					onchange={() => flow.setMode('link')}
+				/>
+				{sendCopy.anyoneWithLink}
+			</label>
+			<label>
+				<input
+					type="radio"
+					name="who"
+					checked={s.mode === 'people'}
+					onchange={() => flow.setMode('people')}
+				/>
+				{sendCopy.specificPeople}
+			</label>
+		</fieldset>
+
+		{#if s.mode === 'people'}
+			<form class="people" onsubmit={addPerson}>
+				<label class="sr-only" for="person">{sendCopy.addPerson}</label>
+				<input
+					id="person"
+					type="text"
+					placeholder={sendCopy.addPerson}
+					bind:value={personDraft}
+					spellcheck="false"
+				/>
+				<button class="btn" type="submit">Add</button>
+			</form>
+			{#if s.people.length > 0}
+				<ul class="chips" aria-label={sendCopy.people}>
+					{#each s.people as p (p)}
+						<li>
+							{p}
+							<button
+								type="button"
+								class="chip-x"
+								aria-label={`Remove ${p}`}
+								onclick={() => flow.removePerson(p)}
+							>
+								×
+							</button>
+						</li>
+					{/each}
+				</ul>
+			{/if}
+		{/if}
+
+		<details class="more">
+			<summary>{sendCopy.moreOptions}</summary>
+			<div class="opts">
+				<label>
+					{sendCopy.expires}
+					<select value={s.ttlDays} onchange={(e) => flow.setTtl(Number(e.currentTarget.value))}>
+						{#each s.config?.ttlDays ?? [7] as d (d)}
+							<option value={d}>{sendCopy.expiresOption(d)}</option>
+						{/each}
+					</select>
+				</label>
+				<label class="check">
+					<input
+						type="checkbox"
+						checked={s.passwordOn}
+						onchange={(e) => flow.setPassword(e.currentTarget.checked)}
+					/>
+					{sendCopy.passwordGenerate}
+				</label>
+				<p class="note">{sendCopy.passwordNote}</p>
+				<label>
+					{sendCopy.downloadLimit}
+					<select
+						value={s.downloadLimit ?? ''}
+						onchange={(e) =>
+							flow.setLimit(e.currentTarget.value === '' ? null : Number(e.currentTarget.value))}
+					>
+						<option value="">{sendCopy.downloadLimitNone}</option>
+						<option value="1">1</option>
+						<option value="5">5</option>
+						<option value="20">20</option>
+					</select>
+				</label>
+				<p class="note">{sendCopy.downloadLimitNote}</p>
+				<label>
+					{sendCopy.message}
+					<textarea
+						rows="3"
+						value={s.message}
+						oninput={(e) => flow.setMessage(e.currentTarget.value)}></textarea>
+				</label>
+				<p class="note">{sendCopy.messageNote}</p>
+			</div>
+		</details>
+	{/if}
+
+	<p class="actions">
+		<button type="button" class="btn primary" disabled={!canSend(s)} onclick={() => flow.send()}>
+			{sendCopy.send}
+		</button>
+		{#if disabledReason(s)}<span class="note" id="why-disabled">{disabledReason(s)}</span>{/if}
+	</p>
+{/if}
+
+<style>
+	.drop {
+		border: 2px dashed var(--hairline);
+		border-radius: var(--radius-md);
+		padding: 28px 18px;
+		text-align: center;
+		color: var(--ink-1);
+		margin: 0 0 16px;
+		transition: border-color 160ms ease;
+	}
+	.drop.over {
+		border-color: var(--accent);
+		color: var(--ink-0);
+	}
+	.drop p {
+		margin: 0 0 12px;
+	}
+	.note {
+		font-size: 0.84rem;
+		color: var(--ink-1);
+	}
+	.files {
+		list-style: none;
+		padding: 0;
+		margin: 0 0 16px;
+	}
+	.files li {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto auto;
+		gap: 12px;
+		align-items: center;
+		padding: 8px 0;
+		border-bottom: 1px solid var(--hairline);
+	}
+	.name {
+		overflow-wrap: anywhere;
+	}
+	.size {
+		color: var(--ink-1);
+		font-size: 0.84rem;
+	}
+	.who {
+		border: none;
+		padding: 0;
+		margin: 0 0 14px;
+		display: flex;
+		flex-wrap: wrap;
+		gap: 6px 22px;
+	}
+	.who legend {
+		font: 600 0.84rem/1.4 var(--font-body);
+		color: var(--ink-1);
+		padding: 0 0 6px;
+	}
+	.who label,
+	.check {
+		display: inline-flex;
+		align-items: center;
+		gap: 8px;
+		min-height: 24px;
+	}
+	.people {
+		display: flex;
+		gap: 8px;
+		margin: 0 0 10px;
+	}
+	.people input {
+		flex: 1;
+	}
+	.chips {
+		list-style: none;
+		padding: 0;
+		margin: 0 0 14px;
+		display: flex;
+		flex-wrap: wrap;
+		gap: 6px;
+	}
+	.chips li {
+		padding: 4px 6px 4px 12px;
+		border: 1px solid var(--hairline);
+		border-radius: 999px;
+		font-size: 0.82rem;
+		overflow-wrap: anywhere;
+	}
+	.chip-x {
+		min-width: 24px;
+		min-height: 24px;
+		border: none;
+		background: none;
+		color: var(--ink-1);
+		cursor: pointer;
+	}
+	.more {
+		margin: 0 0 18px;
+	}
+	.more summary {
+		min-height: 24px;
+		cursor: pointer;
+		font-weight: 600;
+		color: var(--accent);
+	}
+	.opts {
+		display: grid;
+		gap: 10px;
+		margin-top: 12px;
+	}
+	.opts label:not(.check) {
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+		font-size: 0.86rem;
+		color: var(--ink-1);
+	}
+	.opts textarea {
+		padding: 9px 12px;
+		border: 1px solid var(--hairline);
+		border-radius: var(--radius-sm);
+		background: var(--surface-1);
+		color: var(--ink-0);
+		font: 400 0.86rem/1.4 var(--font-body);
+		resize: vertical;
+	}
+	.actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 12px;
+		align-items: center;
+	}
+	.bar {
+		height: 10px;
+		border-radius: 999px;
+		background: var(--surface-1);
+		border: 1px solid var(--hairline);
+		overflow: hidden;
+		margin: 0 0 8px;
+	}
+	.bar span {
+		display: block;
+		height: 100%;
+		background: var(--accent);
+		transition: width 200ms ease;
+	}
+	.linkrow {
+		display: flex;
+		gap: 8px;
+		margin: 0 0 12px;
+	}
+	.linkrow input {
+		flex: 1;
+		font-family: var(--font-mono);
+	}
+	@media (max-width: 560px) {
+		.linkrow {
+			flex-direction: column;
+		}
+	}
+</style>

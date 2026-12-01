@@ -32,7 +32,7 @@ export interface SealedTransfer {
 	/** The 32-byte secrets the gateway gets only the hashes of. */
 	fetchToken: Uint8Array;
 	deleteToken: Uint8Array;
-	/** `/d/<docId>` and the fragment that carries the link secret. */
+	/** `/d/<docId>` (64 lower-case hex, no 0x, as the gateway writes ids) and the fragment that carries the link secret. */
 	docId: string;
 	fragment: string;
 }
@@ -94,7 +94,7 @@ export function mockEngine(opts: MockEngineOptions = {}): SendEngine {
 			if (signal?.aborted) throw signal.reason ?? new Error('cancelled');
 			const total = req.files.reduce((n, f) => n + f.size, 0);
 			const body = Math.min(sizePaddedFor(total), cap);
-			const docId = `0x${hex(randomBytes(32))}`;
+			const docId = hex(randomBytes(32)); // 64 lower-case hex, no 0x: the form the gateway and the URL use
 			return {
 				blobs: [
 					{ role: 'body', bytes: randomBytes(body) },

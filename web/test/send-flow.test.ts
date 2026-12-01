@@ -101,7 +101,7 @@ describe('SendFlow: sending', () => {
 		expect(flow.state.uploadedBytes).toBe(flow.state.totalBytes);
 		expect(cursor.value).toBeNull(); // the resume cursor is cleared once done
 		const r = flow.state.result!;
-		expect(r.path).toMatch(/^\/d\/0x[0-9a-f]{64}#k=[A-Za-z0-9_-]{43}$/);
+		expect(r.path).toMatch(/^\/d\/[0-9a-f]{64}#k=[A-Za-z0-9_-]{43}$/);
 		expect(r.passphrase).toBeUndefined();
 		expect(r.availableUntil).toBeGreaterThan(Math.floor(Date.now() / 1000));
 	});
