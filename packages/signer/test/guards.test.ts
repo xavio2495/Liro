@@ -229,3 +229,15 @@ describe("more guards", () => {
     expect(seen?.redirect).toBe("error");
   });
 });
+
+describe("docId labels", () => {
+  it("never accepts a label that could be read as a flag, and keeps accepting normal ones", async () => {
+    const { parseDocId } = await import("../src/room.js");
+    for (const bad of ["--broadcast", "-x", ".hidden", "UPPER", "a b", "", "x".repeat(65), "_a"]) {
+      expect(await codeOf(() => parseDocId(bad))).toBe("INVALID_ARGUMENT");
+    }
+    for (const good of ["liro-first-doc", "take-1", "0a", "a.b_c-d", "x".repeat(64)]) {
+      expect(parseDocId(good)).toHaveLength(32);
+    }
+  });
+});

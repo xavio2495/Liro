@@ -126,12 +126,14 @@ export function parseDocId(s: string): Uint8Array {
       "a 0x docId must be 64 lowercase hex characters (bytes32)",
     );
   }
+  // A label never starts with "-" or ".": "--broadcast" must not be read as a docId.
   try {
+    if (!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(s)) throw new Error("bad label");
     return docIdFromLabel(s);
   } catch {
     throw new SignerError(
       "INVALID_ARGUMENT",
-      "--doc is a 0x bytes32 or a label of [a-z0-9._-], 1 to 64 characters",
+      "--doc is a 0x bytes32 or a label of [a-z0-9][a-z0-9._-]{0,63}",
     );
   }
 }

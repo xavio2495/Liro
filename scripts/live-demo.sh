@@ -4,24 +4,26 @@
 #   -> ROTATION (bob removed) -> bob refused, bob's grant dead, the old envelope no longer anchored.
 #
 # Usage:  scripts/live-demo.sh <fresh-label> [--broadcast]
-#   <fresh-label>  a new name per run (lowercase letters, digits, . _ -), e.g. take-1. It becomes the docId.
+#   <fresh-label>  a NEW name per run (^[a-z0-9][a-z0-9._-]{0,63}$), e.g. rehearsal-1, then take-1. It becomes the docId and
+#                  the work dir, so use a different label for the rehearsal and for the live take; a label is never reused.
 #   --broadcast    send the transactions. Without it nothing is sent: seal runs locally (files under /tmp),
 #                  and the chain steps are dry-runs.
 # Environment: NO_PAUSE=1 skips the "press enter" pauses.
 # Needs: node, jq, a built signer (pnpm build), the persona env files in packages/signer/, and .env at the repo root.
 # Plaintext is only ever written under /tmp/liro-live-<label>/. Testnet only.
-set -u
+set -u -o pipefail
 
 LABEL="${1:-}"
 MODE="${2:-}"
-if [[ ! "$LABEL" =~ ^[a-z0-9._-]{1,64}$ ]] || [[ -n "$MODE" && "$MODE" != "--broadcast" ]]; then
-  echo "usage: scripts/live-demo.sh <fresh-label> [--broadcast]   (label: [a-z0-9._-], 1-64 chars)" >&2
+if [[ ! "$LABEL" =~ ^[a-z0-9][a-z0-9._-]{0,63}$ ]] || [[ -n "$MODE" && "$MODE" != "--broadcast" ]] || (($# > 2)); then
+  echo "usage: scripts/live-demo.sh <fresh-label> [--broadcast]" >&2
+  echo "  label: ^[a-z0-9][a-z0-9._-]{0,63}\$, new for every run (use one label to rehearse, another for the live take)" >&2
   exit 2
 fi
 LIVE=0
 [[ "$MODE" == "--broadcast" ]] && LIVE=1
 
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.." || { echo "cannot enter the repo root" >&2; exit 2; }
 CLI=packages/signer/dist/cli.js
 [[ -f "$CLI" ]] || { echo "build the signer first: pnpm --filter @liro/signer build" >&2; exit 2; }
 [[ -f .env ]] || { echo ".env is missing: cp .env.example .env" >&2; exit 2; }
@@ -39,9 +41,9 @@ ALICE=qor1lgwn74jvwlqymec04gk2myzqmyl989fz84zx94
 BOB=qor1z87d39cs9eqqh5mkrgw9y0g2a4tcudjx69f5fk
 OUTSIDER=qor16w5p2cngfumcra2d7yrgzc6960l5ewrz47z3jl
 
+# A fresh, private work dir: refuse one that already exists (a reused label, a leftover, or a symlink planted in /tmp).
 W="/tmp/liro-live-$LABEL"
-mkdir -p "$W"
-chmod 700 "$W"
+mkdir -m 700 "$W" || { echo "$W already exists or cannot be created: use a new label" >&2; exit 2; }
 
 b() { printf '\033[1m%s\033[0m\n' "$*"; }
 dim() { printf '\033[2m%s\033[0m\n' "$*"; }
@@ -69,8 +71,8 @@ expect_refused() {
   if out=$(liro "$@" 2>&1 >/dev/null); then
     die "expected refusal $code but the command succeeded"
   fi
-  if grep -q "$code" <<<"$out"; then
-    ok "refused: $(grep -m1 "$code" <<<"$out" | sed 's/^liro-signer: //' | cut -c1-150)"
+  if grep -qE "^liro-signer: ${code}:" <<<"$out"; then
+    ok "refused: $(grep -m1 -E "^liro-signer: ${code}:" <<<"$out" | sed 's/^liro-signer: //' | cut -c1-150)"
   else
     die "expected $code, got: $(head -1 <<<"$out")"
   fi
@@ -82,16 +84,20 @@ send_tx() {
   shift
   if ((LIVE)); then
     out=$(liro "$p" "$@" --broadcast) || die "$* failed"
-    ok "tx $(jq -r .txHash <<<"$out")  block $(jq -r .block <<<"$out")  gas $(jq -r .gasUsed <<<"$out")  $(jq -r '[.events[]]|unique|join(",")' <<<"$out")"
-    jq -r .txHash <<<"$out" >> "$W/txs.txt"
+    local line hash
+    line=$(jq -r '"tx \(.txHash)  block \(.block)  gas \(.gasUsed)  \([.events[]]|unique|join(","))"' <<<"$out") || die "unreadable result from $*"
+    hash=$(jq -er .txHash <<<"$out") || die "no txHash in the result of $*"
+    ok "$line"
+    printf '%s\n' "$hash" >> "$W/txs.txt" || die "cannot write $W/txs.txt"
   else
     out=$(liro "$p" "$@") || die "$* dry-run failed"
-    local why
-    why=$(jq -r '.wouldRevert // empty' <<<"$out")
+    local why gas fits
+    why=$(jq -r '.wouldRevert // empty' <<<"$out") || die "unreadable dry-run result from $*"
     if [[ -n "$why" ]]; then
       dim "  dry-run: would revert now ($why), expected before the earlier steps are sent"
     else
-      dim "  dry-run: ok, ~$(jq -r .gasLimit <<<"$out") gas, window fits: $(jq -r .window.ok <<<"$out")"
+      gas=$(jq -er .gasLimit <<<"$out") && fits=$(jq -er .window.ok <<<"$out") || die "unreadable dry-run result from $*"
+      dim "  dry-run: ok, ~$gas gas, window fits: $fits"
     fi
   fi
 }
@@ -103,11 +109,22 @@ access() {
   if [[ "$got" == "$3" ]]; then ok "contract says $1 hasAccess = $got"; else die "$1 hasAccess = $got, expected $3"; fi
 }
 
+# The addresses hard-coded below are what the story prints and grants to: make sure each persona file really is that account.
+check_persona() {
+  local got
+  got=$(liro "$1" address | jq -er .address) || die "cannot read the address of persona $1"
+  [[ "$got" == "$2" ]] || die "persona $1 is $got, expected $2: wrong env file?"
+}
+check_persona owner "$OWNER"
+check_persona alice "$ALICE"
+check_persona bob "$BOB"
+check_persona outsider "$OUTSIDER"
+
 # ---------------------------------------------------------------------------------------------
 b "LIRO live demo: doc '$LABEL'  ($([[ $LIVE == 1 ]] && echo LIVE on testnet diana || echo dry-run, nothing is sent))"
 CONTRACT=$(grep '^LIRO_DATAROOM_ADDRESS=' .env | cut -d= -f2)
 dim "  contract $CONTRACT   plaintext and files: $W"
-printf 'Liro demo document "%s"\nPublic test content, written %s.\n' "$LABEL" "$(date -u +%FT%TZ)" > "$W/doc.txt"
+printf 'Liro demo document "%s"\nPublic test content, written %s.\n' "$LABEL" "$(date -u +%FT%TZ)" > "$W/doc.txt" || die "cannot write $W/doc.txt"
 
 if ((LIVE)); then
   # Budget: the owner sends 4 txs, alice 1. Windows are scoped to the contract and can expire.
