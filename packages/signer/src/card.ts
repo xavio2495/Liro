@@ -18,6 +18,12 @@ export function assertCardFresh(
   opts: { maxAgeMs?: number; now?: Date } = {},
 ): void {
   const maxAge = opts.maxAgeMs ?? DEFAULT_MAX_CARD_AGE_MS;
+  if (!Number.isFinite(maxAge) || maxAge <= 0) {
+    throw new SignerError(
+      "INVALID_ARGUMENT",
+      `max card age must be a finite positive number of ms, got ${maxAge}`,
+    );
+  }
   const now = (opts.now ?? new Date()).getTime();
   const issued = Date.parse(card.issuedAt);
   if (Number.isNaN(issued)) throw new SignerError("CARD_BAD_DATE", "card issuedAt is not a date");

@@ -1,0 +1,63 @@
+import type { FetchLike } from "./chain.js";
+import { type Network, SignerError } from "./config.js";
+
+const DIANA = "qorechain-diana";
+const DIANA_EVM_CHAIN_ID = "0x2648"; // 9800
+
+function requireHttps(label: string, url: string) {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    throw new SignerError("INSECURE_ENDPOINT", `${label} is not a valid URL`);
+  }
+  if (u.protocol !== "https:") {
+    throw new SignerError("INSECURE_ENDPOINT", `${label} must be https, got ${u.protocol}`);
+  }
+}
+
+async function getJson(f: FetchLike, url: string, init?: RequestInit): Promise<unknown> {
+  try {
+    const res = await f(url, {
+      ...init,
+      headers: { "user-agent": "liro-signer", ...init?.headers },
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return await res.json();
+  } catch (err) {
+    throw new SignerError("NETWORK_UNAVAILABLE", `${url} could not be read: ${String(err)}`);
+  }
+}
+
+/**
+ * Before anything is read for a decision or signed: every endpoint is https and the node behind it
+ * says it is qorechain-diana (REST and RPC) and EVM chain 9800. A mistyped or hostile QORE_REST /
+ * QORE_RPC can then never point a signed tx at another chain.
+ */
+export async function assertDianaEndpoints(net: Network, f: FetchLike = fetch): Promise<void> {
+  requireHttps("QORE_REST", net.rest);
+  requireHttps("QORE_RPC", net.rpc);
+  requireHttps("QORE_EVM_RPC", net.evmRpc);
+  const [rest, rpc, evm] = await Promise.all([
+    getJson(f, `${net.rest}/cosmos/base/tendermint/v1beta1/node_info`),
+    getJson(f, `${net.rpc}/status`),
+    getJson(f, net.evmRpc, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_chainId", params: [] }),
+    }),
+  ]);
+  const restNet = (rest as { default_node_info?: { network?: string } }).default_node_info?.network;
+  const rpcNet = (rpc as { result?: { node_info?: { network?: string } } }).result?.node_info
+    ?.network;
+  const evmId = (evm as { result?: string }).result;
+  if (restNet !== DIANA) {
+    throw new SignerError("NETWORK_REFUSED", `REST reports network "${restNet}", not ${DIANA}`);
+  }
+  if (rpcNet !== DIANA) {
+    throw new SignerError("NETWORK_REFUSED", `RPC reports network "${rpcNet}", not ${DIANA}`);
+  }
+  if (evmId?.toLowerCase() !== DIANA_EVM_CHAIN_ID) {
+    throw new SignerError("NETWORK_REFUSED", `EVM RPC reports chain id ${evmId}, not 9800`);
+  }
+}

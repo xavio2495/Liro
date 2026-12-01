@@ -14,6 +14,7 @@ const NET = {
   chainId: "qorechain-diana",
   rest: "http://127.0.0.1:1",
   rpc: "http://127.0.0.1:1",
+  evmRpc: "http://127.0.0.1:1",
   signBytesVersion: "v2" as const,
 };
 

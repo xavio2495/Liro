@@ -2,6 +2,7 @@ export interface Network {
   chainId: string;
   rest: string;
   rpc: string;
+  evmRpc: string;
   /** Force a sign-bytes form instead of asking the node (offline tests). */
   signBytesVersion?: "v1" | "v2";
 }
@@ -29,7 +30,8 @@ export function networkFromEnv(env: NodeJS.ProcessEnv = process.env): Network {
   }
   const rest = (env.QORE_REST ?? "https://api-testnet.qore.host").replace(/\/+$/, "");
   const rpc = (env.QORE_RPC ?? "https://rpc-testnet.qore.host").replace(/\/+$/, "");
-  return { chainId, rest, rpc };
+  const evmRpc = (env.QORE_EVM_RPC ?? "https://evm-testnet.qore.host").replace(/\/+$/, "");
+  return { chainId, rest, rpc, evmRpc };
 }
 
 /** The mnemonic comes from the environment only, never from a file, flag or the browser. */

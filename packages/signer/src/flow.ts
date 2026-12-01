@@ -5,16 +5,30 @@ import {
   buildRegisterPqcKeyMsg,
   EthNativeSigner,
   msg,
+  openEvmWindowMsg,
   signProofOfPossession,
 } from "@qorechain/sdk";
 import type { ChainState, FetchLike } from "./chain.js";
 import { type Network, SignerError } from "./config.js";
 import type { Identity } from "./keys.js";
 
-export type Step = "register-pqc" | "register-kem";
+export type Step = "register-pqc" | "register-kem" | "open-window";
+
+export interface WindowOpts {
+  blocks: number;
+  maxTxs: number;
+  /** uqor: value plus the max fee of every admitted tx. */
+  maxValueUqor: bigint;
+  /** 0x contract addresses; empty = unscoped (the only kind that admits contract creation). */
+  allowedTargets: string[];
+}
 
 /** Fixed gas caps, used when the account is not on chain yet and nothing can be simulated. */
-const FIXED_GAS: Record<Step, bigint> = { "register-pqc": 600_000n, "register-kem": 400_000n };
+const FIXED_GAS: Record<Step, bigint> = {
+  "register-pqc": 600_000n,
+  "register-kem": 400_000n,
+  "open-window": 300_000n,
+};
 /** Client-side gas price: the SDK default, above the 0.1 uqor/gas network floor. */
 const GAS_PRICE_NUM = 15n; // 0.15 uqor/gas = 15/100
 const ML_KEM_1024_ALGORITHM_ID = 2;
@@ -35,6 +49,15 @@ export function assertStepAllowed(step: Step, state: ChainState, id: Identity): 
       throw new SignerError(
         "ORDER_ALREADY_REGISTERED",
         `${id.address} already has an ML-DSA key on chain. A second registration is refused AFTER the fee is charged, so nothing was sent.`,
+      );
+    }
+    return;
+  }
+  if (step === "open-window") {
+    if (!state.pqc.registered || !equalBytes(state.pqc.publicKey, id.pqc.publicKey)) {
+      throw new SignerError(
+        "ORDER_NEEDS_PQC_KEY",
+        `${id.address} needs its own ML-DSA key on chain before it can open an EVM window.`,
       );
     }
     return;
@@ -72,7 +95,19 @@ export interface TxPlan {
   accountOnChain: boolean;
 }
 
-function buildMessages(step: Step, id: Identity, net: Network) {
+function buildMessages(step: Step, id: Identity, net: Network, window?: WindowOpts) {
+  if (step === "open-window") {
+    if (!window) throw new SignerError("BAD_ARGS", "open-window needs window options");
+    return [
+      openEvmWindowMsg({
+        sender: id.address,
+        blocks: window.blocks,
+        maxTxs: window.maxTxs,
+        maxValue: window.maxValueUqor.toString(),
+        ...(window.allowedTargets.length > 0 ? { allowedTargets: window.allowedTargets } : {}),
+      }),
+    ];
+  }
   if (step === "register-pqc") {
     return [
       buildRegisterPqcKeyMsg(id.address, {
@@ -110,9 +145,10 @@ export async function buildPlan(
   net: Network,
   state: ChainState,
   f: FetchLike = fetch,
+  window?: WindowOpts,
 ): Promise<TxPlan> {
   const signMode = step === "register-pqc" ? "classical" : "hybrid";
-  const messages = buildMessages(step, id, net);
+  const messages = buildMessages(step, id, net, window);
   const base = {
     step,
     sender: id.address,
