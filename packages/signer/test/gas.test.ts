@@ -6,7 +6,9 @@ import type { Network } from "../src/config.js";
 import { type DeployRpc, planDeploy } from "../src/evm.js";
 import {
   COSMOS_GAS_PRICE,
+  DEFAULT_FEE_MODE,
   EIP1559_MAX_FEE_PCT,
+  EIP1559_TIP_WEI,
   EVM_CALL_GAS_LIMIT_PCT,
   EVM_DEPLOY_GAS_LIMIT_PCT,
   evmCallGasLimit,
@@ -45,6 +47,7 @@ describe("one gas policy: every buffer is a named constant with a documented val
     expect(EVM_DEPLOY_GAS_LIMIT_PCT).toBe(125n);
     expect(LEGACY_PRICE_HEADROOM_PER_MILLE).toBe(1125n);
     expect(EIP1559_MAX_FEE_PCT).toBe(150n);
+    expect(EIP1559_TIP_WEI).toBe(1n);
     expect(COSMOS_GAS_PRICE).toEqual({ numerator: 15n, denominator: 100n });
     expect(Object.isFrozen(COSMOS_GAS_PRICE)).toBe(true);
   });
@@ -67,8 +70,9 @@ describe("one gas policy: every buffer is a named constant with a documented val
     expect(feeUqor(0n, 5n)).toBe(0n);
   });
 
-  it("--fee-mode: legacy by default, eip1559 on request, anything else is a usage error", () => {
-    expect(parseFeeMode(undefined)).toBe("legacy");
+  it("--fee-mode: eip1559 by default, legacy on request, anything else is a usage error", () => {
+    expect(parseFeeMode(undefined)).toBe("eip1559");
+    expect(DEFAULT_FEE_MODE).toBe("eip1559");
     expect(parseFeeMode("legacy")).toBe("legacy");
     expect(parseFeeMode("eip1559")).toBe("eip1559");
     expect(() => parseFeeMode("fast")).toThrow(/must be legacy or eip1559/);
@@ -84,15 +88,32 @@ describe("S-09: stop paying 50% more than needed (numbers MEASURED on diana)", (
     expect(q.maxPriceWei).toBeLessThan((NODE_PRICE * 150n) / 100n);
   });
 
-  it("eip1559: expected = what the node quotes (base 100 + tip 12.5), ceiling x1.5, tip passed through", () => {
+  it("eip1559 at today's quote: base 100 gwei (= 112.5 - 12.5), tip 1 wei, ceiling 1.5 x base + tip", () => {
     const q = quoteFees("eip1559", NODE_PRICE, NODE_TIP);
-    expect(q.expectedPriceWei).toBe(NODE_PRICE);
-    expect(q.maxPriceWei).toBe(168_750_000_000n);
-    expect(q.maxPriorityFeeWei).toBe(NODE_TIP);
+    expect(q.expectedPriceWei).toBe(100_000_000_001n);
+    expect(q.maxPriceWei).toBe(150_000_000_001n);
+    expect(q.maxPriorityFeeWei).toBe(1n);
+    // 21% under legacy's 126.56 gwei, 41% under the 168.75 gwei the first demo txs paid
+    expect(q.expectedPriceWei).toBeLessThan(
+      (quoteFees("legacy", NODE_PRICE).maxPriceWei * 80n) / 100n,
+    );
   });
 
-  it("the max fee is never below the tip", () => {
-    expect(quoteFees("eip1559", 1n, 10n).maxPriceWei).toBe(10n);
+  it("the node's own tip suggestion is NOT paid: only the 1 wei hedge, whatever the node suggests", () => {
+    expect(quoteFees("eip1559", NODE_PRICE, 0n).maxPriorityFeeWei).toBe(1n);
+    expect(quoteFees("eip1559", NODE_PRICE, 50_000_000_000n).maxPriorityFeeWei).toBe(1n);
+  });
+
+  it("nonsense from the node cannot lower the ceiling: a tip at or above the price falls back to the whole price as base", () => {
+    expect(quoteFees("eip1559", 100n, 100n).maxPriceWei).toBe(151n);
+    expect(quoteFees("eip1559", 100n, 10n ** 18n).maxPriceWei).toBe(151n);
+    expect(quoteFees("eip1559", 1n, 10n).maxPriceWei).toBeGreaterThanOrEqual(1n + EIP1559_TIP_WEI);
+  });
+
+  it("a ceiling of 1.5 x base survives three full blocks (the base fee rises at most 12.5% each)", () => {
+    expect(quoteFees("eip1559", NODE_PRICE, NODE_TIP).maxPriceWei).toBeGreaterThan(
+      (100_000_000_000n * 1125n ** 3n) / 1000n ** 3n,
+    );
   });
 
   it("the audit's deploy: 855 065 gas costs ~96 200 uqor at the quote, not the 144 300 it paid", () => {
@@ -141,14 +162,14 @@ describe("the planners show the expected fee and size the window against the cei
   it("eip1559 plan: expected is the node quote, the window uses the 1.5x ceiling, the tip is reported", async () => {
     const r = rpc();
     const p = await planCall({ ...NET }, id, CONTRACT, CALL, ABI as never, r, "eip1559");
-    expect(p.fees).toMatchObject({ mode: "eip1559", maxPriorityFeeWei: NODE_TIP });
-    expect(p.gasPriceWei).toBe(168_750_000_000n);
-    expect(p.expectedFeeUqor).toBe(feeUqor(31_188n, NODE_PRICE));
-    expect(p.windowCostUqor).toBe(feeUqor(40_544n, 168_750_000_000n));
+    expect(p.fees).toMatchObject({ mode: "eip1559", maxPriorityFeeWei: 1n });
+    expect(p.gasPriceWei).toBe(150_000_000_001n);
+    expect(p.expectedFeeUqor).toBe(feeUqor(31_188n, 100_000_000_001n));
+    expect(p.windowCostUqor).toBe(feeUqor(40_544n, 150_000_000_001n));
     expect(p.expectedFeeUqor).toBeLessThan(p.windowCostUqor);
     expect(describePlan(p)).toMatchObject({
       feeMode: "eip1559",
-      maxPriorityFeeWei: NODE_TIP.toString(),
+      maxPriorityFeeWei: "1",
     });
   });
 
@@ -174,9 +195,12 @@ describe("the planners show the expected fee and size the window against the cei
     expect(legacy.windowCostUqor).toBe(feeUqor(1_068_831n, 126_562_500_000n));
     expect(d.maxPriorityFeePerGas).not.toHaveBeenCalled();
     const e = await planDeploy({ ...NET }, id, "0x00", "eip1559", d);
-    expect(e.fees.maxPriorityFeeWei).toBe(NODE_TIP);
-    expect(e.expectedFeeUqor).toBe(feeUqor(855_065n, NODE_PRICE));
-    expect(e.windowCostUqor).toBe(feeUqor(1_068_831n, 168_750_000_000n));
+    expect(e.fees.maxPriorityFeeWei).toBe(1n);
+    expect(e.expectedFeeUqor).toBe(feeUqor(855_065n, 100_000_000_001n)); // 85 507 uqor: 41% under the 144 293 the deploy paid
+    expect(e.windowCostUqor).toBe(feeUqor(1_068_831n, 150_000_000_001n));
+    expect(e.expectedFeeUqor).toBeLessThan((144_293n * 60n) / 100n);
+    // no argument: the default mode is eip1559
+    expect((await planDeploy({ ...NET }, id, "0x00", undefined, d)).fees.mode).toBe("eip1559");
   });
 
   it("--fee-mode flows from the command line into the write target", () => {
@@ -184,13 +208,13 @@ describe("the planners show the expected fee and size the window against the cei
     expect(
       resolveWriteTarget({ contract: CONTRACT, expectCodeHash: `0x${"ab".repeat(32)}` }, env)
         .feeMode,
-    ).toBe("legacy");
+    ).toBe("eip1559");
     expect(
       resolveWriteTarget(
-        { contract: CONTRACT, expectCodeHash: `0x${"ab".repeat(32)}`, feeMode: "eip1559" },
+        { contract: CONTRACT, expectCodeHash: `0x${"ab".repeat(32)}`, feeMode: "legacy" },
         env,
       ).feeMode,
-    ).toBe("eip1559");
+    ).toBe("legacy");
     expect(() =>
       resolveWriteTarget(
         { contract: CONTRACT, expectCodeHash: `0x${"ab".repeat(32)}`, feeMode: "x" },
@@ -291,14 +315,14 @@ describe("sendCall signs the tx type the plan chose, with the plan's exact fee f
     expect(tx).toMatchObject({ gasPrice: 126_562_500_000n, gas: 60_000n, to: CONTRACT, nonce: 7 });
   });
 
-  it("eip1559: a type-2 tx with maxFeePerGas = x1.5 and the node's tip", async () => {
+  it("eip1559: a type-2 tx with maxFeePerGas = 1.5 x base + 1 wei and a 1 wei tip (not the node's 12.5 gwei)", async () => {
     raws.length = 0;
     await sendCall({ ...NET, evmRpc }, id, planFor("eip1559"), abi as never);
     const tx = parseTransaction(raws[0] as Hex);
     expect(tx.type).toBe("eip1559");
     expect(tx).toMatchObject({
-      maxFeePerGas: 168_750_000_000n,
-      maxPriorityFeePerGas: NODE_TIP,
+      maxFeePerGas: 150_000_000_001n,
+      maxPriorityFeePerGas: 1n,
       gas: 60_000n,
       to: CONTRACT,
     });

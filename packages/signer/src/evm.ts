@@ -14,7 +14,14 @@ import {
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { type Network, SignerError } from "./config.js";
-import { evmDeployGasLimit, type FeeMode, type FeeQuote, feeUqor, quoteFees } from "./gas.js";
+import {
+  DEFAULT_FEE_MODE,
+  evmDeployGasLimit,
+  type FeeMode,
+  type FeeQuote,
+  feeUqor,
+  quoteFees,
+} from "./gas.js";
 import { safeFetch } from "./http.js";
 import type { Identity } from "./keys.js";
 import { evmTransport, NETWORK_POLICY } from "./policy.js";
@@ -82,7 +89,7 @@ export async function planDeploy(
   net: Network,
   id: Identity,
   bytecode: Hex,
-  feeMode: FeeMode = "legacy",
+  feeMode: FeeMode = DEFAULT_FEE_MODE,
   rpc: DeployRpc = viemDeployRpc(net),
 ): Promise<DeployPlan> {
   const [estimate, gasPrice, tip] = await Promise.all([

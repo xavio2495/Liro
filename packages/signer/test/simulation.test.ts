@@ -415,7 +415,7 @@ describe("planCall: a failed RPC is NETWORK_UNAVAILABLE, a decoded revert is `wo
   const plan = (r: PlanRpc) => planCall(NET, id, CONTRACT, CALL, ABI_FULL as never, r);
 
   it("success: gas = estimate x 1.30, price = node x 1.125 (legacy), window fits", async () => {
-    const p = await plan(rpc());
+    const p = await planCall(NET, id, CONTRACT, CALL, ABI_FULL as never, rpc(), "legacy");
     expect(p.gasLimit).toBe(65_000n);
     expect(p.gasPriceWei).toBe(112_500_000_000n);
     expect(p.gasSource).toBe("estimated");

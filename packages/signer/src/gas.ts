@@ -48,13 +48,29 @@ export const evmDeployGasLimit = (estimate: bigint) => (estimate * EVM_DEPLOY_GA
  */
 export const LEGACY_PRICE_HEADROOM_PER_MILLE = 1125n;
 
-/** EIP-1559 `maxFeePerGas` = node quote x 1.5. The unused part is refunded, so a generous ceiling is free and survives a few full blocks. */
+/**
+ * EIP-1559 `maxFeePerGas` = base fee x 1.5 + tip. The unused part is refunded, so the ceiling costs nothing; x1.5
+ * survives three consecutive full blocks (1.125^3 = 1.42) and is below the 168.75 gwei a legacy x1.5 used to reserve.
+ */
 export const EIP1559_MAX_FEE_PCT = 150n;
+
+/**
+ * EIP-1559 priority fee: 1 wei, NOT the node's 12.5 gwei suggestion. MEASURED on diana (2026-12-01): type-2 txs
+ * with a tip of 0 are included at the base fee (tx 0xdf45815b…, tip 0, maxFee 123.75 gwei, effective price 100 gwei,
+ * status 1, and a second one in an audit scan), and the chain's own users send 0, 1 wei, 1 gwei and 12.5 gwei.
+ * Tip 1 wei rather than 0 is a hedge in case a tip floor appears; it costs 1 wei per gas, nothing. If a tx is
+ * ever refused for tip, the dry run shows it first (simulate and estimate run before any send) and --fee-mode legacy
+ * is the fallback.
+ */
+export const EIP1559_TIP_WEI = 1n;
 
 export type FeeMode = "legacy" | "eip1559";
 
+/** eip1559 is the default (about 21% cheaper than legacy at today's quote, 41% cheaper than the first demo txs). */
+export const DEFAULT_FEE_MODE: FeeMode = "eip1559";
+
 export function parseFeeMode(value: string | undefined): FeeMode {
-  if (value === undefined) return "legacy";
+  if (value === undefined) return DEFAULT_FEE_MODE;
   if (value === "legacy" || value === "eip1559") return value;
   throw new SignerError("INVALID_ARGUMENT", `--fee-mode must be legacy or eip1559, got "${value}"`);
 }
@@ -63,7 +79,7 @@ export interface FeeQuote {
   mode: FeeMode;
   /** wei per gas the tx can at most be charged (legacy: its gasPrice; eip1559: maxFeePerGas). Window budgets use this. */
   maxPriceWei: bigint;
-  /** wei per gas expected at today's quote (legacy: the same as the max; eip1559: base fee + tip). */
+  /** wei per gas expected at today's quote (legacy: the same as the max; eip1559: base fee + 1 wei tip). */
   expectedPriceWei: bigint;
   /** eip1559 only. */
   maxPriorityFeeWei?: bigint;
@@ -71,18 +87,22 @@ export interface FeeQuote {
 
 const ceilDiv = (a: bigint, b: bigint) => (a + b - 1n) / b;
 
-/** Turn the node's `eth_gasPrice` (and, for eip1559, `eth_maxPriorityFeePerGas`) into what we will send. */
+/**
+ * Turn the node's quote into what we will send. `eth_gasPrice` is base fee + the node's suggested tip, so for
+ * eip1559 the base fee is recovered as `eth_gasPrice - eth_maxPriorityFeePerGas` (when the node's numbers do not
+ * make sense, tip >= price, the whole quote is taken as the base: only ever a higher ceiling, never a lower one).
+ */
 export function quoteFees(mode: FeeMode, nodeGasPriceWei: bigint, nodeTipWei = 0n): FeeQuote {
   if (mode === "legacy") {
     const p = ceilDiv(nodeGasPriceWei * LEGACY_PRICE_HEADROOM_PER_MILLE, 1000n);
     return { mode, maxPriceWei: p, expectedPriceWei: p };
   }
-  const maxFee = ceilDiv(nodeGasPriceWei * EIP1559_MAX_FEE_PCT, 100n);
+  const base = nodeTipWei < nodeGasPriceWei ? nodeGasPriceWei - nodeTipWei : nodeGasPriceWei;
   return {
     mode,
-    maxPriceWei: maxFee > nodeTipWei ? maxFee : nodeTipWei,
-    expectedPriceWei: nodeGasPriceWei,
-    maxPriorityFeeWei: nodeTipWei,
+    maxPriceWei: ceilDiv(base * EIP1559_MAX_FEE_PCT, 100n) + EIP1559_TIP_WEI,
+    expectedPriceWei: base + EIP1559_TIP_WEI,
+    maxPriorityFeeWei: EIP1559_TIP_WEI,
   };
 }
 

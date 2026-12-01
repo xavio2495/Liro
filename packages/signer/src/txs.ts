@@ -20,6 +20,7 @@ import { assertQorAddress } from "./chain.js";
 import { type Network, SignerError } from "./config.js";
 import { assertCodeHash, chainFor, DEFAULT_CONTRACT, hasCode, resolvePin } from "./evm.js";
 import {
+  DEFAULT_FEE_MODE,
   evmCallGasLimit,
   type FeeMode,
   type FeeQuote,
@@ -283,7 +284,7 @@ export async function planCall(
   call: RoomCall,
   abi: Abi = loadAbi(),
   rpc: PlanRpc = viemPlanRpc(net),
-  feeMode: FeeMode = "legacy",
+  feeMode: FeeMode = DEFAULT_FEE_MODE,
 ): Promise<CallPlan> {
   if (!(await rpcStep("checking the contract code", () => rpc.hasCode(contract)))) {
     throw new SignerError("NO_CONTRACT", `no contract code at ${contract}`);
