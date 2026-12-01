@@ -11,6 +11,7 @@ export {
   contextHash,
   decodeEnvelope,
   decodeManifest,
+  docIdFromLabel,
   encodeEnvelope,
   encodeManifest,
   evmToQorAddress,

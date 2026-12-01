@@ -63,10 +63,10 @@ export interface Envelope {
 /** What the chain registry (x/pqc, via REST) knows about an account. dev-2 implements `KeyResolver`. */
 export interface RegistryEntry {
   address: string;
-  /** ML-KEM-1024 key registered at `/qorechain/pqc/v1/kem/{address}` (1568 bytes). */
-  mlkemPublicKey: Uint8Array;
-  /** ML-DSA-87 key registered at `/qorechain/pqc/v1/account/{address}` (2592 bytes). */
-  mldsaPublicKey: Uint8Array;
+  /** ML-KEM-1024 key registered at `/qorechain/pqc/v1/kem/{address}` (1568 bytes). Absent when not registered. */
+  mlkemPublicKey?: Uint8Array;
+  /** ML-DSA-87 key registered at `/qorechain/pqc/v1/account/{address}` (2592 bytes). Absent when not registered. */
+  mldsaPublicKey?: Uint8Array;
   /** Signed recipient card carrying the X25519 key. Optional: uploaders and openers need no card. */
   card?: RecipientCard;
 }

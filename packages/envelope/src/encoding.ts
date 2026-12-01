@@ -17,6 +17,7 @@ export const BODY_NONCE_LENGTH = 12;
 export const DOC_ID_LENGTH = 32;
 
 export const DOMAIN_MANIFEST = "liro/v1/manifest";
+export const DOMAIN_DOC_ID = "liro/v1/doc-id";
 export const DOMAIN_SIGNATURE = "liro/v1/manifest-sig";
 export const DOMAIN_MANIFEST_HASH = "liro/v1/manifest-hash";
 export const DOMAIN_MEMBER_KEY = "liro/v1/member-key";
@@ -176,6 +177,14 @@ const cmp = (a: Uint8Array, b: Uint8Array): number => {
 /** Bytewise order of the UTF-8 address: THE canonical member order. */
 export function compareAddresses(a: string, b: string): number {
   return cmp(te.encode(a), te.encode(b));
+}
+
+/** Human label (`[a-z0-9._-]{1,64}`) → 32-byte docId: H("liro/v1/doc-id", utf8(label)). The contract stores the bytes32. */
+export function docIdFromLabel(label: string): Uint8Array {
+  if (!APP_ID_RE.test(label)) {
+    throw new LiroError("INVALID_ARGUMENT", "document label must match [a-z0-9._-]{1,64}");
+  }
+  return hash(DOMAIN_DOC_ID, te.encode(label));
 }
 
 /** H(ek ‖ x25519 pk): what a manifest records as "this member's keys". */
