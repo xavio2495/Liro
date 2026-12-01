@@ -9,7 +9,6 @@ import {
   validateMlkemPublicKey,
   verifyRecipientCard,
 } from "@qorechain/qoreseal";
-import { sealEntropyLength, sealWithEntropy } from "@qorechain/qoreseal/testing";
 import { FILE_LIMITS } from "./config.js";
 import {
   APP_ID_RE,
@@ -60,14 +59,6 @@ const GCM_TAG_BYTES = 16;
 const CARD_CLOCK_SKEW_MS = 5 * 60 * 1000;
 /** Registry lookups in flight at once while resolving recipients. */
 const DEFAULT_RESOLVE_CONCURRENCY = 8;
-/** Bytes of QoreSeal test entropy for one hybrid, single-recipient seal. */
-const ENTRY_ENTROPY = sealEntropyLength("hybrid", 1);
-
-/** Bytes of test entropy `sealDocument` consumes for `n` recipients: 32 (DEK) + 12 (body nonce) + n × 124. */
-export function testEntropyLength(n: number): number {
-  return DEK_LENGTH + BODY_NONCE_LENGTH + n * ENTRY_ENTROPY;
-}
-
 function invalid(msg: string, details?: Record<string, string>): LiroError {
   return new LiroError("INVALID_ARGUMENT", msg, details);
 }
@@ -108,25 +99,21 @@ function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
   return ctEqual(a, b);
 }
 
-/** Randomness source: either the system CSPRNG or a fixed test stream. */
-class Entropy {
-  private off = 0;
-  constructor(private readonly fixed?: Uint8Array) {}
-  take(n: number): Uint8Array {
-    if (!this.fixed) return crypto.getRandomValues(new Uint8Array(n));
-    if (this.off + n > this.fixed.length) throw invalid("not enough test entropy");
-    const out = this.fixed.slice(this.off, this.off + n);
-    this.off += n;
-    return out;
-  }
-  get deterministic(): boolean {
-    return this.fixed !== undefined;
-  }
-  assertDrained(): void {
-    if (this.fixed && this.off !== this.fixed.length)
-      throw invalid("test entropy has unused bytes");
-  }
+/** Where a seal gets its randomness. Production uses the system CSPRNG; the test entry point supplies a fixed stream. */
+export interface SealRandomness {
+  /** The data key and the body nonce. */
+  take(n: number): Uint8Array;
+  /** One QoreSeal entry (hybrid, one recipient) wrapping the data key. */
+  sealEntry(args: Parameters<typeof qoreSeal>[0]): Uint8Array;
+  /** Called after the last use: a fixed stream must have been consumed exactly. */
+  assertDrained(): void;
 }
+
+const systemRandomness: SealRandomness = {
+  take: (n) => crypto.getRandomValues(new Uint8Array(n)),
+  sealEntry: (args) => qoreSeal(args),
+  assertDrained: () => {},
+};
 
 /**
  * Seal `plaintext` to `recipients` (addresses), once for the body and once per recipient for the DEK.
@@ -136,7 +123,15 @@ class Entropy {
  *  3. per recipient: QoreSeal.seal(hybrid, plaintext = DEK, purpose = wrapPurpose(transcript), aad = transcript).
  *  4. manifest ← {context, members (sorted), body ref, commitment}; signature ← ML-DSA-87(manifestSignBytes).
  */
-export async function sealDocument(params: SealDocumentParams): Promise<SealedDocument> {
+export function sealDocument(params: SealDocumentParams): Promise<SealedDocument> {
+  return sealDocumentWith(params, systemRandomness);
+}
+
+/** `sealDocument` with the randomness supplied by the caller. Not part of the public API: see `@liro/envelope/testing`. */
+export async function sealDocumentWith(
+  params: SealDocumentParams,
+  rnd: SealRandomness,
+): Promise<SealedDocument> {
   const { context, plaintext, recipients, uploader, resolver } = params;
   checkContext(context);
   if (!(plaintext instanceof Uint8Array)) throw invalid("plaintext must be a Uint8Array");
@@ -174,10 +169,6 @@ export async function sealDocument(params: SealDocumentParams): Promise<SealedDo
     throw invalid("maxCardAgeMs must be a finite, non-negative number");
   if (!Number.isFinite(nowMs) || nowMs < 0)
     throw invalid("now() must return a finite, non-negative number");
-  const entropy = new Entropy(params.testEntropy);
-  if (params.testEntropy && params.testEntropy.length !== testEntropyLength(recipients.length)) {
-    throw invalid(`testEntropy must be ${testEntropyLength(recipients.length)} bytes`);
-  }
 
   // Each address is asked once, however many times it appears (the uploader is usually a recipient too).
   const asked = new Map<string, Promise<RegistryEntry | null>>();
@@ -331,8 +322,8 @@ export async function sealDocument(params: SealDocumentParams): Promise<SealedDo
   // 2. body
   const setDigest = memberSetDigest(resolved);
   const ctxHash = contextHash(context, uploader.address, setDigest);
-  const dek = entropy.take(DEK_LENGTH);
-  const nonce = entropy.take(BODY_NONCE_LENGTH);
+  const dek = rnd.take(DEK_LENGTH);
+  const nonce = rnd.take(BODY_NONCE_LENGTH);
   const bodyCiphertext = await gcmEncrypt(dek, nonce, ctxHash, plaintext);
   // A content-addressed uri: the ciphertext does not depend on the uri, so its hash is known before the manifest is built.
   const ciphertextHash = bodyHash(bodyCiphertext);
@@ -353,12 +344,10 @@ export async function sealDocument(params: SealDocumentParams): Promise<SealedDo
       aad: transcript,
       mode: "hybrid" as const,
     };
-    const entry = entropy.deterministic
-      ? sealWithEntropy(args, entropy.take(ENTRY_ENTROPY))
-      : qoreSeal(args);
+    const entry = rnd.sealEntry(args);
     return { address: r.address, keyHash: r.keyHash, entry };
   });
-  entropy.assertDrained();
+  rnd.assertDrained();
 
   // 4. manifest + signature
   const manifest: Manifest = {

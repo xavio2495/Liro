@@ -4,7 +4,15 @@ import { FILE_LIMITS } from "../src/config.js";
 import { openDocument, sealDocument } from "../src/document.js";
 import { type KeyResolver, LiroError } from "../src/index.js";
 import { mapLimit } from "../src/pool.js";
-import { baseParams, openArgs, type Persona, persona, registry, sealTo } from "./fixtures.js";
+import {
+  baseParams,
+  openArgs,
+  type Persona,
+  persona,
+  registry,
+  sealTo,
+  sealWith,
+} from "./fixtures.js";
 
 const owner = persona("owner", 0);
 const alice = persona("alice", 1);
@@ -41,7 +49,7 @@ describe("one signature per seal", () => {
     };
     const wrong = persona("imposter", 9);
     const e = await code(
-      sealDocument({
+      sealWith({
         ...baseParams(owner, all, { resolver }),
         uploader: { address: owner.address, secretKey: wrong.pq.secretKey },
       }),
@@ -73,7 +81,7 @@ describe("recipient resolution", () => {
       },
     };
     const { testEntropy: _t, ...params } = baseParams(owner, people);
-    const s = await sealDocument({ ...params, resolver, concurrency: 4 });
+    const s = await sealWith({ ...params, resolver, concurrency: 4 });
     expect(s.envelope.manifest.members).toHaveLength(13);
     expect(peak).toBeGreaterThan(1);
     expect(peak).toBeLessThanOrEqual(4);
@@ -97,9 +105,7 @@ describe("recipient resolution", () => {
           return inner.resolve(a);
         },
       };
-      const e = await code(
-        sealDocument({ ...baseParams(owner, [owner, carol, bob], { resolver }) }),
-      );
+      const e = await code(sealWith({ ...baseParams(owner, [owner, carol, bob], { resolver }) }));
       expect((e as LiroError).code).toBe("RECIPIENT_UNRESOLVED");
       expect((e as LiroError).details?.address).toBe(order[0]);
     }
@@ -150,7 +156,7 @@ describe("size limits", () => {
     const inner = registry(owner, alice);
     const resolver: KeyResolver = { resolve: async (a) => (asked++, inner.resolve(a)) };
     const e = await code(
-      sealDocument({
+      sealWith({
         ...baseParams(owner, all, {
           resolver,
           plaintext: new Uint8Array(1001),
@@ -162,7 +168,7 @@ describe("size limits", () => {
     expect((e as LiroError).details).toEqual({ size: "1001", limit: "1000" });
     expect(asked).toBe(0);
     await expect(
-      sealDocument({
+      sealWith({
         ...baseParams(owner, all, { plaintext: new Uint8Array(1000), maxBodyBytes: 1000 }),
       }),
     ).resolves.toBeDefined();
@@ -181,7 +187,7 @@ describe("size limits", () => {
 
   it("rejects a nonsense limit instead of silently disabling the check", async () => {
     for (const maxBodyBytes of [Number.NaN, -1, Number.POSITIVE_INFINITY]) {
-      const e = await code(sealDocument(baseParams(owner, all, { maxBodyBytes })));
+      const e = await code(sealWith(baseParams(owner, all, { maxBodyBytes })));
       expect((e as LiroError).code).toBe("INVALID_ARGUMENT");
     }
   });

@@ -19,8 +19,8 @@ import {
   type SealDocumentParams,
   type SealedDocument,
   sealDocument,
-  testEntropyLength,
 } from "../src/index.js";
+import { sealDocumentWithEntropy, testEntropyLength } from "../src/testing.js";
 
 export const CHAIN_ID = "qorechain-diana";
 export const NOW = Date.UTC(2026, 11, 1, 12, 0, 0);
@@ -80,8 +80,8 @@ export const DOC_ID = new Uint8Array(32).fill(0xd0);
 export function baseParams(
   uploader: Persona,
   recipients: Persona[],
-  over: Partial<SealDocumentParams> = {},
-): SealDocumentParams {
+  over: Partial<TestSealParams> = {},
+): TestSealParams {
   return {
     context: {
       chainId: CHAIN_ID,
@@ -100,11 +100,20 @@ export function baseParams(
   };
 }
 
+/** Test parameters: the production ones plus fixed entropy, which only the testing entry point may use. */
+export type TestSealParams = SealDocumentParams & { testEntropy?: Uint8Array };
+
+/** Seal with the fixed entropy in `testEntropy` when given (reproducible), with real randomness otherwise. */
+export function sealWith(params: TestSealParams): Promise<SealedDocument> {
+  const { testEntropy, ...rest } = params;
+  return testEntropy ? sealDocumentWithEntropy(rest, testEntropy) : sealDocument(rest);
+}
+
 export const sealTo = (
   uploader: Persona,
   recipients: Persona[],
-  over: Partial<SealDocumentParams> = {},
-): Promise<SealedDocument> => sealDocument(baseParams(uploader, recipients, over));
+  over: Partial<TestSealParams> = {},
+): Promise<SealedDocument> => sealWith(baseParams(uploader, recipients, over));
 
 /**
  * Default open arguments. The simulated contract record (anchor hash, docId, member-set digest) follows the

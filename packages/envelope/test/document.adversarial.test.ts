@@ -6,12 +6,12 @@ import {
   isLiroError,
   type LiroErrorCode,
   manifestHash,
-  manifestSignBytes,
   memberSetDigest,
   openDocument,
   type SealedDocument,
   sealDocument,
 } from "../src/index.js";
+import { manifestSignBytes } from "../src/internals.js";
 import {
   baseParams,
   CHAIN_ID,
@@ -22,6 +22,7 @@ import {
   persona,
   registry,
   sealTo,
+  sealWith,
 } from "./fixtures.js";
 
 // Reviewer-written adversarial suite for sealDocument/openDocument.
@@ -383,7 +384,7 @@ describe("signature handling", () => {
 
   test("wrong secret key for the address: sealing refuses (UPLOADER_KEY_MISMATCH); a signature made that way still fails at open -> BAD_SIGNATURE", async () => {
     await expectCode(
-      sealDocument(
+      sealWith(
         baseParams(alice, [alice, bob], {
           uploader: { address: alice.address, secretKey: bob.pq.secretKey },
         }),
@@ -397,7 +398,7 @@ describe("signature handling", () => {
 
   test("uploader with no registered ML-DSA key -> UPLOADER_UNRESOLVED at seal time", async () => {
     await expectCode(
-      sealDocument(baseParams(alice, [alice, bob], { resolver: registry(bob) })),
+      sealWith(baseParams(alice, [alice, bob], { resolver: registry(bob) })),
       "UPLOADER_UNRESOLVED",
     );
   });
@@ -524,7 +525,7 @@ describe("recipient cards at seal time", () => {
   test("more than MAX_RECIPIENTS -> INVALID_ARGUMENT", async () => {
     const many = Array.from({ length: 1000 }, () => alice.address);
     await expectCode(
-      sealDocument(baseParams(alice, [alice], { recipients: many, testEntropy: undefined })),
+      sealWith(baseParams(alice, [alice], { recipients: many, testEntropy: undefined })),
       "INVALID_ARGUMENT",
     );
   });

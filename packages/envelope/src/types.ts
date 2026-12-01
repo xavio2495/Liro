@@ -104,11 +104,6 @@ export interface SealDocumentParams {
   maxBodyBytes?: number;
   /** Registry lookups in flight at once while resolving recipients (default 8, at most 32). */
   concurrency?: number;
-  /**
-   * TEST ONLY: all randomness (DEK, body nonce, QoreSeal per-recipient entropy) drawn from these bytes.
-   * Length: `testEntropyLength(recipients)`. Never set in production.
-   */
-  testEntropy?: Uint8Array;
 }
 
 export interface SealedDocument {

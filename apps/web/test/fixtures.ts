@@ -1,10 +1,5 @@
-import {
-  encodeEnvelope,
-  type KeyResolver,
-  manifestHash,
-  sealDocument,
-  testEntropyLength,
-} from "@liro/envelope";
+import { encodeEnvelope, type KeyResolver, manifestHash } from "@liro/envelope";
+import { sealDocumentWithEntropy, testEntropyLength } from "@liro/envelope/testing";
 import {
   deriveSealKeys,
   type RecipientCard,
@@ -92,23 +87,23 @@ export async function sealed(
   over: { epoch?: bigint; plaintext?: string } = {},
 ) {
   const everyone = [uploader, ...members.filter((m) => m !== uploader)];
-  const s = await sealDocument({
-    context: {
-      chainId: CHAIN_ID,
-      appId: "liro",
-      purpose: "dataroom/doc",
-      docId: DOC_ID,
-      epoch: over.epoch ?? 0n,
+  const s = await sealDocumentWithEntropy(
+    {
+      context: {
+        chainId: CHAIN_ID,
+        appId: "liro",
+        purpose: "dataroom/doc",
+        docId: DOC_ID,
+        epoch: over.epoch ?? 0n,
+      },
+      plaintext: new TextEncoder().encode(over.plaintext ?? "Term sheet"),
+      recipients: members.map((m) => m.address),
+      uploader: { address: uploader.address, secretKey: uploader.pq.secretKey },
+      resolver: resolverOf(everyone),
+      now: () => NOW,
     },
-    plaintext: new TextEncoder().encode(over.plaintext ?? "Term sheet"),
-    recipients: members.map((m) => m.address),
-    uploader: { address: uploader.address, secretKey: uploader.pq.secretKey },
-    resolver: resolverOf(everyone),
-    now: () => NOW,
-    testEntropy: new Uint8Array(testEntropyLength(members.length)).map(
-      (_, i) => (i * 7 + 3) & 0xff,
-    ),
-  });
+    new Uint8Array(testEntropyLength(members.length)).map((_, i) => (i * 7 + 3) & 0xff),
+  );
   return { ...s, bytes: encodeEnvelope(s.envelope) };
 }
 

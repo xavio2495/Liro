@@ -1,16 +1,14 @@
 import { describe, expect, test } from "vitest";
 import {
   decodeEnvelope,
-  decodeManifest,
   encodeEnvelope,
-  encodeManifest,
   evmToQorAddress,
   isLiroError,
   type Manifest,
   manifestHash,
-  manifestSignBytes,
   memberSetDigest,
 } from "../src/index.js";
+import { decodeManifest, encodeManifest, manifestSignBytes } from "../src/internals.js";
 
 // Reviewer-written adversarial tests for the canonical encoding.
 // Tests marked assert the behaviours product-head accepted after the interface review

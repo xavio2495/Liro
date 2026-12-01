@@ -4,7 +4,7 @@ export interface PolicyFetchOptions {
   /** The fetch to wrap. Default: the platform's global `fetch`. */
   fetch?: typeof fetch;
   /** Override numbers from NETWORK_POLICY (tests; never loosen these in production code). */
-  policy?: Partial<Pick<typeof NETWORK_POLICY, "requestTimeoutMs" | "attempts" | "baseDelayMs">>;
+  policy?: Partial<{ requestTimeoutMs: number; attempts: number; baseDelayMs: number }>;
   /** Test seams. */
   sleep?: (ms: number) => Promise<void>;
   random?: () => number;

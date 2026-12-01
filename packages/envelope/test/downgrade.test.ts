@@ -8,7 +8,7 @@ import {
   manifestSignBytes,
   validateManifest,
 } from "../src/encoding.js";
-import { baseParams, openArgs, persona } from "./fixtures.js";
+import { baseParams, openArgs, persona, sealWith } from "./fixtures.js";
 
 const owner = persona("owner", 0);
 const alice = persona("alice", 1);
@@ -27,12 +27,12 @@ function kemOnlyEntry(who: typeof alice): Uint8Array {
 
 describe("a member entry must be hybrid: no downgrade to ML-KEM-only", () => {
   it("a real sealed document has hybrid entries and validates", async () => {
-    const s = await sealDocument(baseParams(owner, all));
+    const s = await sealWith(baseParams(owner, all));
     expect(() => validateManifest(s.envelope.manifest)).not.toThrow();
   });
 
   it("validateManifest and encodeManifest refuse an ML-KEM-only entry", async () => {
-    const s = await sealDocument(baseParams(owner, all));
+    const s = await sealWith(baseParams(owner, all));
     const m = structuredClone(s.envelope.manifest);
     (m.members[1] as { entry: Uint8Array }).entry = kemOnlyEntry(alice);
     expect(() => validateManifest(m)).toThrow(/not hybrid/);
@@ -40,7 +40,7 @@ describe("a member entry must be hybrid: no downgrade to ML-KEM-only", () => {
   });
 
   it("refuses garbage, a truncated envelope, and an entry that wraps more than one recipient", async () => {
-    const s = await sealDocument(baseParams(owner, all));
+    const s = await sealWith(baseParams(owner, all));
     const base = s.envelope.manifest;
     const withEntry = (entry: Uint8Array) => {
       const m = structuredClone(base);
@@ -66,7 +66,7 @@ describe("a member entry must be hybrid: no downgrade to ML-KEM-only", () => {
   });
 
   it("a downgraded manifest cannot be signed, opened or turned into wire bytes through the API", async () => {
-    const sealed = await sealDocument(baseParams(owner, all));
+    const sealed = await sealWith(baseParams(owner, all));
     const forged = structuredClone(sealed.envelope);
     (forged.manifest.members[1] as { entry: Uint8Array }).entry = kemOnlyEntry(alice);
     expect(() => manifestSignBytes(forged.manifest)).toThrow(/not hybrid/);
@@ -77,7 +77,7 @@ describe("a member entry must be hybrid: no downgrade to ML-KEM-only", () => {
   });
 
   it("the genuine envelope still decodes and opens", async () => {
-    const sealed = await sealDocument(baseParams(owner, all));
+    const sealed = await sealWith(baseParams(owner, all));
     expect(() => decodeEnvelope(encodeEnvelope(sealed.envelope))).not.toThrow();
     const opened = await openDocument(openArgs(sealed, alice, owner, all));
     expect(opened.plaintext.length).toBeGreaterThan(0);

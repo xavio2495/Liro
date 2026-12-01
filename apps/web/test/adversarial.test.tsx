@@ -1,4 +1,5 @@
-import { evmToQorAddress, manifestSignBytes, qorToEvmAddress } from "@liro/envelope";
+import { evmToQorAddress, qorToEvmAddress } from "@liro/envelope";
+import { manifestSignBytes } from "@liro/envelope/internals";
 import { mldsa87 } from "@qorechain/pqc";
 import { signRecipientCard } from "@qorechain/qoreseal";
 import { deriveClassicalKey } from "@qorechain/qoresign";

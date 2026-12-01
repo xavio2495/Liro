@@ -1,18 +1,20 @@
 import { describe, expect, test } from "vitest";
 import {
   decodeEnvelope,
-  decodeManifest,
   docIdFromLabel,
   encodeEnvelope,
-  encodeManifest,
   evmToQorAddress,
   isLiroError,
   type Manifest,
   manifestHash,
-  manifestSignBytes,
   memberSetDigest,
-  wrapPurpose,
 } from "../src/index.js";
+import {
+  decodeManifest,
+  encodeManifest,
+  manifestSignBytes,
+  wrapPurpose,
+} from "../src/internals.js";
 
 import { realEntry } from "./fixtures.js";
 

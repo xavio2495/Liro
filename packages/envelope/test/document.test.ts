@@ -3,23 +3,25 @@ import { open as qoreOpen } from "@qorechain/qoreseal";
 import { describe, expect, test } from "vitest";
 import {
   bodyHash,
-  contextHash,
   type Envelope,
   encodeEnvelope,
   evmToQorAddress,
   isCanonicalQorAddress,
   isLiroError,
-  keyCommitment,
   type LiroErrorCode,
-  ML_DSA_87_SECRET_KEY_LENGTH,
   manifestHash,
-  manifestSignBytes,
   openDocument,
   qorToEvmAddress,
   sealDocument,
+} from "../src/index.js";
+import {
+  contextHash,
+  keyCommitment,
+  ML_DSA_87_SECRET_KEY_LENGTH,
+  manifestSignBytes,
   wrapPurpose,
   wrapTranscript,
-} from "../src/index.js";
+} from "../src/internals.js";
 import {
   baseParams,
   entropy,
@@ -30,6 +32,7 @@ import {
   persona,
   registry,
   sealTo,
+  sealWith,
 } from "./fixtures.js";
 
 const alice = persona("alice", 0); // uploader
@@ -344,7 +347,7 @@ describe("recipients and keys", () => {
 
   test("duplicate recipients and bad arguments -> INVALID_ARGUMENT", async () => {
     await expectCode(
-      sealDocument({
+      sealWith({
         ...baseParams(alice, [alice, bob]),
         recipients: [alice.address, alice.address],
         testEntropy: undefined,
@@ -352,12 +355,12 @@ describe("recipients and keys", () => {
       "INVALID_ARGUMENT",
     );
     await expectCode(
-      sealDocument({ ...baseParams(alice, [alice, bob]), recipients: [], testEntropy: undefined }),
+      sealWith({ ...baseParams(alice, [alice, bob]), recipients: [], testEntropy: undefined }),
       "INVALID_ARGUMENT",
     );
     const bad = baseParams(alice, [alice, bob]);
     bad.context = { ...bad.context, purpose: "has space" };
-    await expectCode(sealDocument(bad), "INVALID_ARGUMENT");
+    await expectCode(sealWith(bad), "INVALID_ARGUMENT");
   });
 });
 

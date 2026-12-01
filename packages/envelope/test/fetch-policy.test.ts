@@ -136,3 +136,16 @@ describe("policyFetch", () => {
     });
   });
 });
+
+describe("policyFetch options", () => {
+  it("accepts any numbers, not only the shipped policy's literals (a caller may ask for one attempt)", async () => {
+    const { f, calls } = script(res(503), res(200));
+    const r = await policyFetch({
+      fetch: f,
+      policy: { attempts: 1, requestTimeoutMs: 1000, baseDelayMs: 1 },
+      sleep: async () => {},
+    })("https://x.test/a");
+    expect(r.status).toBe(503);
+    expect(calls).toHaveLength(1);
+  });
+});

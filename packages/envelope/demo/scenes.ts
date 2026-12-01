@@ -2,22 +2,24 @@
 // The resolver and the people are injected: offline fixtures today, the REST resolver + real accounts later.
 import assert from "node:assert/strict";
 import {
-  compareAddresses,
-  contextHash,
   isLiroError,
   type KeyResolver,
   type LiroErrorCode,
   manifestHash,
-  manifestSignBytes,
-  memberKeyHash,
   memberSetDigest,
   type OpenDocumentParams,
   openDocument,
   sealDocument,
-  testEntropyLength,
+} from "@liro/envelope";
+import {
+  compareAddresses,
+  contextHash,
+  manifestSignBytes,
+  memberKeyHash,
   wrapPurpose,
   wrapTranscript,
-} from "@liro/envelope";
+} from "@liro/envelope/internals";
+import { testEntropyLength } from "@liro/envelope/testing";
 import { gcm } from "@noble/ciphers/aes.js";
 import { mldsa87 } from "@qorechain/pqc";
 import {
