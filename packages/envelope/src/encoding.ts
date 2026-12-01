@@ -1,4 +1,5 @@
 import { shake256 } from "@qorechain/pqc";
+import { MAX_RECIPIENTS } from "@qorechain/qoreseal";
 import { addressFromBytes, parseAddress } from "@qorechain/qoresign";
 import { LiroError } from "./errors.js";
 import { type DocContext, MANIFEST_VERSION, type Manifest, type ManifestMember } from "./types.js";
@@ -268,6 +269,7 @@ export function validateManifest(m: Manifest): void {
   assertQorAddress(m.uploader, "uploader");
   fixed(m.memberSetDigest, HASH_LENGTH, "memberSetDigest");
   if (m.members.length < 1) throw bad("at least one member is required");
+  if (m.members.length > MAX_RECIPIENTS) throw bad(`at most ${MAX_RECIPIENTS} members are allowed`);
   for (const mem of m.members) {
     assertQorAddress(mem.address, "member address");
     fixed(mem.keyHash, HASH_LENGTH, "keyHash");
@@ -350,6 +352,7 @@ function parseManifest(bytes: Uint8Array): Manifest {
   const setDigest = r.bytes();
   if (setDigest.length !== HASH_LENGTH) throw malformed("memberSetDigest length");
   const n = r.u32();
+  if (n > MAX_RECIPIENTS) throw malformed(`more than ${MAX_RECIPIENTS} members`);
   const members: ManifestMember[] = [];
   for (let i = 0; i < n; i++) {
     const address = r.str();

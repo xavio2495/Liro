@@ -83,6 +83,8 @@ export interface VerifyInput {
   expected: { chainId: string; appId: string; purpose: string };
   nowMs: number;
   maxCardAgeMs?: number;
+  /** Registry lookups in flight at once while checking members (default 8, at most 32). */
+  concurrency?: number;
 }
 
 /** Public values only (hashes, keys): no timing concern. */
@@ -91,7 +93,47 @@ const bytesEqual = (a: Uint8Array, b: Uint8Array): boolean =>
 const hex = (b: Uint8Array): Hex =>
   `0x${Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("")}`;
 const short = (h: string) => (h.length > 20 ? `${h.slice(0, 10)}…${h.slice(-6)}` : h);
-const MAX_MEMBER_LOOKUPS = 64;
+/** Registry lookups in flight at once: a 1,024-member room is ~1,000 round trips, so they must overlap. */
+const DEFAULT_LOOKUP_CONCURRENCY = 8;
+/** After this many failed lookups the rest are not attempted: a dead gateway must not cost 1,000 timeouts. */
+const MAX_LOOKUP_FAILURES = 16;
+
+type MemberLookup =
+  | { status: "ok"; keys: OnChainKeys }
+  | { status: "error"; message: string }
+  | { status: "skipped" };
+
+/** Look up every address with at most `concurrency` calls in flight. Result i belongs to address i. Never throws. */
+async function lookupMembers(
+  addresses: readonly string[],
+  keys: KeyReader,
+  concurrency: number,
+): Promise<MemberLookup[]> {
+  const out: MemberLookup[] = addresses.map(() => ({ status: "skipped" }));
+  const workers = Math.max(1, Math.min(Math.floor(concurrency) || 1, 32, addresses.length));
+  let next = 0;
+  let failures = 0;
+  await Promise.all(
+    Array.from({ length: workers }, async () => {
+      while (next < addresses.length && failures < MAX_LOOKUP_FAILURES) {
+        const i = next++;
+        try {
+          out[i] = { status: "ok", keys: await keys.get(addresses[i] as string) };
+        } catch (e) {
+          failures++;
+          out[i] = {
+            status: "error",
+            message: (e instanceof Error ? e.message : String(e))
+              .replace(/\s+/g, " ")
+              .slice(0, 100),
+          };
+        }
+      }
+    }),
+  );
+  return out;
+}
+
 /** Checks that cannot run without the contract's record (reported as SKIP when it cannot be read). */
 const NEEDS_RECORD = [
   ["uploader", "Uploader is the account the contract recorded"],
@@ -380,39 +422,32 @@ export async function verifyEnvelopePublic(input: VerifyInput): Promise<VerifyRe
   }
 
   // 10. members are registered on chain; cards (if provided) bind the X25519 key to the manifest's key hash
-  if (m.members.length > MAX_MEMBER_LOOKUPS) {
-    add(
-      "members",
-      "Every member has keys registered on chain",
-      "skip",
-      `more than ${MAX_MEMBER_LOOKUPS} members; not looked up from a browser, so this is only partially verified`,
-    );
-    add(
-      "cards",
-      "Member cards bind each X25519 key to the manifest",
-      "skip",
-      "needs the member lookup",
-    );
-  } else {
-    const bad: string[] = [];
+  {
     const cardsBy = new Map<string, RecipientCard>();
     const duplicateCards: string[] = [];
     for (const card of input.cards ?? []) {
       if (cardsBy.has(card.address)) duplicateCards.push(card.address);
       else cardsBy.set(card.address, card);
     }
+    const looked = await lookupMembers(
+      m.members.map((x) => x.address),
+      input.keys,
+      input.concurrency ?? DEFAULT_LOOKUP_CONCURRENCY,
+    );
+    const bad: string[] = []; // looked up fine and found wanting: a hard failure
+    const unreachable: string[] = []; // could not be looked up at all: the check cannot be completed
     const cardProblems: string[] = [];
     let cardsChecked = 0;
-    for (const mem of m.members) {
-      let k: Awaited<ReturnType<KeyReader["get"]>>;
-      try {
-        k = await input.keys.get(mem.address);
-      } catch (e) {
-        bad.push(
-          `${short(mem.address)}: registry unreachable (${e instanceof Error ? e.message : String(e)})`,
+    for (let i = 0; i < m.members.length; i++) {
+      const mem = m.members[i] as Manifest["members"][number];
+      const r = looked[i] as MemberLookup;
+      if (r.status !== "ok") {
+        unreachable.push(
+          `${short(mem.address)}: ${r.status === "error" ? `registry unreachable (${r.message})` : "not looked up (the registry kept failing)"}`,
         );
         continue;
       }
+      const k = r.keys;
       if (!k.mldsa || !k.kem) {
         bad.push(`${short(mem.address)}: ${!k.kem ? "no ML-KEM key" : "no ML-DSA key"} on chain`);
         continue;
@@ -426,7 +461,7 @@ export async function verifyEnvelopePublic(input: VerifyInput): Promise<VerifyRe
         if (age > (input.maxCardAgeMs ?? DEFAULT_MAX_CARD_AGE_MS))
           throw new Error(`card is ${Math.floor(age / 86_400_000)} days old`);
         if (-age > 5 * 60_000) throw new Error("card is dated in the future");
-        const r = verifyRecipientCard({
+        const v = verifyRecipientCard({
           card,
           chainId: input.expected.chainId,
           address: mem.address,
@@ -434,8 +469,8 @@ export async function verifyEnvelopePublic(input: VerifyInput): Promise<VerifyRe
           mlkemPublicKey: k.kem,
         });
         if (
-          !r.x25519PublicKey ||
-          !bytesEqual(memberKeyHash(r.mlkemPublicKey, r.x25519PublicKey), mem.keyHash)
+          !v.x25519PublicKey ||
+          !bytesEqual(memberKeyHash(v.mlkemPublicKey, v.x25519PublicKey), mem.keyHash)
         ) {
           throw new Error(
             "the card's keys hash to something other than the manifest's key hash for this member",
@@ -445,41 +480,49 @@ export async function verifyEnvelopePublic(input: VerifyInput): Promise<VerifyRe
         cardProblems.push(`${short(mem.address)}: ${e instanceof Error ? e.message : String(e)}`);
       }
     }
+    // A member that is simply not registered is a FAIL. A lookup that could not be completed is not a verdict
+    // on the member: the check is SKIPPED (partial, never authentic) and says which lookups failed.
+    const membersStatus: CheckStatus =
+      bad.length > 0 ? "fail" : unreachable.length > 0 ? "skip" : "pass";
     add(
       "members",
       "Every member has keys registered on chain",
-      bad.length === 0 ? "pass" : "fail",
-      bad.length === 0 ? `${m.members.length} members registered` : bad.join("; "),
+      membersStatus,
+      membersStatus === "pass"
+        ? `${m.members.length} members registered`
+        : [
+            ...bad,
+            ...unreachable.slice(0, 5),
+            ...(unreachable.length > 5 ? [`and ${unreachable.length - 5} more lookups`] : []),
+          ].join("; "),
     );
+    const cardTitle = "Member cards bind each X25519 key to the manifest";
     if (duplicateCards.length > 0) {
       add(
         "cards",
-        "Member cards bind each X25519 key to the manifest",
+        cardTitle,
         "fail",
         `more than one card was supplied for ${[...new Set(duplicateCards)].map(short).join(", ")}; refusing to pick one`,
       );
     } else if (!input.cards || input.cards.length === 0) {
-      add(
-        "cards",
-        "Member cards bind each X25519 key to the manifest",
-        "skip",
-        "drop recipient card files to check them",
-      );
+      add("cards", cardTitle, "skip", "drop recipient card files to check them");
+    } else if (cardProblems.length > 0) {
+      add("cards", cardTitle, "fail", cardProblems.join("; "));
     } else if (cardsChecked === 0) {
       add(
         "cards",
-        "Member cards bind each X25519 key to the manifest",
-        "fail",
-        "none of the dropped cards belongs to a member of this document",
+        cardTitle,
+        unreachable.length > 0 ? "skip" : "fail",
+        unreachable.length > 0
+          ? "no card could be checked: the member lookups did not complete"
+          : "none of the dropped cards belongs to a member of this document",
       );
     } else {
       add(
         "cards",
-        "Member cards bind each X25519 key to the manifest",
-        cardProblems.length === 0 ? "pass" : "fail",
-        cardProblems.length === 0
-          ? `${cardsChecked} card(s) valid, fresh and matching the manifest`
-          : cardProblems.join("; "),
+        cardTitle,
+        "pass",
+        `${cardsChecked} card(s) valid, fresh and matching the manifest`,
       );
     }
   }

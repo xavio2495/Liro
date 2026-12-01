@@ -1,4 +1,6 @@
+import { addressFromBytes } from "@qorechain/qoresign";
 import { describe, expect, it } from "vitest";
+import { compareAddresses, encodeManifest } from "../src/encoding.js";
 import {
   type ContractInfo,
   type DocRecord,
@@ -119,16 +121,6 @@ describe("the contract is part of the verdict", () => {
 });
 
 describe("partial verification is never reported as authentic", () => {
-  it("more than 64 members: the member lookup is skipped, nothing fails, the verdict is partial", async () => {
-    const many = Array.from({ length: 65 }, (_, i) => persona(`m${i}`, 10 + i));
-    const r = await check(many, {}, [owner, ...many]);
-    expect(status(r, "members")).toBe("skip");
-    expect(status(r, "cards")).toBe("skip");
-    expect(r.checks.some((c) => c.status === "fail")).toBe(false);
-    expect(r.ok).toBe(false);
-    expect(r.partial).toBe(true);
-  }, 60_000);
-
   it("a failure is a failure, not partial", async () => {
     const r = await check([owner, alice], { contract: undefined });
     expect(r.partial).toBe(false);
@@ -206,5 +198,103 @@ describe("unchecked: optional checks that were skipped are listed next to the ve
     const bare = await check([owner, alice]);
     expect(bare.ok).toBe(true);
     expect(bare.unchecked).toEqual(["body", "cards"]);
+  });
+});
+
+describe("member lookups: no ceiling, bounded concurrency, honest partial", () => {
+  const room = (n: number) => Array.from({ length: n }, (_, i) => persona(`m${i}`, 10 + i));
+
+  it("a room well past the old 64-member ceiling reaches AUTHENTIC", async () => {
+    const many = room(100);
+    const r = await check(many, {}, [owner, ...many]);
+    expect(status(r, "members")).toBe("pass");
+    expect(r.ok).toBe(true);
+    expect(r.partial).toBe(false);
+  }, 90_000);
+
+  it("lookups overlap, but never more than `concurrency` at once", async () => {
+    const many = room(24);
+    const people = [owner, ...many];
+    let inFlight = 0;
+    let peak = 0;
+    const keys: KeyReader = {
+      async get(address) {
+        inFlight++;
+        peak = Math.max(peak, inFlight);
+        await new Promise((r) => setTimeout(r, 5));
+        inFlight--;
+        return keysOf(people).get(address);
+      },
+    };
+    const r = await check(many, { keys, concurrency: 4 }, people);
+    expect(r.ok).toBe(true);
+    expect(peak).toBeGreaterThan(1);
+    expect(peak).toBeLessThanOrEqual(4);
+  }, 60_000);
+
+  it("a member that is not registered is a FAIL, not partial", async () => {
+    const many = room(3);
+    const r = await check(many, {}, [owner, ...many.slice(1)]); // the first member has no keys on chain
+    expect(status(r, "members")).toBe("fail");
+    expect(r.ok).toBe(false);
+    expect(r.partial).toBe(false);
+  });
+
+  it("lookups that could not be completed make the verdict partial, never authentic and never a false FAIL", async () => {
+    const many = room(3);
+    const people = [owner, ...many];
+    const down = many[1] as Persona;
+    const keys: KeyReader = {
+      async get(address) {
+        if (address === down.address) throw new Error("gateway timeout");
+        return keysOf(people).get(address);
+      },
+    };
+    const r = await check(many, { keys }, people);
+    expect(status(r, "members")).toBe("skip");
+    expect(r.checks.some((c) => c.status === "fail")).toBe(false);
+    expect(r.ok).toBe(false);
+    expect(r.partial).toBe(true);
+    expect(r.checks.find((c) => c.id === "members")?.detail).toMatch(
+      /registry unreachable \(gateway timeout\)/,
+    );
+  });
+
+  it("a dead registry stops being hit after a bounded number of failures", async () => {
+    const many = room(60);
+    const people = [owner, ...many];
+    let calls = 0;
+    const keys: KeyReader = {
+      async get(address) {
+        if (address === owner.address) return keysOf(people).get(address); // the uploader's key resolves
+        calls++;
+        throw new Error("down");
+      },
+    };
+    const r = await check(many, { keys, concurrency: 8 }, people);
+    expect(r.partial).toBe(true);
+    expect(calls).toBeLessThan(60);
+    expect(calls).toBeLessThanOrEqual(16 + 8);
+  }, 90_000);
+});
+
+describe("the member cap", () => {
+  it("a manifest may not list more than MAX_RECIPIENTS members, at encode or decode", async () => {
+    const sealed = await sealTo(owner, [owner, alice]);
+    const base = sealed.envelope.manifest;
+    const make = (n: number) => {
+      const members = Array.from({ length: n }, (_, i) => {
+        const b = new Uint8Array(20);
+        new DataView(b.buffer).setUint32(0, i + 1);
+        return {
+          address: addressFromBytes(b).bech32,
+          keyHash: new Uint8Array(32).fill(1),
+          entry: new Uint8Array(8).fill(1),
+        };
+      }).sort((x, y) => compareAddresses(x.address, y.address));
+      return { ...base, members };
+    };
+    expect(() => encodeManifest(make(1024))).not.toThrow();
+    expect(() => encodeManifest(make(1025))).toThrow(/at most 1024 members/);
   });
 });
