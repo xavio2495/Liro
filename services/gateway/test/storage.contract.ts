@@ -39,7 +39,12 @@ export function runStorageContract(name: string, make: () => StorageRig): void {
           ttlSeconds: 600,
           blobClass: "drop",
         });
-        expect((await send(put, data)).status).toBe(200);
+        const stored = await send(put, data);
+        expect(stored.status).toBe(200);
+        expect(
+          stored.headers.get("etag"),
+          "a single PUT answers with an ETag, like S3",
+        ).toBeTruthy();
         expect(await storage.head(key)).toEqual({ size: 3000 });
 
         const get = await storage.presignGet(key, { ttlSeconds: 300 });

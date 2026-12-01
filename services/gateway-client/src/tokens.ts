@@ -56,3 +56,9 @@ export async function sha256OfStream(stream: ReadableStream<Uint8Array>): Promis
   }
   return toHex(h.digest());
 }
+
+// Names the web code already uses (kept so its tests carry over unchanged).
+export const toB64url = toBase64Url;
+export const fromB64url = fromBase64Url;
+/** SHA-256 hex of a token, as the sender registers it. */
+export const verifierHash = async (token: Uint8Array): Promise<string> => verifierOf(token);

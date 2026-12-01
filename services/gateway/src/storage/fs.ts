@@ -278,8 +278,8 @@ export class FsStorage implements BlobStorage {
       this.verify("put", key, 0, size, exp, g);
       this.checkKey(key);
       const dest = this.blobPath(key);
-      await this.writeBody(req, size, dest, true);
-      return new Response(null, { status: 200 });
+      const { etag } = await this.writeBody(req, size, dest, true);
+      return new Response(null, { status: 200, headers: { etag: `"${etag}"` } });
     }
     if (op === "part" && req.method === "PUT") {
       const uid = q.get("u") ?? "";
