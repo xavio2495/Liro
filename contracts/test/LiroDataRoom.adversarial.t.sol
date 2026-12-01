@@ -29,8 +29,12 @@ contract LiroDataRoomAdversarialTest is Test {
         r[0] = a;
     }
 
+    /// First registration must be epoch 0; rotate by exactly +1 until `epoch`.
     function _reg(uint64 epoch) internal {
-        room.registerDocument(DOC, MAN, BODY, URI, SET1, epoch);
+        room.registerDocument(DOC, MAN, BODY, URI, SET1, 0);
+        for (uint64 e = 1; e <= epoch; e++) {
+            room.registerDocument(DOC, MAN, BODY, URI, SET1, e);
+        }
     }
 
     // ---- access control on every state-changing path ----
@@ -39,7 +43,7 @@ contract LiroDataRoomAdversarialTest is Test {
         room.grant(DOC, _one(alice), 0);
         vm.startPrank(mallory);
         vm.expectRevert(LiroDataRoom.NotOwner.selector);
-        room.registerDocument(keccak256("d2"), MAN, BODY, URI, SET1, 1);
+        room.registerDocument(keccak256("d2"), MAN, BODY, URI, SET1, 0);
         vm.expectRevert(LiroDataRoom.NotOwner.selector);
         room.registerDocument(DOC, MAN, BODY2, URI, SET2, 2); // rotation hijack
         vm.expectRevert(LiroDataRoom.NotOwner.selector);
@@ -80,9 +84,9 @@ contract LiroDataRoomAdversarialTest is Test {
         vm.prank(alice);
         vm.expectRevert(LiroDataRoom.NoAccess.selector);
         room.recordAccess(DOC);
-        // getGrant still reports active=true (misleading view; clients must use hasAccess)
+        // getGrant.active now equals hasAccess: false after rotation, grant's own epoch still reported
         LiroDataRoom.Grant memory g = room.getGrant(DOC, alice);
-        assertTrue(g.active);
+        assertFalse(g.active);
         assertEq(g.epoch, 1);
     }
 
@@ -102,10 +106,20 @@ contract LiroDataRoomAdversarialTest is Test {
         room.registerDocument(DOC, MAN, BODY2, URI, SET2, 5); // same epoch
         vm.expectRevert(LiroDataRoom.StaleEpoch.selector);
         room.registerDocument(DOC, MAN, BODY2, URI, SET2, 4); // lower
+        vm.expectRevert(LiroDataRoom.StaleEpoch.selector);
+        room.registerDocument(DOC, MAN, BODY2, URI, SET2, 0); // back to start
         // alice granted at 5, rotate to 6, can never be live again without a re-grant
         room.grant(DOC, _one(alice), 0);
         room.registerDocument(DOC, MAN, BODY2, URI, SET2, 6);
         assertFalse(room.hasAccess(DOC, alice));
+    }
+
+    function test_firstRegistrationMustBeEpochZero() public {
+        vm.expectRevert(LiroDataRoom.WrongEpoch.selector);
+        room.registerDocument(DOC, MAN, BODY, URI, SET1, 1);
+        vm.expectRevert(LiroDataRoom.WrongEpoch.selector);
+        room.registerDocument(DOC, MAN, BODY, URI, SET1, type(uint64).max);
+        room.registerDocument(DOC, MAN, BODY, URI, SET1, 0);
     }
 
     function test_epochZeroFirstRegistrationThenRotate() public {
@@ -118,12 +132,23 @@ contract LiroDataRoomAdversarialTest is Test {
         assertFalse(room.hasAccess(DOC, alice));
     }
 
-    // NIT: owner can jump epoch to max and brick all further rotation of that doc
-    function test_epochJumpToMaxBricksRotation() public {
+    // Rotation is exactly +1: a jump (including uint64 max) is WrongEpoch and cannot brick the document.
+    function test_epochJumpRejectedAndRotationStillWorks() public {
         _reg(1);
+        vm.expectRevert(LiroDataRoom.WrongEpoch.selector);
+        room.registerDocument(DOC, MAN, BODY2, URI, SET2, 3);
+        vm.expectRevert(LiroDataRoom.WrongEpoch.selector);
         room.registerDocument(DOC, MAN, BODY2, URI, SET2, type(uint64).max);
-        vm.expectRevert(LiroDataRoom.StaleEpoch.selector);
-        room.registerDocument(DOC, MAN, BODY, URI, SET1, type(uint64).max);
+        room.registerDocument(DOC, MAN, BODY2, URI, SET2, 2); // still rotates by +1
+        (,,,,, uint64 e) = room.getDocument(DOC);
+        assertEq(e, 2);
+    }
+
+    // The epoch counter at its limit: uint64 max cannot be passed, so the +1 overflow path is unreachable.
+    function test_epochMaxMinusOneNeverReachedByJump() public {
+        _reg(2);
+        vm.expectRevert(LiroDataRoom.WrongEpoch.selector);
+        room.registerDocument(DOC, MAN, BODY2, URI, SET2, type(uint64).max - 1);
     }
 
     // ---- expiry boundaries ----
@@ -191,7 +216,7 @@ contract LiroDataRoomAdversarialTest is Test {
     function test_revokeIsPerDocAndPerRecipient() public {
         _reg(1);
         bytes32 d2 = keccak256("d2");
-        room.registerDocument(d2, MAN, BODY, URI, SET1, 1);
+        room.registerDocument(d2, MAN, BODY, URI, SET1, 0);
         address[] memory both = new address[](2);
         both[0] = alice;
         both[1] = bob;
@@ -204,11 +229,10 @@ contract LiroDataRoomAdversarialTest is Test {
     }
 
     // ---- arrays ----
-    function test_emptyArrayIsSilentNoop() public {
+    function test_emptyArrayReverts() public {
         _reg(1);
-        vm.recordLogs();
+        vm.expectRevert(LiroDataRoom.EmptyField.selector);
         room.grant(DOC, new address[](0), 0);
-        assertEq(vm.getRecordedLogs().length, 0);
     }
 
     function test_duplicateRecipientsEmitTwice() public {
@@ -262,15 +286,15 @@ contract LiroDataRoomAdversarialTest is Test {
     // ---- register validation ----
     function test_registerRejectsZeroFields() public {
         vm.expectRevert(LiroDataRoom.EmptyField.selector);
-        room.registerDocument(0, MAN, BODY, URI, SET1, 1);
+        room.registerDocument(0, MAN, BODY, URI, SET1,0);
         vm.expectRevert(LiroDataRoom.EmptyField.selector);
-        room.registerDocument(DOC, MAN, 0, URI, SET1, 1);
+        room.registerDocument(DOC, MAN, 0, URI, SET1,0);
         vm.expectRevert(LiroDataRoom.EmptyField.selector);
-        room.registerDocument(DOC, MAN, BODY, URI, 0, 1);
+        room.registerDocument(DOC, MAN, BODY, URI, 0,0);
         vm.expectRevert(LiroDataRoom.EmptyField.selector);
-        room.registerDocument(DOC, MAN, BODY, "", SET1, 1);
+        room.registerDocument(DOC, MAN, BODY, "", SET1,0);
         vm.expectRevert(LiroDataRoom.EmptyField.selector);
-        room.registerDocument(DOC, 0, BODY, URI, SET1, 1);
+        room.registerDocument(DOC, 0, BODY, URI, SET1,0);
     }
 
     // follow-up: uploader + manifestHash recorded and updated on rotation
