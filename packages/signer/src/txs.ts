@@ -1,0 +1,331 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { qorToEvmAddress } from "@liro/envelope";
+import { fetchEvmWindow } from "@qorechain/sdk";
+import {
+  type Abi,
+  BaseError,
+  type Chain,
+  ContractFunctionRevertedError,
+  createPublicClient,
+  createWalletClient,
+  encodeFunctionData,
+  type Hex,
+  http,
+  isAddress,
+  parseEventLogs,
+} from "viem";
+import { privateKeyToAccount } from "viem/accounts";
+import { assertQorAddress } from "./chain.js";
+import { type Network, SignerError } from "./config.js";
+import { chainFor, hasCode } from "./evm.js";
+import { safeFetch } from "./http.js";
+import type { Identity } from "./keys.js";
+
+const ARTIFACT = fileURLToPath(
+  new URL("../../../contracts/out/LiroDataRoom.sol/LiroDataRoom.json", import.meta.url),
+);
+const WEI_PER_UQOR = 1_000_000_000_000n;
+/** Shown in a dry run when the call would revert and no real estimate exists. */
+const FALLBACK_GAS = 300_000n;
+
+export type RoomFunction = "registerDocument" | "grant" | "revoke" | "recordAccess";
+
+export interface RoomCall {
+  functionName: RoomFunction;
+  args: readonly unknown[];
+  /** Human-readable arguments for the dry-run report. */
+  summary: Record<string, unknown>;
+}
+
+export function loadAbi(path = ARTIFACT): Abi {
+  try {
+    const art = JSON.parse(readFileSync(path, "utf8")) as { abi?: Abi };
+    if (!art.abi) throw new Error("no abi");
+    return art.abi;
+  } catch {
+    throw new SignerError(
+      "NO_ARTIFACT",
+      `cannot read the contract ABI at ${path}; run pnpm build:contracts`,
+    );
+  }
+}
+
+const hex32 = (name: string, v: string): Hex => {
+  if (!/^0x[0-9a-f]{64}$/.test(v)) {
+    throw new SignerError("INVALID_ARGUMENT", `${name} must be 0x + 64 lowercase hex characters`);
+  }
+  return v as Hex;
+};
+
+const uint64 = (name: string, v: string | number | bigint): bigint => {
+  const s = String(v);
+  if (!/^\d+$/.test(s) || BigInt(s) > 2n ** 64n - 1n) {
+    throw new SignerError("INVALID_ARGUMENT", `${name} must be an unsigned 64-bit integer`);
+  }
+  return BigInt(s);
+};
+
+/** The fields `seal` prints, or the same fields given as flags. */
+export interface RegisterDocFields {
+  docId: string;
+  manifestHash: string;
+  bodyHash: string;
+  memberSetDigest: string;
+  epoch: string | number;
+  uri: string;
+}
+
+export function registerDocCall(f: RegisterDocFields): RoomCall {
+  if (!f.uri)
+    throw new SignerError(
+      "INVALID_ARGUMENT",
+      "uri is required (the contract refuses an empty one)",
+    );
+  const args = [
+    hex32("docId", f.docId),
+    hex32("manifestHash", f.manifestHash),
+    hex32("bodyHash", f.bodyHash),
+    f.uri,
+    hex32("memberSetDigest", f.memberSetDigest),
+    uint64("epoch", f.epoch),
+  ] as const;
+  return {
+    functionName: "registerDocument",
+    args,
+    summary: {
+      docId: args[0],
+      manifestHash: args[1],
+      bodyHash: args[2],
+      uri: args[3],
+      memberSetDigest: args[4],
+      epoch: args[5].toString(),
+    },
+  };
+}
+
+/** `--to` is qor1 addresses; the contract takes 0x. The mapping is a pure re-encoding. */
+function toEvmList(list: readonly string[]): Hex[] {
+  if (list.length === 0)
+    throw new SignerError("INVALID_ARGUMENT", "--to needs at least one qor1 address");
+  if (new Set(list).size !== list.length)
+    throw new SignerError("INVALID_ARGUMENT", "--to has a duplicate");
+  return list.map((a) => qorToEvmAddress(assertQorAddress(a)).toLowerCase() as Hex);
+}
+
+export function grantCall(docId: string, to: readonly string[], expiry: string): RoomCall {
+  const evm = toEvmList(to);
+  const exp = uint64("--expiry", expiry);
+  return {
+    functionName: "grant",
+    args: [hex32("docId", docId), evm, exp],
+    summary: {
+      docId,
+      recipients: to.map((q, i) => ({ qor1: q, evm: evm[i] })),
+      expiry: exp.toString(),
+    },
+  };
+}
+
+export function revokeCall(docId: string, to: string): RoomCall {
+  const [evm] = toEvmList([to]);
+  return {
+    functionName: "revoke",
+    args: [hex32("docId", docId), evm],
+    summary: { docId, recipient: { qor1: to, evm } },
+  };
+}
+
+export function recordAccessCall(docId: string): RoomCall {
+  return { functionName: "recordAccess", args: [hex32("docId", docId)], summary: { docId } };
+}
+
+export function roomAddress(env: NodeJS.ProcessEnv = process.env): Hex {
+  const a = env.LIRO_DATAROOM_ADDRESS?.trim();
+  if (!a) throw new SignerError("NO_CONTRACT", "LIRO_DATAROOM_ADDRESS is not set (see .env)");
+  if (!isAddress(a, { strict: true })) {
+    throw new SignerError("INVALID_ARGUMENT", "LIRO_DATAROOM_ADDRESS is not a valid 0x address");
+  }
+  return a as Hex;
+}
+
+export interface CallPlan {
+  contract: Hex;
+  caller: string;
+  functionName: RoomFunction;
+  summary: RoomCall["summary"];
+  data: Hex;
+  gasLimit: bigint;
+  gasSource: "estimated" | "fallback";
+  gasPriceWei: bigint;
+  windowCostUqor: bigint;
+  /** Set when the node says the call would revert right now (wrong caller, no grant, bad epoch...). */
+  wouldRevert?: string;
+  window: {
+    ok: boolean;
+    problems: string[];
+    live: boolean;
+    remainingBlocks: string;
+    remainingTxs: string;
+    remainingValue: string;
+    allowedTargets: string[];
+  };
+}
+
+function revertReason(err: unknown): string {
+  if (err instanceof BaseError) {
+    const r = err.walk((e) => e instanceof ContractFunctionRevertedError);
+    if (r instanceof ContractFunctionRevertedError) {
+      return r.data?.errorName ?? r.reason ?? r.shortMessage;
+    }
+    return err.shortMessage;
+  }
+  return String(err).slice(0, 200);
+}
+
+function clientFor(net: Network, chain: Chain) {
+  return createPublicClient({
+    chain,
+    transport: http(net.evmRpc, { fetchOptions: { redirect: "error" } }),
+  });
+}
+
+/** Everything needed to decide, with nothing sent: revert check, gas from the node, window fit. */
+export async function planCall(
+  net: Network,
+  id: Identity,
+  contract: Hex,
+  call: RoomCall,
+  abi: Abi = loadAbi(),
+): Promise<CallPlan> {
+  if (!(await hasCode(net, contract))) {
+    throw new SignerError("NO_CONTRACT", `no contract code at ${contract}`);
+  }
+  const chain = chainFor(net);
+  const pub = clientFor(net, chain);
+  const account = id.evmAddress as Hex;
+  const data = encodeFunctionData({ abi, functionName: call.functionName, args: call.args });
+
+  let wouldRevert: string | undefined;
+  try {
+    await pub.simulateContract({
+      address: contract,
+      abi,
+      functionName: call.functionName,
+      args: call.args,
+      account,
+    });
+  } catch (err) {
+    wouldRevert = revertReason(err);
+  }
+  let gasLimit = FALLBACK_GAS;
+  let gasSource: CallPlan["gasSource"] = "fallback";
+  if (!wouldRevert) {
+    const est = await pub.estimateGas({ account, to: contract, data });
+    gasLimit = (est * 130n) / 100n;
+    gasSource = "estimated";
+  }
+  const gasPriceWei = ((await pub.getGasPrice()) * 150n) / 100n;
+  const windowCostUqor = (gasLimit * gasPriceWei + WEI_PER_UQOR - 1n) / WEI_PER_UQOR;
+
+  const w = await fetchEvmWindow({ rest: net.rest, address: id.address, fetch: safeFetch });
+  const problems: string[] = [];
+  if (!w.found || !w.live) problems.push("no live window");
+  if (w.nativeOnly) problems.push("window is native-only");
+  if (
+    w.allowedTargets.length > 0 &&
+    !w.allowedTargets.some((t) => t.toLowerCase() === contract.toLowerCase())
+  ) {
+    problems.push("window is scoped to other contracts");
+  }
+  if (w.remainingTxs < 1n) problems.push("window has no txs left");
+  if (w.remainingValue < windowCostUqor) {
+    problems.push(
+      `window has ${w.remainingValue} uqor left, this call needs up to ${windowCostUqor}`,
+    );
+  }
+  return {
+    contract,
+    caller: id.evmAddress,
+    functionName: call.functionName,
+    summary: call.summary,
+    data,
+    gasLimit,
+    gasSource,
+    gasPriceWei,
+    windowCostUqor,
+    ...(wouldRevert ? { wouldRevert } : {}),
+    window: {
+      ok: problems.length === 0,
+      problems,
+      live: w.live,
+      remainingBlocks: w.remainingBlocks.toString(),
+      remainingTxs: w.remainingTxs.toString(),
+      remainingValue: w.remainingValue.toString(),
+      allowedTargets: w.allowedTargets,
+    },
+  };
+}
+
+/** Printable form of a plan (bigints as strings). */
+export function describePlan(p: CallPlan) {
+  return {
+    contract: p.contract,
+    caller: p.caller,
+    function: p.functionName,
+    arguments: p.summary,
+    gasLimit: p.gasLimit.toString(),
+    gasSource: p.gasSource,
+    gasPriceWei: p.gasPriceWei.toString(),
+    windowCostUqor: p.windowCostUqor.toString(),
+    ...(p.wouldRevert ? { wouldRevert: p.wouldRevert } : {}),
+    window: p.window,
+  };
+}
+
+export async function sendCall(net: Network, id: Identity, plan: CallPlan, abi: Abi = loadAbi()) {
+  if (plan.wouldRevert) {
+    throw new SignerError(
+      "WOULD_REVERT",
+      `the contract would refuse this call: ${plan.wouldRevert}. Nothing sent.`,
+    );
+  }
+  if (!plan.window.ok) throw new SignerError("WINDOW_NOT_READY", plan.window.problems.join("; "));
+  const chain = chainFor(net);
+  const account = privateKeyToAccount(id.account.privateKey as Hex);
+  if (account.address.toLowerCase() !== id.evmAddress.toLowerCase()) {
+    throw new SignerError(
+      "KEY_MISMATCH",
+      "derived EVM key does not match the account's 0x address",
+    );
+  }
+  const wallet = createWalletClient({
+    account,
+    chain,
+    transport: http(net.evmRpc, { fetchOptions: { redirect: "error" } }),
+  });
+  const pub = clientFor(net, chain);
+  const hash = await wallet.sendTransaction({
+    account,
+    chain,
+    type: "legacy",
+    to: plan.contract,
+    data: plan.data,
+    gas: plan.gasLimit,
+    gasPrice: plan.gasPriceWei,
+  });
+  const receipt = await pub.waitForTransactionReceipt({ hash, timeout: 90_000 });
+  const events = parseEventLogs({ abi, logs: receipt.logs }).map((l) => l.eventName);
+  if (receipt.status !== "success") {
+    throw new SignerError(
+      "TX_REVERTED",
+      `tx ${hash} reverted on chain (gas used ${receipt.gasUsed})`,
+    );
+  }
+  return {
+    txHash: hash,
+    block: receipt.blockNumber.toString(),
+    gasUsed: receipt.gasUsed.toString(),
+    events,
+  };
+}

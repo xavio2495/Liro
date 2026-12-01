@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { RecipientCard } from "@qorechain/qoreseal";
 import { fetchEvmWindow, generateMnemonic } from "@qorechain/sdk";
+import { bytesToHex } from "viem";
 import { type ArgSpec, type Parsed, parseArgs, parseWindow, positiveNumber } from "./args.js";
 import { issueCard, MAX_CARD_AGE_MS, verifyCardAgainstChain } from "./card.js";
 import { assertQorAddress, readChainState, readKeyState } from "./chain.js";
@@ -14,14 +15,28 @@ import {
   broadcast,
   buildPlan,
   dryRun,
+  type ExtraOpts,
   type Step,
   type WindowOpts,
 } from "./flow.js";
 import { safeFetch } from "./http.js";
 import { deriveIdentity } from "./keys.js";
 import { assertDianaEndpoints } from "./net.js";
+import { parseSend } from "./personas.js";
 import { loadCards, restResolver } from "./resolver.js";
 import { openFile, parseDocId, parseEpoch, parseMembers, sealFile, viemRoomChain } from "./room.js";
+import {
+  describePlan,
+  grantCall,
+  planCall,
+  type RegisterDocFields,
+  type RoomCall,
+  recordAccessCall,
+  registerDocCall,
+  revokeCall,
+  roomAddress,
+  sendCall,
+} from "./txs.js";
 
 const PACKAGE_DIR = fileURLToPath(new URL("../", import.meta.url));
 
@@ -38,12 +53,20 @@ nothing. Add --broadcast to send it live. Unknown or misspelled flags are an err
   status                read-only: which keys are registered on chain
   register-pqc          step 1: register the ML-DSA-87 key (classical-signed, the account's first tx)
   register-kem          step 2: register the ML-KEM-1024 key (hybrid-signed, needs step 1)
+  send --to <persona qor1> --amount-uqor <n>
+                        bank send to alice, bob or outsider only; at most 20 QOR per tx
   open-window --blocks <n> --max-txs <n> --max-value-uqor <n> (--targets 0xA,0xB | --unscoped)
                         open an EVM window; scoped to the given contracts, or --unscoped (only to deploy)
   deploy [--broadcast] [--force]  deploy LiroDataRoom (needs a live UNSCOPED window sized for it; see the dry run)
   window-status         read-only: the account's EVM window
   card [--out <file>]   step 3: issue a signed recipient card (needs steps 1 and 2)
   verify-card <file> [--max-age-days <n>]   check a card against the chain keys and its age
+Contract calls (LIRO_DATAROOM_ADDRESS; dry-run by default, --broadcast sends; need a live window scoped to the contract):
+  register-doc (--seal <seal-output.json> | --doc <id> --manifest-hash <0x..> --body-hash <0x..>
+                --member-set-digest <0x..> --epoch <n> --uri <uri>)    owner only
+  grant --doc <id> --to <qor1,qor1> --expiry <unix-seconds|0>           owner only
+  revoke --doc <id> --to <qor1>                                         owner only
+  record-access --doc <id>                                              run as a granted recipient
   seal <file> --doc <id> --to <qor1,qor1,...> --epoch <n> [--out <dir>] [--cards <dir>] [--uri <uri>]
                         seal a file to the members and sign the envelope with your ML-DSA-87 key. Sends NO
                         transaction. Writes <out>/doc-*.envelope and .body, prints docId, manifestHash,
@@ -54,7 +77,7 @@ nothing. Add --broadcast to send it live. Unknown or misspelled flags are an err
                         open a document you are a member of. Uploader, manifest hash and epoch come from
                         LiroDataRoom.getDocument (--contract or LIRO_DATAROOM_ADDRESS), never from the
                         envelope. Writes the plaintext (mode 600) and prints a summary. Sends NO transaction.
-Flags on register-pqc, register-kem, open-window, deploy: [--broadcast]
+Flags on register-pqc, register-kem, send, open-window, deploy: [--broadcast]
 --force (deploy) deploys even if LIRO_DATAROOM_ADDRESS already has code.
 `;
 
@@ -65,7 +88,27 @@ const WINDOW_SPEC: ArgSpec = {
   options: ["--blocks", "--max-txs", "--max-value-uqor", "--targets"],
 };
 
-async function txStep(step: Step, p: Parsed, window?: WindowOpts) {
+/** One path for every LiroDataRoom call: plan (revert check, gas, window fit), then send only on --broadcast. */
+async function contractTx(call: RoomCall, live: boolean, expectedUploader?: string) {
+  const net = networkFromEnv();
+  await assertDianaEndpoints(net);
+  const id = await deriveIdentity(readMnemonic());
+  if (expectedUploader && expectedUploader !== id.address) {
+    // The contract records msg.sender as the uploader; the envelope names its own. They must agree.
+    throw new SignerError(
+      "INVALID_ARGUMENT",
+      `the seal output was made by ${expectedUploader} but this account is ${id.address}; readers would reject the envelope (UPLOADER_MISMATCH)`,
+    );
+  }
+  const plan = await planCall(net, id, roomAddress(), call);
+  if (!live) {
+    json({ dryRun: true, broadcast: false, ...describePlan(plan) });
+    return;
+  }
+  json({ ...describePlan(plan), ...(await sendCall(net, id, plan)) });
+}
+
+async function txStep(step: Step, p: Parsed, extra: ExtraOpts = {}) {
   const net = networkFromEnv();
   await assertDianaEndpoints(net);
   const id = await deriveIdentity(readMnemonic());
@@ -79,7 +122,7 @@ async function txStep(step: Step, p: Parsed, window?: WindowOpts) {
     if (live || !(err instanceof SignerError)) throw err;
     wouldRefuse = `${err.code}: ${err.message}`;
   }
-  const plan = await buildPlan(step, id, net, state, safeFetch, window);
+  const plan = await buildPlan(step, id, net, state, safeFetch, extra);
   if (!live) {
     json({ ...(await dryRun(plan, id, net)), ...(wouldRefuse ? { wouldRefuse } : {}) });
     return;
@@ -91,10 +134,10 @@ async function txStep(step: Step, p: Parsed, window?: WindowOpts) {
     );
   }
   const fee = BigInt(plan.fee.amount[0]?.amount ?? "0");
-  if (state.balanceUqor < fee) {
+  if (state.balanceUqor < fee + plan.valueUqor) {
     throw new SignerError(
       "INSUFFICIENT_FUNDS",
-      `balance ${state.balanceUqor} uqor is below the fee ${fee} uqor`,
+      `balance ${state.balanceUqor} uqor is below the fee ${fee} + amount ${plan.valueUqor} uqor`,
     );
   }
   const res = await broadcast(plan, id, net);
@@ -159,9 +202,19 @@ async function main(argv: string[]) {
       return txStep("register-pqc", parseArgs(args, TX_SPEC));
     case "register-kem":
       return txStep("register-kem", parseArgs(args, TX_SPEC));
+    case "send": {
+      const p = parseArgs(args, { flags: ["--broadcast"], options: ["--to", "--amount-uqor"] });
+      const to = p.options.get("--to");
+      const amount = p.options.get("--amount-uqor");
+      if (!to || !amount) {
+        throw new SignerError("INVALID_ARGUMENT", "--to and --amount-uqor are required");
+      }
+      const from = (await deriveIdentity(readMnemonic())).address;
+      return txStep("send", p, { send: parseSend(from, to, amount) });
+    }
     case "open-window": {
       const p = parseArgs(args, WINDOW_SPEC);
-      return txStep("open-window", p, parseWindow(p));
+      return txStep("open-window", p, { window: parseWindow(p) });
     }
     case "deploy": {
       const p = parseArgs(args, { flags: ["--broadcast", "--force"], options: [] });
@@ -201,6 +254,100 @@ async function main(argv: string[]) {
       }
       json({ ...report, ...(await deployContract(net, id, bytecode, plan)) });
       return;
+    }
+    case "register-doc": {
+      const p = parseArgs(args, {
+        flags: ["--broadcast"],
+        options: [
+          "--seal",
+          "--doc",
+          "--manifest-hash",
+          "--body-hash",
+          "--member-set-digest",
+          "--epoch",
+          "--uri",
+        ],
+      });
+      const seal = p.options.get("--seal");
+      const loose = [
+        "--doc",
+        "--manifest-hash",
+        "--body-hash",
+        "--member-set-digest",
+        "--epoch",
+        "--uri",
+      ];
+      if (seal && loose.some((k) => p.options.has(k))) {
+        throw new SignerError(
+          "INVALID_ARGUMENT",
+          "give --seal <file> or the individual flags, not both",
+        );
+      }
+      let fields: RegisterDocFields;
+      let sealUploader: string | undefined;
+      if (seal) {
+        const j = JSON.parse(readFileSync(resolve(seal), "utf8")) as Record<string, unknown>;
+        for (const k of ["docId", "manifestHash", "bodyHash", "memberSetDigest", "epoch", "uri"]) {
+          if (typeof j[k] !== "string") {
+            throw new SignerError("INVALID_ARGUMENT", `${seal}: missing string field "${k}"`);
+          }
+        }
+        fields = j as unknown as RegisterDocFields;
+        sealUploader = typeof j.uploader === "string" ? j.uploader : undefined;
+      } else {
+        const need = (k: string) => {
+          const v = p.options.get(k);
+          if (!v)
+            throw new SignerError("INVALID_ARGUMENT", `${k} is required (or use --seal <file>)`);
+          return v;
+        };
+        fields = {
+          docId: bytesToHex(parseDocId(need("--doc"))),
+          manifestHash: need("--manifest-hash"),
+          bodyHash: need("--body-hash"),
+          memberSetDigest: need("--member-set-digest"),
+          epoch: need("--epoch"),
+          uri: need("--uri"),
+        };
+      }
+      return contractTx(registerDocCall(fields), p.flags.has("--broadcast"), sealUploader);
+    }
+    case "grant": {
+      const p = parseArgs(args, {
+        flags: ["--broadcast"],
+        options: ["--doc", "--to", "--expiry"],
+      });
+      const need = (k: string) => {
+        const v = p.options.get(k);
+        if (!v)
+          throw new SignerError(
+            "INVALID_ARGUMENT",
+            `${k} is required (--expiry 0 means no expiry)`,
+          );
+        return v;
+      };
+      const call = grantCall(
+        bytesToHex(parseDocId(need("--doc"))),
+        parseMembers(need("--to")),
+        need("--expiry"),
+      );
+      return contractTx(call, p.flags.has("--broadcast"));
+    }
+    case "revoke": {
+      const p = parseArgs(args, { flags: ["--broadcast"], options: ["--doc", "--to"] });
+      const doc = p.options.get("--doc");
+      const to = p.options.get("--to");
+      if (!doc || !to) throw new SignerError("INVALID_ARGUMENT", "--doc and --to are required");
+      return contractTx(
+        revokeCall(bytesToHex(parseDocId(doc)), assertQorAddress(to)),
+        p.flags.has("--broadcast"),
+      );
+    }
+    case "record-access": {
+      const p = parseArgs(args, { flags: ["--broadcast"], options: ["--doc"] });
+      const doc = p.options.get("--doc");
+      if (!doc) throw new SignerError("INVALID_ARGUMENT", "--doc is required");
+      return contractTx(recordAccessCall(bytesToHex(parseDocId(doc))), p.flags.has("--broadcast"));
     }
     case "window-status": {
       parseArgs(args, { flags: [], options: [] });

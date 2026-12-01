@@ -12,8 +12,14 @@ import type { ChainState, FetchLike } from "./chain.js";
 import { type Network, SignerError } from "./config.js";
 import { safeFetch } from "./http.js";
 import type { Identity } from "./keys.js";
+import type { SendOpts } from "./personas.js";
 
-export type Step = "register-pqc" | "register-kem" | "open-window";
+export type Step = "register-pqc" | "register-kem" | "open-window" | "send";
+
+export interface ExtraOpts {
+  window?: WindowOpts;
+  send?: SendOpts;
+}
 
 export interface WindowOpts {
   blocks: number;
@@ -29,6 +35,7 @@ const FIXED_GAS: Record<Step, bigint> = {
   "register-pqc": 600_000n,
   "register-kem": 400_000n,
   "open-window": 300_000n,
+  send: 250_000n,
 };
 /** Client-side gas price: the SDK default, above the 0.1 uqor/gas network floor. */
 const GAS_PRICE_NUM = 15n; // 0.15 uqor/gas = 15/100
@@ -54,11 +61,11 @@ export function assertStepAllowed(step: Step, state: ChainState, id: Identity): 
     }
     return;
   }
-  if (step === "open-window") {
+  if (step === "open-window" || step === "send") {
     if (!state.pqc.registered || !equalBytes(state.pqc.publicKey, id.pqc.publicKey)) {
       throw new SignerError(
         "ORDER_NEEDS_PQC_KEY",
-        `${id.address} needs its own ML-DSA key on chain before it can open an EVM window.`,
+        `${id.address} needs its own ML-DSA key on chain before it can sign a hybrid tx (open a window, send).`,
       );
     }
     return;
@@ -94,9 +101,25 @@ export interface TxPlan {
   accountNumber: bigint;
   sequence: bigint;
   accountOnChain: boolean;
+  /** uqor moved by the tx itself (a send), on top of the fee. */
+  valueUqor: bigint;
 }
 
-function buildMessages(step: Step, id: Identity, net: Network, window?: WindowOpts) {
+function buildMessages(step: Step, id: Identity, net: Network, extra: ExtraOpts) {
+  const { window, send } = extra;
+  if (step === "send") {
+    if (!send) throw new SignerError("BAD_ARGS", "send needs send options");
+    return [
+      {
+        typeUrl: "/cosmos.bank.v1beta1.MsgSend",
+        value: {
+          fromAddress: id.address,
+          toAddress: send.to,
+          amount: [{ denom: "uqor", amount: send.amountUqor.toString() }],
+        },
+      },
+    ];
+  }
   if (step === "open-window") {
     if (!window) throw new SignerError("BAD_ARGS", "open-window needs window options");
     return [
@@ -146,10 +169,10 @@ export async function buildPlan(
   net: Network,
   state: ChainState,
   f: FetchLike = safeFetch,
-  window?: WindowOpts,
+  extra: ExtraOpts = {},
 ): Promise<TxPlan> {
   const signMode = step === "register-pqc" ? "classical" : "hybrid";
-  const messages = buildMessages(step, id, net, window);
+  const messages = buildMessages(step, id, net, extra);
   const base = {
     step,
     sender: id.address,
@@ -158,6 +181,7 @@ export async function buildPlan(
     accountNumber: state.account?.accountNumber ?? 0n,
     sequence: state.account?.sequence ?? 0n,
     accountOnChain: state.account !== null,
+    valueUqor: extra.send?.amountUqor ?? 0n,
   } as const;
 
   // Estimate gas by simulating with the fixed cap, but only when the account exists.
@@ -247,10 +271,12 @@ export async function dryRun(plan: TxPlan, id: Identity, net: Network): Promise<
       const key = (v.publicKey ?? v.pqcPublicKey) as Uint8Array | undefined;
       return {
         typeUrl: m.typeUrl,
-        sender: String(v.sender),
+        sender: String(v.sender ?? v.fromAddress),
         detail: key
           ? `public key ${key.length} bytes, sha256 ${sha256hex(key).slice(0, 16)}…`
-          : "no key field",
+          : v.toAddress
+            ? `send ${JSON.stringify(v.amount)} to ${String(v.toAddress)}`
+            : "no key field",
       };
     }),
     fee: plan.fee,
