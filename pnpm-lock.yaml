@@ -87,6 +87,9 @@ importers:
       '@qorechain/sdk':
         specifier: 0.14.0
         version: 0.14.0(viem@2.58.8(typescript@5.9.3))
+      viem:
+        specifier: 2.58.8
+        version: 2.58.8(typescript@5.9.3)
 
 packages:
 

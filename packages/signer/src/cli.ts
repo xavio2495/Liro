@@ -8,6 +8,7 @@ import { type ArgSpec, type Parsed, parseArgs, positiveInt, positiveNumber } fro
 import { issueCard, verifyCardAgainstChain } from "./card.js";
 import { assertQorAddress, readChainState, readKeyState } from "./chain.js";
 import { networkFromEnv, readMnemonic, SignerError } from "./config.js";
+import { assertDeployWindow, deployContract, planDeploy, readBytecode } from "./evm.js";
 import {
   assertStepAllowed,
   broadcast,
@@ -36,10 +37,11 @@ nothing. Add --broadcast to send it live. Unknown or misspelled flags are an err
   register-kem          step 2: register the ML-KEM-1024 key (hybrid-signed, needs step 1)
   open-window --blocks <n> --max-txs <n> --max-value-uqor <n> [--targets 0xA,0xB]
                         open an EVM window; without --targets it is unscoped (needed to deploy)
+  deploy [--broadcast]  deploy LiroDataRoom (needs a live UNSCOPED window sized for it; see the dry run)
   window-status         read-only: the account's EVM window
   card [--out <file>]   step 3: issue a signed recipient card (needs steps 1 and 2)
   verify-card <file> [--max-age-days <n>]   check a card against the chain keys and its age
-Flags on register-pqc, register-kem, open-window: [--broadcast]
+Flags on register-pqc, register-kem, open-window, deploy: [--broadcast]
 `;
 
 const json = (v: unknown) => console.log(JSON.stringify(v, null, 2));
@@ -174,6 +176,36 @@ async function main(argv: string[]) {
     case "open-window": {
       const p = parseArgs(args, WINDOW_SPEC);
       return txStep("open-window", p, parseWindow(p));
+    }
+    case "deploy": {
+      const p = parseArgs(args, TX_SPEC);
+      const net = networkFromEnv();
+      await assertDianaEndpoints(net);
+      const id = await deriveIdentity(readMnemonic());
+      const { bytecode, sha256 } = readBytecode();
+      const plan = await planDeploy(net, id, bytecode);
+      const check = await assertDeployWindow(net, id, plan);
+      const report = {
+        dryRun: !p.flags.has("--broadcast"),
+        sender: id.address,
+        evmAddress: id.evmAddress,
+        bytecodeSha256: sha256,
+        gasLimit: plan.gasLimit.toString(),
+        gasPriceWei: plan.gasPriceWei.toString(),
+        windowCostUqor: plan.windowCostUqor.toString(),
+        windowOk: check.ok,
+        windowProblems: check.problems,
+        window: check.window,
+      };
+      if (!p.flags.has("--broadcast")) {
+        json(report);
+        return;
+      }
+      if (!check.ok) {
+        throw new SignerError("WINDOW_NOT_READY", check.problems.join("; "));
+      }
+      json({ ...report, ...(await deployContract(net, id, bytecode, plan)) });
+      return;
     }
     case "window-status": {
       parseArgs(args, { flags: [], options: [] });

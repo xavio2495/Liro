@@ -150,6 +150,11 @@ export async function sealDocument(params: SealDocumentParams): Promise<SealedDo
   const now = params.now ?? Date.now;
   const maxAge = params.maxCardAgeMs ?? DEFAULT_MAX_CARD_AGE_MS;
   const nowMs = now();
+  // NaN/negative/Infinity would make `nowMs - issuedMs > maxAge` never true and silently disable the card-age check.
+  if (!Number.isFinite(maxAge) || maxAge < 0)
+    throw invalid("maxCardAgeMs must be a finite, non-negative number");
+  if (!Number.isFinite(nowMs) || nowMs < 0)
+    throw invalid("now() must return a finite, non-negative number");
   const entropy = new Entropy(params.testEntropy);
   if (params.testEntropy && params.testEntropy.length !== testEntropyLength(recipients.length)) {
     throw invalid(`testEntropy must be ${testEntropyLength(recipients.length)} bytes`);
