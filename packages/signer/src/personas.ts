@@ -11,6 +11,8 @@ export const SEND_ALLOWLIST: Readonly<Record<string, string>> = Object.freeze({
   alice: "qor1lgwn74jvwlqymec04gk2myzqmyl989fz84zx94",
   bob: "qor1z87d39cs9eqqh5mkrgw9y0g2a4tcudjx69f5fk",
   outsider: "qor16w5p2cngfumcra2d7yrgzc6960l5ewrz47z3jl",
+  // dev-tester's own testnet persona (made with init-persona), funded for the chain-fact probes
+  devtest: "qor1g4rwy79jnqh7wt5sfskt4kdqxgx52ssaf6cllw",
 });
 
 /** 20 QOR per tx. */

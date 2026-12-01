@@ -192,3 +192,15 @@ describe("registerLocalPersona is safe to repeat and to race (SIG-S-48, SIG-S-49
     }
   });
 });
+
+describe("send allow-list", () => {
+  it("includes devtest (dev-tester's persona) and keeps the 20 QOR cap per transaction", async () => {
+    const { parseSend, SEND_ALLOWLIST, MAX_SEND_UQOR } = await import("../src/personas.js");
+    expect(SEND_ALLOWLIST.devtest).toBe("qor1g4rwy79jnqh7wt5sfskt4kdqxgx52ssaf6cllw");
+    const owner = DEMO_PERSONAS.owner as string;
+    expect(parseSend(owner, SEND_ALLOWLIST.devtest as string, "1000000").persona).toBe("devtest");
+    expect(MAX_SEND_UQOR).toBe(20_000_000n);
+    expect(() => parseSend(owner, SEND_ALLOWLIST.devtest as string, "20000001")).toThrow(/cap/);
+    expect(() => parseSend(owner, STRANGER, "1")).toThrow(/allowlist/);
+  });
+});
