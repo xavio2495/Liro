@@ -60,3 +60,21 @@ describe("the Liro constants have one home", () => {
     });
   }
 });
+
+describe("the shared config cannot be changed at run time", () => {
+  it("every exported config object is frozen", async () => {
+    const cfg = await import("../src/config.js");
+    for (const [name, obj] of Object.entries({
+      LIRO: cfg.LIRO,
+      DEFAULT_DEPLOYMENT: cfg.DEFAULT_DEPLOYMENT,
+      CARD_AGE: cfg.CARD_AGE,
+      FILE_LIMITS: cfg.FILE_LIMITS,
+      NETWORK_POLICY: cfg.NETWORK_POLICY,
+    })) {
+      expect(Object.isFrozen(obj), name).toBe(true);
+      expect(() => {
+        (obj as Record<string, unknown>).injected = 1;
+      }, name).toThrow(TypeError);
+    }
+  });
+});
