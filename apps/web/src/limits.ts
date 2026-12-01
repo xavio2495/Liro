@@ -1,39 +1,39 @@
-/** Shown verbatim in the "Honest limits" tab. Keep in step with the project's stated limitations. */
+/** Shown verbatim in the "Honest limits" tab. The README lists the same nine items in the same words; keep the two in step. */
 export const LIMITS: ReadonlyArray<{ title: string; body: string }> = [
   {
     title: "Someone who can read a document can leak it",
-    body: "Liro makes the member list and the document unforgeable and attributable. It cannot stop a member from copying what they decrypted, or the key they hold.",
+    body: "A member can copy what they decrypted, or the key they hold.",
   },
   {
     title: "Revocation does not reach copies already downloaded",
-    body: "Removing a member moves the room to a new epoch and later documents are sealed without them. A copy they already hold stays readable to them. The checks here stop a replay being passed off as the room's current document, nothing more.",
+    body: "Removing a member moves the room to a new epoch and later documents are sealed without them. What they already hold stays readable to them. The checks only stop a replay being passed off as the room's current document.",
   },
   {
     title: "Membership and activity are visible",
-    body: "Member addresses and key hashes sit in the manifest, and the contract log shows who was granted, who fetched and when. There is no hidden-participation mode.",
+    body: "Member addresses, key hashes, the body size and its location (uri) are in the manifest in the clear, and the contract log shows who was granted, who fetched and when. There is no hidden-participation mode.",
   },
   {
     title: "Authenticity depends on the on-chain record",
-    body: "Uploader, manifest hash and epoch come from the room contract, never from the file. If the owner's contract key is compromised, so is the room.",
+    body: "Uploader, manifest hash and epoch come from the room contract, never from the file. If the owner's key or the contract is compromised, so is the room. A caller that takes those values from the envelope loses every guarantee above.",
   },
   {
     title: "The body cipher is still AES-256-GCM",
-    body: "Liro commits to the key (a hash of it in the signed manifest) and pins the ciphertext hash. It does not replace GCM with a fully committing AEAD, and it relies on QoreSeal's KEM construction rather than a hand-built HPKE transcript.",
+    body: "Liro commits to the key (a hash of it in the signed manifest) and pins the ciphertext hash. It does not replace GCM with a fully committing AEAD, and it relies on QoreSeal's KEM construction rather than its own HPKE transcript. Defence against key-equivocation is built in and unit-tested; the attack itself is not demonstrated in the demo.",
   },
   {
-    title: "This page can verify, not decrypt",
-    body: "It never holds a seed or a signing key. It proves who signed what for which members; it cannot show that an entry unwraps. Only a member, using the local signer, can open the document.",
+    title: "The page can verify, not decrypt",
+    body: "It proves who signed what for which members. It cannot show that an entry unwraps; only a member using the local signer can.",
   },
   {
-    title: "Recipient cards carry no expiry",
-    body: "Only an issue date. Liro enforces a maximum age (30 days) but a card cannot be revoked inside that window.",
+    title: "Recipient cards have no expiry",
+    body: "Only an issue date. Liro enforces a 30-day maximum age, but a card cannot be revoked inside that window.",
   },
   {
     title: "One gateway, no light client",
-    body: "Every on-chain fact this page and the CLI use (the contract record, the key registry, the code hash) comes from one HTTPS gateway, with no light client and no second source. A compromised gateway could serve a matching forged key and record.",
+    body: "Every on-chain fact (the contract record, the key registry, the contract's code hash) comes from one HTTPS gateway, with no light client and no second source. A compromised gateway could serve a matching forged key and record. Pinning the contract's code hash stops a different contract being substituted; it does not make the gateway's answers independent.",
   },
   {
     title: "Testnet only",
-    body: "qorechain-diana. Nothing here has been reviewed for mainnet; custom precompiles and the qor_ RPC namespace do not exist there.",
+    body: "Nothing has been reviewed for mainnet, where custom precompiles and the qor_ RPC namespace do not exist.",
   },
 ];
