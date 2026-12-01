@@ -11,6 +11,7 @@ import {
   memberSetDigest,
 } from "@liro/envelope";
 import { mldsa87 } from "@qorechain/pqc";
+import { seal as qoreSeal } from "@qorechain/qoreseal";
 import { generateMnemonic } from "@qorechain/sdk";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { DEFAULT_CODE_HASH, DEFAULT_CONTRACT } from "../src/evm.js";
@@ -32,11 +33,23 @@ let up: Identity;
 let dir: string;
 beforeAll(async () => {
   up = await deriveIdentity(generateMnemonic(256));
+  ENTRY = qoreSeal({
+    chainId: NET.chainId,
+    purpose: "liro/v1:probe",
+    recipients: [
+      { mlkemPublicKey: up.seal.mlkemPublicKey, x25519PublicKey: up.seal.x25519PublicKey },
+    ],
+    plaintext: fill(32, 3),
+    mode: "hybrid",
+  });
   dir = mkdtempSync(join(tmpdir(), "liro-vf-adv-"));
 });
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 const fill = (n: number, v: number) => new Uint8Array(n).fill(v);
+
+/** One real hybrid QoreSeal entry (a wrapped 32-byte key to `up`): member entries must parse as these. Reused for every member. */
+let ENTRY: Uint8Array;
 
 /** A validly signed manifest with `n` members (dummy entries): the signature, anchor, set and epoch checks all hold. */
 function build(n: number, name: string) {
@@ -46,7 +59,7 @@ function build(n: number, name: string) {
   const members = addrs.map((address, i) => ({
     address,
     keyHash: fill(32, (i % 250) + 1),
-    entry: fill(16, 9),
+    entry: ENTRY,
   }));
   const body = fill(40, 7);
   const m: Manifest = {
@@ -160,7 +173,7 @@ describe("exit codes: 0 authentic, 1 a check failed, 3 partial; a partial can ne
   });
 
   it("a manifest with more than 1,024 members (QoreSeal's limit) is refused at encode time", () => {
-    expect(() => build(1025, "too-many")).toThrow();
+    expect(() => build(1025, "too-many")).toThrow(/1024|recipients|members/i);
   });
 
   it("a matching --doc cannot upgrade a partial to authentic", async () => {
