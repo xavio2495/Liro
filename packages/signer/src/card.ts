@@ -1,3 +1,4 @@
+import { CARD_AGE } from "@liro/envelope";
 import {
   type RecipientCard,
   recipientCardText,
@@ -11,9 +12,9 @@ import { equalBytes } from "./flow.js";
 import type { Identity } from "./keys.js";
 
 /** Cards carry no expiry of their own, only issuedAt, so Liro enforces a max age. */
-export const DEFAULT_MAX_CARD_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+export const DEFAULT_MAX_CARD_AGE_MS: number = CARD_AGE.defaultMs;
 /** No card is trusted for longer than this, whatever the caller asks for. */
-export const MAX_CARD_AGE_MS = 365 * 24 * 60 * 60 * 1000;
+export const MAX_CARD_AGE_MS: number = CARD_AGE.maxMs;
 const CLOCK_SKEW_MS = 5 * 60 * 1000;
 
 /**

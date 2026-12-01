@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { DEFAULT_DEPLOYMENT, LIRO } from "@liro/envelope";
 import { fetchEvmWindow } from "@qorechain/sdk";
 import {
   type Chain,
@@ -32,7 +33,7 @@ const ARTIFACT = fileURLToPath(
 
 export function chainFor(net: Network): Chain {
   return defineChain({
-    id: 9800,
+    id: LIRO.evmChainId,
     name: "QoreChain diana",
     nativeCurrency: { name: "QOR", symbol: "QOR", decimals: 18 },
     rpcUrls: { default: { http: [net.evmRpc] } },
@@ -216,10 +217,9 @@ export async function hasCode(net: Network, address: string): Promise<boolean> {
 }
 
 /** The deployed LiroDataRoom on diana (deploy tx 0xbcdefa32…, block 11102467). */
-export const DEFAULT_CONTRACT = "0x201182cf11d32f379ad340202b4130b1cd12dea0";
+export const DEFAULT_CONTRACT: string = DEFAULT_DEPLOYMENT.contract;
 /** keccak256 of that contract's runtime code (owner is an immutable, so this pins THIS deployment). */
-export const DEFAULT_CODE_HASH =
-  "0x6deea3c07a31766623ca578b9a0a10a614b5ecdecf37e337e126dfa7d9e8619c";
+export const DEFAULT_CODE_HASH: string = DEFAULT_DEPLOYMENT.codeHash;
 
 /** keccak256 of the runtime code at `address`; throws if there is no code. */
 export async function contractCodeHash(net: Network, address: string): Promise<string> {

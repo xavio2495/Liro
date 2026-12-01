@@ -13,14 +13,9 @@ const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const HOME = "packages/envelope/src/config.ts";
 
 const STRAGGLERS: Record<string, string[]> = {
-  contract: ["packages/signer/src/evm.ts", "apps/web/src/config.ts"],
-  codeHash: ["packages/signer/src/evm.ts", "apps/web/src/config.ts"],
-  chainId: [
-    "packages/signer/src/config.ts",
-    "packages/signer/src/net.ts",
-    "apps/web/src/config.ts",
-    "apps/web/src/rest.ts",
-  ],
+  contract: ["apps/web/src/config.ts"],
+  codeHash: ["apps/web/src/config.ts"],
+  chainId: ["apps/web/src/config.ts", "apps/web/src/rest.ts"],
 };
 
 const PATTERNS: Record<string, RegExp> = {

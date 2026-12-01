@@ -1,3 +1,4 @@
+import { LIRO } from "@liro/envelope";
 import { redact } from "./redact.js";
 export interface Network {
   chainId: string;
@@ -18,7 +19,7 @@ export class SignerError extends Error {
   }
 }
 
-const DIANA = "qorechain-diana";
+const DIANA: string = LIRO.chainId;
 
 /** Testnet only. Any other chain id is refused so a stray env var can never aim a tx at mainnet. */
 export function networkFromEnv(env: NodeJS.ProcessEnv = process.env): Network {

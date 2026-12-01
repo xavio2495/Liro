@@ -1,3 +1,4 @@
+import { NETWORK_POLICY as SHARED_POLICY } from "@liro/envelope";
 import { http } from "viem";
 
 /**
@@ -20,13 +21,8 @@ import { http } from "viem";
  *                                   block time on diana is 1.46 s, so 60 s is about 40 blocks.
  *   inclusion poll        1.5 s     about one block; viem's default of 4 s would add up to 2.5 blocks of lag.
  */
-export const NETWORK_POLICY = Object.freeze({
-  requestTimeoutMs: 15_000,
-  attempts: 3,
-  baseDelayMs: 400,
-  inclusionTimeoutMs: 60_000,
-  inclusionPollMs: 1_500,
-});
+/** The one policy lives in @liro/envelope (the web app uses the same numbers); this file documents it and builds the viem transport from it. */
+export const NETWORK_POLICY = Object.freeze({ ...SHARED_POLICY });
 
 /**
  * The one way the CLI builds a viem HTTP transport. `retry: false` is for anything that sends a transaction:

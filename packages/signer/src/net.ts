@@ -1,9 +1,10 @@
+import { LIRO } from "@liro/envelope";
 import type { FetchLike } from "./chain.js";
 import { type Network, SignerError } from "./config.js";
 import { fetchJson, safeFetch } from "./http.js";
 
-const DIANA = "qorechain-diana";
-const DIANA_EVM_CHAIN_ID = "0x2648"; // 9800
+const DIANA: string = LIRO.chainId;
+const DIANA_EVM_CHAIN_ID = `0x${LIRO.evmChainId.toString(16)}`; // 9800
 
 function requireHttps(label: string, url: string) {
   let u: URL;
@@ -57,6 +58,9 @@ export async function assertDianaEndpoints(net: Network, f: FetchLike = safeFetc
     throw new SignerError("NETWORK_REFUSED", `RPC reports network "${rpcNet}", not ${DIANA}`);
   }
   if (typeof evmId !== "string" || evmId.toLowerCase() !== DIANA_EVM_CHAIN_ID) {
-    throw new SignerError("NETWORK_REFUSED", `EVM RPC reports chain id ${String(evmId)}, not 9800`);
+    throw new SignerError(
+      "NETWORK_REFUSED",
+      `EVM RPC reports chain id ${String(evmId)}, not ${LIRO.evmChainId}`,
+    );
   }
 }

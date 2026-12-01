@@ -5,7 +5,9 @@ import {
   docIdFromLabel,
   encodeEnvelope,
   evmToQorAddress,
+  FILE_LIMITS,
   type KeyResolver,
+  LIRO,
   manifestHash,
   openDocument,
   qorToEvmAddress,
@@ -26,10 +28,10 @@ import type { Identity } from "./keys.js";
 import { evmTransport } from "./policy.js";
 import { redactShort } from "./redact.js";
 
-export const APP_ID = "liro";
-export const PURPOSE = "dataroom/doc";
+export const APP_ID: string = LIRO.appId;
+export const PURPOSE: string = LIRO.purpose;
 /** In-memory sealing: refuse files that would not fit comfortably in the 14 GB shared box. */
-export const MAX_FILE_BYTES = 64 * 1024 * 1024;
+export const MAX_FILE_BYTES: number = FILE_LIMITS.bodyBytes;
 
 const ROOM_ABI = parseAbi([
   "error UnknownDocument()",
