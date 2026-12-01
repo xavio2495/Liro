@@ -302,6 +302,34 @@ describe("re-signed forgeries (the uploader's key is valid, the content is incon
   });
 });
 
+describe("required on-chain anchors", () => {
+  test.each([
+    ["expectedManifestHash", 31],
+    ["expectedManifestHash", 33],
+    ["docId", 0],
+    ["expectedMemberSetDigest", 16],
+  ] as const)("%s of %i bytes -> INVALID_ARGUMENT", async (field, len) => {
+    const a = args(alice);
+    a.expected = { ...a.expected, [field]: new Uint8Array(len) };
+    await expectCode(openDocument(a), "INVALID_ARGUMENT");
+    expect(vi.mocked(qoreOpen)).not.toHaveBeenCalled();
+  });
+
+  test("all-zero anchors (an unregistered contract slot) -> MANIFEST_NOT_ANCHORED, never an open", async () => {
+    const a = args(alice);
+    a.expected = { ...a.expected, expectedManifestHash: new Uint8Array(32) };
+    await expectCode(openDocument(a), "MANIFEST_NOT_ANCHORED");
+    expect(vi.mocked(qoreOpen)).not.toHaveBeenCalled();
+  });
+
+  test("anchor of another valid document (replay of a different owner-signed doc) -> MANIFEST_NOT_ANCHORED", async () => {
+    const other = await sealTo(alice, [alice, bob], { testEntropy: undefined });
+    const a = args(alice);
+    a.expected = { ...a.expected, expectedManifestHash: manifestHash(other.envelope.manifest) };
+    await expectCode(openDocument(a), "MANIFEST_NOT_ANCHORED");
+  });
+});
+
 describe("signature handling", () => {
   test.each([
     ["empty", () => new Uint8Array(0)],
