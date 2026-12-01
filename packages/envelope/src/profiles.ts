@@ -22,6 +22,34 @@ export interface ProfileDeployment {
   readonly startBlock: number;
 }
 
+/** A v2 contract: its address and the SET of code hashes a reader accepts (no proxies, so each release is a new hash). */
+export interface ProfileContract {
+  readonly address: string;
+  readonly codeHashes: readonly string[];
+}
+
+/** The v2 deployment of one network. Absent (`null`) until a v2 contract set is deployed and reviewed. */
+export interface ProfileV2Deployment {
+  readonly rooms: ProfileContract;
+  readonly keyStatus: ProfileContract;
+  readonly council?: ProfileContract;
+  readonly deployBlock: number;
+}
+
+/** Off-chain services and the limits of the public gateways in front of the chain. */
+export interface ProfileServices {
+  /**
+   * Largest HTTP request body the public gateways accept, in bytes. MEASURED (CHAIN-FACTS.md): a 127.5 KiB body is
+   * served and a 128.3 KiB body gets an HTML 403 (not a JSON-RPC error), so the default stays under 128 KiB. A batch
+   * is sized by this AND by gas, and a 403 HTML answer is treated as "request too large".
+   */
+  readonly maxRequestBytes: number;
+  readonly gateway?: string;
+  readonly relay?: string;
+  readonly sponsor?: string;
+  readonly indexer?: string;
+}
+
 export interface NetworkProfile {
   readonly id: ProfileId;
   /** Cosmos chain id. */
@@ -35,7 +63,11 @@ export interface NetworkProfile {
     readonly evmRpc?: string;
   };
   /** Pinned deployments. `null` means there is none on this network, so nothing can be sent to it. */
-  readonly deployments: { readonly v1: ProfileDeployment | null };
+  readonly deployments: {
+    readonly v1: ProfileDeployment | null;
+    readonly v2: ProfileV2Deployment | null;
+  };
+  readonly services: ProfileServices;
   /** Measured fee facts, for documentation and sanity checks (the signer's own policy lives in its gas.ts). */
   readonly gas: { readonly cosmosMinGasPriceUqor: string; readonly evmBaseFeeWei?: string };
   /** Results of the on-chain checks of DESIGN-V2 §10.2 for this network; absent means not yet verified. */
@@ -74,7 +106,8 @@ export const PROFILES: Readonly<Record<ProfileId, NetworkProfile>> = deepFreeze(
       rpc: "https://rpc-testnet.qore.host",
       evmRpc: "https://evm-testnet.qore.host",
     },
-    deployments: { v1: { ...DEFAULT_DEPLOYMENT } },
+    deployments: { v1: { ...DEFAULT_DEPLOYMENT }, v2: null },
+    services: { maxRequestBytes: 120_000 },
     gas: { cosmosMinGasPriceUqor: "0.1", evmBaseFeeWei: "100000000000" },
     facts: {
       // measured 2026-12-01
@@ -82,6 +115,14 @@ export const PROFILES: Readonly<Record<ProfileId, NetworkProfile>> = deepFreeze(
       cosmosGasPrice011Accepted: true, // tx 35CAAC94…
       blockTimeSeconds: 1.46,
       getLogsMaxBlockSpan: 10_000,
+      // from CHAIN-FACTS.md (dev-tester's read-only probes, 2026-12-01)
+      txMaxGas: 30_000_000, // enforced at submission; eth_call and estimateGas accept more
+      blockGasLimit: 500_000_000,
+      eip7623CalldataFloor: true, // a data-only tx costs 21,000 + 10 x tokens (40 gas per non-zero byte)
+      eventsInLastResultsHash: false, // a header proves success and gas, not events: logHead is required
+      keepsFullHistory: false, // earliest block about 39 days back: the indexer keeps its own data
+      bn254Precompiles: true,
+      ops14CreateUnderScopedWindowVerified: false,
     },
     networkPolicy: NETWORK_POLICY,
   },
@@ -91,9 +132,13 @@ export const PROFILES: Readonly<Record<ProfileId, NetworkProfile>> = deepFreeze(
     evmChainId: 9801,
     mainnet: true,
     endpoints: {},
-    deployments: { v1: null },
+    deployments: { v1: null, v2: null },
+    services: { maxRequestBytes: 120_000 },
     gas: { cosmosMinGasPriceUqor: "0.1" },
     facts: {
+      keepsFullHistory: true,
+      txMaxGas: 30_000_000,
+      possessionProvenReadableByRest: true,
       // from the read-only probes of 2026-11-24: custom precompiles and the qor_ namespace do not exist on mainnet
       customPrecompiles: false,
       qorRpcNamespace: false,
@@ -128,7 +173,11 @@ export function profileFromEnv(env: Readonly<Record<string, string | undefined>>
   return profile;
 }
 
-/** The chain facts a send needs: refuses any network that has no pinned deployment, whatever else is true. */
+/**
+ * The chain facts a send needs: refuses any network that has no pinned deployment, whatever else is true. A network
+ * with only a v2 deployment is not sendable yet either: the signer's writes are v1 until the v2 code lands (and v2
+ * adds its own checks), so this still reads the v1 deployment.
+ */
 export function assertCanSend(profile: NetworkProfile): ProfileDeployment {
   const deployment = profile.deployments.v1;
   if (!deployment) {

@@ -33,10 +33,13 @@ export {
   MAINNET_OPT_IN_VAR,
   type NetworkProfile,
   PROFILES,
+  type ProfileContract,
   type ProfileDeployment,
   ProfileError,
   type ProfileErrorCode,
   type ProfileId,
+  type ProfileServices,
+  type ProfileV2Deployment,
   profileFromEnv,
 } from "./profiles.js";
 export * from "./types.js";

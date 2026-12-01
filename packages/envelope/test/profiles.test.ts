@@ -94,6 +94,28 @@ describe("profileFromEnv fails closed", () => {
   });
 });
 
+describe("the v2 shape", () => {
+  it("has no v2 deployment yet on either network, so nothing treats v2 as live", () => {
+    for (const p of Object.values(PROFILES)) expect(p.deployments.v2).toBeNull();
+  });
+  it("carries the measured request-size limit (under the gateways' 128 KiB) and the chain facts", () => {
+    for (const p of Object.values(PROFILES)) {
+      expect(p.services.maxRequestBytes).toBe(120_000);
+      expect(p.services.maxRequestBytes).toBeLessThan(128 * 1024);
+      expect(p.facts.txMaxGas).toBe(30_000_000);
+    }
+    expect(PROFILES.diana.facts.eventsInLastResultsHash).toBe(false);
+    expect(PROFILES.diana.facts.keepsFullHistory).toBe(false);
+    expect(PROFILES.vladi.facts.keepsFullHistory).toBe(true);
+  });
+  it("is frozen like the rest (services and the nested deployments)", () => {
+    expect(Object.isFrozen(PROFILES.diana.services)).toBe(true);
+    expect(() => {
+      (PROFILES.diana.services as { maxRequestBytes: number }).maxRequestBytes = 1;
+    }).toThrow();
+  });
+});
+
 describe("the profiles are frozen all the way down", () => {
   it("nothing can be changed at run time", () => {
     for (const p of Object.values(PROFILES)) {
