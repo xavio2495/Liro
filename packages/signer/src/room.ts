@@ -224,7 +224,8 @@ export async function sealFile(a: SealFileArgs): Promise<SealSummary> {
   }
   // The uri is signed into the manifest and registered on chain: decide it once, before sealing.
   const stem = `doc-${hex(a.docId).slice(2, 18)}-epoch${a.epoch}`;
-  const uri = a.uri ?? `file:${stem}.body`;
+  // Content-addressed by default: sealDocument fills {bodyHash} before the manifest is signed.
+  const uri = a.uri ?? "liro:body/{bodyHash}";
   const sealed = await sealDocument({
     context: {
       chainId: a.net.chainId,
@@ -260,7 +261,8 @@ export async function sealFile(a: SealFileArgs): Promise<SealSummary> {
     bodyHash: hex(m.body.hash),
     memberSetDigest: hex(m.memberSetDigest),
     epoch: a.epoch.toString(),
-    uri,
+    // The final uri lives in the signed manifest (a placeholder is only resolved by sealDocument).
+    uri: m.body.uri,
     uploader: a.id.address,
     uploaderEvm: a.id.evmAddress,
     members: m.members.map((x) => x.address),

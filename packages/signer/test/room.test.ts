@@ -140,7 +140,8 @@ describe("seal -> open round trip (offline)", () => {
       expect(f).toMatch(/^0x[0-9a-f]{64}$/);
     }
     expect(summary.epoch).toBe("0");
-    expect(summary.uri).toMatch(/^file:doc-[0-9a-f]{16}-epoch0\.body$/);
+    // Content-addressed: the signed manifest carries liro:body/<body hash hex>, and so does the summary.
+    expect(summary.uri).toBe(`liro:body/${summary.bodyHash.slice(2)}`);
     expect(summary.warnings).toEqual([]);
     expect(existsSync(summary.envelopeFile) && existsSync(summary.bodyFile)).toBe(true);
 
