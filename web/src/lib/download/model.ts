@@ -1,8 +1,7 @@
 // The /d/<docId> page's state machine, with no framework in it. Opening a link does everything: look the document up,
 // check it against the chain, show the plain verdict, ask for a password when there is one, and offer one Download
 // button. The check is fail-closed: anything that could not be checked is shown as such, never as verified.
-import type { GatewayClient } from '../gateway/client.ts';
-import { fromB64url } from '../gateway/tokens.ts';
+import { fromBase64Url, type GatewayClient } from '@liro/gateway-client';
 import { downloadCopy } from '../copy/strings.ts';
 
 export interface ProofRow {
@@ -216,7 +215,7 @@ export function secretFromFragment(fragment: string): Uint8Array | null {
 	const m = /^#?k=([A-Za-z0-9_-]{43})$/.exec(fragment);
 	if (!m) return null;
 	try {
-		const b = fromB64url(m[1] as string);
+		const b = fromBase64Url(m[1] as string);
 		return b.length === 32 ? b : null;
 	} catch {
 		return null;

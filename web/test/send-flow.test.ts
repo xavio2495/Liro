@@ -1,7 +1,5 @@
+import { GatewayError, fromBase64Url, mockGateway, verifierOf } from '@liro/gateway-client';
 import { describe, expect, it } from 'vitest';
-import { GatewayError } from '../src/lib/gateway/client.ts';
-import { mockGateway } from '../src/lib/gateway/mock.ts';
-import { fromB64url, verifierHash } from '../src/lib/gateway/tokens.ts';
 import { sendErrors } from '../src/lib/copy/strings.ts';
 import { mockEngine, padme, sizePaddedFor } from '../src/lib/send/engine.ts';
 import { memoryCursor, SendFlow } from '../src/lib/send/flow.ts';
@@ -115,8 +113,8 @@ describe('SendFlow: sending', () => {
 		expect(body.size).toBe(Math.min(sizePaddedFor(100_000), 300_000));
 		expect(body.state).toBe('ready');
 		// the delete token in the result verifies against the registered hash
-		const del = fromB64url(flow.state.result!.deleteToken);
-		expect(await verifierHash(del)).toBe(body.deleteVerifier);
+		const del = fromBase64Url(flow.state.result!.deleteToken);
+		expect(await verifierOf(del)).toBe(body.deleteVerifier);
 		expect(JSON.stringify([...gateway.state.blobs.values()].map((b) => b.verifiers))).not.toContain(
 			flow.state.result!.deleteToken
 		);

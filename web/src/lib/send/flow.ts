@@ -2,12 +2,17 @@
 // copies the snapshot into reactive state. Phases: empty -> ready -> sending -> recording -> done, or error (which
 // can be retried from where it stopped: the sealed data and the upload are kept, and the uploader resumes from the
 // parts the storage already holds).
-import { type ConfigResponse, GatewayError, type GatewayClient } from '../gateway/client.ts';
-import { toB64url, verifierHash } from '../gateway/tokens.ts';
+import {
+	type ConfigResponse,
+	toBase64Url,
+	type GatewayClient,
+	GatewayError,
+	uploadBlob,
+	verifierOf
+} from '@liro/gateway-client';
 import { sendCopy, sendErrors } from '../copy/strings.ts';
 import { type PickedFile, type SealedTransfer, type SendEngine } from './engine.ts';
 import { generatePassphrase } from './passphrase.ts';
-import { uploadBlob } from './uploader.ts';
 
 export type Phase = 'empty' | 'ready' | 'sending' | 'recording' | 'done' | 'error';
 export type ErrorKind = 'tooLarge' | 'unreachable' | 'tooMany' | 'notRecorded' | 'generic';
@@ -224,8 +229,8 @@ export class SendFlow {
 			const total = sealed.blobs.reduce((n, b) => n + b.bytes.length, 0);
 			this.set({ totalBytes: total });
 			if (!this.upload) {
-				const fetchH = await verifierHash(sealed.fetchToken);
-				const delH = await verifierHash(sealed.deleteToken);
+				const fetchH = await verifierOf(sealed.fetchToken);
+				const delH = await verifierOf(sealed.deleteToken);
 				const kind = this.s.mode === 'link' ? 'link' : 'member';
 				this.upload = await this.deps.gateway.initUpload({
 					blobs: sealed.blobs.map((b) => ({
@@ -301,7 +306,7 @@ export class SendFlow {
 					...(this.passphrase ? { passphrase: this.passphrase } : {}),
 					availableUntil: this.completedAt ?? expiresAt,
 					recordedAt: recorded.recordedAt,
-					deleteToken: toB64url(sealed.deleteToken),
+					deleteToken: toBase64Url(sealed.deleteToken),
 					blobIds: up.blobs.map((b) => b.blobId)
 				}
 			});

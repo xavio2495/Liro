@@ -1,8 +1,8 @@
 // The services the Send and download screens talk to. While the real gateway, sealing engine and verifier are not
 // deployed, this is a set of in-memory test doubles, and the pages say so on screen (DemoBanner). Switching to the real
 // ones is this file only: `USING_MOCK` becomes false and the three factories below return the real implementations.
-import { type GatewayClient, httpGateway } from './gateway/client.ts';
-import { mockGateway } from './gateway/mock.ts';
+import { policyFetch } from '@liro/envelope';
+import { type GatewayClient, httpGateway, mockGateway } from '@liro/gateway-client';
 import { mockDocSource } from './download/mockSource.ts';
 import type { DocSource } from './download/model.ts';
 import { MockLibrary } from './mock/library.ts';
@@ -21,7 +21,7 @@ let engine: SendEngine | undefined;
 export function getGateway(): GatewayClient {
 	gateway ??= USING_MOCK
 		? mockGateway({ config: { partSize: 1024 * 1024 } })
-		: httpGateway(env.VITE_LIRO_GATEWAY as string);
+		: httpGateway(env.VITE_LIRO_GATEWAY as string, policyFetch());
 	return gateway;
 }
 

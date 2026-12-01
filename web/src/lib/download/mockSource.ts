@@ -1,7 +1,7 @@
 // A DocSource over the in-memory gateway and library, plus a few fixed demo scenarios (ids starting `demo-`), so every
 // screen of the download page can be seen and tested without a service. The proof rows are labelled as demo data:
 // nothing here has been checked against a chain.
-import type { GatewayClient } from '../gateway/client.ts';
+import type { GatewayClient } from '@liro/gateway-client';
 import type { MockLibrary } from '../mock/library.ts';
 import { normalisePassphrase } from '../send/passphrase.ts';
 import {

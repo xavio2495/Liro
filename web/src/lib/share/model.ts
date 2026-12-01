@@ -3,7 +3,7 @@
 // "Stop sharing" really stops new downloads; changes to people are the sender's own list (the chain shows only
 // commitments in a hidden-roster room). Removing a person is a new version of the document; the real engine does that
 // (rotation), and the dialog says plainly what it can and cannot take back.
-import type { GatewayClient } from '../gateway/client.ts';
+import type { GatewayClient } from '@liro/gateway-client';
 
 export interface Person {
 	id: string;

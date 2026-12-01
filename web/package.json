@@ -19,6 +19,7 @@
 	},
 	"dependencies": {
 		"@liro/envelope": "workspace:*",
+		"@liro/gateway-client": "workspace:*",
 		"viem": "^2.21.0"
 	},
 	"devDependencies": {

@@ -2,8 +2,7 @@
 // the real cryptography plugs in after gate G1 (sealing in a worker or through the signer bridge). Until then
 // `mockEngine` stands in: it produces blobs of the right shape and size from random bytes, NEVER from the file
 // contents, so nothing a person chose is uploaded even to the test double.
-import type { InitBlob as GatewayInitBlob } from '@liro/gateway/api';
-import { toB64url } from '../gateway/tokens.ts';
+import { toBase64Url } from '@liro/gateway-client';
 import type { MockLibrary } from '../mock/library.ts';
 
 export interface PickedFile {
@@ -116,7 +115,7 @@ export function mockEngine(opts: MockEngineOptions = {}): SendEngine {
 				deleteToken: randomBytes(32),
 				docId,
 				// the demo's link secret is the fetch token itself; the real one derives it from a separate secret
-				fragment: `#k=${toB64url(fetchToken)}`
+				fragment: `#k=${toBase64Url(fetchToken)}`
 			};
 		},
 		async record(sealed, signal, ctx) {
@@ -138,7 +137,7 @@ export function mockEngine(opts: MockEngineOptions = {}): SendEngine {
 					...(req.message ? { message: req.message } : {}),
 					...(req.passphrase ? { passphrase: req.passphrase } : {}),
 					bodyBlobId: ctx.blobIds.body,
-					fetchToken: toB64url(sealed.fetchToken),
+					fetchToken: toBase64Url(sealed.fetchToken),
 					sharedWith:
 						req.mode === 'people'
 							? Math.max(4, 2 ** Math.ceil(Math.log2(req.people.length || 1)))
@@ -149,5 +148,3 @@ export function mockEngine(opts: MockEngineOptions = {}): SendEngine {
 		}
 	};
 }
-
-export type { GatewayInitBlob };

@@ -1,8 +1,8 @@
+import { mockGateway } from '@liro/gateway-client';
 import { describe, expect, it } from 'vitest';
 import { downloadCopy } from '../src/lib/copy/strings.ts';
 import { DownloadFlow, secretFromFragment } from '../src/lib/download/model.ts';
 import { DEMO_FRAGMENT, DEMO_PASSPHRASE, mockDocSource } from '../src/lib/download/mockSource.ts';
-import { mockGateway } from '../src/lib/gateway/mock.ts';
 import { MockLibrary } from '../src/lib/mock/library.ts';
 import { mockEngine } from '../src/lib/send/engine.ts';
 import { memoryCursor, SendFlow } from '../src/lib/send/flow.ts';

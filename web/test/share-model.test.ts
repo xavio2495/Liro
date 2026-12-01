@@ -1,7 +1,5 @@
+import { GatewayError, mockGateway, toBase64Url, verifierOf } from '@liro/gateway-client';
 import { describe, expect, it } from 'vitest';
-import { GatewayError } from '../src/lib/gateway/client.ts';
-import { mockGateway } from '../src/lib/gateway/mock.ts';
-import { toB64url, verifierHash } from '../src/lib/gateway/tokens.ts';
 import { ShareModel, type Person } from '../src/lib/share/model.ts';
 
 const rnd = (n: number) => crypto.getRandomValues(new Uint8Array(n));
@@ -21,8 +19,8 @@ async function shared(opts: { hook?: (op: string) => void } = {}) {
 				role: 'body',
 				size: 50,
 				ttlDays: 7,
-				fetchVerifiers: [{ kind: 'link', id: 'l', h: await verifierHash(link) }],
-				deleteVerifier: await verifierHash(del)
+				fetchVerifiers: [{ kind: 'link', id: 'l', h: await verifierOf(link) }],
+				deleteVerifier: await verifierOf(del)
 			}
 		]
 	});
@@ -33,11 +31,11 @@ async function shared(opts: { hook?: (op: string) => void } = {}) {
 	const model = new ShareModel({
 		gateway,
 		blobIds: [b.blobId],
-		deleteToken: toB64url(del),
+		deleteToken: toBase64Url(del),
 		ttlChoices: [1, 3, 7, 15, 30],
 		onPeopleChanged: (p) => void seen.push(p)
 	});
-	return { model, gateway, t, link: toB64url(link), blobId: b.blobId, seen };
+	return { model, gateway, t, link: toBase64Url(link), blobId: b.blobId, seen };
 }
 
 describe('people', () => {
