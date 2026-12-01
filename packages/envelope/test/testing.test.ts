@@ -10,7 +10,7 @@ const alice = persona("alice", 1);
 describe("@liro/envelope/testing", () => {
   it("is a separate package entry, not part of the root", () => {
     const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
-    expect(Object.keys(pkg.exports)).toEqual([".", "./testing"]);
+    expect(Object.keys(pkg.exports).sort()).toEqual([".", "./internals", "./testing"]);
     expect(pkg.exports["./testing"].default).toBe("./dist/testing.js");
   });
 
