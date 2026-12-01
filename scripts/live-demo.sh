@@ -24,10 +24,14 @@ LIVE=0
 cd "$(dirname "$0")/.."
 CLI=packages/signer/dist/cli.js
 [[ -f "$CLI" ]] || { echo "build the signer first: pnpm --filter @liro/signer build" >&2; exit 2; }
-[[ -f .env ]] || { echo ".env is missing (copy .env.example and set LIRO_DATAROOM_ADDRESS)" >&2; exit 2; }
+[[ -f .env ]] || { echo ".env is missing: cp .env.example .env" >&2; exit 2; }
 command -v jq > /dev/null || { echo "jq is required" >&2; exit 2; }
 for p in owner alice bob outsider; do
-  [[ -f "packages/signer/.env.$p" ]] || { echo "missing packages/signer/.env.$p" >&2; exit 2; }
+  [[ -f "packages/signer/.env.$p" ]] || {
+    echo "missing packages/signer/.env.$p: this script signs as the four demo personas, whose mnemonics are not in the repo." >&2
+    echo "Without them, reproduce with: pnpm run demo, liro-signer verify-card cards/<p>.card.json, liro-signer status --address <qor1>, liro-signer check-access." >&2
+    exit 2
+  }
 done
 
 OWNER=qor15n3jjkmpc86q79cc6xwwxl5xuh9xmqswzvwvwt

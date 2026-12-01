@@ -39,6 +39,7 @@ import {
   planCall,
   type RegisterDocFields,
   type RoomCall,
+  readRoomAddress,
   recordAccessCall,
   registerDocCall,
   revokeCall,
@@ -58,7 +59,7 @@ nothing. Add --broadcast to send it live. Unknown or misspelled flags are an err
 
   init-persona <name>   generate a mnemonic into packages/signer/.env.<name> (mode 600), print addresses
   address               print the qor1 and 0x addresses
-  status                read-only: which keys are registered on chain
+  status [--address <qor1>]   read-only: which keys are registered on chain (--address needs no mnemonic)
   register-pqc          step 1: register the ML-DSA-87 key (classical-signed, the account's first tx)
   register-kem          step 2: register the ML-KEM-1024 key (hybrid-signed, needs step 1)
   send --to <persona qor1> --amount-uqor <n>
@@ -183,9 +184,25 @@ async function main(argv: string[]) {
       return;
     }
     case "status": {
-      parseArgs(args, { flags: [], options: [] });
+      const p = parseArgs(args, { flags: [], options: ["--address"] });
       const net = networkFromEnv();
       await assertDianaEndpoints(net);
+      const watched = p.options.get("--address");
+      if (watched) {
+        // Read-only, no mnemonic: what any observer can see about an account.
+        assertQorAddress(watched);
+        const s = await readChainState(net, watched);
+        json({
+          address: watched,
+          evmAddress: qorToEvmAddress(watched),
+          chainId: net.chainId,
+          onChain: s.account !== null,
+          balanceUqor: s.balanceUqor.toString(),
+          mldsaRegistered: s.pqc.registered,
+          kemRegistered: s.kem.registered,
+        });
+        return;
+      }
       const id = await deriveIdentity(readMnemonic());
       const s = await readChainState(net, id.address);
       json({
@@ -367,7 +384,7 @@ async function main(argv: string[]) {
       assertQorAddress(who);
       const net = networkFromEnv();
       await assertDianaEndpoints(net);
-      const contract = roomAddress();
+      const contract = readRoomAddress();
       const pinned = await assertCodeHash(net, contract, undefined);
       const docId = parseDocId(doc);
       const hasAccess = await viemRoomChain(net, contract).hasAccess(docId, qorToEvmAddress(who));
@@ -461,13 +478,7 @@ async function main(argv: string[]) {
       });
       const doc = p.options.get("--doc");
       if (!doc) throw new SignerError("INVALID_ARGUMENT", "--doc is required");
-      const contract = p.options.get("--contract") ?? process.env.LIRO_DATAROOM_ADDRESS;
-      if (!contract) {
-        throw new SignerError(
-          "INVALID_ARGUMENT",
-          "no contract: pass --contract <0x> or set LIRO_DATAROOM_ADDRESS",
-        );
-      }
+      const contract = p.options.get("--contract") ?? readRoomAddress();
       const net = networkFromEnv();
       await assertDianaEndpoints(net);
       const id = await deriveIdentity(readMnemonic());

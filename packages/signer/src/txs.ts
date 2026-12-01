@@ -18,7 +18,7 @@ import {
 import { privateKeyToAccount } from "viem/accounts";
 import { assertQorAddress } from "./chain.js";
 import { type Network, SignerError } from "./config.js";
-import { chainFor, hasCode } from "./evm.js";
+import { chainFor, DEFAULT_CONTRACT, hasCode } from "./evm.js";
 import { safeFetch } from "./http.js";
 import type { Identity } from "./keys.js";
 
@@ -147,6 +147,11 @@ export function roomAddress(env: NodeJS.ProcessEnv = process.env): Hex {
     throw new SignerError("INVALID_ARGUMENT", "LIRO_DATAROOM_ADDRESS is not a valid 0x address");
   }
   return a as Hex;
+}
+
+/** Read-only commands fall back to the deployed, code-hash-pinned contract; writes never guess. */
+export function readRoomAddress(env: NodeJS.ProcessEnv = process.env): string {
+  return env.LIRO_DATAROOM_ADDRESS?.trim() || DEFAULT_CONTRACT;
 }
 
 export interface CallPlan {
