@@ -349,13 +349,25 @@ describe("signature handling", () => {
     );
   });
 
-  test("signature made with the wrong secret key but the right address: seal succeeds, open -> BAD_SIGNATURE", async () => {
-    const s = await sealDocument(
-      baseParams(alice, [alice, bob], {
-        uploader: { address: alice.address, secretKey: bob.pq.secretKey },
-      }),
+  test("wrong secret key for the address: sealing refuses (UPLOADER_KEY_MISMATCH); a signature made that way still fails at open -> BAD_SIGNATURE", async () => {
+    await expectCode(
+      sealDocument(
+        baseParams(alice, [alice, bob], {
+          uploader: { address: alice.address, secretKey: bob.pq.secretKey },
+        }),
+      ),
+      "UPLOADER_KEY_MISMATCH",
     );
-    await expectCode(openDocument(openArgs(s, bob, alice, all)), "BAD_SIGNATURE");
+    // bypass the seal-time self-check: sign alice's manifest with bob's key by hand
+    const wrong = sign(clone(sealed.envelope), bob);
+    await expectCode(openDocument(args(bob, { envelope: wrong })), "BAD_SIGNATURE");
+  });
+
+  test("uploader with no registered ML-DSA key -> UPLOADER_UNRESOLVED at seal time", async () => {
+    await expectCode(
+      sealDocument(baseParams(alice, [alice, bob], { resolver: registry(bob) })),
+      "UPLOADER_UNRESOLVED",
+    );
   });
 });
 

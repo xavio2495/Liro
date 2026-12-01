@@ -264,7 +264,7 @@ describe("authenticity and tampering", () => {
     if (!bobEntry) throw new Error("fixture");
     bobEntry.entry[bobEntry.entry.length - 5] ^= 1; // inside the wrapped DEK / GCM tag of the entry
     await expectCode(
-      openDocument({ ...openArgs(sealed, bob, alice, all), envelope: resign(env, alice) }),
+      openDocument(openArgs(sealed, bob, alice, all, { envelope: resign(env, alice) })),
       "ENTRY_UNWRAP_FAILED",
     );
   });
@@ -274,7 +274,7 @@ describe("authenticity and tampering", () => {
     const env = structuredClone(sealed.envelope);
     env.manifest.keyCommitment = keyCommitment(new Uint8Array(32).fill(7));
     await expectCode(
-      openDocument({ ...openArgs(sealed, bob, alice, all), envelope: resign(env, alice) }),
+      openDocument(openArgs(sealed, bob, alice, all, { envelope: resign(env, alice) })),
       "COMMITMENT_FAILED",
     );
   });
@@ -407,8 +407,9 @@ describe("hardening", () => {
     const sealed = await sealTo(alice, [alice, bob]);
     const env = structuredClone(sealed.envelope);
     env.manifest.uploader = bob.address;
-    const args = openArgs(sealed, alice, bob, all); // opener was (wrongly) told Bob is the uploader
-    await expectCode(openDocument({ ...args, envelope: resign(env, bob) }), "ENTRY_UNWRAP_FAILED");
+    // opener was (wrongly) told Bob is the uploader, and the "contract" anchored Bob's re-signed manifest
+    const args = openArgs(sealed, alice, bob, all, { envelope: resign(env, bob) });
+    await expectCode(openDocument(args), "ENTRY_UNWRAP_FAILED");
   });
 
   test("resolver transport failure -> RESOLVER_FAILED (not 'unregistered')", async () => {
@@ -460,5 +461,46 @@ describe("hardening", () => {
       openDocument({ ...openArgs(sealed, bob, alice, all), bodyCiphertext: padded }),
       "BODY_HASH_MISMATCH",
     );
+  });
+
+  test("the on-chain anchor fields are required: omitting any is INVALID_ARGUMENT, never a silent skip", async () => {
+    const sealed = await sealTo(alice, [alice, bob]);
+    for (const field of ["expectedManifestHash", "docId", "expectedMemberSetDigest"] as const) {
+      const a = openArgs(sealed, bob, alice, all);
+      const expected: Record<string, unknown> = { ...a.expected };
+      delete expected[field];
+      await expectCode(
+        openDocument({ ...a, expected } as unknown as Parameters<typeof openDocument>[0]),
+        "INVALID_ARGUMENT",
+      );
+    }
+  });
+
+  test("a member-set digest that differs from the on-chain record -> SET_MISMATCH", async () => {
+    const sealed = await sealTo(alice, [alice, bob]);
+    const other = await sealTo(alice, [alice, bob, carol], { testEntropy: entropy(3, 4) });
+    const a = openArgs(sealed, bob, alice, all);
+    a.expected = {
+      ...a.expected,
+      expectedMemberSetDigest: other.envelope.manifest.memberSetDigest,
+    };
+    await expectCode(openDocument(a), "SET_MISMATCH");
+  });
+
+  test("a card that fails QoreSeal's check gets an honest unknown_card_error reason, not a guessed one", async () => {
+    const bad = structuredClone(bob.card);
+    bad.signature = { ...bad.signature, pq: { ...bad.signature.pq } } as typeof bad.signature;
+    const pq = (bad.signature as unknown as { pq?: { signature?: string } }).pq;
+    if (pq?.signature)
+      pq.signature = `${pq.signature.slice(0, -2)}${pq.signature.endsWith("00") ? "11" : "00"}`;
+    try {
+      await sealTo(alice, [alice, bob], { resolver: registry(alice, { ...bob, card: bad }) });
+      expect.unreachable("a card with a corrupted signature was accepted");
+    } catch (e) {
+      expect(isLiroError(e, "RECIPIENT_UNVERIFIED")).toBe(true);
+      const d = (e as { details?: Record<string, string> }).details;
+      expect(d?.reason).toBe("unknown_card_error");
+      expect(d?.sdkCode).toBe("CARD_INVALID");
+    }
   });
 });

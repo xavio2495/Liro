@@ -16,6 +16,9 @@ export const LiroErrorCode = {
   /** The recipient card is older than `maxCardAgeMs` (cards carry only `issuedAt`). */
   CARD_TOO_OLD: "CARD_TOO_OLD",
 
+  /** Seal side: `uploader.secretKey` does not belong to the ML-DSA-87 key registered on-chain for `uploader.address`. */
+  UPLOADER_KEY_MISMATCH: "UPLOADER_KEY_MISMATCH",
+
   // ---- open side: authenticity, checked BEFORE any decryption ----
   /** The manifest names an uploader other than the `expectedUploader` the caller got from outside (the contract record). */
   UPLOADER_MISMATCH: "UPLOADER_MISMATCH",

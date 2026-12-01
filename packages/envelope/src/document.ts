@@ -7,6 +7,7 @@ import {
   seal as qoreSeal,
   SEED_LENGTH,
   sealKeysFromSeed,
+  validateMlkemPublicKey,
   verifyRecipientCard,
 } from "@qorechain/qoreseal";
 import { sealEntropyLength, sealWithEntropy } from "@qorechain/qoreseal/testing";
@@ -160,6 +161,22 @@ export async function sealDocument(params: SealDocumentParams): Promise<SealedDo
     throw invalid(`testEntropy must be ${testEntropyLength(recipients.length)} bytes`);
   }
 
+  // 0. the signing key must be the one registered on-chain for uploader.address, or nobody could verify the envelope
+  const upReg = await resolveEntry(resolver, uploader.address);
+  if (!upReg?.mldsaPublicKey) {
+    throw new LiroError("UPLOADER_UNRESOLVED", "no ML-DSA-87 key registered for the uploader", {
+      address: uploader.address,
+    });
+  }
+  const probe = new TextEncoder().encode("liro/v1/uploader-key-probe");
+  if (!mldsa87.verify(upReg.mldsaPublicKey, probe, mldsa87.sign(uploader.secretKey, probe))) {
+    throw new LiroError(
+      "UPLOADER_KEY_MISMATCH",
+      "uploader.secretKey does not match the ML-DSA-87 key registered on-chain for this address",
+      { address: uploader.address },
+    );
+  }
+
   // 1. resolve + verify recipients (sorted so entropy order is canonical)
   const sorted = [...recipients].sort(compareAddresses);
   const resolved: Array<{
@@ -202,6 +219,20 @@ export async function sealDocument(params: SealDocumentParams): Promise<SealedDo
         reason: "wrong_address",
       });
     }
+    if (reg.card.version !== 1) {
+      throw new LiroError("RECIPIENT_UNVERIFIED", "unsupported recipient card version", {
+        address,
+        reason: "unsupported_version",
+      });
+    }
+    try {
+      validateMlkemPublicKey(reg.mlkemPublicKey);
+    } catch {
+      throw new LiroError("RECIPIENT_UNVERIFIED", "the registered ML-KEM key is not a valid key", {
+        address,
+        reason: "invalid_registered_kem_key",
+      });
+    }
     let verified: { mlkemPublicKey: Uint8Array; x25519PublicKey?: Uint8Array };
     try {
       verified = verifyRecipientCard({
@@ -212,17 +243,16 @@ export async function sealDocument(params: SealDocumentParams): Promise<SealedDo
         mlkemPublicKey: reg.mlkemPublicKey,
       });
     } catch (e) {
-      const msg = e instanceof Error ? e.message : "";
+      // QoreSeal reports every card failure as CARD_INVALID and tells them apart only in prose, so we do not
+      // parse the prose into a reason: the specific cases we can name are pre-checked above, the rest is this.
       throw new LiroError(
         "RECIPIENT_UNVERIFIED",
         "recipient card does not verify against the on-chain keys",
         {
           address,
-          reason: msg.includes("different ML-KEM")
-            ? "kem_mismatch"
-            : msg.includes("signature")
-              ? "bad_card_signature"
-              : "invalid_card",
+          reason: "unknown_card_error",
+          sdkCode: e instanceof QoreSealError ? e.code : "unknown",
+          sdkMessage: e instanceof Error ? e.message.slice(0, 200) : "",
         },
       );
     }
@@ -309,8 +339,8 @@ export async function sealDocument(params: SealDocumentParams): Promise<SealedDo
  * Open a document. Check order is fixed; a wrong context never reaches QoreSeal:
  *  1. manifest.uploader === expected.expectedUploader (UPLOADER_MISMATCH)
  *  2. resolve expectedUploader's ML-DSA-87 key (UPLOADER_UNRESOLVED); verify signature (BAD_SIGNATURE)
- *  3. H(manifest) === expectedManifestHash if given (MANIFEST_NOT_ANCHORED)
- *  4. chainId/appId/purpose/docId vs expected (CONTEXT_MISMATCH); members vs digest & vs expected (SET_MISMATCH)
+ *  3. H(manifest) === expectedManifestHash, required (MANIFEST_NOT_ANCHORED)
+ *  4. chainId/appId/purpose/docId vs expected (CONTEXT_MISMATCH); member-set digest vs the on-chain digest (SET_MISMATCH)
  *  5. epoch: < currentEpoch → EPOCH_STALE, > → EPOCH_MISMATCH
  *  6. find our entry (NOT_A_RECIPIENT); our keys vs recorded keyHash (KEY_MISMATCH)
  *  7. H(body ct) === signed hash (BODY_HASH_MISMATCH)
@@ -327,6 +357,12 @@ export async function openDocument(params: OpenDocumentParams): Promise<OpenedDo
   assertQorAddress(me?.address, "me.address");
   if (expected.members) for (const a of expected.members) assertQorAddress(a, "expected member");
   if (typeof expected.currentEpoch !== "bigint") throw invalid("currentEpoch must be a bigint");
+  for (const f of ["docId", "expectedManifestHash", "expectedMemberSetDigest"] as const) {
+    const v = expected[f];
+    if (!(v instanceof Uint8Array) || v.length !== 32) {
+      throw invalid(`expected.${f} is required (32 bytes, from the on-chain record)`);
+    }
+  }
 
   // 1–2. who signed, and is the signature valid under THEIR on-chain key
   if (m.uploader !== expected.expectedUploader) {
@@ -366,10 +402,7 @@ export async function openDocument(params: OpenDocumentParams): Promise<OpenedDo
   }
 
   // 3. anchor
-  if (
-    expected.expectedManifestHash &&
-    !bytesEqual(manifestHash(m), expected.expectedManifestHash)
-  ) {
+  if (!bytesEqual(manifestHash(m), expected.expectedManifestHash)) {
     throw new LiroError("MANIFEST_NOT_ANCHORED", "manifest hash differs from the on-chain record");
   }
 
@@ -387,7 +420,7 @@ export async function openDocument(params: OpenDocumentParams): Promise<OpenedDo
       );
     }
   }
-  if (expected.docId && !bytesEqual(m.docId, expected.docId)) {
+  if (!bytesEqual(m.docId, expected.docId)) {
     throw new LiroError("CONTEXT_MISMATCH", "manifest docId differs from the expected docId", {
       field: "docId",
     });
@@ -400,6 +433,12 @@ export async function openDocument(params: OpenDocumentParams): Promise<OpenedDo
   }
   if (!bytesEqual(recomputed, m.memberSetDigest)) {
     throw new LiroError("SET_MISMATCH", "member list does not match the signed member-set digest");
+  }
+  if (!bytesEqual(m.memberSetDigest, expected.expectedMemberSetDigest)) {
+    throw new LiroError(
+      "SET_MISMATCH",
+      "manifest member-set digest differs from the on-chain record",
+    );
   }
   if (expected.members) {
     const want = [...expected.members].sort(compareAddresses);

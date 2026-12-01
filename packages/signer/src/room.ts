@@ -336,6 +336,7 @@ export async function openFile(a: OpenFileArgs): Promise<OpenSummary> {
       expectedUploader,
       currentEpoch: record.epoch,
       expectedManifestHash: record.manifestHash,
+      expectedMemberSetDigest: record.memberSetDigest,
       docId: a.docId,
     },
     me: { address: a.id.address, keys: a.id.seal },

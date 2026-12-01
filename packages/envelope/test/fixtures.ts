@@ -12,6 +12,7 @@ import {
 } from "@qorechain/qoresign";
 import {
   type KeyResolver,
+  manifestHash,
   type RegistryEntry,
   type SealDocumentParams,
   type SealedDocument,
@@ -103,6 +104,11 @@ export const sealTo = (
   over: Partial<SealDocumentParams> = {},
 ): Promise<SealedDocument> => sealDocument(baseParams(uploader, recipients, over));
 
+/**
+ * Default open arguments. The simulated contract record (anchor hash, docId, member-set digest) follows the
+ * envelope being opened, as if the contract had anchored exactly that manifest; a test of the anchor itself
+ * overrides `expected` explicitly.
+ */
 export function openArgs(
   sealed: SealedDocument,
   me: Persona,
@@ -110,6 +116,7 @@ export function openArgs(
   all: Persona[],
   over: Record<string, unknown> = {},
 ) {
+  const m = ((over.envelope as SealedDocument["envelope"] | undefined) ?? sealed.envelope).manifest;
   return {
     envelope: sealed.envelope,
     bodyCiphertext: sealed.bodyCiphertext,
@@ -119,6 +126,9 @@ export function openArgs(
       purpose: "dataroom/doc",
       expectedUploader: uploader.address,
       currentEpoch: 1n,
+      docId: m.docId,
+      expectedManifestHash: manifestHash(m),
+      expectedMemberSetDigest: m.memberSetDigest,
     },
     me: { address: me.address, keys: me.seal },
     resolver: registry(uploader, ...all),

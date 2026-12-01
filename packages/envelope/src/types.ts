@@ -125,11 +125,13 @@ export interface ExpectedContext {
   expectedUploader: string;
   /** Current membership epoch from the contract. manifest.epoch must equal it (older: EPOCH_STALE). */
   currentEpoch: bigint;
-  /** H(manifest) from the on-chain record (`manifestHash`). Optional; mismatch is MANIFEST_NOT_ANCHORED. */
-  expectedManifestHash?: Uint8Array;
-  /** If given, the manifest's docId must equal it. */
-  docId?: Uint8Array;
-  /** If given, the manifest's member list must be exactly this set of addresses (else SET_MISMATCH). */
+  /** H(manifest) from the on-chain record (`manifestHash`). REQUIRED: a manifest the contract does not anchor is MANIFEST_NOT_ANCHORED. */
+  expectedManifestHash: Uint8Array;
+  /** The document id the caller asked for (32 bytes). REQUIRED: the manifest's docId must equal it (else CONTEXT_MISMATCH). */
+  docId: Uint8Array;
+  /** `memberSetDigest` from the on-chain record. REQUIRED: the manifest's digest must equal it (else SET_MISMATCH). */
+  expectedMemberSetDigest: Uint8Array;
+  /** Optional, for a UI that knows the member list: the manifest's member addresses must be exactly this set (else SET_MISMATCH). */
   members?: string[];
 }
 
