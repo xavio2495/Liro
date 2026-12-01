@@ -47,6 +47,8 @@ export default defineConfig({
 					filename.split(/[/\\]/).includes('node_modules') ? undefined : true
 			},
 			adapter: adapter(),
+			// the gateway's request and response types (a types-only file: nothing from the service is bundled)
+			alias: { '@liro/gateway/api': '../services/gateway/src/api.ts' },
 			version: { name: buildVersion },
 			// Hashes for the few inline scripts the framework writes, in a <meta> tag on every prerendered page. Nothing
 			// else may run, load or connect. frame-ancestors cannot be set in a <meta>; it is in static/_headers.
