@@ -179,6 +179,8 @@ export interface SealFileArgs {
   outDir: string;
   /** Where the body will be stored (the contract needs a non-empty uri). Default: file: + the body file name. */
   uri?: string;
+  /** Oldest recipient card accepted, in ms. Default: the envelope's 30 days; the CLI caps it at 365 days. */
+  maxCardAgeMs?: number;
   resolver: KeyResolver;
   now?: () => number;
   testEntropy?: Uint8Array;
@@ -241,6 +243,7 @@ export async function sealFile(a: SealFileArgs): Promise<SealSummary> {
     uploader: { address: a.id.address, secretKey: a.id.pqc.secretKey },
     resolver: a.resolver,
     bodyUri: uri,
+    ...(a.maxCardAgeMs !== undefined ? { maxCardAgeMs: a.maxCardAgeMs } : {}),
     ...(a.now ? { now: a.now } : {}),
     ...(a.testEntropy ? { testEntropy: a.testEntropy } : {}),
   });

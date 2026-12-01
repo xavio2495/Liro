@@ -6,8 +6,8 @@ import { LiroError, qorToEvmAddress } from "@liro/envelope";
 import type { RecipientCard } from "@qorechain/qoreseal";
 import { fetchEvmWindow, generateMnemonic } from "@qorechain/sdk";
 import { bytesToHex } from "viem";
-import { type ArgSpec, type Parsed, parseArgs, parseWindow, positiveNumber } from "./args.js";
-import { issueCard, MAX_CARD_AGE_MS, verifyCardAgainstChain } from "./card.js";
+import { type ArgSpec, type Parsed, parseArgs, parseWindow } from "./args.js";
+import { issueCard, parseMaxAgeDays, verifyCardAgainstChain } from "./card.js";
 import { assertQorAddress, readChainState, readKeyState } from "./chain.js";
 import { networkFromEnv, readMnemonic, SignerError } from "./config.js";
 import {
@@ -281,8 +281,7 @@ async function main(argv: string[]) {
         ],
         positionals: 1,
       });
-      const days = p.options.get("--max-age-days");
-      const maxAgeMs = days ? positiveNumber("--max-age-days", days) * 86_400_000 : undefined;
+      const maxAgeMs = parseMaxAgeDays(p.options.get("--max-age-days"));
       const cardsDir = p.options.get("--cards");
       const contract = p.options.get("--contract") ?? readRoomAddress();
       // Usage errors are all found before the network is touched (and exit 2, not 1).
@@ -468,11 +467,7 @@ async function main(argv: string[]) {
     }
     case "verify-card": {
       const p = parseArgs(args, { flags: [], options: ["--max-age-days"], positionals: 1 });
-      const days = p.options.get("--max-age-days");
-      const maxAgeMs = days ? positiveNumber("--max-age-days", days) * 86_400_000 : undefined;
-      if (maxAgeMs !== undefined && maxAgeMs > MAX_CARD_AGE_MS) {
-        throw new SignerError("INVALID_ARGUMENT", "--max-age-days is capped at 365");
-      }
+      const maxAgeMs = parseMaxAgeDays(p.options.get("--max-age-days"));
       const card = JSON.parse(
         readFileSync(resolve(p.positionals[0] as string), "utf8"),
       ) as RecipientCard;
@@ -487,7 +482,7 @@ async function main(argv: string[]) {
     case "seal": {
       const p = parseArgs(args, {
         flags: [],
-        options: ["--doc", "--to", "--epoch", "--out", "--cards", "--uri"],
+        options: ["--doc", "--to", "--epoch", "--out", "--cards", "--uri", "--max-age-days"],
         positionals: 1,
       });
       const need = (k: string) => {
@@ -498,6 +493,7 @@ async function main(argv: string[]) {
       const docId = parseDocId(need("--doc"));
       const members = parseMembers(need("--to"));
       const epoch = parseEpoch(need("--epoch"));
+      const maxCardAgeMs = parseMaxAgeDays(p.options.get("--max-age-days"));
       const cardsDir = resolve(p.options.get("--cards") ?? "cards");
       if (!existsSync(cardsDir)) {
         throw new SignerError(
@@ -519,6 +515,7 @@ async function main(argv: string[]) {
           epoch,
           outDir: resolve(p.options.get("--out") ?? "liro-out"),
           resolver,
+          ...(maxCardAgeMs !== undefined ? { maxCardAgeMs } : {}),
           ...(p.options.get("--uri") ? { uri: p.options.get("--uri") as string } : {}),
         }),
       );

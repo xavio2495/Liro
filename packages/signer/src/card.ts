@@ -4,6 +4,7 @@ import {
   signRecipientCard,
   verifyRecipientCard,
 } from "@qorechain/qoreseal";
+import { positiveNumber } from "./args.js";
 import type { ChainState } from "./chain.js";
 import { SignerError } from "./config.js";
 import { equalBytes } from "./flow.js";
@@ -14,6 +15,19 @@ export const DEFAULT_MAX_CARD_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 /** No card is trusted for longer than this, whatever the caller asks for. */
 export const MAX_CARD_AGE_MS = 365 * 24 * 60 * 60 * 1000;
 const CLOCK_SKEW_MS = 5 * 60 * 1000;
+
+/**
+ * `--max-age-days <n>` for every command that checks a card's age (seal, verify-card, verify-envelope): a
+ * positive number of days, at most 365, returned in milliseconds. One parser, one error text.
+ */
+export function parseMaxAgeDays(value: string | undefined): number | undefined {
+  if (value === undefined) return undefined;
+  const ms = positiveNumber("--max-age-days", value) * 86_400_000;
+  if (ms > MAX_CARD_AGE_MS) {
+    throw new SignerError("INVALID_ARGUMENT", "--max-age-days must be above 0 and at most 365");
+  }
+  return ms;
+}
 
 export function assertCardFresh(
   card: Pick<RecipientCard, "issuedAt">,

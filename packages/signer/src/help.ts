@@ -36,12 +36,13 @@ opt-in until a type-2 tx has been confirmed on the chain you use. Every buffer i
   grant --doc <id> --to <qor1,qor1> --expiry <unix-seconds|0> [--contract <0x>] [--expect-codehash <0x..>] [--fee-mode ..]   owner only
   revoke --doc <id> --to <qor1> [--contract <0x>] [--expect-codehash <0x..>] [--fee-mode ..]   owner only
   record-access --doc <id> [--contract <0x>] [--expect-codehash <0x..>] [--fee-mode ..]   run as a granted recipient
-  seal <file> --doc <id> --to <qor1,qor1,...> --epoch <n> [--out <dir>] [--cards <dir>] [--uri <uri>]
+  seal <file> --doc <id> --to <qor1,qor1,...> --epoch <n> [--out <dir>] [--cards <dir>] [--uri <uri>] [--max-age-days <n>]
                         seal a file to the members and sign the envelope with your ML-DSA-87 key. Sends NO
                         transaction. Writes <out>/doc-*.envelope and .body, prints docId, manifestHash,
                         bodyHash, memberSetDigest, epoch and uri: exactly registerDocument's arguments.
                         --doc is 0x + 64 hex (bytes32) or a label [a-z0-9._-]; --cards holds each
-                        member's card (default ./cards); --out defaults to ./liro-out.
+                        member's card (default ./cards); --out defaults to ./liro-out; a card older than 30 days is
+                        refused unless --max-age-days (at most 365) allows it.
   open <envelope> --doc <id> [--contract <0x>] [--body <file>] [--out <file>] [--expect-codehash <0x..>]
                         open a document you are a member of. Uploader, manifest hash and epoch come from
                         LiroDataRoom.getDocument (--contract or LIRO_DATAROOM_ADDRESS), never from the
