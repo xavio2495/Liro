@@ -81,3 +81,54 @@ describe("exit codes: verify-envelope separates a mistyped command (2) from a fa
     },
   );
 });
+
+describe("check-access takes the same contract flags as open and verify-envelope", () => {
+  const run = (...argv: string[]) =>
+    spawnSync(process.execPath, [CLI, ...argv], {
+      env: {
+        PATH: process.env.PATH ?? "",
+        QORE_REST: "https://127.0.0.1:1",
+        QORE_RPC: "https://127.0.0.1:1",
+      },
+      encoding: "utf8",
+      timeout: 30_000,
+    });
+  const WHO = "qor1lgwn74jvwlqymec04gk2myzqmyl989fz84zx94";
+
+  it.skipIf(!existsSync(CLI))(
+    "accepts --contract and --expect-codehash, and refuses an unpinned foreign contract before the network",
+    () => {
+      const r = run("check-access", "--doc", "take-1", "--who", WHO, "--contract", OTHER);
+      expect(r.status).toBe(1); // check-access keeps the generic exit 1; only verify-envelope has exit 2
+      expect(r.stderr).toMatch(
+        /^liro-signer: INVALID_ARGUMENT: .*not the default contract.*--expect-codehash/,
+      );
+      expect(r.stderr).not.toMatch(/unknown flag/);
+      const bad = run(
+        "check-access",
+        "--doc",
+        "take-1",
+        "--who",
+        WHO,
+        "--contract",
+        OTHER,
+        "--expect-codehash",
+        "0x12",
+      );
+      expect(bad.stderr).toMatch(/INVALID_ARGUMENT: --expect-codehash must be/);
+      // with a well-formed pin it gets as far as the (unreachable) network, so the failure is not a usage error
+      const pinned = run(
+        "check-access",
+        "--doc",
+        "take-1",
+        "--who",
+        WHO,
+        "--contract",
+        OTHER,
+        "--expect-codehash",
+        `0x${"11".repeat(32)}`,
+      );
+      expect(pinned.stderr).not.toMatch(/INVALID_ARGUMENT/);
+    },
+  );
+});

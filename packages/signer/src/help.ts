@@ -20,7 +20,8 @@ nothing. Add --broadcast to send it live. Unknown or misspelled flags are an err
                         KEYLESS: needs no mnemonic and decrypts nothing. Checks the signature against the uploader's
                         on-chain key, the contract's code hash and record, the member set and the epoch.
                         Exit 0 authentic, 1 a check failed, 3 partially verified (not authentic).
-  check-access --doc <id> --who <qor1>   read-only: does the contract list a live grant?
+  check-access --doc <id> --who <qor1> [--contract <0x>] [--expect-codehash <0x..>]
+                        read-only: does the contract list a live grant? Another contract needs --expect-codehash.
   window-status         read-only: the account's EVM window
   card [--out <file>]   step 3: issue a signed recipient card (needs steps 1 and 2)
   verify-card <file> [--max-age-days <n>]   check a card against the chain keys and its age

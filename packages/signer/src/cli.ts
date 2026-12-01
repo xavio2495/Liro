@@ -401,16 +401,21 @@ async function main(argv: string[]) {
     }
     case "check-access": {
       // Read-only: does the contract currently list a live grant for this account on this document?
-      const p = parseArgs(args, { flags: [], options: ["--doc", "--who"] });
+      const p = parseArgs(args, {
+        flags: [],
+        options: ["--doc", "--who", "--contract", "--expect-codehash"],
+      });
       const doc = p.options.get("--doc");
       const who = p.options.get("--who");
       if (!doc || !who) throw new SignerError("INVALID_ARGUMENT", "--doc and --who are required");
       assertQorAddress(who);
+      const docId = parseDocId(doc);
+      // Same trust rule as open and verify-envelope: the default contract is pinned, any other needs a pin.
+      const contract = p.options.get("--contract") ?? readRoomAddress();
+      resolvePin(contract, p.options.get("--expect-codehash"));
       const net = networkFromEnv();
       await assertDianaEndpoints(net);
-      const contract = readRoomAddress();
-      const pinned = await assertCodeHash(net, contract, undefined);
-      const docId = parseDocId(doc);
+      const pinned = await assertCodeHash(net, contract, p.options.get("--expect-codehash"));
       const hasAccess = await viemRoomChain(net, contract).hasAccess(docId, qorToEvmAddress(who));
       json({ ...pinned, docId: bytesToHex(docId), who, hasAccess });
       return;
