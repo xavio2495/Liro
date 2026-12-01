@@ -47,16 +47,20 @@ export function safeJson(value: unknown, space = 2): string {
   return escapeControl(JSON.stringify(value, null, space), true);
 }
 
+/** Secrets this process holds (the mnemonic, once read): redacted everywhere, whether or not they are still in the environment. */
+const known = new Set<string>();
+export function registerSecret(secret: string): void {
+  if (secret) known.add(secret);
+}
+
 export function redact(
   text: string,
   env: Record<string, string | undefined> = process.env,
 ): string {
   let out = text;
-  const m = env.QORE_MNEMONIC?.trim().replace(/\s+/g, " ");
-  if (m) {
-    for (const form of new Set([m, ...m.split(" ").filter((w) => w.length >= 4)].slice(0, 1))) {
-      out = out.split(form).join("[mnemonic redacted]");
-    }
+  const fromEnv = env.QORE_MNEMONIC?.trim().replace(/\s+/g, " ");
+  for (const secret of new Set([...(fromEnv ? [fromEnv] : []), ...known])) {
+    out = out.split(secret).join("[mnemonic redacted]");
   }
   out = out.replace(WORD_RUN_RE, "[mnemonic redacted]");
   out = out.replace(

@@ -1,5 +1,5 @@
 import { LIRO } from "@liro/envelope";
-import { redact } from "./redact.js";
+import { redact, registerSecret } from "./redact.js";
 export interface Network {
   chainId: string;
   rest: string;
@@ -36,9 +36,25 @@ export function networkFromEnv(env: NodeJS.ProcessEnv = process.env): Network {
   return { chainId, rest, rpc, evmRpc };
 }
 
-/** The mnemonic comes from the environment only, never from a file, flag or the browser. */
+/** The mnemonic once read from the process environment (see readMnemonic). */
+let held: string | undefined;
+
+const normalise = (m: string | undefined) => m?.trim().replace(/\s+/g, " ");
+
+/**
+ * The mnemonic comes from the environment only, never from a file the CLI opens, a flag or the browser.
+ *
+ * When it is read from the real process environment it is MOVED: `QORE_MNEMONIC` is deleted from `process.env` at
+ * once and the value is kept in this module only, so nothing started afterwards by this process (a child process,
+ * a library that copies the environment, a crash report that dumps it) can inherit or print it. What this cannot
+ * do: Node has already loaded the variable at start-up, so the operating system's own record of the starting
+ * environment (for example /proc/<pid>/environ, readable by the same user and by root) still holds it; keep the
+ * persona files mode 600 and do not run the CLI where other users can read process data.
+ * A custom `env` (tests) is read as given and left alone.
+ */
 export function readMnemonic(env: NodeJS.ProcessEnv = process.env): string {
-  const m = env.QORE_MNEMONIC?.trim().replace(/\s+/g, " ");
+  const fromProcess = env === process.env;
+  const m = normalise(env.QORE_MNEMONIC) ?? (fromProcess ? held : undefined);
   if (!m) {
     throw new SignerError(
       "NO_MNEMONIC",
@@ -46,5 +62,16 @@ export function readMnemonic(env: NodeJS.ProcessEnv = process.env): string {
         "it is never read from a flag, a file the CLI opens, or the browser.",
     );
   }
+  if (fromProcess) {
+    held = m;
+    registerSecret(m);
+    delete process.env.QORE_MNEMONIC;
+  }
   return m;
+}
+
+/** A copy of the environment without the mnemonic: what any child process of the signer must be started with. */
+export function scrubbedEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const { QORE_MNEMONIC: _drop, ...rest } = env;
+  return rest;
 }
