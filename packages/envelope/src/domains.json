@@ -1,0 +1,412 @@
+{
+  "version": 1,
+  "description": "The registry of every liro/v2 and liro/bridge/2 domain, customisation string and structure tag. One entry per string; a string is never reused for another purpose. Owner of this file: the envelope package; other specs add their strings here.",
+  "domains": [
+    {
+      "name": "DOC_ID",
+      "id": "liro/v2/doc-id",
+      "use": "keccak",
+      "owner": "envelope",
+      "purpose": "epoch-0 document id: keccak256(keccak256(this) || roomId || manifestHash)"
+    },
+    {
+      "name": "SIGNER",
+      "id": "liro/v2/signer",
+      "use": "hash",
+      "owner": "envelope",
+      "purpose": "signerHash of a canonical signerRef"
+    },
+    {
+      "name": "AUTHOR",
+      "id": "liro/v2/author",
+      "use": "hash",
+      "owner": "envelope",
+      "purpose": "bodyAuthor: who created the content"
+    },
+    {
+      "name": "BODY_CTX",
+      "id": "liro/v2/body-ctx",
+      "use": "hash",
+      "owner": "envelope",
+      "purpose": "body context: AAD of every STREAM chunk"
+    },
+    {
+      "name": "CONTEXT",
+      "id": "liro/v2/context",
+      "use": "hash",
+      "owner": "envelope",
+      "purpose": "document context (docCtx) bound into every wrap"
+    },
+    {
+      "name": "WRAP",
+      "id": "liro/v2/wrap",
+      "use": "hash",
+      "owner": "envelope",
+      "purpose": "per-member wrap transcript wrapT_i"
+    },
+    {
+      "name": "MANIFEST",
+      "id": "liro/v2/manifest",
+      "use": "hash",
+      "owner": "envelope",
+      "purpose": "prefix of the canonical manifest bytes"
+    },
+    {
+      "name": "MANIFEST_HASH",
+      "id": "liro/v2/manifest-hash",
+      "use": "hash",
+      "owner": "envelope",
+      "purpose": "the value anchored on chain"
+    },
+    {
+      "name": "MEMBER_KEY",
+      "id": "liro/v2/member-key",
+      "use": "hash",
+      "owner": "envelope",
+      "purpose": "keyHash of a member's KEM and X25519 keys"
+    },
+    {
+      "name": "MEMBER",
+      "id": "liro/v2/member",
+      "use": "hash",
+      "owner": "envelope",
+      "purpose": "member commitment commit_i"
+    },
+    {
+      "name": "CARD_HASH",
+      "id": "liro/v2/card-hash",
+      "use": "hash",
+      "owner": "envelope",
+      "purpose": "hash of the canonical card v2 bytes"
+    },
+    {
+      "name": "CHUNK",
+      "id": "liro/v2/chunk",
+      "use": "hash",
+      "owner": "envelope",
+      "purpose": "chunk Merkle leaf"
+    },
+    {
+      "name": "CHUNK_NODE",
+      "id": "liro/v2/chunk-node",
+      "use": "hash",
+      "owner": "envelope",
+      "purpose": "chunk Merkle interior node"
+    },
+    {
+      "name": "CHUNK_INDEX",
+      "id": "liro/v2/chunk-index",
+      "use": "hash",
+      "owner": "envelope",
+      "purpose": "hash of the chunk index blob"
+    },
+    {
+      "name": "ROSTER_LEAF",
+      "id": "liro/v2/roster-leaf",
+      "use": "hash",
+      "owner": "envelope",
+      "purpose": "roster Merkle leaf"
+    },
+    {
+      "name": "ROSTER_NODE",
+      "id": "liro/v2/roster-node",
+      "use": "hash",
+      "owner": "envelope",
+      "purpose": "roster Merkle interior node"
+    },
+    {
+      "name": "ROSTER_KEY",
+      "id": "liro/v2/roster-key",
+      "use": "hash",
+      "owner": "envelope",
+      "purpose": "rosterKeyCommit"
+    },
+    {
+      "name": "LINK",
+      "id": "liro/v2/link",
+      "use": "hash",
+      "owner": "envelope",
+      "purpose": "AAD of a link wrap"
+    },
+    {
+      "name": "LINK_COMMIT",
+      "id": "liro/v2/link-commit",
+      "use": "hash",
+      "owner": "envelope",
+      "purpose": "link commitment inside a leaf"
+    },
+    {
+      "name": "FETCH_HASH",
+      "id": "liro/v2/fetch-hash",
+      "use": "hash",
+      "owner": "envelope",
+      "purpose": "hash of a link fetch token inside a link commitment"
+    },
+    {
+      "name": "DUMMY",
+      "id": "liro/v2/dummy",
+      "use": "hash",
+      "owner": "envelope",
+      "purpose": "commitment of a dummy leaf"
+    },
+    {
+      "name": "BODY",
+      "id": "liro/v2/body",
+      "use": "kmac",
+      "owner": "envelope",
+      "purpose": "body key schedule (encKey, bodyCommit, noncePrefix)"
+    },
+    {
+      "name": "SIDECAR",
+      "id": "liro/v2/sidecar",
+      "use": "kmac",
+      "owner": "envelope",
+      "purpose": "thumbnail sidecar key schedule"
+    },
+    {
+      "name": "ROSTER",
+      "id": "liro/v2/roster",
+      "use": "kmac",
+      "owner": "envelope",
+      "purpose": "roster key schedule (keyed by RK)"
+    },
+    {
+      "name": "TAG",
+      "id": "liro/v2/tag",
+      "use": "kmac",
+      "owner": "envelope",
+      "purpose": "per-member search tag"
+    },
+    {
+      "name": "LINK_KEK",
+      "id": "liro/v2/link-kek",
+      "use": "kmac",
+      "owner": "envelope",
+      "purpose": "link key-encryption key"
+    },
+    {
+      "name": "LINK_NONCE",
+      "id": "liro/v2/link-nonce",
+      "use": "kmac",
+      "owner": "envelope",
+      "purpose": "link wrap nonce"
+    },
+    {
+      "name": "LINK_FETCH",
+      "id": "liro/v2/link-fetch",
+      "use": "kmac",
+      "owner": "envelope",
+      "purpose": "link fetch token"
+    },
+    {
+      "name": "LINK_2F",
+      "id": "liro/v2/link-2f",
+      "use": "kmac",
+      "owner": "envelope",
+      "purpose": "key+password link secret"
+    },
+    {
+      "name": "MANIFEST_SIG",
+      "id": "liro/v2/manifest-sig",
+      "use": "signature",
+      "owner": "envelope",
+      "purpose": "prefix of the signed manifest bytes"
+    },
+    {
+      "name": "MIGRATION_SIG",
+      "id": "liro/v2/migration-sig",
+      "use": "signature",
+      "owner": "envelope",
+      "purpose": "prefix of the signed migration statement"
+    },
+    {
+      "name": "HANDOVER_SIG",
+      "id": "liro/v2/handover-sig",
+      "use": "signature",
+      "owner": "envelope",
+      "purpose": "prefix of the signed hand-over statement"
+    },
+    {
+      "name": "MIGRATION",
+      "id": "liro/v2/migration",
+      "use": "statement",
+      "owner": "envelope",
+      "purpose": "migration statement body"
+    },
+    {
+      "name": "HANDOVER",
+      "id": "liro/v2/handover",
+      "use": "statement",
+      "owner": "envelope",
+      "purpose": "hand-over statement body"
+    },
+    {
+      "name": "LEAF",
+      "id": "liro/v2/leaf",
+      "use": "keccak",
+      "owner": "envelope",
+      "purpose": "ASCII tag inside the member tree leaf preimage"
+    },
+    {
+      "name": "KEYSTORE",
+      "id": "liro/v2/keystore",
+      "use": "hash",
+      "owner": "keys",
+      "purpose": "keystore AEAD associated data"
+    },
+    {
+      "name": "KEM_KEY_ID",
+      "id": "liro/v2/kem-key-id",
+      "use": "hash",
+      "owner": "keys",
+      "purpose": "kemKeyId = H(ek)"
+    },
+    {
+      "name": "CARD",
+      "id": "liro/v2/card",
+      "use": "signature",
+      "owner": "keys",
+      "purpose": "ML-DSA signature domain of card v2"
+    },
+    {
+      "name": "KEY_ROTATION",
+      "id": "liro/v2/key-rotation",
+      "use": "signature",
+      "owner": "keys",
+      "purpose": "signature domain of both signatures of a rotation certificate"
+    },
+    {
+      "name": "ROTATION_CERT",
+      "id": "liro/v2/rotation-cert",
+      "use": "hash",
+      "owner": "keys",
+      "purpose": "certHash recorded in LiroKeyStatus"
+    },
+    {
+      "name": "DEVICE_CARD",
+      "id": "liro/v2/device-card",
+      "use": "signature",
+      "owner": "keys",
+      "purpose": "device-card signature domain"
+    },
+    {
+      "name": "DEVICE_CARD_HASH",
+      "id": "liro/v2/device-card-hash",
+      "use": "hash",
+      "owner": "keys",
+      "purpose": "hash of a device card"
+    },
+    {
+      "name": "DEVICE_LIST",
+      "id": "liro/v2/device-list",
+      "use": "signature",
+      "owner": "keys",
+      "purpose": "device-list signature domain"
+    },
+    {
+      "name": "RECEIPT",
+      "id": "liro/v2/receipt",
+      "use": "signature",
+      "owner": "keys",
+      "purpose": "receipt signature domain (signed by a device receiptKey)"
+    },
+    {
+      "name": "BRIDGE_PAIR_KEY",
+      "id": "liro/bridge/2/pair-key",
+      "use": "kmac",
+      "owner": "bridge",
+      "purpose": "bridge channel: pairing key"
+    },
+    {
+      "name": "BRIDGE_PROOF_PAGE",
+      "id": "liro/bridge/2/proof-page",
+      "use": "kmac",
+      "owner": "bridge",
+      "purpose": "bridge channel: page proof"
+    },
+    {
+      "name": "BRIDGE_PROOF_BRIDGE",
+      "id": "liro/bridge/2/proof-bridge",
+      "use": "kmac",
+      "owner": "bridge",
+      "purpose": "bridge channel: bridge proof"
+    },
+    {
+      "name": "BRIDGE_SESSION",
+      "id": "liro/bridge/2/session",
+      "use": "kmac",
+      "owner": "bridge",
+      "purpose": "bridge channel: session key"
+    },
+    {
+      "name": "BRIDGE_REQ",
+      "id": "liro/bridge/2/req",
+      "use": "kmac",
+      "owner": "bridge",
+      "purpose": "bridge channel: request MAC"
+    },
+    {
+      "name": "BRIDGE_RESP",
+      "id": "liro/bridge/2/resp",
+      "use": "kmac",
+      "owner": "bridge",
+      "purpose": "bridge channel: response MAC"
+    },
+    {
+      "name": "BRIDGE_ENC",
+      "id": "liro/bridge/2/enc",
+      "use": "kmac",
+      "owner": "bridge",
+      "purpose": "bridge channel: encryption key"
+    },
+    {
+      "name": "TAG_BUNDLE",
+      "id": "LIRO-BUNDLE/1",
+      "use": "structure",
+      "owner": "envelope",
+      "purpose": "Writer tag of the bundle header"
+    },
+    {
+      "name": "TAG_ROSTER",
+      "id": "LIRO-ROSTER/1",
+      "use": "structure",
+      "owner": "envelope",
+      "purpose": "Writer tag of the roster plaintext"
+    },
+    {
+      "name": "TAG_CARD2",
+      "id": "LIRO-CARD/2",
+      "use": "structure",
+      "owner": "keys",
+      "purpose": "Writer tag of card v2"
+    },
+    {
+      "name": "TAG_DEVICE",
+      "id": "LIRO-DEVICE/1",
+      "use": "structure",
+      "owner": "keys",
+      "purpose": "Writer tag of a device card"
+    },
+    {
+      "name": "TAG_DEVLIST",
+      "id": "LIRO-DEVLIST/1",
+      "use": "structure",
+      "owner": "keys",
+      "purpose": "Writer tag of a device list"
+    },
+    {
+      "name": "TAG_RECEIPT",
+      "id": "LIRO-RECEIPT/1",
+      "use": "structure",
+      "owner": "keys",
+      "purpose": "Writer tag of a receipt"
+    },
+    {
+      "name": "TAG_ROTATE",
+      "id": "LIRO-ROTATE/1",
+      "use": "structure",
+      "owner": "keys",
+      "purpose": "Writer tag of a rotation certificate"
+    }
+  ]
+}
