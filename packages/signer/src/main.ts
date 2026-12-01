@@ -8,7 +8,13 @@ import { bytesToHex } from "viem";
 import { type ArgSpec, type Parsed, parseArgs, parseWindow } from "./args.js";
 import { issueCard, parseMaxAgeDays, verifyCardAgainstChain } from "./card.js";
 import { assertQorAddress, readChainState, readKeyState } from "./chain.js";
-import { networkFromEnv, readMnemonic, readSigningMnemonic, SignerError } from "./config.js";
+import {
+  assertSendAllowed,
+  networkFromEnv,
+  readMnemonic,
+  readSigningMnemonic,
+  SignerError,
+} from "./config.js";
 import {
   assertCodeHash,
   assertDeployWindow,
@@ -90,6 +96,7 @@ async function contractTx(call: RoomCall, live: boolean, p: Parsed, expectedUplo
 
 /** The identity for a command that signs. A live (--broadcast) run needs a persona; a dry run may use any account. */
 async function signingIdentity(live: boolean) {
+  if (live) assertSendAllowed(); // a network without a pinned deployment never sends
   const id = await deriveIdentity(readSigningMnemonic(live));
   if (live) assertLivePersona(id.address, PACKAGE_DIR);
   return id;
@@ -156,6 +163,22 @@ async function txStep(step: Step, p: Parsed, extra: ExtraOpts = {}) {
   json({ step, sender: id.address, fee: plan.fee, ...res });
 }
 
+/**
+ * The global `--network <id>` flag (diana or vladi): it is removed from the arguments and sets LIRO_NETWORK for this
+ * process, so every command, flag parser and test sees one mechanism. Given twice, or without a value, it is a usage
+ * error.
+ */
+export function takeNetworkFlag(argv: string[]): string[] {
+  const at = argv.indexOf("--network");
+  if (at < 0) return argv;
+  const value = argv[at + 1];
+  if (!value || value.startsWith("--") || argv.indexOf("--network", at + 1) >= 0) {
+    throw new SignerError("INVALID_ARGUMENT", "--network needs exactly one value: diana or vladi");
+  }
+  process.env.LIRO_NETWORK = value;
+  return [...argv.slice(0, at), ...argv.slice(at + 2)];
+}
+
 async function main(argv: string[]) {
   // --help / -h anywhere prints help and nothing else: before any parsing, network or key derivation,
   // so `register-pqc --help --broadcast` can never send.
@@ -165,7 +188,7 @@ async function main(argv: string[]) {
     if (help.exitCode !== 0) process.exitCode = help.exitCode;
     return;
   }
-  const [cmd, ...args] = argv;
+  const [cmd, ...args] = takeNetworkFlag(argv);
   switch (cmd) {
     case "init-persona": {
       const p = parseArgs(args, { flags: [], options: [], positionals: 1 });

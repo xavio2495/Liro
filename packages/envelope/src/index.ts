@@ -27,6 +27,18 @@ export {
 } from "./encoding.js";
 export { isLiroError, LiroError, LiroErrorCode } from "./errors.js";
 export { type PolicyFetchOptions, policyFetch, viemHttpOptions } from "./fetch-policy.js";
+export {
+  assertCanSend,
+  DEFAULT_PROFILE,
+  MAINNET_OPT_IN_VAR,
+  type NetworkProfile,
+  PROFILES,
+  type ProfileDeployment,
+  ProfileError,
+  type ProfileErrorCode,
+  type ProfileId,
+  profileFromEnv,
+} from "./profiles.js";
 export * from "./types.js";
 export {
   type Check,

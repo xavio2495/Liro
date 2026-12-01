@@ -34,7 +34,7 @@ const ARTIFACT = fileURLToPath(
 
 export function chainFor(net: Network): Chain {
   return defineChain({
-    id: LIRO.evmChainId,
+    id: net.evmChainId ?? LIRO.evmChainId,
     name: "QoreChain diana",
     nativeCurrency: { name: "QOR", symbol: "QOR", decimals: 18 },
     rpcUrls: { default: { http: [net.evmRpc] } },

@@ -12,7 +12,7 @@ nothing. Add --broadcast to send it live. Unknown or misspelled flags are an err
   register-pqc          step 1: register the ML-DSA-87 key (classical-signed, the account's first tx)
   register-kem          step 2: register the ML-KEM-1024 key (hybrid-signed, needs step 1)
   send --to <persona qor1> --amount-uqor <n>
-                        bank send to alice, bob or outsider only; at most 20 QOR per tx
+                        bank send to alice, bob, outsider or devtest only; at most 20 QOR per tx
   open-window --blocks <n> --max-txs <n> --max-value-uqor <n> (--targets 0xA,0xB | --unscoped)
                         open an EVM window; scoped to the given contracts, or --unscoped (only to deploy)
   close-window [--broadcast]
@@ -52,6 +52,9 @@ price +12.5% in full (about 27% more) and is the fallback if a node refuses type
                         LiroDataRoom.getDocument (--contract or LIRO_DATAROOM_ADDRESS), never from the
                         envelope. Writes the plaintext (mode 600) and prints a summary. Sends NO transaction.
 Flags on register-pqc, register-kem, send, open-window, close-window, deploy: [--broadcast]
+Network: --network diana|vladi (or LIRO_NETWORK; default diana). vladi is mainnet: selecting it needs
+LIRO_I_UNDERSTAND_MAINNET=1 and its endpoints from QORE_REST/QORE_RPC/QORE_EVM_RPC; it has no pinned Liro deployment, so
+every --broadcast on it is refused (NETWORK_REFUSED) whatever else is set.
 Sending is limited, for now, to the demo personas (owner, alice, bob, outsider) and accounts made by init-persona on this
 machine: --broadcast from any other mnemonic is refused (NOT_A_PERSONA, exit 2) before the network is touched. Dry runs
 and reads work with any account.

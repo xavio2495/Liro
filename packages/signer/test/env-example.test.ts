@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { MAINNET_OPT_IN_VAR } from "@liro/envelope";
 import { describe, expect, it } from "vitest";
 
 // The example file and the code must agree: no variable that nothing reads, and none read that nobody can find.
@@ -18,6 +19,8 @@ const varsReadBySource = (): Set<string> => {
     const text = readFileSync(`${SRC}${f}`, "utf8");
     for (const m of text.matchAll(/\benv\??\.([A-Z][A-Z0-9_]*)/g)) found.add(m[1] as string);
   }
+  // variables the signer reads through the envelope's profile module
+  found.add(MAINNET_OPT_IN_VAR);
   return found;
 };
 

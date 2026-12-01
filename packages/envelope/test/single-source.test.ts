@@ -12,7 +12,12 @@ import { DEFAULT_DEPLOYMENT, LIRO } from "../src/config.js";
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const HOME = "packages/envelope/src/config.ts";
 
+const PROFILES_HOME = "packages/envelope/src/profiles.ts";
+const HOMES: Record<string, string> = { gateways: PROFILES_HOME };
+
 const STRAGGLERS: Record<string, string[]> = {
+  // the web app still builds its CSP and defaults from its own copies; it moves to PROFILES (dev-2)
+  gateways: ["apps/web/src/config.ts", "web/src/lib/room/config.ts", "web/vite.config.ts"],
   contract: ["apps/web/src/config.ts"],
   codeHash: ["apps/web/src/config.ts"],
   chainId: ["apps/web/src/config.ts", "apps/web/src/rest.ts"],
@@ -22,6 +27,8 @@ const PATTERNS: Record<string, RegExp> = {
   contract: new RegExp(DEFAULT_DEPLOYMENT.contract.slice(2), "i"),
   codeHash: new RegExp(DEFAULT_DEPLOYMENT.codeHash.slice(2), "i"),
   chainId: new RegExp(`"${LIRO.chainId}"`),
+  // the public testnet gateways live in the network profile, once
+  gateways: /(?:evm|api|rpc)-testnet\.qore\.host/,
 };
 
 function sources(dir: string, out: string[] = []): string[] {
@@ -46,16 +53,22 @@ function roots(): string[] {
   return dirs;
 }
 
+/** Build-time config files outside any src directory that can also carry a copy. */
+function extraFiles(): string[] {
+  return ["web/vite.config.ts"].map((f) => join(ROOT, f)).filter((f) => existsSync(f));
+}
+
 describe("the Liro constants have one home", () => {
-  const files = roots().flatMap((d) => sources(d));
+  const files = [...roots().flatMap((d) => sources(d)), ...extraFiles()];
   for (const [name, re] of Object.entries(PATTERNS)) {
-    it(`${name} is defined in ${HOME} and nowhere else (except the listed stragglers)`, () => {
+    const home = HOMES[name] ?? HOME;
+    it(`${name} is defined in ${home} and nowhere else (except the listed stragglers)`, () => {
       const found = files
         .filter((f) => re.test(readFileSync(f, "utf8")))
         .map((f) => relative(ROOT, f))
-        .filter((f) => f !== HOME)
+        .filter((f) => f !== home)
         .sort();
-      expect(readFileSync(join(ROOT, HOME), "utf8")).toMatch(re);
+      expect(readFileSync(join(ROOT, home), "utf8")).toMatch(re);
       expect(found).toEqual([...(STRAGGLERS[name] ?? [])].sort());
     });
   }

@@ -3,9 +3,6 @@ import type { FetchLike } from "./chain.js";
 import { type Network, SignerError } from "./config.js";
 import { fetchJson, safeFetch } from "./http.js";
 
-const DIANA: string = LIRO.chainId;
-const DIANA_EVM_CHAIN_ID = `0x${LIRO.evmChainId.toString(16)}`; // 9800
-
 function requireHttps(label: string, url: string) {
   let u: URL;
   try {
@@ -31,10 +28,16 @@ async function getJson(f: FetchLike, url: string, init?: RequestInit): Promise<u
 
 /**
  * Before anything is read for a decision or signed: every endpoint is https and the node behind it
- * says it is qorechain-diana (REST and RPC) and EVM chain 9800. A mistyped or hostile QORE_REST /
+ * says it is the chain of the selected profile (REST and RPC) and its EVM chain id (diana: qorechain-diana, 9800). A mistyped or hostile QORE_REST /
  * QORE_RPC can then never point a signed tx at another chain.
  */
-export async function assertDianaEndpoints(net: Network, f: FetchLike = safeFetch): Promise<void> {
+export async function assertNetworkEndpoints(
+  net: Network,
+  f: FetchLike = safeFetch,
+): Promise<void> {
+  const expectedChain = net.chainId;
+  const expectedEvm = net.evmChainId ?? LIRO.evmChainId;
+  const expectedEvmHex = `0x${expectedEvm.toString(16)}`;
   requireHttps("QORE_REST", net.rest);
   requireHttps("QORE_RPC", net.rpc);
   requireHttps("QORE_EVM_RPC", net.evmRpc);
@@ -51,16 +54,25 @@ export async function assertDianaEndpoints(net: Network, f: FetchLike = safeFetc
   const rpcNet = (rpc as { result?: { node_info?: { network?: string } } }).result?.node_info
     ?.network;
   const evmId = (evm as { result?: string }).result;
-  if (restNet !== DIANA) {
-    throw new SignerError("NETWORK_REFUSED", `REST reports network "${restNet}", not ${DIANA}`);
-  }
-  if (rpcNet !== DIANA) {
-    throw new SignerError("NETWORK_REFUSED", `RPC reports network "${rpcNet}", not ${DIANA}`);
-  }
-  if (typeof evmId !== "string" || evmId.toLowerCase() !== DIANA_EVM_CHAIN_ID) {
+  if (restNet !== expectedChain) {
     throw new SignerError(
       "NETWORK_REFUSED",
-      `EVM RPC reports chain id ${String(evmId)}, not ${LIRO.evmChainId}`,
+      `REST reports network "${restNet}", not ${expectedChain}`,
+    );
+  }
+  if (rpcNet !== expectedChain) {
+    throw new SignerError(
+      "NETWORK_REFUSED",
+      `RPC reports network "${rpcNet}", not ${expectedChain}`,
+    );
+  }
+  if (typeof evmId !== "string" || evmId.toLowerCase() !== expectedEvmHex) {
+    throw new SignerError(
+      "NETWORK_REFUSED",
+      `EVM RPC reports chain id ${String(evmId)}, not ${expectedEvm}`,
     );
   }
 }
+
+/** The old name, kept for the callers and tests written before profiles: it now checks whichever network `net` is. */
+export const assertDianaEndpoints = assertNetworkEndpoints;

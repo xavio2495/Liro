@@ -1,4 +1,4 @@
-import { LIRO } from "@liro/envelope";
+import { assertCanSend, type NetworkProfile, ProfileError, profileFromEnv } from "@liro/envelope";
 import { redact, registerSecret } from "./redact.js";
 export interface Network {
   chainId: string;
@@ -7,6 +7,10 @@ export interface Network {
   evmRpc: string;
   /** Force a sign-bytes form instead of asking the node (offline tests). */
   signBytesVersion?: "v1" | "v2";
+  /** EVM chain id of the profile (default: the testnet's). */
+  evmChainId?: number;
+  /** The profile this network came from. */
+  profile?: string;
 }
 
 export class SignerError extends Error {
@@ -19,21 +23,62 @@ export class SignerError extends Error {
   }
 }
 
-const DIANA: string = LIRO.chainId;
-
-/** Testnet only. Any other chain id is refused so a stray env var can never aim a tx at mainnet. */
+/**
+ * The network, from the profile (LIRO_NETWORK or the global --network flag; default diana) plus optional endpoint
+ * overrides from the environment. Refuses anything that is not that profile's chain: a stray QORE_CHAIN_ID or a
+ * hostile endpoint can never aim a tx at another chain. A profile without endpoints (mainnet) needs every endpoint
+ * from the environment, and still cannot send (see assertSendAllowed).
+ */
 export function networkFromEnv(env: NodeJS.ProcessEnv = process.env): Network {
-  const chainId = env.QORE_CHAIN_ID ?? DIANA;
-  if (chainId !== DIANA) {
+  const profile = profileOrRefuse(env);
+  const chainId = env.QORE_CHAIN_ID ?? profile.chainId;
+  if (chainId !== profile.chainId) {
     throw new SignerError(
       "NETWORK_REFUSED",
-      `liro-signer only runs against ${DIANA}; got QORE_CHAIN_ID=${chainId}`,
+      `network ${profile.id} is ${profile.chainId}; got QORE_CHAIN_ID=${chainId}`,
     );
   }
-  const rest = (env.QORE_REST ?? "https://api-testnet.qore.host").replace(/\/+$/, "");
-  const rpc = (env.QORE_RPC ?? "https://rpc-testnet.qore.host").replace(/\/+$/, "");
-  const evmRpc = (env.QORE_EVM_RPC ?? "https://evm-testnet.qore.host").replace(/\/+$/, "");
-  return { chainId, rest, rpc, evmRpc };
+  const pick = (name: string, fromEnv: string | undefined, fromProfile: string | undefined) => {
+    const v = fromEnv ?? fromProfile;
+    if (!v) {
+      throw new SignerError(
+        "NETWORK_REFUSED",
+        `no ${name} endpoint is known for ${profile.id}: set ${name} (nothing is guessed)`,
+      );
+    }
+    return v.replace(/\/+$/, "");
+  };
+  return {
+    chainId,
+    rest: pick("QORE_REST", env.QORE_REST, profile.endpoints.rest),
+    rpc: pick("QORE_RPC", env.QORE_RPC, profile.endpoints.rpc),
+    evmRpc: pick("QORE_EVM_RPC", env.QORE_EVM_RPC, profile.endpoints.evmRpc),
+    evmChainId: profile.evmChainId,
+    profile: profile.id,
+  };
+}
+
+/** The selected profile, or a refusal in the signer's own error type (an unknown or not-enabled network is a usage error). */
+export function profileOrRefuse(env: NodeJS.ProcessEnv = process.env): NetworkProfile {
+  try {
+    return profileFromEnv(env);
+  } catch (err) {
+    if (err instanceof ProfileError) {
+      throw new SignerError("INVALID_ARGUMENT", err.message);
+    }
+    throw err;
+  }
+}
+
+/** Every send goes through this: a network without a pinned deployment (mainnet) refuses, whatever the flags say. */
+export function assertSendAllowed(env: NodeJS.ProcessEnv = process.env): void {
+  const profile = profileOrRefuse(env);
+  try {
+    assertCanSend(profile);
+  } catch (err) {
+    if (err instanceof ProfileError) throw new SignerError("NETWORK_REFUSED", err.message);
+    throw err;
+  }
 }
 
 /** The mnemonic once read from the process environment (see readMnemonic). */
