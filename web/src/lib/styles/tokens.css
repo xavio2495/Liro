@@ -127,3 +127,8 @@ a {
 	outline-offset: 2px;
 	border-radius: var(--radius-sm);
 }
+
+/* SvelteKit's wrapper around the app: it must not make a box (an inline style attribute would need a CSP exception) */
+.app-root {
+	display: contents;
+}

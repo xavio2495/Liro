@@ -92,8 +92,8 @@
 					x2="0"
 					y2="100"
 				>
-					<stop offset="0" style="stop-color: var(--ink-0)" />
-					<stop offset="1" style="stop-color: var(--accent)" />
+					<stop offset="0" class="stop-a" />
+					<stop offset="1" class="stop-b" />
 				</linearGradient>
 			</defs>
 			{#each cells as c, i (i)}
@@ -112,6 +112,12 @@
 {/if}
 
 <style>
+	.stop-a {
+		stop-color: var(--ink-0);
+	}
+	.stop-b {
+		stop-color: var(--accent);
+	}
 	.preloader {
 		position: fixed;
 		inset: 0;
