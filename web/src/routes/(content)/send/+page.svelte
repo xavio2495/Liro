@@ -17,6 +17,7 @@
 	let origin = $state('');
 	let left = $state<number | null>(null);
 	let share = $state<ShareModel | null>(null);
+	let statusHeading: HTMLHeadingElement | undefined = $state();
 
 	onMount(() => {
 		origin = location.origin;
@@ -26,6 +27,11 @@
 		});
 		void flow.init();
 		return off;
+	});
+
+	// when the screen changes to sending or ready, move focus to its heading so a screen reader starts reading there
+	$effect(() => {
+		if (s.phase === 'sending' || s.phase === 'done') statusHeading?.focus();
 	});
 
 	const maxGb = $derived(s.config ? fmtSize(s.config.maxBlobBytes) : '');
@@ -78,7 +84,9 @@
 
 {#if s.phase === 'done' && s.result}
 	<section aria-labelledby="ready-h" class="done">
-		<h2 id="ready-h"><span class="badge pass">{sendCopy.ready.toUpperCase()}</span></h2>
+		<h2 id="ready-h" tabindex="-1" bind:this={statusHeading}>
+			<span class="badge pass">{sendCopy.ready.toUpperCase()}</span>
+		</h2>
 		<div class="linkrow">
 			<input
 				type="text"
@@ -130,7 +138,9 @@
 	{/if}
 {:else if s.phase === 'sending' || s.phase === 'recording'}
 	<section aria-labelledby="sending-h">
-		<h2 id="sending-h">{sendCopy.sending(s.files.length, fmtSize(total))}</h2>
+		<h2 id="sending-h" tabindex="-1" bind:this={statusHeading}>
+			{sendCopy.sending(s.files.length, fmtSize(total))}
+		</h2>
 		{#if s.phase === 'sending'}
 			<div
 				class="bar"
@@ -321,6 +331,9 @@
 {/if}
 
 <style>
+	h2:focus {
+		outline: none;
+	}
 	.drop {
 		border: 2px dashed var(--hairline);
 		border-radius: var(--radius-md);
