@@ -2,7 +2,6 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { DEFAULT_DEPLOYMENT, LIRO } from "@liro/envelope";
-import { fetchEvmWindow } from "@qorechain/sdk";
 import {
   type Chain,
   createWalletClient,
@@ -27,6 +26,7 @@ import {
 import { safeFetch } from "./http.js";
 import type { Identity } from "./keys.js";
 import { evmTransport, NETWORK_POLICY } from "./policy.js";
+import { readEvmWindow } from "./window.js";
 
 const ARTIFACT = fileURLToPath(
   new URL("../../../contracts/out/LiroDataRoom.sol/LiroDataRoom.json", import.meta.url),
@@ -109,7 +109,7 @@ export async function planDeploy(
 
 /** Contract creation needs a live window with no target list and not native-only. */
 export async function assertDeployWindow(net: Network, id: Identity, plan: DeployPlan) {
-  const w = await fetchEvmWindow({ rest: net.rest, address: id.address, fetch: safeFetch });
+  const w = await readEvmWindow(net, id.address);
   const problems: string[] = [];
   if (!w.found || !w.live) problems.push("no live window");
   if (w.allowedTargets.length > 0)

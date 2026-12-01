@@ -1,7 +1,6 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { qorToEvmAddress } from "@liro/envelope";
-import { fetchEvmWindow } from "@qorechain/sdk";
 import {
   type Abi,
   BaseError,
@@ -33,6 +32,7 @@ import { safeFetch } from "./http.js";
 import type { Identity } from "./keys.js";
 import { evmTransport, NETWORK_POLICY } from "./policy.js";
 import { redactShort } from "./redact.js";
+import { type EvmWindow, readEvmWindow } from "./window.js";
 
 const ARTIFACT = fileURLToPath(
   new URL("../../../contracts/out/LiroDataRoom.sol/LiroDataRoom.json", import.meta.url),
@@ -216,7 +216,7 @@ export function classifyEvmError(err: unknown): EvmFailure {
 }
 
 /** The planner's view of the node. The real one speaks viem and REST; tests hand in fakes. */
-export type EvmWindow = Awaited<ReturnType<typeof fetchEvmWindow>>;
+export type { EvmWindow };
 export interface PlanRpc {
   hasCode(address: Hex): Promise<boolean>;
   /** Throws a viem error if the call would revert or the RPC fails: see classifyEvmError. */
@@ -250,7 +250,7 @@ export function viemPlanRpc(net: Network): PlanRpc {
     estimateGas: (a) => pub.estimateGas(a),
     gasPrice: () => pub.getGasPrice(),
     maxPriorityFeePerGas: () => pub.estimateMaxPriorityFeePerGas(),
-    window: (address) => fetchEvmWindow({ rest: net.rest, address, fetch: safeFetch }),
+    window: (address) => readEvmWindow(net, address),
   };
 }
 

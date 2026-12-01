@@ -1,11 +1,40 @@
+// The library surface of @liro/signer: what a service (the gas sponsor, the indexer, the gateway client) may import.
+// DELIBERATELY KEY-FREE: nothing here takes or returns a mnemonic, a seed or a signing key. The CLI and the bridge
+// keep key handling inside the package; a service gets its key from the keystore or fd key source (SPEC-KEYS), never
+// from readMnemonic. A test fails if this list gains a key-handling name.
 export const PACKAGE = "@liro/signer";
 
+export { evmPublicClient } from "./clients.js";
 export {
-  assertCardFresh,
-  DEFAULT_MAX_CARD_AGE_MS,
-  issueCard,
-  verifyCardAgainstChain,
-} from "./card.js";
-export { type ChainState, readChainState } from "./chain.js";
-export { type Network, networkFromEnv, readMnemonic, SignerError } from "./config.js";
-export { deriveIdentity, type Identity } from "./keys.js";
+  assertSendAllowed,
+  type Network,
+  networkFromEnv,
+  profileOrRefuse,
+  SignerError,
+} from "./config.js";
+export {
+  assertPlausibleNodePrice,
+  COSMOS_GAS_PRICE,
+  DEFAULT_FEE_MODE,
+  EIP1559_MAX_FEE_PCT,
+  EIP1559_TIP_WEI,
+  EVM_CALL_GAS_LIMIT_PCT,
+  EVM_DEPLOY_GAS_LIMIT_PCT,
+  evmCallGasLimit,
+  evmDeployGasLimit,
+  exactHybridGas,
+  type FeeMode,
+  type FeeQuote,
+  feeUqor,
+  NODE_GAS_PRICE_MAX_WEI,
+  NODE_GAS_PRICE_MIN_WEI,
+  parseFeeMode,
+  quoteFees,
+  WEI_PER_UQOR,
+  weiToUqorCeil,
+} from "./gas.js";
+export { fetchJson, type JsonResponse, safeFetch } from "./http.js";
+export { assertNetworkEndpoints } from "./net.js";
+export { evmTransport, NETWORK_POLICY } from "./policy.js";
+export { escapeControl, redact, redactShort, safeJson } from "./redact.js";
+export { type EvmWindow, readEvmWindow } from "./window.js";

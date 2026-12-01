@@ -9,8 +9,7 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json && node scripts/bundle.mjs",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
-    "start": "node ./dist/cli.js"
+    "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
     "@cosmjs/stargate": "^0.39.0",
@@ -22,5 +21,16 @@
   },
   "devDependencies": {
     "esbuild": "^0.25.12"
-  }
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ]
 }

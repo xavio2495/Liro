@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { FILE_LIMITS, LiroError, pinnedContractInfo, qorToEvmAddress } from "@liro/envelope";
 import type { RecipientCard } from "@qorechain/qoreseal";
-import { fetchEvmWindow, generateMnemonic } from "@qorechain/sdk";
+import { generateMnemonic } from "@qorechain/sdk";
 import { bytesToHex } from "viem";
 import { type ArgSpec, type Parsed, parseArgs, parseWindow } from "./args.js";
 import { issueCard, parseMaxAgeDays, verifyCardAgainstChain } from "./card.js";
@@ -61,6 +61,7 @@ import {
   resolvePin,
   verifyEnvelopeFile,
 } from "./verify.js";
+import { readEvmWindow } from "./window.js";
 
 const PACKAGE_DIR = fileURLToPath(new URL("../", import.meta.url));
 
@@ -119,7 +120,7 @@ async function txStep(step: Step, p: Parsed, extra: ExtraOpts = {}) {
   }
   let closes: unknown;
   if (step === "close-window") {
-    const w = await fetchEvmWindow({ rest: net.rest, address: id.address, fetch: safeFetch });
+    const w = await readEvmWindow(net, id.address);
     closes = JSON.parse(JSON.stringify(w, (_k, v) => (typeof v === "bigint" ? v.toString() : v)));
     if (!w.found || !w.live) {
       const none = new SignerError(
@@ -512,7 +513,7 @@ async function main(argv: string[]) {
       const net = networkFromEnv();
       await assertDianaEndpoints(net);
       const id = await deriveIdentity(readMnemonic());
-      const w = await fetchEvmWindow({ rest: net.rest, address: id.address, fetch: safeFetch });
+      const w = await readEvmWindow(net, id.address);
       json(JSON.parse(JSON.stringify(w, (_k, v) => (typeof v === "bigint" ? v.toString() : v))));
       return;
     }
