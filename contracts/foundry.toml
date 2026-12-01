@@ -8,3 +8,39 @@ solc_version = "0.8.28"
 evm_version = "cancun"
 optimizer = true
 optimizer_runs = 200
+
+# Default profile: V1 (frozen, deployed). V2 lives in src/v2 and test/v2 and builds only under
+# FOUNDRY_PROFILE=v2, so V1 artifacts and the pinned code hash never change.
+skip = ["src/v2/**", "test/v2/**", "script/v2/**"]
+
+[profile.v2]
+src = "src/v2"
+test = "test/v2"
+script = "script/v2"
+out = "out-v2"
+cache_path = "cache-v2"
+libs = ["lib"]
+skip = []
+solc_version = "0.8.28"
+evm_version = "cancun"            # pinned: CLZ is invalid on diana, BLOBBASEFEE panics the node
+optimizer = true
+optimizer_runs = 200
+via_ir = true
+cbor_metadata = false
+bytecode_hash = "none"
+isolate = true                    # every top-level call is its own transaction: real SSTORE, cold-access and intrinsic gas
+gas_snapshot_check = false        # CI sets FORGE_SNAPSHOT_CHECK=true
+snapshots = "snapshots-v2"
+
+[profile.v2.fuzz]
+runs = 1000
+max_test_rejects = 262144
+
+[profile.v2.invariant]
+runs = 256
+depth = 100
+fail_on_revert = false
+show_metrics = true
+
+[profile.v2.fmt]
+line_length = 120
