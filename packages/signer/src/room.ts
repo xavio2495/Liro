@@ -9,6 +9,7 @@ import {
   type KeyResolver,
   LIRO,
   manifestHash,
+  mldsaKeyFingerprint,
   openDocument,
   qorToEvmAddress,
   sealDocument,
@@ -282,6 +283,13 @@ export interface OpenFileArgs {
   resolver: KeyResolver;
   /** Default: the envelope path with `.envelope` replaced by `.plaintext`. */
   outFile?: string;
+  /**
+   * The room owner pinned for this contract (address and ML-DSA key fingerprint): the default deployment has one.
+   * With it, a document uploaded by anyone else is refused, and so is a registry answer whose ML-DSA key for the owner
+   * has another fingerprint (a gateway lying about the key). Without it (a contract of your own) the key is whatever
+   * the registry says, and the summary says so.
+   */
+  ownerPin?: { address: string; keyFingerprint: string };
 }
 
 export interface OpenSummary {
@@ -293,7 +301,35 @@ export interface OpenSummary {
   outFile: string;
   /** Does the contract currently list a live grant for this account? (Logging only: it does not gate decryption.) */
   grantLive: boolean | null;
+  /** "matched": the uploader is the pinned owner and its ML-DSA key has the pinned fingerprint. "none": no pin for this contract. */
+  ownerPin: "matched" | "none";
   warnings: string[];
+}
+
+/** A resolver that checks the pinned owner's ML-DSA key fingerprint every time that key is looked up. */
+function pinnedResolver(
+  inner: KeyResolver,
+  pin: { address: string; keyFingerprint: string },
+  seen: { checked: boolean; error?: SignerError },
+): KeyResolver {
+  return {
+    async resolve(address) {
+      const entry = await inner.resolve(address);
+      if (address === pin.address && entry?.mldsaPublicKey) {
+        const got = mldsaKeyFingerprint(entry.mldsaPublicKey);
+        if (got.toLowerCase() !== pin.keyFingerprint.toLowerCase()) {
+          // openDocument reports any resolver failure as RESOLVER_FAILED: keep the real reason to rethrow it
+          seen.error = new SignerError(
+            "OWNER_KEY_MISMATCH",
+            `the registry returned an ML-DSA key with fingerprint ${got} for the owner ${address}, not the pinned ${pin.keyFingerprint}: a lying gateway, or the owner rotated the key (then the pin must be updated)`,
+          );
+          throw seen.error;
+        }
+        seen.checked = true;
+      }
+      return entry;
+    },
+  };
 }
 
 /** Open a document using the contract's record as the source of uploader, anchor and epoch. Sends no transaction. */
@@ -323,22 +359,36 @@ export async function openFile(a: OpenFileArgs): Promise<OpenSummary> {
   const bodyCiphertext = new Uint8Array(readBounded(bodyFile, READ_LIMITS.body, "body"));
   // Everything below that decides trust comes from the contract record, never from the envelope.
   const expectedUploader = evmToQorAddress(record.uploader);
-  const opened = await openDocument({
-    envelope,
-    bodyCiphertext,
-    expected: {
-      chainId: a.net.chainId,
-      appId: APP_ID,
-      purpose: PURPOSE,
-      expectedUploader,
-      currentEpoch: record.epoch,
-      expectedManifestHash: record.manifestHash,
-      expectedMemberSetDigest: record.memberSetDigest,
-      docId: a.docId,
-    },
-    me: { address: a.id.address, keys: a.id.seal },
-    resolver: a.resolver,
-  });
+  if (a.ownerPin && expectedUploader !== a.ownerPin.address) {
+    throw new SignerError(
+      "OWNER_KEY_MISMATCH",
+      `the contract says ${expectedUploader} uploaded this document, not the pinned owner ${a.ownerPin.address}`,
+    );
+  }
+  const pinSeen: { checked: boolean; error?: SignerError } = { checked: false };
+  const resolver = a.ownerPin ? pinnedResolver(a.resolver, a.ownerPin, pinSeen) : a.resolver;
+  const opened = await (async () => {
+    try {
+      return await openDocument({
+        envelope,
+        bodyCiphertext,
+        expected: {
+          chainId: a.net.chainId,
+          appId: APP_ID,
+          purpose: PURPOSE,
+          expectedUploader,
+          currentEpoch: record.epoch,
+          expectedManifestHash: record.manifestHash,
+          expectedMemberSetDigest: record.memberSetDigest,
+          docId: a.docId,
+        },
+        me: { address: a.id.address, keys: a.id.seal },
+        resolver,
+      });
+    } catch (err) {
+      throw pinSeen.error ?? err;
+    }
+  })();
   const m = envelope.manifest;
   const warnings: string[] = [];
   if (!equal(m.body.hash, record.bodyHash)) {
@@ -372,6 +422,7 @@ export async function openFile(a: OpenFileArgs): Promise<OpenSummary> {
     plaintextBytes: opened.plaintext.length,
     outFile,
     grantLive,
+    ownerPin: a.ownerPin && pinSeen.checked ? "matched" : "none",
     warnings,
   };
 }

@@ -3,7 +3,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { FILE_LIMITS, LiroError, qorToEvmAddress } from "@liro/envelope";
+import { FILE_LIMITS, LiroError, pinnedContractInfo, qorToEvmAddress } from "@liro/envelope";
 import type { RecipientCard } from "@qorechain/qoreseal";
 import { fetchEvmWindow, generateMnemonic } from "@qorechain/sdk";
 import { bytesToHex } from "viem";
@@ -573,6 +573,7 @@ async function main(argv: string[]) {
       const id = await deriveIdentity(readMnemonic());
       // Trust root: the contract's runtime code must be the one we expect before any record from it is believed.
       const pinned = await assertCodeHash(net, contract, p.options.get("--expect-codehash"));
+      const ownerPin = pinnedContractInfo(contract, null).pinnedOwner;
       json({
         ...pinned,
         ...(await openFile({
@@ -582,6 +583,8 @@ async function main(argv: string[]) {
           docId: parseDocId(doc),
           chain: viemRoomChain(net, contract),
           resolver: restResolver({ net }),
+          // the default deployment carries the owner pin; a contract of your own has none
+          ...(ownerPin ? { ownerPin } : {}),
           ...(p.options.get("--body")
             ? { bodyFile: resolve(p.options.get("--body") as string) }
             : {}),

@@ -9,7 +9,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { isLiroError, type KeyResolver } from "@liro/envelope";
+import { isLiroError, type KeyResolver, mldsaKeyFingerprint } from "@liro/envelope";
 import { generateMnemonic } from "@qorechain/sdk";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { issueCard } from "../src/card.js";
@@ -420,5 +420,53 @@ describe("cards directory", () => {
       /503/,
     );
     await expect(r.resolve("QOR1UPPER")).rejects.toThrow(SignerError);
+  });
+});
+
+describe("SEC-05: open pins the room owner's key", () => {
+  const open = async (over: {
+    pin?: { address: string; keyFingerprint: string };
+    registry?: Identity[];
+    uploader?: Identity;
+  }) => {
+    const { summary, docId } = await sealDoc();
+    const chain = fakeChain(
+      new Map([[Buffer.from(docId).toString("hex"), recordOf(summary, over.uploader ?? owner)]]),
+    );
+    return openFile({
+      id: alice,
+      net: NET,
+      envelopeFile: summary.envelopeFile,
+      docId,
+      chain,
+      resolver: fakeResolver(over.registry ?? [owner, alice, bob]),
+      outFile: join(dir, `pin-plain${n++}`),
+      ...(over.pin ? { ownerPin: over.pin } : {}),
+    });
+  };
+  const pinFor = (who: Identity) => ({
+    address: who.address,
+    keyFingerprint: mldsaKeyFingerprint(who.pqc.publicKey),
+  });
+
+  it("without a pin (a contract of your own) the summary says there was none", async () => {
+    expect((await open({})).ownerPin).toBe("none");
+  });
+
+  it("with the right pin the document opens and the summary says it matched", async () => {
+    expect((await open({ pin: pinFor(owner) })).ownerPin).toBe("matched");
+  });
+
+  it("a registry that returns a DIFFERENT ML-DSA key for the owner is refused (a lying gateway)", async () => {
+    // the pin was taken from outsider's key; the registry answers with owner's real key under owner's address
+    const pin = {
+      address: owner.address,
+      keyFingerprint: mldsaKeyFingerprint(outsider.pqc.publicKey),
+    };
+    expect(await code(open({ pin }))).toBe("OWNER_KEY_MISMATCH");
+  });
+
+  it("a document uploaded by anyone but the pinned owner is refused before any key is fetched", async () => {
+    expect(await code(open({ pin: pinFor(owner), uploader: bob }))).toBe("OWNER_KEY_MISMATCH");
   });
 });
