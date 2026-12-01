@@ -18,6 +18,7 @@ import type {
 	UploadStatusResponse
 } from '@liro/gateway/api';
 import { type GatewayClient, GatewayError } from './client.ts';
+import { fromB64url, verifierHash } from './tokens.ts';
 
 type Verifier = { kind: string; id: string; h: string };
 interface MockBlob {
@@ -63,12 +64,6 @@ const hex = (b: ArrayBuffer | Uint8Array) =>
 	).join('');
 const sha256Hex = async (b: Uint8Array) =>
 	hex(await crypto.subtle.digest('SHA-256', b as BufferSource));
-const fromB64url = (s: string): Uint8Array => {
-	const pad = '='.repeat((4 - (s.length % 4)) % 4);
-	return Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') + pad), (c) =>
-		c.charCodeAt(0)
-	);
-};
 const rand = (n: number) => hex(crypto.getRandomValues(new Uint8Array(n)));
 const err = (code: string, status: number, message = code) =>
 	new GatewayError(code, message, status);
@@ -383,12 +378,4 @@ export function mockGateway(opts: MockOptions = {}): MockGateway {
 	return api;
 }
 
-/** SHA-256 hex of a token, as the sender registers it (the gateway keeps only this). */
-export async function verifierHash(token: Uint8Array): Promise<string> {
-	return sha256Hex(token);
-}
-export const toB64url = (b: Uint8Array): string =>
-	btoa(String.fromCharCode(...b))
-		.replace(/\+/g, '-')
-		.replace(/\//g, '_')
-		.replace(/=+$/, '');
+export { toB64url, verifierHash } from './tokens.ts';

@@ -1,0 +1,150 @@
+// Every sentence a person sees on the Send, download and share screens, in one place, so the plain-language rules
+// can be tested over all of them (strings.test.ts). Rules (UX-TEARDOWN §3.0): say what happened and what the reader
+// can do; none of the internal nouns outside `proof`; dates come from the chain, never the sender's clock; if a check
+// could not run, say so instead of "verified"; a verdict always carries a word, never colour alone.
+// The `proof` group is the one exception: it sits behind "Show proof" and may use the technical names.
+
+export const FORBIDDEN_OUTSIDE_PROOF = [
+	'envelope',
+	'manifest',
+	'epoch',
+	'hash',
+	'ml-dsa',
+	'kem',
+	'anchor',
+	'commitment',
+	'merkle',
+	'code hash',
+	'gas',
+	'ciphertext',
+	'keypair'
+] as const;
+
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+export const sendCopy = {
+	title: 'Send a file that proves who sent it',
+	lede: 'Anyone you share it with can check it was not changed. Only they can open it.',
+	drop: 'Drop files here',
+	choose: 'Choose files',
+	chooseFolder: 'or a folder',
+	limits: (maxGb: string, days: number) => `Up to ${maxGb} · kept ${plural(days, 'day', 'days')}`,
+	sendDisabled: 'Add a file first',
+	sendDisabledPeople: 'Add at least one person',
+	send: 'Send',
+	remove: (name: string) => `Remove ${name}`,
+	who: 'Who can open it',
+	anyoneWithLink: 'Anyone with the link',
+	specificPeople: 'Specific people',
+	people: 'People',
+	addPerson: 'Add by name or Liro ID',
+	moreOptions: 'More options',
+	expires: 'Available for',
+	expiresOption: (d: number) => plural(d, 'day', 'days'),
+	password: 'Password',
+	passwordNone: 'No password',
+	passwordGenerate: 'Add a password',
+	passwordNote: 'We make a password of words for you. Send it separately from the link.',
+	downloadLimit: 'Limit download sessions',
+	downloadLimitNote: 'Counts people opening it, not how much they download.',
+	downloadLimitNone: 'No limit',
+	message: 'Message',
+	messageNote: 'Optional. Only people who can open the file will see it.',
+	sending: (n: number, size: string) => `Sending ${plural(n, 'file', 'files')} · ${size}`,
+	progress: (pct: number) => `${pct} %`,
+	timeLeft: (s: number) =>
+		s < 60 ? `about ${Math.max(1, Math.round(s))} s left` : `about ${Math.round(s / 60)} min left`,
+	keepOpen: 'Keep this tab open. If it closes, reopen this page and it continues.',
+	cancel: 'Cancel',
+	recording: 'Recording on QoreChain…',
+	ready: 'Ready to share',
+	copyLink: 'Copy link',
+	copied: 'Copied',
+	copyPassword: 'Copy password',
+	passwordOnce: 'Send this separately. We cannot show it again.',
+	recordedOn: (date: string) => `Recorded on QoreChain · ${date}`,
+	availableUntil: (date: string) => `Available until ${date}`,
+	shareMore: 'Share with more people',
+	stopSharing: 'Stop sharing',
+	notifyByEmail: 'Notify by email',
+	notifyNote: 'We send the link only. The password is never in the email.',
+	soleSender: 'Sender not identified',
+	createId: 'Create your Liro ID',
+	createIdNote: 'Optional. It lets people see who sent this.'
+} as const;
+
+export const sendErrors = {
+	tooLarge: (maxGb: string) =>
+		`This is larger than the ${maxGb} limit. Split it or send fewer files.`,
+	unreachable:
+		"We couldn't reach the upload service. Your files haven't left this device. Try again.",
+	paused: (pct: number) => `Upload paused at ${pct} %. Reopen this page to continue.`,
+	notRecorded:
+		"Your files are uploaded but not recorded on QoreChain yet. We'll keep trying. You can share the link once it says Ready.",
+	tooMany: 'Too many sends from this network. Try again later.',
+	generic: 'Something went wrong. Nothing was sent. Try again.'
+} as const;
+
+export const downloadCopy = {
+	checking: 'Checking this file…',
+	fromSender: (name: string) => `A file from ${name}`,
+	fileFromAnonymous: 'A file',
+	authentic: 'Authentic',
+	sentBy: (name: string, shortId: string) => `Sent by ${name} · ${shortId}`,
+	senderUnknown: 'Sender not identified',
+	recordedOn: (date: string) => `Recorded on QoreChain on ${date}`,
+	notChanged: 'Not changed since then',
+	showProof: 'Show proof',
+	hideProof: 'Hide proof',
+	whyTrust: 'Why can I trust this?',
+	whyTrustBody:
+		'The sender signed this file. The signature and the record on QoreChain are checked in your browser. If anything had been changed, the check would fail.',
+	passwordTitle: 'This link needs a password',
+	passwordField: 'Password',
+	passwordContinue: 'Continue',
+	passwordWrong: "That password didn't work.",
+	download: 'Download',
+	downloadAll: 'Download all',
+	downloading: (pct: number) => `Downloading… ${pct} %`,
+	finishing: 'Finishing checks…',
+	downloadFailed: 'Something is wrong with this download. We deleted it.',
+	availableUntil: (date: string) => `Available until ${date}`,
+	sharedWith: (n: number) => `Shared with ${plural(n, 'person', 'people')}`,
+	openWithSigner: 'Open with your Liro signer',
+	expiredTitle: 'This link has expired or was withdrawn by the sender.',
+	mismatchTitle: "This file doesn't match the record on QoreChain. Do not trust it.",
+	unreachableTitle: "We couldn't reach QoreChain to check this file. Try again.",
+	tryAgain: 'Try again',
+	olderVersion: (n: number) =>
+		`A newer version was recorded on QoreChain but is not validly signed. Showing version ${n}.`,
+	expiryNote: 'Expiry hides the file. It does not erase a copy someone already saved.'
+} as const;
+
+export const shareCopy = {
+	title: (name: string) => `Share "${name}"`,
+	people: 'People',
+	add: 'Add',
+	canOpen: 'can open',
+	expires: 'expires',
+	never: 'never',
+	remove: 'Remove',
+	onlyYouSee: 'Only you see this list.',
+	link: 'Link',
+	linkOn: 'On',
+	linkOff: 'Off',
+	copyLink: 'Copy link',
+	stopLink: 'Stop sharing this link',
+	removeNote:
+		'Removing someone stops new downloads and new copies. It cannot take back a file they already saved.',
+	done: 'Done'
+} as const;
+
+/** Behind "Show proof" only: the technical names are allowed here. */
+export const proofCopy = {
+	table: 'The public checks, in order',
+	block: 'Recorded in block',
+	contract: 'Room contract',
+	codeHash: 'Contract code hash',
+	signer: 'Signer key fingerprint',
+	history: 'Version history'
+} as const;

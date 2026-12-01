@@ -1,0 +1,379 @@
+// The Send screen's state machine, with no framework in it so it can be tested directly. The page subscribes to it and
+// copies the snapshot into reactive state. Phases: empty -> ready -> sending -> recording -> done, or error (which
+// can be retried from where it stopped: the sealed data and the upload are kept, and the uploader resumes from the
+// parts the storage already holds).
+import { type ConfigResponse, GatewayError, type GatewayClient } from '../gateway/client.ts';
+import { toB64url, verifierHash } from '../gateway/tokens.ts';
+import { sendCopy, sendErrors } from '../copy/strings.ts';
+import { type PickedFile, type SealedTransfer, type SendEngine } from './engine.ts';
+import { generatePassphrase } from './passphrase.ts';
+import { uploadBlob } from './uploader.ts';
+
+export type Phase = 'empty' | 'ready' | 'sending' | 'recording' | 'done' | 'error';
+export type ErrorKind = 'tooLarge' | 'unreachable' | 'tooMany' | 'notRecorded' | 'generic';
+
+export interface SendResult {
+	/** Path and fragment of the link, without the site origin. */
+	path: string;
+	passphrase?: string;
+	/** Unix seconds: when the file stops being available. */
+	availableUntil: number;
+	/** Unix seconds from the chain. */
+	recordedAt: number;
+	deleteToken: string;
+	blobIds: string[];
+}
+
+export interface FlowState {
+	phase: Phase;
+	files: PickedFile[];
+	mode: 'link' | 'people';
+	people: string[];
+	ttlDays: number;
+	passwordOn: boolean;
+	downloadLimit: number | null;
+	message: string;
+	uploadedBytes: number;
+	totalBytes: number;
+	startedAtMs: number | null;
+	error: { kind: ErrorKind; message: string } | null;
+	fileError: string | null;
+	result: SendResult | null;
+	config: ConfigResponse | null;
+}
+
+export interface CursorStore {
+	save(c: { uploadId: string; uploadCap: string }): void;
+	clear(): void;
+}
+export const memoryCursor = (): CursorStore & {
+	value: { uploadId: string; uploadCap: string } | null;
+} => {
+	const s = {
+		value: null as { uploadId: string; uploadCap: string } | null,
+		save: (c: { uploadId: string; uploadCap: string }) => void (s.value = c),
+		clear: () => void (s.value = null)
+	};
+	return s;
+};
+
+export interface FlowDeps {
+	gateway: GatewayClient;
+	engine: SendEngine;
+	cursor?: CursorStore;
+	sleep?: (ms: number) => Promise<void>;
+	now?: () => number;
+}
+
+const fmtGb = (bytes: number) =>
+	bytes >= 1024 ** 3
+		? `${+(bytes / 1024 ** 3).toFixed(1)} GB`
+		: `${Math.round(bytes / 1024 ** 2)} MB`;
+export const formatSize = (bytes: number) =>
+	bytes >= 1024 ** 3
+		? `${(bytes / 1024 ** 3).toFixed(1)} GB`
+		: bytes >= 1024 ** 2
+			? `${(bytes / 1024 ** 2).toFixed(1)} MB`
+			: `${Math.max(1, Math.round(bytes / 1024))} KB`;
+
+export class SendFlow {
+	private s: FlowState = {
+		phase: 'empty',
+		files: [],
+		mode: 'link',
+		people: [],
+		ttlDays: 7,
+		passwordOn: false,
+		downloadLimit: null,
+		message: '',
+		uploadedBytes: 0,
+		totalBytes: 0,
+		startedAtMs: null,
+		error: null,
+		fileError: null,
+		result: null,
+		config: null
+	};
+	private listeners = new Set<() => void>();
+	private ctl: AbortController | null = null;
+	private sealed: SealedTransfer | null = null;
+	private upload: {
+		uploadId: string;
+		uploadCap: string;
+		expiresAt: number;
+		blobs: Awaited<ReturnType<GatewayClient['initUpload']>>['blobs'];
+	} | null = null;
+	private passphrase: string | undefined;
+	private completedAt: number | null = null;
+	private readonly deps: Required<Omit<FlowDeps, 'cursor'>> & { cursor?: CursorStore };
+
+	constructor(deps: FlowDeps) {
+		this.deps = {
+			sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+			now: () => Math.floor(Date.now() / 1000),
+			...deps
+		};
+	}
+
+	get state(): Readonly<FlowState> {
+		return this.s;
+	}
+	subscribe(fn: () => void): () => void {
+		this.listeners.add(fn);
+		return () => void this.listeners.delete(fn);
+	}
+	private set(patch: Partial<FlowState>) {
+		this.s = { ...this.s, ...patch };
+		for (const l of this.listeners) l();
+	}
+
+	async init() {
+		try {
+			const config = await this.deps.gateway.config();
+			this.set({ config, ttlDays: config.defaultTtlDays });
+		} catch {
+			this.set({ error: { kind: 'unreachable', message: sendErrors.unreachable } });
+		}
+	}
+
+	get canSend(): boolean {
+		return (
+			(this.s.phase === 'ready' || this.s.phase === 'error') &&
+			this.s.files.length > 0 &&
+			(this.s.mode === 'link' || this.s.people.length > 0)
+		);
+	}
+	get disabledReason(): string | null {
+		if (this.s.files.length === 0) return sendCopy.sendDisabled;
+		if (this.s.mode === 'people' && this.s.people.length === 0) return sendCopy.sendDisabledPeople;
+		return null;
+	}
+
+	addFiles(list: PickedFile[]) {
+		if (this.s.phase !== 'empty' && this.s.phase !== 'ready' && this.s.phase !== 'error') return;
+		const files = [...this.s.files, ...list];
+		const total = files.reduce((n, f) => n + f.size, 0);
+		const max = this.s.config?.maxBlobBytes ?? Number.POSITIVE_INFINITY;
+		if (total > max) {
+			this.set({ fileError: sendErrors.tooLarge(fmtGb(max)) });
+			return;
+		}
+		this.set({
+			files,
+			fileError: null,
+			phase: files.length ? 'ready' : 'empty',
+			error: this.s.phase === 'error' ? null : this.s.error
+		});
+	}
+	removeFile(i: number) {
+		const files = this.s.files.filter((_, j) => j !== i);
+		this.set({ files, fileError: null, phase: files.length ? 'ready' : 'empty' });
+	}
+	setMode(mode: 'link' | 'people') {
+		this.set({ mode });
+	}
+	addPerson(id: string) {
+		const v = id.trim();
+		if (!v || this.s.people.includes(v)) return;
+		this.set({ people: [...this.s.people, v] });
+	}
+	removePerson(id: string) {
+		this.set({ people: this.s.people.filter((p) => p !== id) });
+	}
+	setTtl(days: number) {
+		if (this.s.config?.ttlDays.includes(days)) this.set({ ttlDays: days });
+	}
+	setPassword(on: boolean) {
+		this.set({ passwordOn: on });
+		this.passphrase = on ? generatePassphrase() : undefined;
+	}
+	setLimit(n: number | null) {
+		this.set({ downloadLimit: n });
+	}
+	setMessage(m: string) {
+		this.set({ message: m.slice(0, 2000) });
+	}
+
+	/** Start, or continue after an error from where it stopped. */
+	async send() {
+		if (!this.canSend) return;
+		const ctl = new AbortController();
+		this.ctl = ctl;
+		this.set({ phase: 'sending', error: null, startedAtMs: this.s.startedAtMs ?? Date.now() });
+		try {
+			if (!this.sealed) {
+				this.sealed = await this.deps.engine.seal(
+					{
+						files: this.s.files,
+						mode: this.s.mode,
+						people: this.s.people,
+						...(this.passphrase ? { passphrase: this.passphrase } : {}),
+						...(this.s.message ? { message: this.s.message } : {}),
+						ttlDays: this.s.ttlDays,
+						downloadLimit: this.s.downloadLimit
+					},
+					ctl.signal
+				);
+			}
+			const sealed = this.sealed;
+			const total = sealed.blobs.reduce((n, b) => n + b.bytes.length, 0);
+			this.set({ totalBytes: total });
+			if (!this.upload) {
+				const fetchH = await verifierHash(sealed.fetchToken);
+				const delH = await verifierHash(sealed.deleteToken);
+				const kind = this.s.mode === 'link' ? 'link' : 'member';
+				this.upload = await this.deps.gateway.initUpload({
+					blobs: sealed.blobs.map((b) => ({
+						role: b.role,
+						size: b.bytes.length,
+						ttlDays: this.s.ttlDays,
+						...(b.role === 'body' ? { downloadLimit: this.s.downloadLimit } : {}),
+						fetchVerifiers: [{ kind, id: kind === 'link' ? 'l' : 'm', h: fetchH }],
+						deleteVerifier: delH
+					}))
+				});
+				this.deps.cursor?.save({
+					uploadId: this.upload.uploadId,
+					uploadCap: this.upload.uploadCap
+				});
+			}
+			const up = this.upload;
+			const doneBytes = new Map<string, number>();
+			const uploadedParts: { blobId: string; parts: { partNumber: number; etag: string }[] }[] = [];
+			for (let i = 0; i < sealed.blobs.length; i++) {
+				const blob = up.blobs[i]!;
+				const r = await uploadBlob(
+					this.deps.gateway,
+					up.uploadId,
+					up.uploadCap,
+					blob,
+					(sealed.blobs[i] as { bytes: Uint8Array }).bytes,
+					{
+						signal: ctl.signal,
+						sleep: this.deps.sleep,
+						onProgress: (n) => {
+							doneBytes.set(blob.blobId, n);
+							let sum = 0;
+							for (const v of doneBytes.values()) sum += v;
+							this.set({ uploadedBytes: sum });
+						}
+					}
+				);
+				uploadedParts.push(r);
+			}
+			let complete = await this.deps.gateway.completeUpload(up.uploadId, up.uploadCap, {
+				blobs: uploadedParts
+			});
+			// large blobs are checked on the service for a while: poll until every blob is ready
+			for (
+				let tries = 0;
+				complete.blobs.some((b) => b.state === 'verifying') && tries < 600;
+				tries++
+			) {
+				await this.deps.sleep(1_000);
+				if (ctl.signal.aborted) throw ctl.signal.reason ?? new Error('cancelled');
+				complete = await this.deps.gateway.completeUpload(up.uploadId, up.uploadCap, {
+					blobs: uploadedParts
+				});
+			}
+			const expiresAt = Math.min(...complete.blobs.map((b) => b.expiresAt));
+			this.completedAt = expiresAt;
+			this.set({ phase: 'recording' });
+			let recorded: Awaited<ReturnType<SendEngine['record']>>;
+			try {
+				recorded = await this.deps.engine.record(sealed, ctl.signal);
+			} catch (e) {
+				if (ctl.signal.aborted) throw e;
+				throw Object.assign(new Error('not recorded'), { notRecorded: true });
+			}
+			this.deps.cursor?.clear();
+			this.set({
+				phase: 'done',
+				result: {
+					path: `/d/${sealed.docId}${sealed.fragment}`,
+					...(this.passphrase ? { passphrase: this.passphrase } : {}),
+					availableUntil: this.completedAt ?? expiresAt,
+					recordedAt: recorded.recordedAt,
+					deleteToken: toB64url(sealed.deleteToken),
+					blobIds: up.blobs.map((b) => b.blobId)
+				}
+			});
+		} catch (e) {
+			if (ctl.signal.aborted) return;
+			this.fail(e);
+		}
+	}
+
+	private fail(e: unknown) {
+		let kind: ErrorKind = 'generic';
+		if ((e as { notRecorded?: boolean }).notRecorded) kind = 'notRecorded';
+		else if (e instanceof GatewayError) {
+			if (e.code === 'TOO_LARGE') kind = 'tooLarge';
+			else if (e.status === 429) kind = 'tooMany';
+			else if (e.status === 0 || e.status >= 500) kind = 'unreachable';
+		} else if (e instanceof TypeError) kind = 'unreachable';
+		const pct = this.s.totalBytes
+			? Math.round((this.s.uploadedBytes / this.s.totalBytes) * 100)
+			: 0;
+		const message =
+			kind === 'tooLarge'
+				? sendErrors.tooLarge(fmtGb(this.s.config?.maxBlobBytes ?? 0))
+				: kind === 'unreachable'
+					? this.s.uploadedBytes > 0
+						? sendErrors.paused(pct)
+						: sendErrors.unreachable
+					: kind === 'tooMany'
+						? sendErrors.tooMany
+						: kind === 'notRecorded'
+							? sendErrors.notRecorded
+							: sendErrors.generic;
+		this.set({ phase: 'error', error: { kind, message } });
+	}
+
+	/** Stop an upload in progress and remove what was uploaded. */
+	async cancel() {
+		this.ctl?.abort(new Error('cancelled'));
+		const up = this.upload;
+		this.upload = null;
+		this.sealed = null;
+		this.deps.cursor?.clear();
+		this.set({
+			phase: this.s.files.length ? 'ready' : 'empty',
+			uploadedBytes: 0,
+			totalBytes: 0,
+			startedAtMs: null,
+			error: null
+		});
+		if (up) await this.deps.gateway.abortUpload(up.uploadId, up.uploadCap).catch(() => {});
+	}
+
+	reset() {
+		this.sealed = null;
+		this.upload = null;
+		this.passphrase = undefined;
+		this.completedAt = null;
+		this.set({
+			phase: 'empty',
+			files: [],
+			people: [],
+			passwordOn: false,
+			downloadLimit: null,
+			message: '',
+			uploadedBytes: 0,
+			totalBytes: 0,
+			startedAtMs: null,
+			error: null,
+			fileError: null,
+			result: null
+		});
+	}
+
+	/** Seconds left at the current rate, or null while it is too early to say. */
+	secondsLeft(): number | null {
+		const { uploadedBytes, totalBytes, startedAtMs } = this.s;
+		if (!startedAtMs || uploadedBytes <= 0) return null;
+		const elapsed = (Date.now() - startedAtMs) / 1000;
+		if (elapsed < 1) return null;
+		return ((totalBytes - uploadedBytes) / uploadedBytes) * elapsed;
+	}
+}
