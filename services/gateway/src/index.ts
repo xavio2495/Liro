@@ -2,6 +2,7 @@ export { createApp, storageOrigins } from "./app.js";
 export * from "./chain.js";
 export type { Config } from "./config.js";
 export { ConfigError, parseConfig } from "./config.js";
+export { DocService } from "./docs.js";
 export type { GatewayOverrides } from "./gateway.js";
 export { createGateway } from "./gateway.js";
 export { GatewayService } from "./service.js";

@@ -15,7 +15,7 @@ export const ROOM_FLAG = {
 } as const;
 
 export interface DocumentRecord {
-  manifestHash: string; // bytes32 hex; all zeros for an unknown document
+  manifestHash: string; // bytes32 as 64 lowercase hex (no 0x); all zeros for an unknown document
   epoch: bigint;
   formatVersion: number;
   /** 0 = unknown document. */
@@ -32,12 +32,17 @@ export interface ChainReader {
   getDocument(roomId: string, docId: string): Promise<DocumentRecord>;
   /** Revocation timestamps per leaf (0 = not revoked). */
   isRevoked(roomId: string, docId: string, leaves: string[]): Promise<bigint[]>;
+  /**
+   * The manifest hash anchored at a given epoch, or null. `getDocument` only holds the latest epoch; older epochs come
+   * from the DocumentAnchored events (indexer or logs). Optional: a reader without it can only confirm the latest epoch.
+   */
+  getAnchoredHash?(roomId: string, docId: string, epoch: number): Promise<string | null>;
   roleOf(roomId: string, account: string): Promise<number>;
   getRoomFlags(roomId: string): Promise<number>;
   latestBlock(): Promise<bigint>;
 }
 
-const ZERO32 = `0x${"0".repeat(64)}`;
+const ZERO32 = "0".repeat(64);
 export const UNKNOWN_DOCUMENT: DocumentRecord = {
   manifestHash: ZERO32,
   epoch: 0n,
@@ -57,8 +62,18 @@ export class StubChainReader implements ChainReader {
   private readonly flags = new Map<string, number>();
   block = 0n;
 
+  private readonly history = new Map<string, string>();
+
   setDocument(roomId: string, docId: string, rec: DocumentRecord): void {
     this.docs.set(`${roomId}:${docId}`, rec);
+    this.history.set(`${roomId}:${docId}:${rec.epoch}`, rec.manifestHash);
+  }
+  /** Records an older epoch's anchored hash (what the events would give). */
+  setAnchoredHash(roomId: string, docId: string, epoch: number, manifestHash: string): void {
+    this.history.set(`${roomId}:${docId}:${epoch}`, manifestHash);
+  }
+  async getAnchoredHash(roomId: string, docId: string, epoch: number): Promise<string | null> {
+    return this.history.get(`${roomId}:${docId}:${epoch}`) ?? null;
   }
   revoke(roomId: string, docId: string, leaf: string, at = 1n): void {
     this.revoked.set(`${roomId}:${docId}:${leaf}`, at);

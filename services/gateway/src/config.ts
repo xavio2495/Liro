@@ -33,6 +33,8 @@ export interface Config {
   publicBaseUrl: string;
   allowedOrigins: string[];
   trustedProxies: string[];
+  /** Network label returned by the resolve endpoint. */
+  networkId: string;
   dataDir: string;
   storage: StorageConfig;
   limits: {
@@ -53,6 +55,10 @@ export interface Config {
     singlePutTtl: number;
     getUrlTtl: number;
     downloadSessionTtl: number;
+    /** An unanchored docId registration is dropped after this. */
+    unanchoredTtl: number;
+    /** Per-docId cap on unanchored candidates (eviction would let an attacker evict the real one). */
+    maxDocCandidates: number;
     tombstoneRetention: number;
     reminderLead: number;
     verifyOnComplete: boolean;
@@ -198,6 +204,7 @@ export function parseConfig(env: Env): Config {
     publicBaseUrl,
     allowedOrigins,
     trustedProxies: list(env, "TRUSTED_PROXIES"),
+    networkId: read(env, "NETWORK_ID") ?? "qorechain-diana",
     dataDir: read(env, "DATA_DIR") ?? "./data",
     storage,
     limits: {
@@ -220,6 +227,8 @@ export function parseConfig(env: Env): Config {
       singlePutTtl: 600,
       getUrlTtl: 300,
       downloadSessionTtl: int(env, "DOWNLOAD_SESSION_TTL", DAY, 60, 7 * DAY),
+      unanchoredTtl: DAY,
+      maxDocCandidates: int(env, "MAX_DOC_CANDIDATES", 64, 1, 4096),
       tombstoneRetention: 30 * DAY,
       reminderLead: 2 * DAY,
       verifyOnComplete: bool(env, "VERIFY_ON_COMPLETE", true),

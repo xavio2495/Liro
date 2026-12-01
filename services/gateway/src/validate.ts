@@ -6,6 +6,7 @@ import type {
   InitUploadRequest,
   PartsRequest,
   PatchRequest,
+  RegisterDocRequest,
   TokenRequest,
 } from "./api.js";
 import { ApiError } from "./errors.js";
@@ -89,8 +90,8 @@ export function parseInit(body: unknown, maxBlobs = 16): InitUploadRequest {
   if (blobs.length === 0) bad("blobs must not be empty");
   const out: InitUploadRequest = { blobs };
   if (o.roomId !== undefined) {
-    if (typeof o.roomId !== "string" || !/^0x[0-9a-f]{64}$/.test(o.roomId))
-      bad("roomId must be 0x + 64 hex");
+    if (typeof o.roomId !== "string" || !HEX64.test(o.roomId))
+      bad("roomId must be 64 lowercase hex characters");
     out.roomId = o.roomId as string;
   }
   return out;
@@ -151,4 +152,39 @@ export function parsePatch(body: unknown): PatchRequest {
   }
   if (Object.keys(out).length === 0) bad("nothing to change");
   return out;
+}
+
+export function parseRegister(body: unknown): RegisterDocRequest {
+  const o = rec(body, "request", [
+    "roomId",
+    "epoch",
+    "manifestHash",
+    "envelopeBlobId",
+    "rosterBlobId",
+    "bodyBlobId",
+    "sidecars",
+    "sizePadded",
+  ]);
+  const blobId = (v: unknown, what: string): string => {
+    if (typeof v !== "string" || !BLOB_ID.test(v)) return bad(`${what} is invalid`);
+    return v;
+  };
+  const out: RegisterDocRequest = {
+    roomId: hex64(o.roomId, "roomId"),
+    epoch: uint(o.epoch, "epoch", 0, 1_000_000),
+    manifestHash: hex64(o.manifestHash, "manifestHash"),
+    envelopeBlobId: blobId(o.envelopeBlobId, "envelopeBlobId"),
+    bodyBlobId: blobId(o.bodyBlobId, "bodyBlobId"),
+    sizePadded: uint(o.sizePadded, "sizePadded", 1),
+  };
+  if (o.rosterBlobId !== undefined) out.rosterBlobId = blobId(o.rosterBlobId, "rosterBlobId");
+  if (o.sidecars !== undefined) {
+    out.sidecars = arr(o.sidecars, "sidecars", 16).map((x) => blobId(x, "sidecars[]"));
+  }
+  return out;
+}
+
+export function parseDocId(v: string): string {
+  if (!HEX64.test(v)) throw new ApiError("NOT_FOUND", "not found");
+  return v;
 }

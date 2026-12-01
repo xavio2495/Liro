@@ -52,6 +52,24 @@ export interface BlobRow {
   reminded: boolean;
 }
 
+export interface DocRow {
+  docId: string;
+  epoch: number;
+  manifestHash: string;
+  uploadId: string;
+  roomId: string;
+  envelopeBlob: string;
+  rosterBlob: string | null;
+  bodyBlob: string;
+  sidecars: string[];
+  sizePadded: number;
+  state: "unanchored" | "anchored";
+  createdAt: number;
+  /** An unanchored registration is dropped at this time. */
+  expiresAt: number;
+  checkedAt: number;
+}
+
 export interface VerifierRow {
   blobId: string;
   kind: VerifierKind;
@@ -111,6 +129,15 @@ export interface GatewayStore {
   pendingEvents(limit: number): Promise<OutboxEvent[]>;
   markDelivered(seqs: number[], at: number): Promise<void>;
   totalReadyBytes(): Promise<number>;
+  /** Candidates are keyed by (docId, epoch, manifestHash, uploadId). `full` when the per-docId cap is reached. */
+  insertDoc(row: DocRow, maxCandidates: number): Promise<"created" | "exists" | "full">;
+  getDocRows(docId: string): Promise<DocRow[]>;
+  liveUnanchoredDocs(now: number, limit: number): Promise<DocRow[]>;
+  markDocChecked(row: DocRow, now: number): Promise<void>;
+  /** Anchors one candidate and removes every other row for the same (docId, epoch). */
+  anchorDoc(row: DocRow): Promise<void>;
+  deleteDoc(row: DocRow): Promise<void>;
+  purgeDocs(now: number): Promise<number>;
   close(): void;
 }
 
@@ -143,6 +170,15 @@ const MIGRATIONS: string[] = [
     seq INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, blob_id TEXT NOT NULL,
     at INTEGER NOT NULL, delivered_at INTEGER);
   CREATE INDEX outbox_pending ON events_outbox(delivered_at);
+  `,
+  `
+  CREATE TABLE docs(
+    doc_id TEXT NOT NULL, epoch INTEGER NOT NULL, manifest_hash TEXT NOT NULL, upload_id TEXT NOT NULL,
+    room_id TEXT NOT NULL, envelope_blob TEXT NOT NULL, roster_blob TEXT, body_blob TEXT NOT NULL,
+    sidecars TEXT NOT NULL, size_padded INTEGER NOT NULL, state TEXT NOT NULL,
+    created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, checked_at INTEGER NOT NULL,
+    PRIMARY KEY(doc_id, epoch, manifest_hash, upload_id));
+  CREATE INDEX docs_state ON docs(state, expires_at);
   `,
 ];
 
@@ -192,6 +228,23 @@ const toBlob = (r: Row): BlobRow => ({
   deleteHash: r.delete_hash as string,
   purgeAt: (r.purge_at as number | null) ?? null,
   reminded: r.reminded === 1,
+});
+
+const toDoc = (r: Row): DocRow => ({
+  docId: r.doc_id as string,
+  epoch: r.epoch as number,
+  manifestHash: r.manifest_hash as string,
+  uploadId: r.upload_id as string,
+  roomId: r.room_id as string,
+  envelopeBlob: r.envelope_blob as string,
+  rosterBlob: (r.roster_blob as string | null) ?? null,
+  bodyBlob: r.body_blob as string,
+  sidecars: JSON.parse(r.sidecars as string) as string[],
+  sizePadded: r.size_padded as number,
+  state: r.state as DocRow["state"],
+  createdAt: r.created_at as number,
+  expiresAt: r.expires_at as number,
+  checkedAt: r.checked_at as number,
 });
 
 const toUpload = (r: Row): UploadRow => ({
@@ -518,6 +571,99 @@ export class SqliteStore implements GatewayStore {
       )
       .get() as { n: number };
     return r.n;
+  }
+
+  async insertDoc(row: DocRow, maxCandidates: number): Promise<"created" | "exists" | "full"> {
+    return this.tx(() => {
+      const same = this.db
+        .prepare(
+          "SELECT 1 FROM docs WHERE doc_id = ? AND epoch = ? AND manifest_hash = ? AND upload_id = ?",
+        )
+        .get(row.docId, row.epoch, row.manifestHash, row.uploadId);
+      if (same) return "exists" as const;
+      const n = this.db
+        .prepare("SELECT COUNT(*) AS n FROM docs WHERE doc_id = ? AND state = 'unanchored'")
+        .get(row.docId) as { n: number };
+      if (n.n >= maxCandidates) return "full" as const;
+      this.db
+        .prepare(
+          `INSERT INTO docs(doc_id, epoch, manifest_hash, upload_id, room_id, envelope_blob, roster_blob, body_blob,
+             sidecars, size_padded, state, created_at, expires_at, checked_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        )
+        .run(
+          row.docId,
+          row.epoch,
+          row.manifestHash,
+          row.uploadId,
+          row.roomId,
+          row.envelopeBlob,
+          row.rosterBlob,
+          row.bodyBlob,
+          JSON.stringify(row.sidecars),
+          row.sizePadded,
+          row.state,
+          row.createdAt,
+          row.expiresAt,
+          row.checkedAt,
+        );
+      return "created" as const;
+    });
+  }
+
+  async getDocRows(docId: string): Promise<DocRow[]> {
+    return (
+      this.db
+        .prepare("SELECT * FROM docs WHERE doc_id = ? ORDER BY epoch, created_at, upload_id")
+        .all(docId) as Row[]
+    ).map(toDoc);
+  }
+
+  async liveUnanchoredDocs(now: number, limit: number): Promise<DocRow[]> {
+    return (
+      this.db
+        .prepare(
+          "SELECT * FROM docs WHERE state = 'unanchored' AND expires_at > ? ORDER BY created_at LIMIT ?",
+        )
+        .all(now, limit) as Row[]
+    ).map(toDoc);
+  }
+
+  async markDocChecked(row: DocRow, now: number): Promise<void> {
+    this.db
+      .prepare(
+        "UPDATE docs SET checked_at = ? WHERE doc_id = ? AND epoch = ? AND manifest_hash = ? AND upload_id = ?",
+      )
+      .run(now, row.docId, row.epoch, row.manifestHash, row.uploadId);
+  }
+
+  async anchorDoc(row: DocRow): Promise<void> {
+    this.tx(() => {
+      this.db
+        .prepare(
+          "DELETE FROM docs WHERE doc_id = ? AND epoch = ? AND NOT (manifest_hash = ? AND upload_id = ?)",
+        )
+        .run(row.docId, row.epoch, row.manifestHash, row.uploadId);
+      this.db
+        .prepare(
+          "UPDATE docs SET state = 'anchored' WHERE doc_id = ? AND epoch = ? AND manifest_hash = ? AND upload_id = ?",
+        )
+        .run(row.docId, row.epoch, row.manifestHash, row.uploadId);
+    });
+  }
+
+  async deleteDoc(row: DocRow): Promise<void> {
+    this.db
+      .prepare(
+        "DELETE FROM docs WHERE doc_id = ? AND epoch = ? AND manifest_hash = ? AND upload_id = ?",
+      )
+      .run(row.docId, row.epoch, row.manifestHash, row.uploadId);
+  }
+
+  async purgeDocs(now: number): Promise<number> {
+    const r = this.db
+      .prepare("DELETE FROM docs WHERE state = 'unanchored' AND expires_at <= ?")
+      .run(now);
+    return Number(r.changes);
   }
 
   close(): void {

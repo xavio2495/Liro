@@ -17,6 +17,8 @@ try {
 }
 
 const gw = createGateway(config, { log });
+// No chain reader is wired yet (it needs the V2 contract ABI): registrations stay "unanchored" and expire after 24 h.
+log("chain_not_configured");
 const server = serve({ fetch: gw.app.fetch, port: config.port, hostname: config.host }, (info) => {
   log("listening", { port: info.port, storage: config.storage.kind, profile: config.profile });
 });
@@ -24,7 +26,7 @@ const server = serve({ fetch: gw.app.fetch, port: config.port, hostname: config.
 void gw.service.runVerifier();
 const timer = setInterval(
   () => {
-    gw.service.sweep().catch(() => log("sweep_error"));
+    gw.sweepAll().catch(() => log("sweep_error"));
   },
   60_000 + Math.floor(Math.random() * 5_000),
 );

@@ -136,3 +136,45 @@ export interface PatchRequest {
   downloadLimit?: number | null;
   withdraw?: true;
 }
+
+// ---- docId resolve and register (SPEC-SERVICES §2.6). A "bytes32" is 64 lowercase hex characters, no 0x prefix. ----
+
+export interface RegisterDocRequest {
+  /** bytes32 */
+  roomId: string;
+  epoch: number;
+  /** bytes32: the manifest hash the sender computed (and anchors). */
+  manifestHash: string;
+  envelopeBlobId: string;
+  rosterBlobId?: string;
+  bodyBlobId: string;
+  sidecars?: string[];
+  /** Must equal the body blob's declared size. */
+  sizePadded: number;
+}
+
+export interface RegisterDocResponse {
+  anchored: boolean;
+  /** When this registration is dropped if it is still not anchored (Unix seconds). */
+  expiresAt: number;
+}
+
+export interface ResolvedEpoch {
+  epoch: number;
+  anchored: boolean;
+  manifestHash: string;
+  envelopeBlobId: string;
+  rosterBlobId?: string;
+  sidecars: string[];
+  bodyBlobId: string;
+  sizePadded: number;
+}
+
+export interface ResolveDocResponse {
+  roomId: string;
+  network: string;
+  /** Whether the current epoch is anchored. A hint only: the page checks the chain itself. */
+  anchored: boolean;
+  current: number;
+  epochs: ResolvedEpoch[];
+}

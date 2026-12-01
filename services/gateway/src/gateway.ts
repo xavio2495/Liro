@@ -1,8 +1,10 @@
 // Wires config, store, storage, service and app. Used by main.ts and by tests.
 import { join } from "node:path";
 import { createApp } from "./app.js";
+import { type ChainReader, StubChainReader } from "./chain.js";
 import { type Clock, systemClock } from "./clock.js";
 import type { Config } from "./config.js";
+import { DocService } from "./docs.js";
 import type { AccessPolicy, RoomPolicy } from "./policy.js";
 import { GatewayService, type Log } from "./service.js";
 import { FsStorage, loadOrCreateFsKey } from "./storage/fs.js";
@@ -20,6 +22,9 @@ export interface GatewayOverrides {
   sizePolicy?: (role: BlobRole, size: number) => boolean;
   log?: Log;
   fetch?: typeof fetch;
+  chain?: ChainReader;
+  /** `manifestHashOf` from @liro/envelope. */
+  manifestHashOf?: (envelope: Uint8Array) => string;
 }
 
 export function createGateway(config: Config, o: GatewayOverrides = {}) {
@@ -45,6 +50,22 @@ export function createGateway(config: Config, o: GatewayOverrides = {}) {
     sizePolicy: o.sizePolicy,
     log: o.log,
   });
-  const app = createApp({ service, storage, config, log: o.log });
-  return { app, service, store, storage, clock };
+  const chain = o.chain ?? new StubChainReader();
+  const docs = new DocService({
+    store,
+    storage,
+    chain,
+    clock,
+    config,
+    manifestHashOf: o.manifestHashOf,
+    log: o.log,
+  });
+  const app = createApp({ service, docs, storage, config, log: o.log });
+  /** One background pass: blob expiry and reminders, then document anchoring. */
+  const sweepAll = async () => {
+    const blobs = await service.sweep();
+    const documents = await docs.reconcile();
+    return { blobs, documents };
+  };
+  return { app, service, docs, store, storage, clock, chain, sweepAll };
 }

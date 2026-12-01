@@ -4,10 +4,19 @@ import { randomBytes } from "node:crypto";
 import type { Context } from "hono";
 import { Hono } from "hono";
 import type { Config } from "./config.js";
+import type { DocService } from "./docs.js";
 import { ApiError, notFound } from "./errors.js";
 import type { GatewayService } from "./service.js";
 import type { BlobStorage } from "./storage/types.js";
-import { parseComplete, parseInit, parseParts, parsePatch, parseToken } from "./validate.js";
+import {
+  parseComplete,
+  parseDocId,
+  parseInit,
+  parseParts,
+  parsePatch,
+  parseRegister,
+  parseToken,
+} from "./validate.js";
 
 const MAX_JSON_BYTES = 64 * 1024;
 
@@ -64,6 +73,7 @@ function bearer(c: Context): string {
 
 export interface AppDeps {
   service: GatewayService;
+  docs: DocService;
   storage: BlobStorage;
   config: Config;
   log?: (event: string, fields?: Record<string, string | number>) => void;
@@ -71,7 +81,7 @@ export interface AppDeps {
 
 export function createApp(d: AppDeps): Hono {
   const app = new Hono();
-  const { service, config } = d;
+  const { service, docs, config } = d;
   const origins = new Set(config.allowedOrigins);
   const log = d.log ?? (() => {});
 
@@ -180,6 +190,38 @@ export function createApp(d: AppDeps): Hono {
   app.patch("/v1/blobs/:blobId", async (c) => {
     await service.patchBlob(c.req.param("blobId"), bearer(c), parsePatch(await readJson(c)));
     return c.body(null, 204);
+  });
+
+  // ---- documents by docId (SPEC-SERVICES §2.6) ----
+  app.get("/v1/d/:docId", async (c) =>
+    c.json(await docs.resolve(parseDocId(c.req.param("docId")))),
+  );
+  const publicBytes = (which: "envelope" | "roster") => async (c: Context) => {
+    const q = c.req.query("epoch");
+    if (q !== undefined && !/^\d{1,7}$/.test(q)) throw new ApiError("BAD_REQUEST", "bad epoch");
+    const r = await docs.blobOf(
+      parseDocId(c.req.param("docId") as string),
+      q === undefined ? undefined : Number(q),
+      which,
+    );
+    return new Response(r.stream, {
+      status: 200,
+      headers: {
+        "content-type": "application/octet-stream",
+        "content-length": String(r.size),
+        "cache-control": r.immutable ? "public, max-age=31536000, immutable" : "no-store",
+      },
+    });
+  };
+  app.get("/v1/d/:docId/envelope", publicBytes("envelope"));
+  app.get("/v1/d/:docId/roster", publicBytes("roster"));
+  app.post("/v1/d/:docId/register", async (c) => {
+    const r = await docs.register(
+      parseDocId(c.req.param("docId")),
+      bearer(c),
+      parseRegister(await readJson(c)),
+    );
+    return c.json(r.body, r.status);
   });
 
   // ---- the fs adapter's signed URLs (only when that adapter is in use) ----
