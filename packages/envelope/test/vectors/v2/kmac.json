@@ -98,6 +98,19 @@
       }
     },
     {
+      "description": "KMAC256 with customisation liro/v2/link-nonce",
+      "expected": {
+        "out": "5b22ea25a1b6908d383d61f8"
+      },
+      "id": "derive-link-nonce",
+      "inputs": {
+        "custom": "liro/v2/link-nonce",
+        "key": "530347233671b9aff549376a73a673eeb91187c25097280a1974d0289916d6fd",
+        "msg": "63de509e902420633dca7c69fb19960b029db36bc512515baa63bfa7e2d1019c00d9f6b5ab051b50af1acc6db1a1200f",
+        "outLen": 12
+      }
+    },
+    {
       "description": "the 32-byte output is NOT a prefix of the 64-byte output",
       "expected": {
         "out32": "097c34f7e8d3558ac74bdc7de539df029dd9fec8cbee5f541d2535229ec64d1f",

@@ -51,9 +51,10 @@ def topic_kmac():
                       {"rk": hx(rk), "bodyCtx": hx(ctx)},
                       {**{k: hx(v) for k, v in rs.items()}, "rosterKeyCommit": hx(spec.roster_key_commit(rk, ctx)),
                        "sameAsDekKeyed": rs["okm"] == spec.roster_schedule(dek, ctx)["okm"]}))
-    for name, custom in (("tag", b"liro/v2/tag"), ("link-kek", b"liro/v2/link-kek"), ("link-fetch", b"liro/v2/link-fetch")):
+    for name, custom in (("tag", b"liro/v2/tag"), ("link-kek", b"liro/v2/link-kek"), ("link-fetch", b"liro/v2/link-fetch"),
+                         ("link-nonce", b"liro/v2/link-nonce")):
         k, x = spec.seeded(f"kmac/{name}/key", 32), spec.seeded(f"kmac/{name}/msg", 48)
-        n = 16 if name == "tag" else 32
+        n = 16 if name == "tag" else 12 if name == "link-nonce" else 32
         cases.append(case(f"derive-{name}", f"KMAC256 with customisation {custom.decode()}",
                           {"key": hx(k), "msg": hx(x), "outLen": n, "custom": custom.decode()},
                           {"out": hx(keccak.kmac256(k, x, n, custom))}))
