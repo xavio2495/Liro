@@ -1,0 +1,72 @@
+# Deep and live checks that are too slow or too network-bound for every pull request (CON-CI-4, CON-CI-5, CON-CI-8).
+name: nightly
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  NODE_OPTIONS: --max-old-space-size=2048
+  FOUNDRY_VERSION: v1.7.1
+
+jobs:
+  deep-contracts:
+    name: deep fuzz and invariants
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: contracts
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
+        with:
+          version: ${{ env.FOUNDRY_VERSION }}
+      - run: scripts/forge-std.sh install
+        working-directory: .
+      - name: V1 at full depth
+        env:
+          FOUNDRY_FUZZ_RUNS: "10000"
+          FOUNDRY_INVARIANT_RUNS: "2000"
+          FOUNDRY_INVARIANT_DEPTH: "200"
+        run: forge test
+      - name: V2 at full depth
+        env:
+          FOUNDRY_PROFILE: v2
+          FOUNDRY_FUZZ_RUNS: "10000"
+          FOUNDRY_INVARIANT_RUNS: "2000"
+          FOUNDRY_INVARIANT_DEPTH: "200"
+        run: |
+          if find src/v2 -name '*.sol' | grep -q .; then forge test --no-match-path 'test/v2/gas/*'; else echo "no V2 sources yet"; fi
+
+  live-testnet:
+    name: read-only testnet checks (code hash, demo room, registry)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "24"
+          cache: pnpm
+      - uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
+        with:
+          version: ${{ env.FOUNDRY_VERSION }}
+      - run: pnpm install --frozen-lockfile
+      - run: scripts/forge-std.sh install
+      - run: pnpm build
+      - name: the chain runs what this commit builds (creation bytecode, runtime code, pinned hash)
+        run: |
+          pnpm build:contracts
+          node scripts/ci/deployed-code.mjs
+      - name: the demo room still verifies as authentic on the live contract
+        run: |
+          node packages/signer/dist/cli.js verify-envelope demo-room/*.envelope \
+            --body demo-room/*.body --cards cards --max-age-days 365
+      - name: registry reads still work (keys of a demo persona)
+        run: node packages/signer/dist/cli.js status --address qor1lgwn74jvwlqymec04gk2myzqmyl989fz84zx94

@@ -1,0 +1,20 @@
+title = "liro gitleaks"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "liro-mnemonic-assignment"
+description = "A 12 to 24 word mnemonic assigned to QORE_MNEMONIC (the only place a mnemonic may live is a gitignored env file)"
+regex = '''QORE_MNEMONIC\s*[=:]\s*["']?(?:[a-z]{3,8}\s+){11,23}[a-z]{3,8}'''
+tags = ["liro", "mnemonic"]
+
+[allowlist]
+description = "Public BIP-39 test vectors used by tests and demos (their accounts are never funded by us)"
+regexes = [
+  '''abandon(?: abandon){10} about''',
+  '''legal winner thank year wave sausage worth useful legal winner thank yellow''',
+  '''letter advice cage absurd amount doctor acoustic avoid letter advice cage above''',
+  '''zoo(?: zoo){10} wrong''',
+  '''test(?: test){10} junk''',
+]

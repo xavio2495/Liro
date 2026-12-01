@@ -1,0 +1,153 @@
+# Liro CI: every pull request and every push to main. Also callable (release.yml reuses it).
+# All third-party actions are pinned to a full commit SHA (the tag is in the comment); dependabot proposes bumps.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  NODE_OPTIONS: --max-old-space-size=2048
+  FOUNDRY_VERSION: v1.7.1
+
+jobs:
+  hygiene:
+    name: repo hygiene and commit rules
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - name: tracked files, secrets, licence
+        run: bash scripts/ci/repo-hygiene.sh
+      - name: commit rules (pull request range)
+        if: github.event_name == 'pull_request'
+        run: bash scripts/ci/commit-lint.sh "${{ github.event.pull_request.base.sha }}" "${{ github.event.pull_request.head.sha }}"
+      - name: commit rules (push range)
+        if: github.event_name == 'push'
+        run: bash scripts/ci/commit-lint.sh "${{ github.event.before }}" "${{ github.sha }}"
+
+  js:
+    name: node ${{ matrix.node }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ["20.19", "22", "24"]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0 (pnpm version from packageManager)
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: ${{ matrix.node }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm typecheck
+      # tests that run the built CLI need dist/: build first, never skip
+      - run: pnpm build
+      - name: unit and integration tests (every package)
+        if: matrix.node == '24'
+        run: pnpm exec vitest run --maxWorkers=2
+      # services/* use node:sqlite, so they need Node 22.5 or newer (engines of @liro/gateway is 24): older legs skip them
+      - name: unit and integration tests (client packages, without services)
+        if: matrix.node != '24'
+        run: pnpm exec vitest run --maxWorkers=2 --exclude 'services/**'
+      - name: the attack demo exits 0 on this Node version
+        run: pnpm run demo
+      - name: build size budgets
+        if: matrix.node == '24'
+        run: node scripts/ci/size-budget.mjs
+      - name: signer bundle equals the unbundled build (same output, same exit codes)
+        if: matrix.node == '24'
+        run: |
+          for c in "--help" "address"; do
+            a="$(env -i PATH="$PATH" node packages/signer/dist/cli.js $c 2>&1; echo "exit=$?")"
+            b="$(env -i PATH="$PATH" LIRO_NO_BUNDLE=1 node packages/signer/dist/cli.js $c 2>&1; echo "exit=$?")"
+            [ "$a" = "$b" ] || { echo "bundle and tsc output differ for: $c"; exit 1; }
+          done
+      - name: upload build output for the release checks
+        if: matrix.node == '24'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: build-node24
+          retention-days: 7
+          path: |
+            packages/signer/dist/main.bundle.mjs
+            web/build
+          if-no-files-found: error
+
+  contracts:
+    name: contracts (foundry)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: contracts
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
+        with:
+          version: ${{ env.FOUNDRY_VERSION }}
+      - name: forge-std at the pinned commit (hash-checked)
+        working-directory: .
+        run: scripts/forge-std.sh install
+      - name: V1 formatting
+        run: forge fmt --check
+      - name: V1 build and contract sizes
+        run: forge build --sizes
+      - name: V1 tests (unit, fuzz, invariants)
+        run: forge test -vv
+      - name: V1 gas snapshot gate
+        run: forge snapshot --check --no-match-test "testFuzz|invariant_"
+      - name: V1 coverage floor (lines 95%, branches 90%)
+        run: |
+          forge coverage --report lcov --report-file lcov.info
+          node ../scripts/ci/coverage-floor.mjs lcov.info 95 90
+      # ---- V2: only once src/v2 has Solidity in it (see foundry.toml, profile v2) ----
+      - name: V2 present?
+        id: v2
+        run: |
+          if find src/v2 -name '*.sol' | grep -q .; then echo "present=true" >> "$GITHUB_OUTPUT"; else echo "present=false" >> "$GITHUB_OUTPUT"; fi
+      - name: V2 formatting, build, sizes
+        if: steps.v2.outputs.present == 'true'
+        env:
+          FOUNDRY_PROFILE: v2
+        run: |
+          forge fmt --check
+          forge build --sizes
+      - name: V2 unit, fuzz and invariant tests
+        if: steps.v2.outputs.present == 'true'
+        env:
+          FOUNDRY_PROFILE: v2
+        run: forge test -vv --no-match-path 'test/v2/gas/*'
+      - name: V2 gas gates (tx-level snapshots in snapshots-v2/)
+        if: steps.v2.outputs.present == 'true'
+        env:
+          FOUNDRY_PROFILE: v2
+          FORGE_SNAPSHOT_CHECK: "true"
+        run: forge test --match-path 'test/v2/gas/*'
+      - name: V2 coverage floor (lines 95%, branches 90%)
+        if: steps.v2.outputs.present == 'true'
+        env:
+          FOUNDRY_PROFILE: v2
+        run: |
+          forge coverage --report lcov --report-file lcov-v2.info
+          node ../scripts/ci/coverage-floor.mjs lcov-v2.info 95 90
+      - name: static analysis (Slither, report only until the first triage)
+        continue-on-error: true
+        run: |
+          python3 -m pip install --quiet "slither-analyzer==0.11.6"
+          slither . --exclude-dependencies --filter-paths "lib|test|script" --fail-none

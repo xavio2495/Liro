@@ -1,0 +1,24 @@
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: "ci"
+    open-pull-requests-limit: 5
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      dev-tooling:
+        dependency-type: development
+        update-types: [minor, patch]
+    ignore:
+      # Pre-1.0 crypto packages are bumped by hand with a KAT re-run (RT-13, SEC-11): never automatically.
+      - dependency-name: "@qorechain/*"
+      - dependency-name: "@noble/*"
+    commit-message:
+      prefix: "deps"
