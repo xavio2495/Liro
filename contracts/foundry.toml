@@ -28,7 +28,8 @@ optimizer_runs = 200
 via_ir = true
 cbor_metadata = false
 bytecode_hash = "none"
-isolate = true                    # every top-level call is its own transaction: real SSTORE, cold-access and intrinsic gas
+# isolate mode (every top-level call a real tx: real SSTORE, cold access, intrinsic gas) is NOT on for the whole profile:
+# the gas gates run with `forge test --isolate --match-path "test/v2/gas/*"`.
 gas_snapshot_check = false        # CI sets FORGE_SNAPSHOT_CHECK=true
 snapshots = "snapshots-v2"
 
