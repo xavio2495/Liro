@@ -81,7 +81,10 @@ describe("httpGateway", () => {
     try {
       globalThis.fetch = (async (_u: string, init: RequestInit) => {
         range = (init.headers as Record<string, string>).range;
-        return new Response(new Uint8Array([1, 2, 3]), { status: 206 });
+        return new Response(new Uint8Array([1, 2, 3]), {
+          status: 206,
+          headers: { "content-range": "bytes 5-7/100" },
+        });
       }) as unknown as typeof fetch;
       const gw = httpGateway("https://gw.example", (async () =>
         json(200, {})) as unknown as typeof fetch);

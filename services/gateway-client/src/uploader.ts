@@ -27,7 +27,7 @@ export interface UploadedBlob {
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const transient = (e: unknown) =>
   e instanceof GatewayError
-    ? e.status === 0 || e.status >= 500 || e.status === 429 || e.code === "HTTP_ERROR"
+    ? e.status === 0 || e.status >= 500 || e.status === 429
     : e instanceof TypeError; // a network failure from fetch
 
 /**

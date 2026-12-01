@@ -49,7 +49,9 @@ export interface ReadOptions {
 /**
  * Reads a whole blob in ranges through short-lived presigned links, re-signing inside ONE download session (so the
  * download limit counts once), and optionally checking the whole-blob SHA-256. Integrity of what is decrypted comes from
- * the envelope's chunk root, never from this; the hash check only lets a client reject a wrong blob early.
+ * the envelope's chunk root, never from this; the hash check only lets a client reject a wrong blob. Note that the check
+ * runs after the last chunk: everything passed to `onChunk` is PROVISIONAL until this function resolves (the same rule as
+ * the envelope's open algorithm), so a page that streams to disk must delete the file when it rejects.
  * Returns the total size; the bytes go to `onChunk`.
  */
 export async function readBlob(
