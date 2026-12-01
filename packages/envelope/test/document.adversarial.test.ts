@@ -201,7 +201,7 @@ describe("earliest fault wins, and nothing before 'unwrap' reaches QoreSeal", ()
 describe("re-signed forgeries (the uploader's key is valid, the content is inconsistent)", () => {
   test("entries swapped between two recipients -> both fail ENTRY_UNWRAP_FAILED", async () => {
     const e = forged((m) => {
-      const [x, y] = m.manifest.members as [
+      const [x, y] = m.manifest.members as unknown as [
         { entry: Uint8Array; address: string },
         { entry: Uint8Array; address: string },
       ];
@@ -216,7 +216,10 @@ describe("re-signed forgeries (the uploader's key is valid, the content is incon
 
   test("keyHashes swapped between recipients (digest recomputed) -> KEY_MISMATCH", async () => {
     const e = forged((m) => {
-      const [x, y] = m.manifest.members as [{ keyHash: Uint8Array }, { keyHash: Uint8Array }];
+      const [x, y] = m.manifest.members as unknown as [
+        { keyHash: Uint8Array },
+        { keyHash: Uint8Array },
+      ];
       const t = x.keyHash;
       x.keyHash = y.keyHash;
       y.keyHash = t;

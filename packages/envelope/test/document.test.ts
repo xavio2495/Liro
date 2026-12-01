@@ -23,6 +23,7 @@ import {
 import {
   baseParams,
   entropy,
+  flip,
   NOW,
   openArgs,
   type Persona,
@@ -163,7 +164,7 @@ describe("authenticity and tampering", () => {
   test("flipped bit anywhere in the manifest -> BAD_SIGNATURE", async () => {
     const sealed = await sealTo(alice, [alice, bob]);
     const tampered = structuredClone(sealed.envelope);
-    (tampered.manifest.members[1] as { entry: Uint8Array }).entry[100] ^= 1;
+    flip((tampered.manifest.members[1] as { entry: Uint8Array }).entry, 100);
     await expectCode(
       openDocument({ ...openArgs(sealed, bob, alice, all), envelope: tampered }),
       "BAD_SIGNATURE",
@@ -228,7 +229,7 @@ describe("authenticity and tampering", () => {
       "BODY_HASH_MISMATCH",
     );
     const flipped = sealed.bodyCiphertext.slice();
-    flipped[0] ^= 1;
+    flip(flipped, 0);
     await expectCode(
       openDocument({ ...openArgs(sealed, alice, alice, all), bodyCiphertext: flipped }),
       "BODY_HASH_MISMATCH",
@@ -262,7 +263,7 @@ describe("authenticity and tampering", () => {
     const env = structuredClone(sealed.envelope);
     const bobEntry = env.manifest.members.find((x) => x.address === bob.address);
     if (!bobEntry) throw new Error("fixture");
-    bobEntry.entry[bobEntry.entry.length - 5] ^= 1; // inside the wrapped DEK / GCM tag of the entry
+    flip(bobEntry.entry, bobEntry.entry.length - 5); // inside the wrapped DEK / GCM tag of the entry
     await expectCode(
       openDocument(openArgs(sealed, bob, alice, all, { envelope: resign(env, alice) })),
       "ENTRY_UNWRAP_FAILED",

@@ -20,7 +20,7 @@ const fill = (n: number, v: number) => new Uint8Array(n).fill(v);
 // Valid canonical addresses, sorted ascending (bytewise) so they are legal member order.
 const [A1, A2, A3] = [0x11, 0x22, 0x33]
   .map((b) => evmToQorAddress(`0x${b.toString(16).repeat(20)}`))
-  .sort();
+  .sort() as [string, string, string];
 
 function sample(): Manifest {
   const members = [

@@ -13,6 +13,7 @@ import {
 import {
   type KeyResolver,
   manifestHash,
+  type OpenDocumentParams,
   type RegistryEntry,
   type SealDocumentParams,
   type SealedDocument,
@@ -109,13 +110,18 @@ export const sealTo = (
  * envelope being opened, as if the contract had anchored exactly that manifest; a test of the anchor itself
  * overrides `expected` explicitly.
  */
+/** Flip one bit of `a[i]` in place (a typed-array `^=` does not type-check under noUncheckedIndexedAccess). */
+export function flip(a: Uint8Array, i: number): void {
+  a[i] = (a[i] as number) ^ 1;
+}
+
 export function openArgs(
   sealed: SealedDocument,
   me: Persona,
   uploader: Persona,
   all: Persona[],
   over: Record<string, unknown> = {},
-) {
+): OpenDocumentParams {
   const m = ((over.envelope as SealedDocument["envelope"] | undefined) ?? sealed.envelope).manifest;
   return {
     envelope: sealed.envelope,
@@ -133,5 +139,5 @@ export function openArgs(
     me: { address: me.address, keys: me.seal },
     resolver: registry(uploader, ...all),
     ...over,
-  };
+  } as OpenDocumentParams;
 }
