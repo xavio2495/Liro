@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 /** Newest modification time (ms) of any .js file under `dir`; 0 when there is none. */
 export function newestJs(dir: string): number {
@@ -25,9 +25,9 @@ export function bundleStaleReason(
   envelopeDistDir: string,
 ): string | undefined {
   const built = statSync(bundleFile).mtimeMs;
-  if (existsSync(mainJs) && statSync(mainJs).mtimeMs > built) {
-    return "the signer was rebuilt after the bundle";
-  }
+  // any signer module, not just the entry: a partial rebuild must not go unnoticed (the bundle itself is .mjs, so it is
+  // not counted here)
+  if (newestJs(dirname(mainJs)) > built) return "the signer was rebuilt after the bundle";
   if (newestJs(envelopeDistDir) > built) return "@liro/envelope was rebuilt after the bundle";
   return undefined;
 }

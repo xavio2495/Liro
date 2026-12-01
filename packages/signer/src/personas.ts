@@ -1,4 +1,4 @@
-import { existsSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { SignerError } from "./config.js";
 import { readBounded } from "./files.js";
@@ -57,41 +57,52 @@ export const DEMO_PERSONAS: Readonly<Record<string, string>> = Object.freeze({
   outsider: "qor16w5p2cngfumcra2d7yrgzc6960l5ewrz47z3jl",
 });
 
-export const LOCAL_PERSONAS_FILE = ".personas.json";
+/**
+ * The local registry is a directory with ONE FILE PER PERSONA (`.personas/<name>`, holding the address). Concurrent
+ * init-persona runs write different files, so there is no shared file to race on (a single registry file lost entries
+ * when twelve ran at once). Each file is written through a temporary name and a rename, so a reader never sees a
+ * half-written one.
+ */
+export const LOCAL_PERSONAS_DIR = ".personas";
+const NAME_RE = /^[a-z0-9-]{1,32}$/;
+const ADDRESS_RE = /^qor1[a-z0-9]{38}$/;
 
 function readLocal(dir: string): Record<string, string> {
-  const file = join(dir, LOCAL_PERSONAS_FILE);
-  if (!existsSync(file)) return {};
+  const reg = join(dir, LOCAL_PERSONAS_DIR);
+  const out: Record<string, string> = {};
+  let names: string[];
   try {
-    const j = JSON.parse(
-      readBounded(file, 1024 * 1024, "persona registry").toString("utf8"),
-    ) as unknown;
-    if (j && typeof j === "object" && !Array.isArray(j)) {
-      return Object.fromEntries(
-        Object.entries(j).filter(([, v]) => typeof v === "string" && /^qor1[a-z0-9]{38}$/.test(v)),
-      ) as Record<string, string>;
-    }
+    names = readdirSync(reg);
   } catch {
-    // an unreadable registry allows nothing extra: the demo personas still work
+    return out; // no registry yet: only the demo personas
   }
-  return {};
+  for (const name of names) {
+    if (!NAME_RE.test(name)) continue; // temporary files and anything else are ignored
+    try {
+      const address = readBounded(join(reg, name), 4096, "persona entry").toString("utf8").trim();
+      if (ADDRESS_RE.test(address)) out[name] = address;
+    } catch {
+      // an unreadable entry allows nothing: the demo personas still work
+    }
+  }
+  return out;
 }
 
-/**
- * Remember a persona made by init-persona (address only). The registry is rewritten through a temporary file and a
- * rename, so a crash never leaves it half-written, and the entry is checked after the write: if another init-persona
- * replaced the file in between (a lost update), the write is repeated with the other entry merged in.
- */
+/** Remember a persona made by init-persona (address only, never a mnemonic). */
 export function registerLocalPersona(dir: string, name: string, address: string): void {
-  const file = join(dir, LOCAL_PERSONAS_FILE);
-  for (let attempt = 0; attempt < 5; attempt++) {
-    const all = { ...readLocal(dir), [name]: address };
-    const tmp = `${file}.${process.pid}.${attempt}.tmp`;
-    writeFileSync(tmp, `${JSON.stringify(all, null, 2)}\n`, { mode: 0o600 });
-    renameSync(tmp, file);
-    if (readLocal(dir)[name] === address) return;
+  if (!NAME_RE.test(name) || !ADDRESS_RE.test(address)) {
+    throw new SignerError("INVALID_ARGUMENT", "persona name or address is malformed");
   }
-  throw new SignerError("EXISTS", `could not record the persona ${name} in ${file}`);
+  const reg = join(dir, LOCAL_PERSONAS_DIR);
+  try {
+    mkdirSync(reg, { mode: 0o700 });
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+  }
+  const file = join(reg, name);
+  const tmp = join(reg, `.${name}.${process.pid}.tmp`);
+  writeFileSync(tmp, `${address}\n`, { mode: 0o600, flag: "wx" });
+  renameSync(tmp, file);
 }
 
 /** The persona name for an address, or undefined. */

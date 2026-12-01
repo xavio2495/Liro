@@ -11,4 +11,4 @@ contracts/out/
 contracts/cache/
 contracts/broadcast/
 contracts/lib/
-.personas.json
+.personas/

@@ -134,21 +134,28 @@ describe("the CLI never runs a stale bundle (SIG-S-47)", () => {
     const { bundleStaleReason } = await import("../src/bundle-fresh.js");
     const { utimesSync, writeFileSync: write, mkdirSync: mk } = await import("node:fs");
     const d = join(tmp, "fresh");
-    mk(join(d, "env/sub"), { recursive: true });
+    const envDir = join(tmp, "fresh-env"); // the envelope's dist is a different package: outside the signer's dist
+    mk(join(envDir, "sub"), { recursive: true });
+    mk(d, { recursive: true });
     const bundle = join(d, "main.bundle.mjs");
     const main = join(d, "main.js");
-    const envFile = join(d, "env/sub/index.js");
+    const envFile = join(envDir, "sub/index.js");
     for (const f of [bundle, main, envFile]) write(f, "");
     const at = (f: string, s: number) => utimesSync(f, s, s);
     at(main, 1000);
     at(envFile, 1000);
     at(bundle, 2000);
-    expect(bundleStaleReason(bundle, main, join(d, "env"))).toBeUndefined();
+    expect(bundleStaleReason(bundle, main, envDir)).toBeUndefined();
     at(main, 3000);
-    expect(bundleStaleReason(bundle, main, join(d, "env"))).toMatch(/signer was rebuilt/);
+    expect(bundleStaleReason(bundle, main, envDir)).toMatch(/signer was rebuilt/);
     at(main, 1000);
     at(envFile, 3000);
-    expect(bundleStaleReason(bundle, main, join(d, "env"))).toMatch(/envelope was rebuilt/);
+    expect(bundleStaleReason(bundle, main, envDir)).toMatch(/envelope was rebuilt/);
+    // SIG-S-50: a signer module that is not the entry (txs.js) newer than the bundle is noticed too
+    at(envFile, 1000);
+    write(join(d, "txs.js"), "");
+    at(join(d, "txs.js"), 3000);
+    expect(bundleStaleReason(bundle, main, envDir)).toMatch(/signer was rebuilt/);
   });
 
   it("the entry point asks before it uses the bundle", () => {
