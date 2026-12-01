@@ -15,6 +15,7 @@ import {
 import { privateKeyToAccount } from "viem/accounts";
 import { evmPublicClient } from "./clients.js";
 import { type Network, SignerError } from "./config.js";
+import { READ_LIMITS, readJsonBounded } from "./files.js";
 import {
   DEFAULT_FEE_MODE,
   evmDeployGasLimit,
@@ -43,7 +44,7 @@ export function chainFor(net: Network): Chain {
 export function readBytecode(path = ARTIFACT): { bytecode: Hex; sha256: string } {
   let art: { bytecode?: { object?: string } };
   try {
-    art = JSON.parse(readFileSync(path, "utf8"));
+    art = readJsonBounded(path, READ_LIMITS.artifact, "contract artifact") as typeof art;
   } catch {
     throw new SignerError("NO_ARTIFACT", `cannot read ${path}; run pnpm build:contracts first`);
   }

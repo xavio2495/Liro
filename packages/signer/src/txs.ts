@@ -19,6 +19,7 @@ import { assertQorAddress } from "./chain.js";
 import { evmPublicClient } from "./clients.js";
 import { type Network, SignerError } from "./config.js";
 import { assertCodeHash, chainFor, DEFAULT_CONTRACT, hasCode, resolvePin } from "./evm.js";
+import { READ_LIMITS, readJsonBounded } from "./files.js";
 import {
   DEFAULT_FEE_MODE,
   evmCallGasLimit,
@@ -50,7 +51,7 @@ export interface RoomCall {
 
 export function loadAbi(path = ARTIFACT): Abi {
   try {
-    const art = JSON.parse(readFileSync(path, "utf8")) as { abi?: Abi };
+    const art = readJsonBounded(path, READ_LIMITS.artifact, "contract artifact") as { abi?: Abi };
     if (!art.abi) throw new Error("no abi");
     return art.abi;
   } catch {

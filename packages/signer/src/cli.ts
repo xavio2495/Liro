@@ -1,8 +1,9 @@
 #!/usr/bin/env node
+
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { LiroError, qorToEvmAddress } from "@liro/envelope";
+import { FILE_LIMITS, LiroError, qorToEvmAddress } from "@liro/envelope";
 import type { RecipientCard } from "@qorechain/qoreseal";
 import { fetchEvmWindow, generateMnemonic } from "@qorechain/sdk";
 import { bytesToHex } from "viem";
@@ -19,6 +20,7 @@ import {
   readBytecode,
 } from "./evm.js";
 import { exitCodeForError } from "./exit.js";
+import { READ_LIMITS, readJsonBounded } from "./files.js";
 import {
   assertStepAllowed,
   broadcast,
@@ -312,8 +314,9 @@ async function main(argv: string[]) {
       // Usage errors are all found before the network is touched (and exit 2, not 1).
       assertMaxAge(maxAgeMs);
       resolvePin(contract, p.options.get("--expect-codehash"));
-      requireFile(resolve(p.positionals[0] as string), "envelope");
-      if (p.options.get("--body")) requireFile(resolve(p.options.get("--body") as string), "body");
+      requireFile(resolve(p.positionals[0] as string), "envelope", READ_LIMITS.envelope);
+      if (p.options.get("--body"))
+        requireFile(resolve(p.options.get("--body") as string), "body", READ_LIMITS.body);
       if (p.options.get("--doc")) parseDocId(p.options.get("--doc") as string);
       const cards = cardsDir ? loadCards(resolve(cardsDir)) : undefined;
       const net = networkFromEnv();
@@ -374,7 +377,10 @@ async function main(argv: string[]) {
       let fields: RegisterDocFields;
       let sealUploader: string | undefined;
       if (seal) {
-        const j = JSON.parse(readFileSync(resolve(seal), "utf8")) as Record<string, unknown>;
+        const j = readJsonBounded(resolve(seal), READ_LIMITS.json, "seal output") as Record<
+          string,
+          unknown
+        >;
         for (const k of ["docId", "manifestHash", "bodyHash", "memberSetDigest", "epoch", "uri"]) {
           if (typeof j[k] !== "string") {
             throw new SignerError("INVALID_ARGUMENT", `${seal}: missing string field "${k}"`);
@@ -493,8 +499,10 @@ async function main(argv: string[]) {
     case "verify-card": {
       const p = parseArgs(args, { flags: [], options: ["--max-age-days"], positionals: 1 });
       const maxAgeMs = parseMaxAgeDays(p.options.get("--max-age-days"));
-      const card = JSON.parse(
-        readFileSync(resolve(p.positionals[0] as string), "utf8"),
+      const card = readJsonBounded(
+        resolve(p.positionals[0] as string),
+        READ_LIMITS.card,
+        "card",
       ) as RecipientCard;
       assertQorAddress(card.address);
       const net = networkFromEnv();
@@ -519,6 +527,7 @@ async function main(argv: string[]) {
       const members = parseMembers(need("--to"));
       const epoch = parseEpoch(need("--epoch"));
       const maxCardAgeMs = parseMaxAgeDays(p.options.get("--max-age-days"));
+      requireFile(resolve(p.positionals[0] as string), "input", FILE_LIMITS.bodyBytes);
       const cardsDir = resolve(p.options.get("--cards") ?? "cards");
       if (!existsSync(cardsDir)) {
         throw new SignerError(
@@ -554,6 +563,10 @@ async function main(argv: string[]) {
       });
       const doc = p.options.get("--doc");
       if (!doc) throw new SignerError("INVALID_ARGUMENT", "--doc is required");
+      // Input files are checked (exists, is a file, within the size limit) before any network call.
+      requireFile(resolve(p.positionals[0] as string), "envelope", READ_LIMITS.envelope);
+      if (p.options.get("--body"))
+        requireFile(resolve(p.options.get("--body") as string), "body", READ_LIMITS.body);
       const contract = p.options.get("--contract") ?? readRoomAddress();
       const net = networkFromEnv();
       await assertDianaEndpoints(net);

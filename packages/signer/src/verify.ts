@@ -11,6 +11,7 @@ import { hexToBytes } from "viem";
 import { MAX_CARD_AGE_MS } from "./card.js";
 import { type Network, SignerError } from "./config.js";
 import { contractCodeHash, resolvePin } from "./evm.js";
+import { READ_LIMITS, readBounded } from "./files.js";
 import { escapeControl, redactShort } from "./redact.js";
 import { restResolver } from "./resolver.js";
 import { APP_ID, MAX_FILE_BYTES, PURPOSE, viemRoomChain } from "./room.js";
@@ -40,12 +41,10 @@ export interface VerifyOutcome {
   verdict: string;
 }
 
-function readCapped(file: string): Uint8Array {
-  if (statSync(file).size > MAX_FILE_BYTES + 1024) {
-    throw new SignerError("FILE_TOO_LARGE", `${file} is larger than ${MAX_FILE_BYTES} bytes`);
-  }
-  return new Uint8Array(readFileSync(file));
-}
+const readEnvelope = (file: string): Uint8Array =>
+  new Uint8Array(readBounded(file, READ_LIMITS.envelope, "envelope"));
+const readBody = (file: string): Uint8Array =>
+  new Uint8Array(readBounded(file, READ_LIMITS.body, "body"));
 
 export { resolvePin };
 
@@ -56,14 +55,22 @@ export function assertMaxAge(maxAgeMs: number | undefined): void {
 }
 
 /** A path that must be an existing regular file; anything else is a usage error, before any network. */
-export function requireFile(path: string, what: string): void {
-  let ok = false;
+export function requireFile(path: string, what: string, limit?: number): void {
+  let size = -1;
   try {
-    ok = statSync(path).isFile();
+    const st = statSync(path);
+    if (st.isFile()) size = st.size;
   } catch {
     // falls through
   }
-  if (!ok) throw new SignerError("FILE_NOT_FOUND", `${what} ${path} is not an existing file`);
+  if (size < 0) throw new SignerError("FILE_NOT_FOUND", `${what} ${path} is not an existing file`);
+  // An oversized input is a usage error, found before any network call (readBounded enforces it again at read time).
+  if (limit !== undefined && size > limit) {
+    throw new SignerError(
+      "FILE_TOO_LARGE",
+      `${what} ${path} is ${size} bytes; the limit is ${limit}`,
+    );
+  }
 }
 
 export async function verifyEnvelopeFile(a: VerifyArgs): Promise<VerifyOutcome> {
@@ -92,8 +99,8 @@ export async function verifyEnvelopeFile(a: VerifyArgs): Promise<VerifyOutcome> 
   };
 
   const report = await verifyEnvelopePublic({
-    envelopeBytes: readCapped(a.envelopeFile),
-    ...(a.bodyFile ? { bodyBytes: readCapped(a.bodyFile) } : {}),
+    envelopeBytes: readEnvelope(a.envelopeFile),
+    ...(a.bodyFile ? { bodyBytes: readBody(a.bodyFile) } : {}),
     ...(a.cards ? { cards: [...a.cards.values()] } : {}),
     reader,
     keys,

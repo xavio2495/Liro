@@ -18,6 +18,7 @@ import { assertQorAddress } from "./chain.js";
 import { evmPublicClient } from "./clients.js";
 import { type Network, SignerError } from "./config.js";
 import { chainFor } from "./evm.js";
+import { READ_LIMITS, readBounded } from "./files.js";
 import type { Identity } from "./keys.js";
 import { evmTransport } from "./policy.js";
 import { redactShort } from "./redact.js";
@@ -231,7 +232,7 @@ export async function sealFile(a: SealFileArgs): Promise<SealSummary> {
       docId: a.docId,
       epoch: a.epoch,
     },
-    plaintext: new Uint8Array(readFileSync(a.file)),
+    plaintext: new Uint8Array(readBounded(a.file, FILE_LIMITS.bodyBytes, "input")),
     recipients: a.members,
     uploader: { address: a.id.address, secretKey: a.id.pqc.secretKey },
     resolver: a.resolver,
@@ -317,12 +318,9 @@ export async function openFile(a: OpenFileArgs): Promise<OpenSummary> {
       "the contract has no record for this docId: no uploader or anchor to check against",
     );
   }
-  const envBytes = new Uint8Array(readFileSync(a.envelopeFile));
+  const envBytes = new Uint8Array(readBounded(a.envelopeFile, READ_LIMITS.envelope, "envelope"));
   const envelope = decodeEnvelope(envBytes);
-  if (statSync(bodyFile).size > MAX_FILE_BYTES + 1024) {
-    throw new SignerError("FILE_TOO_LARGE", `${bodyFile} is larger than ${MAX_FILE_BYTES} bytes`);
-  }
-  const bodyCiphertext = new Uint8Array(readFileSync(bodyFile));
+  const bodyCiphertext = new Uint8Array(readBounded(bodyFile, READ_LIMITS.body, "body"));
   // Everything below that decides trust comes from the contract record, never from the envelope.
   const expectedUploader = evmToQorAddress(record.uploader);
   const opened = await openDocument({

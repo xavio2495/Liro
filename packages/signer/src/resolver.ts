@@ -1,9 +1,11 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { KeyResolver } from "@liro/envelope";
+import { MAX_MEMBERS } from "@liro/envelope";
 import type { RecipientCard } from "@qorechain/qoreseal";
 import { assertQorAddress, type FetchLike, readKeyState } from "./chain.js";
 import { type Network, SignerError } from "./config.js";
+import { READ_LIMITS, readBounded } from "./files.js";
 import { redactShort } from "./redact.js";
 
 /**
@@ -13,12 +15,28 @@ import { redactShort } from "./redact.js";
  */
 export function loadCards(dir: string): Map<string, RecipientCard> {
   const cards = new Map<string, RecipientCard>();
+  let totalBytes = 0;
   for (const name of readdirSync(dir).sort()) {
     if (!name.endsWith(".json")) continue;
+    if (cards.size >= MAX_MEMBERS) {
+      throw new SignerError(
+        "CARD_FILE_INVALID",
+        `${dir} holds more than ${MAX_MEMBERS} card files (the largest room): refusing to load them all`,
+      );
+    }
     let card: RecipientCard;
     try {
-      card = JSON.parse(readFileSync(join(dir, name), "utf8")) as RecipientCard;
+      const bytes = readBounded(join(dir, name), READ_LIMITS.card, "card");
+      totalBytes += bytes.length;
+      if (totalBytes > READ_LIMITS.body) {
+        throw new SignerError(
+          "FILE_TOO_LARGE",
+          `the card files in ${dir} add up to more than ${READ_LIMITS.body} bytes`,
+        );
+      }
+      card = JSON.parse(bytes.toString("utf8")) as RecipientCard;
     } catch (err) {
+      if (err instanceof SignerError && err.code === "FILE_TOO_LARGE") throw err;
       throw new SignerError(
         "CARD_FILE_INVALID",
         `${name} is not valid JSON: ${redactShort(String(err), 200)}`,
