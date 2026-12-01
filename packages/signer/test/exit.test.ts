@@ -38,6 +38,7 @@ describe("exit codes: one scheme for every command (0 ok, 1 failed, 2 usage or i
     // the envelope's own input errors: a bad argument, or a file that is not an envelope at all
     expect(exitCodeForError(new LiroError("INVALID_ARGUMENT", "x"))).toBe(2);
     expect(exitCodeForError(new LiroError("MALFORMED_MANIFEST", "x"))).toBe(2);
+    expect(exitCodeForError(new LiroError("BODY_TOO_LARGE", "x"))).toBe(2); // the file is over the size limit: nothing was read
   });
 
   it("everything else is 1: network trouble, refusals, verdicts on a valid input, unknown errors", () => {
@@ -58,6 +59,7 @@ describe("exit codes: one scheme for every command (0 ok, 1 failed, 2 usage or i
       "UPLOADER_MISMATCH",
       "KEY_MISMATCH",
       "COMMITMENT_FAILED",
+      "INTERNAL_ERROR", // a bug in Liro, not a verdict on the input: a failure (1), to be reported
     ]) {
       expect(exitCodeForError(new LiroError(code as never, "x")), code).toBe(1);
     }

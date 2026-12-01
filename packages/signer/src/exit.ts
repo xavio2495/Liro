@@ -20,7 +20,7 @@ const USAGE_CODES = new Set([
   "BAD_MNEMONIC",
 ]);
 /** Envelope errors about the input itself (a file that is not an envelope), as opposed to a verdict on a valid one. */
-const LIRO_USAGE_CODES = new Set(["INVALID_ARGUMENT", "MALFORMED_MANIFEST"]);
+const LIRO_USAGE_CODES = new Set(["INVALID_ARGUMENT", "MALFORMED_MANIFEST", "BODY_TOO_LARGE"]);
 const FS_USAGE_CODES = new Set(["ENOENT", "ENOTDIR", "EISDIR", "EACCES"]);
 
 export function exitCodeForError(err: unknown): 1 | 2 {
