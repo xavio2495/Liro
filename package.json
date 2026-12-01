@@ -15,9 +15,9 @@
     "lint:fix": "biome check --write . && pnpm --filter @liro/site format",
     "test": "vitest run",
     "test:file": "vitest run",
-    "test:contracts": "cd contracts && forge test",
+    "test:contracts": "scripts/forge-std.sh check && cd contracts && forge test",
     "build:contracts": "cd contracts && forge build",
-    "setup:contracts": "cd contracts && forge install foundry-rs/forge-std --no-git",
+    "setup:contracts": "scripts/forge-std.sh install",
     "demo": "pnpm --filter @liro/envelope demo"
   },
   "devDependencies": {
