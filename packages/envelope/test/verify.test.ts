@@ -41,7 +41,7 @@ async function check(
     uploader: qorToEvmAddress(owner.address),
     manifestHash: manifestHash(sealed.envelope.manifest),
     bodyHash: sealed.envelope.manifest.body.hash,
-    uri: "x",
+    uri: sealed.envelope.manifest.body.uri,
     memberSetDigest: sealed.envelope.manifest.memberSetDigest,
     epoch: sealed.envelope.manifest.epoch,
   };
@@ -147,5 +147,64 @@ describe("cards", () => {
     const r = await check([owner, alice], { cards: [owner.card, alice.card] });
     expect(status(r, "cards")).toBe("pass");
     expect(r.ok).toBe(true);
+  });
+});
+
+describe("the contract's record must agree with the signed manifest, with or without the body file", () => {
+  const record = async (over: Partial<DocRecord>) => {
+    const sealed = await sealTo(owner, [owner, alice], { bodyUri: "liro:body/{bodyHash}" });
+    const m = sealed.envelope.manifest;
+    const rec: DocRecord = {
+      uploader: qorToEvmAddress(owner.address),
+      manifestHash: manifestHash(m),
+      bodyHash: m.body.hash,
+      uri: m.body.uri,
+      memberSetDigest: m.memberSetDigest,
+      epoch: m.epoch,
+      ...over,
+    };
+    return verifyEnvelopePublic({
+      envelopeBytes: encodeEnvelope(sealed.envelope),
+      reader: { getDocument: async () => rec },
+      keys: keysOf([owner, alice]),
+      contract,
+      expected: { chainId: CHAIN_ID, appId: "liro", purpose: "dataroom/doc" },
+      nowMs: NOW,
+    });
+  };
+
+  it("a consistent record passes recordmatch", async () => {
+    const r = await record({});
+    expect(status(r, "recordmatch")).toBe("pass");
+    expect(r.ok).toBe(true);
+  });
+
+  it("a contract bodyHash that differs from the signed one fails, no body file needed", async () => {
+    const r = await record({ bodyHash: new Uint8Array(32).fill(7) });
+    expect(status(r, "recordmatch")).toBe("fail");
+    expect(status(r, "body")).toBe("skip");
+    expect(r.ok).toBe(false);
+    expect(r.checks.find((c) => c.id === "recordmatch")?.detail).toMatch(/body hash/);
+  });
+
+  it("a contract uri that differs from the signed one fails", async () => {
+    const r = await record({ uri: "ipfs://somewhere-else" });
+    expect(status(r, "recordmatch")).toBe("fail");
+    expect(r.ok).toBe(false);
+    expect(r.checks.find((c) => c.id === "recordmatch")?.detail).toMatch(/location/);
+  });
+
+  it("with no record the check is SKIP (reported with the others that need it), never pass", async () => {
+    const r = await check([owner, alice], { reader: { getDocument: async () => null } });
+    expect(status(r, "recordmatch")).toBe("skip");
+    expect(r.ok).toBe(false);
+  });
+});
+
+describe("unchecked: optional checks that were skipped are listed next to the verdict", () => {
+  it("lists body and cards when neither was supplied, and nothing when both were", async () => {
+    const bare = await check([owner, alice]);
+    expect(bare.ok).toBe(true);
+    expect(bare.unchecked).toEqual(["body", "cards"]);
   });
 });

@@ -51,8 +51,10 @@ export interface VerifyReport {
   checks: Check[];
   /** true only when no check failed AND every authenticity check (contract, record, uploader, signature, anchor, set, epoch, members) passed. */
   ok: boolean;
-  /** No check failed, but a required one could not be completed (e.g. too many members to look up): "partially verified", never "authentic". */
+  /** No check failed, but a required one could not be completed (e.g. a registry lookup kept failing): "partially verified", never "authentic". */
   partial: boolean;
+  /** Optional checks that were skipped because their input was not supplied ("body", "cards"). Say so next to any AUTHENTIC verdict. */
+  unchecked: string[];
 }
 
 /** Which contract the record was read from, and whether its code is the pinned LiroDataRoom. */
@@ -90,6 +92,15 @@ const hex = (b: Uint8Array): Hex =>
   `0x${Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("")}`;
 const short = (h: string) => (h.length > 20 ? `${h.slice(0, 10)}…${h.slice(-6)}` : h);
 const MAX_MEMBER_LOOKUPS = 64;
+/** Checks that cannot run without the contract's record (reported as SKIP when it cannot be read). */
+const NEEDS_RECORD = [
+  ["uploader", "Uploader is the account the contract recorded"],
+  ["signature", "ML-DSA-87 signature verifies under the uploader's on-chain key"],
+  ["anchor", "Manifest hash is the one the contract anchors"],
+  ["recordmatch", "The contract's body hash and location match the signed manifest"],
+  ["set", "Member-set digest matches the contract"],
+  ["epoch", "Epoch is the contract's current epoch"],
+] as const;
 const DEFAULT_MAX_CARD_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 
 /**
@@ -110,13 +121,17 @@ export async function verifyEnvelopePublic(input: VerifyInput): Promise<VerifyRe
       "uploader",
       "signature",
       "anchor",
+      "recordmatch",
       "set",
       "epoch",
       "members",
     ];
     const noFail = checks.every((c) => c.status !== "fail");
     const ok = noFail && must.every((id) => checks.find((c) => c.id === id)?.status === "pass");
-    return { ...(docId ? { docId } : {}), checks, ok, partial: noFail && !ok };
+    const unchecked = ["body", "cards"].filter(
+      (id) => checks.find((c) => c.id === id)?.status === "skip",
+    );
+    return { ...(docId ? { docId } : {}), checks, ok, partial: noFail && !ok, unchecked };
   };
 
   // 1. canonical parse
@@ -204,15 +219,7 @@ export async function verifyEnvelopePublic(input: VerifyInput): Promise<VerifyRe
       "fail",
       `could not read the contract: ${(e instanceof Error ? e.message : String(e)).replace(/\s+/g, " ").slice(0, 160)}`,
     );
-    for (const [id, t] of [
-      ["uploader", "Uploader is the account the contract recorded"],
-      ["signature", "ML-DSA-87 signature verifies under the uploader's on-chain key"],
-      ["anchor", "Manifest hash is the one the contract anchors"],
-      ["set", "Member-set digest matches the contract"],
-      ["epoch", "Epoch is the contract's current epoch"],
-    ] as const) {
-      add(id, t, "skip", "needs the contract record");
-    }
+    for (const [id, t] of NEEDS_RECORD) add(id, t, "skip", "needs the contract record");
     return finish(docId);
   }
   if (!record) {
@@ -222,15 +229,7 @@ export async function verifyEnvelopePublic(input: VerifyInput): Promise<VerifyRe
       "fail",
       `no record for ${short(docId)}: nothing to anchor this envelope to`,
     );
-    for (const [id, t] of [
-      ["uploader", "Uploader is the account the contract recorded"],
-      ["signature", "ML-DSA-87 signature verifies under the uploader's on-chain key"],
-      ["anchor", "Manifest hash is the one the contract anchors"],
-      ["set", "Member-set digest matches the contract"],
-      ["epoch", "Epoch is the contract's current epoch"],
-    ] as const) {
-      add(id, t, "skip", "needs the contract record");
-    }
+    for (const [id, t] of NEEDS_RECORD) add(id, t, "skip", "needs the contract record");
     return finish(docId);
   }
   add(
@@ -300,6 +299,28 @@ export async function verifyEnvelopePublic(input: VerifyInput): Promise<VerifyRe
     bytesEqual(mh, record.manifestHash)
       ? `${short(hex(mh))}`
       : `envelope hashes to ${short(hex(mh))}, the contract anchors ${short(hex(record.manifestHash))}: this is not the room's current manifest`,
+  );
+
+  // 6b. the contract also records the body hash and location; they must be the ones the manifest signed,
+  // with or without the body file (a record that disagrees with the signed manifest is a registration error or a lie)
+  const hashOk = bytesEqual(m.body.hash, record.bodyHash);
+  const uriOk = m.body.uri === record.uri;
+  add(
+    "recordmatch",
+    "The contract's body hash and location match the signed manifest",
+    hashOk && uriOk ? "pass" : "fail",
+    hashOk && uriOk
+      ? `body ${short(hex(m.body.hash))}, location ${m.body.uri.length > 40 ? `${m.body.uri.slice(0, 40)}…` : m.body.uri}`
+      : [
+          hashOk
+            ? ""
+            : `body hash: manifest ${short(hex(m.body.hash))}, contract ${short(hex(record.bodyHash))}`,
+          uriOk
+            ? ""
+            : `location: manifest "${m.body.uri.slice(0, 60)}", contract "${record.uri.slice(0, 60)}"`,
+        ]
+          .filter(Boolean)
+          .join("; "),
   );
 
   // 7. member set

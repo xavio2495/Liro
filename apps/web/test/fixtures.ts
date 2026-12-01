@@ -123,7 +123,7 @@ export function recordFor(
     uploader: uploaderEvm,
     manifestHash: manifestHash(m),
     bodyHash: m.body.hash,
-    uri: "file:x.body",
+    uri: m.body.uri,
     memberSetDigest: m.memberSetDigest,
     epoch: epoch ?? m.epoch,
   };
