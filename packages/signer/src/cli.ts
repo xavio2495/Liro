@@ -2,7 +2,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { LiroError } from "@liro/envelope";
+import { LiroError, qorToEvmAddress } from "@liro/envelope";
 import type { RecipientCard } from "@qorechain/qoreseal";
 import { fetchEvmWindow, generateMnemonic } from "@qorechain/sdk";
 import { bytesToHex } from "viem";
@@ -66,6 +66,7 @@ nothing. Add --broadcast to send it live. Unknown or misspelled flags are an err
   open-window --blocks <n> --max-txs <n> --max-value-uqor <n> (--targets 0xA,0xB | --unscoped)
                         open an EVM window; scoped to the given contracts, or --unscoped (only to deploy)
   deploy [--broadcast] [--force]  deploy LiroDataRoom (needs a live UNSCOPED window sized for it; see the dry run)
+  check-access --doc <id> --who <qor1>   read-only: does the contract list a live grant?
   window-status         read-only: the account's EVM window
   card [--out <file>]   step 3: issue a signed recipient card (needs steps 1 and 2)
   verify-card <file> [--max-age-days <n>]   check a card against the chain keys and its age
@@ -356,6 +357,22 @@ async function main(argv: string[]) {
       const doc = p.options.get("--doc");
       if (!doc) throw new SignerError("INVALID_ARGUMENT", "--doc is required");
       return contractTx(recordAccessCall(bytesToHex(parseDocId(doc))), p.flags.has("--broadcast"));
+    }
+    case "check-access": {
+      // Read-only: does the contract currently list a live grant for this account on this document?
+      const p = parseArgs(args, { flags: [], options: ["--doc", "--who"] });
+      const doc = p.options.get("--doc");
+      const who = p.options.get("--who");
+      if (!doc || !who) throw new SignerError("INVALID_ARGUMENT", "--doc and --who are required");
+      assertQorAddress(who);
+      const net = networkFromEnv();
+      await assertDianaEndpoints(net);
+      const contract = roomAddress();
+      const pinned = await assertCodeHash(net, contract, undefined);
+      const docId = parseDocId(doc);
+      const hasAccess = await viemRoomChain(net, contract).hasAccess(docId, qorToEvmAddress(who));
+      json({ ...pinned, docId: bytesToHex(docId), who, hasAccess });
+      return;
     }
     case "window-status": {
       parseArgs(args, { flags: [], options: [] });
