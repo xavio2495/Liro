@@ -57,10 +57,16 @@ importers:
 
   packages/envelope:
     dependencies:
+      '@noble/ciphers':
+        specifier: 2.4.0
+        version: 2.4.0
       '@qorechain/pqc':
         specifier: 0.2.3
         version: 0.2.3
       '@qorechain/qoreseal':
+        specifier: 0.1.0
+        version: 0.1.0
+      '@qorechain/qoresign':
         specifier: 0.1.0
         version: 0.1.0
 

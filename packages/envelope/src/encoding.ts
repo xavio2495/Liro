@@ -1,4 +1,5 @@
 import { shake256 } from "@qorechain/pqc";
+import { addressFromBytes, parseAddress } from "@qorechain/qoresign";
 import { LiroError } from "./errors.js";
 import { type DocContext, MANIFEST_VERSION, type Manifest, type ManifestMember } from "./types.js";
 
@@ -27,22 +28,70 @@ export const DOMAIN_KEY_COMMIT = "liro/v1/key-commit";
 /** Prefix of the QoreSeal `purpose` for each wrap: `liro/v1:` + 64 hex chars (QoreSeal's charset has no `_`). */
 export const WRAP_PURPOSE_PREFIX = "liro/v1:";
 
+export const CHAIN_ID_RE = /^[A-Za-z0-9._-]{1,64}$/;
+export const APP_ID_RE = /^[a-z0-9._-]{1,64}$/;
+export const PURPOSE_RE = /^[A-Za-z0-9._:/-]{1,128}$/;
+/** Printable ASCII, no spaces: keeps strings free of BOM / lone-surrogate / normalisation ambiguity. */
+export const URI_RE = /^[\x21-\x7e]{0,2048}$/;
+export const MAX_U64 = (1n << 64n) - 1n;
+
 const te = new TextEncoder();
-const td = new TextDecoder("utf-8", { fatal: true });
+// ignoreBOM: keep a leading U+FEFF as a character instead of silently stripping it (two wire forms, one string).
+const td = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
+/** True for a lowercase, checksum-valid `qor1…` bech32 account address (20 bytes). The only address form Liro accepts. */
+export function isCanonicalQorAddress(a: unknown): a is string {
+  if (typeof a !== "string" || a !== a.toLowerCase() || !a.startsWith("qor1")) return false;
+  try {
+    return parseAddress(a).bech32 === a;
+  } catch {
+    return false;
+  }
+}
+
+export function assertQorAddress(a: unknown, what = "address"): asserts a is string {
+  if (!isCanonicalQorAddress(a)) {
+    throw new LiroError(
+      "INVALID_ARGUMENT",
+      `${what} must be a lowercase, checksum-valid qor1… address`,
+    );
+  }
+}
+
+/** `0x…` (any case) → canonical `qor1…`: same 20 bytes, bech32 prefix `qor`. Use for contract-stored uploaders/members. */
+export function evmToQorAddress(evm: string): string {
+  if (typeof evm !== "string" || !/^0x[0-9a-fA-F]{40}$/.test(evm)) {
+    throw new LiroError("INVALID_ARGUMENT", "expected a 0x… address (20 bytes)");
+  }
+  const bytes = new Uint8Array(20);
+  for (let i = 0; i < 20; i++) bytes[i] = Number.parseInt(evm.slice(2 + i * 2, 4 + i * 2), 16);
+  return addressFromBytes(bytes).bech32;
+}
+
+/** Canonical `qor1…` → lowercase `0x…`. */
+export function qorToEvmAddress(qor: string): string {
+  assertQorAddress(qor);
+  return parseAddress(qor).hex.toLowerCase();
+}
+
+const rangeError = (what: string) => new LiroError("INVALID_ARGUMENT", `${what} out of range`);
 
 export class Writer {
   private parts: Uint8Array[] = [];
   u8(n: number): this {
-    this.parts.push(Uint8Array.of(n & 0xff));
+    if (!Number.isInteger(n) || n < 0 || n > 0xff) throw rangeError("u8");
+    this.parts.push(Uint8Array.of(n));
     return this;
   }
   u32(n: number): this {
+    if (!Number.isInteger(n) || n < 0 || n > 0xffff_ffff) throw rangeError("u32");
     const b = new Uint8Array(4);
     new DataView(b.buffer).setUint32(0, n);
     this.parts.push(b);
     return this;
   }
   u64(n: bigint): this {
+    if (typeof n !== "bigint" || n < 0n || n > MAX_U64) throw rangeError("u64");
     const b = new Uint8Array(8);
     new DataView(b.buffer).setBigUint64(0, n);
     this.parts.push(b);
@@ -138,6 +187,7 @@ export function memberKeyHash(mlkemPublicKey: Uint8Array, x25519PublicKey: Uint8
 export function memberSetDigest(
   members: ReadonlyArray<Pick<ManifestMember, "address" | "keyHash">>,
 ): Uint8Array {
+  for (const m of members) assertQorAddress(m.address, "member address");
   const sorted = [...members].sort((a, b) => compareAddresses(a.address, b.address));
   for (let i = 1; i < sorted.length; i++) {
     if ((sorted[i - 1] as ManifestMember).address === (sorted[i] as ManifestMember).address) {
@@ -149,14 +199,15 @@ export function memberSetDigest(
   return hash(DOMAIN_MEMBER_SET, w.done());
 }
 
-/** H(chainId, appId, purpose, docId, epoch, memberSetDigest): the context every wrap and the body are bound to. */
-export function contextHash(ctx: DocContext, setDigest: Uint8Array): Uint8Array {
+/** H(chainId, appId, purpose, docId, epoch, uploader, memberSetDigest): the context every wrap and the body are bound to. */
+export function contextHash(ctx: DocContext, uploader: string, setDigest: Uint8Array): Uint8Array {
   const w = new Writer()
     .str(ctx.chainId)
     .str(ctx.appId)
     .str(ctx.purpose)
     .bytes(ctx.docId)
     .u64(ctx.epoch)
+    .str(uploader)
     .bytes(setDigest);
   return hash(DOMAIN_CONTEXT, w.done());
 }
@@ -187,6 +238,35 @@ export function bodyHash(bodyCiphertext: Uint8Array): Uint8Array {
   return hash(DOMAIN_BODY_HASH, bodyCiphertext);
 }
 
+const bad = (msg: string) => new LiroError("INVALID_ARGUMENT", msg);
+function fixed(b: unknown, len: number, what: string): void {
+  if (!(b instanceof Uint8Array) || b.length !== len) throw bad(`${what} must be ${len} bytes`);
+}
+
+/** Field-level validity (charsets, lengths, ranges, canonical addresses). `encodeManifest` runs it, so nothing invalid is ever signed or hashed. */
+export function validateManifest(m: Manifest): void {
+  if (m.version !== MANIFEST_VERSION) throw bad("unsupported manifest version");
+  if (!CHAIN_ID_RE.test(m.chainId)) throw bad("invalid chainId");
+  if (!APP_ID_RE.test(m.appId)) throw bad("invalid appId");
+  if (!PURPOSE_RE.test(m.purpose)) throw bad("invalid purpose");
+  fixed(m.docId, DOC_ID_LENGTH, "docId");
+  assertQorAddress(m.uploader, "uploader");
+  fixed(m.memberSetDigest, HASH_LENGTH, "memberSetDigest");
+  if (m.members.length < 1) throw bad("at least one member is required");
+  for (const mem of m.members) {
+    assertQorAddress(mem.address, "member address");
+    fixed(mem.keyHash, HASH_LENGTH, "keyHash");
+    if (!(mem.entry instanceof Uint8Array) || mem.entry.length === 0)
+      throw bad("member entry is empty");
+  }
+  fixed(m.body.nonce, BODY_NONCE_LENGTH, "body nonce");
+  fixed(m.body.hash, HASH_LENGTH, "body hash");
+  if (!Number.isSafeInteger(m.body.size) || m.body.size < 0) throw rangeError("body size");
+  if (!URI_RE.test(m.body.uri))
+    throw bad("body uri must be printable ASCII without spaces (max 2048)");
+  fixed(m.keyCommitment, HASH_LENGTH, "keyCommitment");
+}
+
 /**
  * Canonical manifest bytes, field order fixed:
  *   str(DOMAIN_MANIFEST) u8(version) str(chainId) str(appId) str(purpose) bytes(docId) u64(epoch)
@@ -195,6 +275,7 @@ export function bodyHash(bodyCiphertext: Uint8Array): Uint8Array {
  * Members must already be sorted by `compareAddresses` (encode throws otherwise: one encoding per manifest).
  */
 export function encodeManifest(m: Manifest): Uint8Array {
+  validateManifest(m);
   const w = new Writer()
     .str(DOMAIN_MANIFEST)
     .u8(m.version)
@@ -225,6 +306,21 @@ export function encodeManifest(m: Manifest): Uint8Array {
 
 /** Strict inverse of `encodeManifest`: wrong domain/version, bad lengths, unsorted members or trailing bytes throw MALFORMED_MANIFEST. */
 export function decodeManifest(bytes: Uint8Array): Manifest {
+  const m = parseManifest(bytes);
+  // One wire form per manifest: whatever parsed must re-encode to exactly the input bytes.
+  let again: Uint8Array;
+  try {
+    again = encodeManifest(m);
+  } catch (e) {
+    throw malformed(e instanceof Error ? e.message : "invalid manifest");
+  }
+  if (again.length !== bytes.length || again.some((b, i) => b !== bytes[i])) {
+    throw malformed("non-canonical encoding");
+  }
+  return m;
+}
+
+function parseManifest(bytes: Uint8Array): Manifest {
   const r = new Reader(bytes);
   if (r.str() !== DOMAIN_MANIFEST) throw malformed("wrong manifest domain");
   const version = r.u8();
@@ -302,5 +398,6 @@ export function decodeEnvelope(bytes: Uint8Array): { manifest: Manifest; signatu
   const manifest = decodeManifest(r.bytes());
   const signature = r.bytes();
   r.end();
+  // decodeManifest already proved the manifest part canonical; the framing is fixed-form, so this is canonical too.
   return { manifest, signature };
 }

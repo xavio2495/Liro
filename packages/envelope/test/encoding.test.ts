@@ -4,6 +4,7 @@ import {
   decodeManifest,
   encodeEnvelope,
   encodeManifest,
+  evmToQorAddress,
   isLiroError,
   type Manifest,
   manifestHash,
@@ -13,11 +14,13 @@ import {
 } from "../src/index.js";
 
 const fill = (n: number, v: number) => new Uint8Array(n).fill(v);
+const ALICE = "qor178nscfyp0cq2ac5x7un4u98xrj4ayp6pt0kw08";
+const BOB = evmToQorAddress(`0x${"11".repeat(20)}`);
 
 function sample(): Manifest {
   const members = [
-    { address: "qor1alice", keyHash: fill(32, 1), entry: fill(40, 9) },
-    { address: "qor1bob", keyHash: fill(32, 2), entry: fill(40, 8) },
+    { address: ALICE, keyHash: fill(32, 1), entry: fill(40, 9) },
+    { address: BOB, keyHash: fill(32, 2), entry: fill(40, 8) },
   ];
   return {
     version: 1,
@@ -26,7 +29,7 @@ function sample(): Manifest {
     purpose: "dataroom/doc",
     docId: fill(32, 7),
     epoch: 3n,
-    uploader: "qor1alice",
+    uploader: ALICE,
     memberSetDigest: memberSetDigest(members),
     members,
     body: { nonce: fill(12, 5), hash: fill(32, 6), size: 1234, uri: "ipfs://x" },
@@ -80,7 +83,7 @@ describe("canonical encoding", () => {
         m.epoch = 4n;
       },
       (m) => {
-        m.uploader = "qor1bob";
+        m.uploader = BOB;
       },
       (m) => {
         m.body.uri = "ipfs://y";
@@ -101,8 +104,8 @@ describe("canonical encoding", () => {
   });
 
   test("member set digest ignores input order, rejects duplicates, binds keys", () => {
-    const a = { address: "qor1a", keyHash: fill(32, 1) };
-    const b = { address: "qor1b", keyHash: fill(32, 2) };
+    const a = { address: ALICE, keyHash: fill(32, 1) };
+    const b = { address: BOB, keyHash: fill(32, 2) };
     expect(memberSetDigest([a, b])).toEqual(memberSetDigest([b, a]));
     expect(() => memberSetDigest([a, a])).toThrow();
     expect(memberSetDigest([a, b])).not.toEqual(
@@ -114,5 +117,49 @@ describe("canonical encoding", () => {
     const p = wrapPurpose(fill(32, 0xab));
     expect(p).toMatch(/^[A-Za-z0-9._:/-]{1,128}$/);
     expect(p).toBe(`liro/v1:${"ab".repeat(32)}`);
+  });
+
+  test("a BOM-prefixed or otherwise non-canonical string cannot decode (one wire form per manifest)", () => {
+    const m = sample();
+    const good = encodeManifest(m);
+    // replace the u32(4)"liro" appId field with u32(7) EF BB BF "liro"
+    const needle = Uint8Array.of(0, 0, 0, 4, 0x6c, 0x69, 0x72, 0x6f);
+    let at = -1;
+    for (let i = 0; i + needle.length <= good.length && at < 0; i++) {
+      if (needle.every((b, j) => good[i + j] === b)) at = i;
+    }
+    expect(at).toBeGreaterThan(0);
+    const bom = Uint8Array.of(0, 0, 0, 7, 0xef, 0xbb, 0xbf, 0x6c, 0x69, 0x72, 0x6f);
+    const evil = new Uint8Array(good.length - needle.length + bom.length);
+    evil.set(good.subarray(0, at), 0);
+    evil.set(bom, at);
+    evil.set(good.subarray(at + needle.length), at + bom.length);
+    try {
+      decodeManifest(evil);
+      expect.unreachable();
+    } catch (e) {
+      expect(isLiroError(e, "MALFORMED_MANIFEST")).toBe(true);
+    }
+  });
+
+  test("integers never wrap: epoch 2^64 and -1 are rejected, not encoded as 0", () => {
+    const hi = sample();
+    hi.epoch = 1n << 64n;
+    expect(() => encodeManifest(hi)).toThrow(/out of range/);
+    const lo = sample();
+    lo.epoch = -1n;
+    expect(() => encodeManifest(lo)).toThrow(/out of range/);
+    const sz = sample();
+    sz.body.size = -1;
+    expect(() => encodeManifest(sz)).toThrow();
+  });
+
+  test("uppercase or malformed addresses and bad uris cannot be encoded", () => {
+    const up = sample();
+    (up.members[0] as { address: string }).address = ALICE.toUpperCase();
+    expect(() => encodeManifest(up)).toThrow();
+    const uri = sample();
+    uri.body.uri = "ipfs://has space";
+    expect(() => encodeManifest(uri)).toThrow();
   });
 });

@@ -1,0 +1,127 @@
+import {
+  deriveSealKeys,
+  type RecipientCard,
+  type SealKeyPair,
+  signRecipientCard,
+} from "@qorechain/qoreseal";
+import {
+  addressFromPublicKey,
+  deriveClassicalKey,
+  type PqKeyPair,
+  pqKeyFromSeed,
+} from "@qorechain/qoresign";
+import {
+  type KeyResolver,
+  type RegistryEntry,
+  type SealDocumentParams,
+  type SealedDocument,
+  sealDocument,
+  testEntropyLength,
+} from "../src/index.js";
+
+export const CHAIN_ID = "qorechain-diana";
+export const NOW = Date.UTC(2026, 11, 1, 12, 0, 0);
+const MNEMONIC =
+  "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+
+export interface Persona {
+  name: string;
+  address: string;
+  seal: SealKeyPair;
+  pq: PqKeyPair;
+  card: RecipientCard;
+}
+
+/** Deterministic test persona #i: BIP-39 test mnemonic at account index i. Test keys only. */
+export function persona(
+  name: string,
+  i: number,
+  issuedAt: Date = new Date(NOW - 86_400_000),
+): Persona {
+  const classical = deriveClassicalKey({ mnemonic: MNEMONIC, index: i });
+  const address = addressFromPublicKey(classical.publicKey, classical.type).bech32;
+  const seal = deriveSealKeys({ mnemonic: MNEMONIC, index: i });
+  const pq = pqKeyFromSeed(new Uint8Array(32).fill(i + 1));
+  const card = signRecipientCard({
+    chainId: CHAIN_ID,
+    address,
+    keys: seal,
+    classicalKey: classical,
+    pqKey: pq,
+    issuedAt,
+  });
+  return { name, address, seal, pq, card };
+}
+
+export function registry(...people: Array<Persona & { omitCard?: boolean }>): KeyResolver {
+  const map = new Map<string, RegistryEntry>();
+  for (const p of people) {
+    map.set(p.address, {
+      address: p.address,
+      mlkemPublicKey: p.seal.mlkemPublicKey,
+      mldsaPublicKey: p.pq.publicKey,
+      ...(p.omitCard ? {} : { card: p.card }),
+    });
+  }
+  return { resolve: async (a) => map.get(a) ?? null };
+}
+
+export const entropy = (n: number, seed = 1): Uint8Array => {
+  const out = new Uint8Array(testEntropyLength(n));
+  for (let i = 0; i < out.length; i++) out[i] = (seed * 131 + i * 17 + (i >> 8)) & 0xff;
+  return out;
+};
+
+export const DOC_ID = new Uint8Array(32).fill(0xd0);
+
+export function baseParams(
+  uploader: Persona,
+  recipients: Persona[],
+  over: Partial<SealDocumentParams> = {},
+): SealDocumentParams {
+  return {
+    context: {
+      chainId: CHAIN_ID,
+      appId: "liro",
+      purpose: "dataroom/doc",
+      docId: DOC_ID,
+      epoch: 1n,
+    },
+    plaintext: new TextEncoder().encode("Q3 term sheet: confidential"),
+    recipients: recipients.map((r) => r.address),
+    uploader: { address: uploader.address, secretKey: uploader.pq.secretKey },
+    resolver: registry(uploader, ...recipients),
+    now: () => NOW,
+    testEntropy: entropy(recipients.length),
+    ...over,
+  };
+}
+
+export const sealTo = (
+  uploader: Persona,
+  recipients: Persona[],
+  over: Partial<SealDocumentParams> = {},
+): Promise<SealedDocument> => sealDocument(baseParams(uploader, recipients, over));
+
+export function openArgs(
+  sealed: SealedDocument,
+  me: Persona,
+  uploader: Persona,
+  all: Persona[],
+  over: Record<string, unknown> = {},
+) {
+  return {
+    envelope: sealed.envelope,
+    bodyCiphertext: sealed.bodyCiphertext,
+    expected: {
+      chainId: CHAIN_ID,
+      appId: "liro",
+      purpose: "dataroom/doc",
+      expectedUploader: uploader.address,
+      currentEpoch: 1n,
+    },
+    me: { address: me.address, keys: me.seal },
+    resolver: registry(uploader, ...all),
+    ...over,
+  };
+}

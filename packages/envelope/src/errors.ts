@@ -5,6 +5,9 @@ export const LiroErrorCode = {
   /** Manifest/envelope bytes do not parse, are not canonical, or have trailing data. */
   MALFORMED_MANIFEST: "MALFORMED_MANIFEST",
 
+  /** The key resolver (REST) failed: transport/HTTP error, not "account has no key". Retry later; never treat as "not registered". */
+  RESOLVER_FAILED: "RESOLVER_FAILED",
+
   // ---- seal side: recipient resolution (never falls back to ML-KEM-only) ----
   /** The resolver has no ML-KEM key, ML-DSA key or card for this address. */
   RECIPIENT_UNRESOLVED: "RECIPIENT_UNRESOLVED",

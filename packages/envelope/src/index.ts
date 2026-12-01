@@ -1,5 +1,11 @@
-export { openDocument, sealDocument, testEntropyLength } from "./document.js";
 export {
+  ML_DSA_87_SECRET_KEY_LENGTH,
+  openDocument,
+  sealDocument,
+  testEntropyLength,
+} from "./document.js";
+export {
+  assertQorAddress,
   bodyHash,
   compareAddresses,
   contextHash,
@@ -7,11 +13,15 @@ export {
   decodeManifest,
   encodeEnvelope,
   encodeManifest,
+  evmToQorAddress,
+  isCanonicalQorAddress,
   keyCommitment,
   manifestHash,
   manifestSignBytes,
   memberKeyHash,
   memberSetDigest,
+  qorToEvmAddress,
+  validateManifest,
   wrapPurpose,
   wrapTranscript,
 } from "./encoding.js";

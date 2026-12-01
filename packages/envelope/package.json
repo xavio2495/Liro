@@ -18,6 +18,8 @@
   },
   "dependencies": {
     "@qorechain/pqc": "0.2.3",
-    "@qorechain/qoreseal": "0.1.0"
+    "@qorechain/qoreseal": "0.1.0",
+    "@noble/ciphers": "2.4.0",
+    "@qorechain/qoresign": "0.1.0"
   }
 }
