@@ -394,7 +394,7 @@ export async function runScenes(ctx: SceneContext): Promise<number> {
     pass(
       got === TERM_SHEET,
       "RAW     nothing says this is no longer the room's document",
-      "EXPLOITED",
+      "NO SIGNAL",
     );
   } catch (e) {
     pass(false, `RAW     old envelope unexpectedly failed: ${String(e)}`);
@@ -425,7 +425,7 @@ export async function runScenes(ctx: SceneContext): Promise<number> {
 
   say(
     failures === 0
-      ? "\nRESULT  raw QoreSeal: exploited in scenes 1, 2 and 5, vague in scene 3, fine in scene 4.\n        Liro: every attack blocked with an explicit error."
+      ? "\nRESULT  raw QoreSeal: exploited in scenes 1 and 2, vague in scene 3, fine in scene 4, no signal in scene 5.\n        Liro: every attack blocked with an explicit error."
       : `\n${failures} EXPECTATION(S) FAILED`,
   );
   return failures;
