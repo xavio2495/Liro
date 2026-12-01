@@ -350,12 +350,6 @@ export async function openFile(a: OpenFileArgs): Promise<OpenSummary> {
       "the signed body hash differs from the contract's bodyHash",
     );
   }
-  if (!equal(m.memberSetDigest, record.memberSetDigest)) {
-    throw new SignerError(
-      "SET_NOT_ANCHORED",
-      "the signed member-set digest differs from the contract's",
-    );
-  }
   const grantLive = await a.chain.hasAccess(a.docId, qorToEvmAddress(a.id.address));
   if (!grantLive)
     warnings.push(
