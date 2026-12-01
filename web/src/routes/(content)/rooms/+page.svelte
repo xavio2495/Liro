@@ -1,4 +1,5 @@
 <script lang="ts">
+	import ScrollRegion from '#lib/components/ScrollRegion.svelte';
 	import Pager from '#lib/components/Pager.svelte';
 	import { accessKey } from '#lib/room/chain.ts';
 	import { type GrantView, shortHex } from '#lib/room/model.ts';
@@ -77,58 +78,64 @@
 				<dd class="mono">{d.current.uri}</dd>
 			</dl>
 
-			<table>
-				<caption>Members per epoch</caption>
-				<thead>
-					<tr>
-						<th scope="col">Epoch</th>
-						<th scope="col">Granted at this epoch</th>
-						<th scope="col">Member-set digest</th>
-					</tr>
-				</thead>
-				<tbody>
-					{#each d.epochs as e (String(e.epoch))}
+			<ScrollRegion label={`Members per epoch, document ${shortHex(d.docId, 8, 4)}`}>
+				<table>
+					<caption>Members per epoch</caption>
+					<thead>
 						<tr>
-							<td>{String(e.epoch)}</td>
-							<td class="mono">
-								{e.recipients.length ? e.recipients.map((r) => shortHex(r, 10, 6)).join(', ') : '—'}
-							</td>
-							<td class="mono">{e.memberSetDigest ? shortHex(e.memberSetDigest, 10, 6) : '—'}</td>
+							<th scope="col">Epoch</th>
+							<th scope="col">Granted at this epoch</th>
+							<th scope="col">Member-set digest</th>
 						</tr>
-					{/each}
-				</tbody>
-			</table>
+					</thead>
+					<tbody>
+						{#each d.epochs as e (String(e.epoch))}
+							<tr>
+								<td>{String(e.epoch)}</td>
+								<td class="mono">
+									{e.recipients.length
+										? e.recipients.map((r) => shortHex(r, 10, 6)).join(', ')
+										: '—'}
+								</td>
+								<td class="mono">{e.memberSetDigest ? shortHex(e.memberSetDigest, 10, 6) : '—'}</td>
+							</tr>
+						{/each}
+					</tbody>
+				</table>
+			</ScrollRegion>
 
-			<table>
-				<caption>Grants (status from the log; “Check” asks the contract’s hasAccess)</caption>
-				<thead>
-					<tr>
-						<th scope="col">Recipient</th>
-						<th scope="col">Epoch</th>
-						<th scope="col">Status</th>
-						<th scope="col">Why</th>
-					</tr>
-				</thead>
-				<tbody>
-					{#if d.grants.length === 0}
-						<tr><td colspan="4">no grants yet</td></tr>
-					{/if}
-					{#each d.grants as g (g.recipient)}
-						{@const live = room.access.get(accessKey(d.docId, g.recipient))}
-						{@const l = label(g, live)}
+			<ScrollRegion label={`Grants, document ${shortHex(d.docId, 8, 4)}`}>
+				<table>
+					<caption>Grants (status from the log; “Check” asks the contract’s hasAccess)</caption>
+					<thead>
 						<tr>
-							<td class="mono">{g.recipientQor}</td>
-							<td>{String(g.epoch)}</td>
-							<td><span class="badge {l.cls}">{l.text}</span></td>
-							<td>
-								{g.note}{l.asked && live !== (g.status === 'live')
-									? ' — the log and the contract disagree; trust the contract'
-									: ''}
-							</td>
+							<th scope="col">Recipient</th>
+							<th scope="col">Epoch</th>
+							<th scope="col">Status</th>
+							<th scope="col">Why</th>
 						</tr>
-					{/each}
-				</tbody>
-			</table>
+					</thead>
+					<tbody>
+						{#if d.grants.length === 0}
+							<tr><td colspan="4">no grants yet</td></tr>
+						{/if}
+						{#each d.grants as g (g.recipient)}
+							{@const live = room.access.get(accessKey(d.docId, g.recipient))}
+							{@const l = label(g, live)}
+							<tr>
+								<td class="mono">{g.recipientQor}</td>
+								<td>{String(g.epoch)}</td>
+								<td><span class="badge {l.cls}">{l.text}</span></td>
+								<td>
+									{g.note}{l.asked && live !== (g.status === 'live')
+										? ' — the log and the contract disagree; trust the contract'
+										: ''}
+								</td>
+							</tr>
+						{/each}
+					</tbody>
+				</table>
+			</ScrollRegion>
 			{#if d.grants.length > 0}
 				<p>
 					<button

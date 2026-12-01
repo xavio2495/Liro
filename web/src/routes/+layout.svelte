@@ -14,6 +14,11 @@
 	// moving between them doesn't replay the whole window transition.
 	const path = $derived(page.url.pathname);
 	const open = $derived(path !== '/');
+	// a same-page hash link scrolls but does not always move focus: do it, so the next Tab starts in the page
+	function skipToContent(e: MouseEvent) {
+		e.preventDefault();
+		document.getElementById('content')?.focus();
+	}
 	const key = $derived(path.startsWith('/docs/') ? '/docs/' : path);
 </script>
 
@@ -26,6 +31,10 @@
 </svelte:head>
 
 <Preloader />
+
+{#if open}
+	<a class="skip" href="#content" onclick={skipToContent}>Skip to the page content</a>
+{/if}
 
 <main class="frame">
 	<div class="tiles" class:open>
@@ -44,6 +53,23 @@
 </main>
 
 <style>
+	.skip {
+		position: fixed;
+		top: 8px;
+		left: 8px;
+		z-index: 100;
+		padding: 10px 16px;
+		border-radius: 999px;
+		background: var(--accent);
+		color: var(--surface-0);
+		font: 600 0.85rem/1 var(--font-body);
+		transform: translateY(-200%);
+	}
+	.skip:focus-visible {
+		transform: none;
+		outline: 2px solid var(--ink-0);
+		outline-offset: 2px;
+	}
 	.frame {
 		position: fixed;
 		inset: 12px;

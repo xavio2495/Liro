@@ -15,7 +15,7 @@
 
 <div class="hero" class:open>
 	<div class="block">
-		<h1 class="mark">liro</h1>
+		<svelte:element this={open ? 'p' : 'h1'} class="mark">liro</svelte:element>
 		<p class="tag">
 			Confidential rooms that still hold after Q-Day. Seal once, and anyone can check who signed it
 			and for whom.
@@ -163,6 +163,9 @@
 		padding: 6px 16px;
 	}
 	.essentials a {
+		display: inline-flex;
+		align-items: center;
+		min-height: 24px;
 		font: 500 0.78rem/1 var(--font-body);
 		color: var(--ink-1);
 		transition: color 160ms ease;

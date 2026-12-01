@@ -5,7 +5,7 @@
 </script>
 
 <TilePanel label="Page">
-	<article class="prose">
+	<article class="prose" id="content" tabindex="-1">
 		{@render children()}
 	</article>
 </TilePanel>

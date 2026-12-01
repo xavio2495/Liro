@@ -151,6 +151,7 @@
 		margin: 0 0 14px;
 	}
 	.link {
+		min-height: 24px;
 		background: none;
 		border: none;
 		padding: 0;
@@ -158,6 +159,11 @@
 		text-decoration: underline;
 		cursor: pointer;
 		font: inherit;
+	}
+	.other summary {
+		min-height: 24px;
+		padding: 4px 0;
+		cursor: pointer;
 	}
 	.other {
 		margin-top: 2em;

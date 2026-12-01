@@ -1,4 +1,5 @@
 <script lang="ts">
+	import ScrollRegion from '#lib/components/ScrollRegion.svelte';
 	import Pager from '#lib/components/Pager.svelte';
 	import { shortHex } from '#lib/room/model.ts';
 	import { room } from '#lib/room/store.svelte.ts';
@@ -51,36 +52,38 @@
 		</label>
 	</div>
 
-	<table>
-		<caption>
-			Every event the contract emitted, newest first. “Accessed” is reported by the member: it shows
-			they chose to log a fetch, not that one happened.
-		</caption>
-		<thead>
-			<tr>
-				<th scope="col">When (UTC)</th>
-				<th scope="col" class="num">Block</th>
-				<th scope="col">Event</th>
-				<th scope="col">Document</th>
-				<th scope="col">Account</th>
-				<th scope="col">Detail</th>
-				<th scope="col">Tx</th>
-			</tr>
-		</thead>
-		<tbody>
-			{#each visible as r (`${r.txHash}-${r.logIndex}`)}
+	<ScrollRegion label="Audit log table">
+		<table>
+			<caption>
+				Every event the contract emitted, newest first. “Accessed” is reported by the member: it
+				shows they chose to log a fetch, not that one happened.
+			</caption>
+			<thead>
 				<tr>
-					<td>{when(r.timestamp)}</td>
-					<td class="num">{String(r.blockNumber)}</td>
-					<td>{r.kind}</td>
-					<td class="mono">{shortHex(r.docId, 8, 4)}</td>
-					<td class="mono">{shortHex(r.actor, 10, 6)}</td>
-					<td>{r.detail}</td>
-					<td class="mono">{shortHex(r.txHash, 8, 4)}</td>
+					<th scope="col">When (UTC)</th>
+					<th scope="col" class="num">Block</th>
+					<th scope="col">Event</th>
+					<th scope="col">Document</th>
+					<th scope="col">Account</th>
+					<th scope="col">Detail</th>
+					<th scope="col">Tx</th>
 				</tr>
-			{/each}
-		</tbody>
-	</table>
+			</thead>
+			<tbody>
+				{#each visible as r (`${r.txHash}-${r.logIndex}`)}
+					<tr>
+						<td>{when(r.timestamp)}</td>
+						<td class="num">{String(r.blockNumber)}</td>
+						<td>{r.kind}</td>
+						<td class="mono">{shortHex(r.docId, 8, 4)}</td>
+						<td class="mono">{shortHex(r.actor, 10, 6)}</td>
+						<td>{r.detail}</td>
+						<td class="mono">{shortHex(r.txHash, 8, 4)}</td>
+					</tr>
+				{/each}
+			</tbody>
+		</table>
+	</ScrollRegion>
 	<Pager bind:page total={shown.length} size={PAGE} label="Audit log" />
 	{#if shown.length === 0}
 		<p>No event matches.</p>

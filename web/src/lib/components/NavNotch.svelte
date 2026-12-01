@@ -59,7 +59,9 @@
 		font: 600 0.8rem/1 var(--font-body);
 		white-space: nowrap;
 		color: var(--ink-1);
-		padding-bottom: 2px;
+		display: inline-flex;
+		align-items: center;
+		min-height: 24px;
 		border-bottom: 1px solid transparent;
 		transition:
 			color 160ms ease,

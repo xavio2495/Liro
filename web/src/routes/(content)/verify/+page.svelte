@@ -1,4 +1,5 @@
 <script lang="ts">
+	import ScrollRegion from '#lib/components/ScrollRegion.svelte';
 	import { isDefaultContract, CONFIG } from '#lib/room/config.ts';
 	import { verifyInWorker } from '#lib/room/verify-client.ts';
 	import {
@@ -149,25 +150,27 @@
 					? ' (the default Liro room).'
 					: '.'}
 			</p>
-			<table>
-				<caption>The public checks, in order</caption>
-				<thead>
-					<tr>
-						<th scope="col">Result</th>
-						<th scope="col">Check</th>
-						<th scope="col">Detail</th>
-					</tr>
-				</thead>
-				<tbody>
-					{#each report.checks as c (c.id)}
+			<ScrollRegion label="The public checks">
+				<table>
+					<caption>The public checks, in order</caption>
+					<thead>
 						<tr>
-							<td><span class="badge {c.status}">{c.status.toUpperCase()}</span></td>
-							<td>{c.title}</td>
-							<td class="mono">{c.detail}</td>
+							<th scope="col">Result</th>
+							<th scope="col">Check</th>
+							<th scope="col">Detail</th>
 						</tr>
-					{/each}
-				</tbody>
-			</table>
+					</thead>
+					<tbody>
+						{#each report.checks as c (c.id)}
+							<tr>
+								<td><span class="badge {c.status}">{c.status.toUpperCase()}</span></td>
+								<td>{c.title}</td>
+								<td class="mono">{c.detail}</td>
+							</tr>
+						{/each}
+					</tbody>
+				</table>
+			</ScrollRegion>
 			<p class="note">
 				Not shown here, because it needs a member’s key: that your own copy unlocks and the document
 				opens. Use
