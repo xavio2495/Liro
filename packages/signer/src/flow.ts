@@ -131,8 +131,11 @@ export type SimulationOutcome =
  * would otherwise pick a ~7.5 QOR fee. The ceilings are 2x the fixed caps above, and the measured usage on
  * diana (register-pqc 299 k, register-kem 268 k, open-window 189 k, send 201 k) sits well inside them.
  * Worst fee at a ceiling: register-pqc 1.2 M gas x 0.15 = 180 k uqor (0.18 QOR).
+ * The floor is 100 k, not the 21 k EVM intrinsic cost: every Cosmos tx here carries a hybrid (ML-DSA) signature, whose
+ * verification alone is far above that, and the smallest measured usage is 189 k (open-window). A lower figure means
+ * the node did not really simulate (a stub answering 21000), and a gas limit sized from it would fail on chain.
  */
-const GAS_FLOOR = 21_000n;
+const GAS_FLOOR = 100_000n;
 const GAS_CEILING: Record<Step, bigint> = {
   "register-pqc": 1_200_000n,
   "register-kem": 800_000n,

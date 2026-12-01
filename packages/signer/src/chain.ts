@@ -63,10 +63,18 @@ export async function readAccount(
   }
   const acc = (body as { account?: BaseAccountJson } | undefined)?.account;
   const base = acc?.base_account ?? acc;
-  if (!base || base.account_number === undefined) {
+  // Both numbers are decimal strings in the Cosmos JSON. Anything else (a hostile or broken gateway) is "unreadable",
+  // never a raw SyntaxError from BigInt() and never a negative or fractional number we would sign with.
+  const num = (v: unknown): bigint | undefined =>
+    (typeof v === "string" || typeof v === "number") && /^\d{1,20}$/.test(String(v))
+      ? BigInt(String(v))
+      : undefined;
+  const accountNumber = num(base?.account_number);
+  const sequence = base?.sequence === undefined ? 0n : num(base.sequence);
+  if (accountNumber === undefined || sequence === undefined) {
     throw new SignerError("NETWORK_UNAVAILABLE", `unreadable account response for ${address}`);
   }
-  return { accountNumber: BigInt(base.account_number), sequence: BigInt(base.sequence ?? "0") };
+  return { accountNumber, sequence };
 }
 
 export async function readBalance(

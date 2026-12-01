@@ -16,6 +16,8 @@ import {
   exactHybridGas,
   feeUqor,
   LEGACY_PRICE_HEADROOM_PER_MILLE,
+  NODE_GAS_PRICE_MAX_WEI,
+  NODE_GAS_PRICE_MIN_WEI,
   parseFeeMode,
   quoteFees,
   WEI_PER_UQOR,
@@ -105,9 +107,14 @@ describe("S-09: stop paying 50% more than needed (numbers MEASURED on diana)", (
   });
 
   it("nonsense from the node cannot lower the ceiling: a tip at or above the price falls back to the whole price as base", () => {
-    expect(quoteFees("eip1559", 100n, 100n).maxPriceWei).toBe(151n);
-    expect(quoteFees("eip1559", 100n, 10n ** 18n).maxPriceWei).toBe(151n);
-    expect(quoteFees("eip1559", 1n, 10n).maxPriceWei).toBeGreaterThanOrEqual(1n + EIP1559_TIP_WEI);
+    const P = 100_000_000_000n; // 100 gwei, a plausible price
+    expect(quoteFees("eip1559", P, P).maxPriceWei).toBe((P * 150n) / 100n + EIP1559_TIP_WEI);
+    expect(quoteFees("eip1559", P, 10n ** 18n).maxPriceWei).toBe(
+      (P * 150n) / 100n + EIP1559_TIP_WEI,
+    );
+    expect(quoteFees("eip1559", NODE_GAS_PRICE_MIN_WEI, 10n).maxPriceWei).toBeGreaterThanOrEqual(
+      NODE_GAS_PRICE_MIN_WEI + EIP1559_TIP_WEI,
+    );
   });
 
   it("a ceiling of 1.5 x base survives three full blocks (the base fee rises at most 12.5% each)", () => {
@@ -333,5 +340,28 @@ describe("sendCall signs the tx type the plan chose, with the plan's exact fee f
     raws.length = 0;
     await sendCall({ ...NET, evmRpc }, id, planFor("legacy"), abi as never);
     expect(raws).toHaveLength(1);
+  });
+});
+
+describe("SIG-S-09b: the node's gas price is bounded, so a lying gateway cannot pick the fee", () => {
+  it("a quote under 1 gwei or over 1000 gwei is NETWORK_UNAVAILABLE in both modes", () => {
+    for (const mode of ["legacy", "eip1559"] as const) {
+      for (const bad of [0n, 1n, 999_999_999n, 1_000_000_000_001n, 10n ** 21n]) {
+        expect(() => quoteFees(mode, bad, 0n), `${mode} ${bad}`).toThrow(/plausible price/);
+      }
+    }
+  });
+
+  it("the edges and today's quote are accepted", () => {
+    for (const ok of [NODE_GAS_PRICE_MIN_WEI, NODE_PRICE, NODE_GAS_PRICE_MAX_WEI]) {
+      expect(() => quoteFees("legacy", ok)).not.toThrow();
+      expect(() => quoteFees("eip1559", ok, 0n)).not.toThrow();
+    }
+  });
+
+  it("the worst a lying node can make the deploy cost stays near 1 QOR", () => {
+    expect(
+      feeUqor(1_068_831n, quoteFees("legacy", NODE_GAS_PRICE_MAX_WEI).maxPriceWei),
+    ).toBeLessThan(1_300_000n);
   });
 });

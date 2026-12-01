@@ -88,11 +88,30 @@ export interface FeeQuote {
 const ceilDiv = (a: bigint, b: bigint) => (a + b - 1n) / b;
 
 /**
+ * The node's `eth_gasPrice` sets the price of every contract write, so a hostile or broken gateway must not be able to
+ * pick it. A quote outside this range is not believed (NETWORK_UNAVAILABLE, nothing sent): the floor is 1 gwei (diana's
+ * base fee is flat at 100 gwei; a lower quote would price the tx under the base fee), the ceiling 1000 gwei, about 9x
+ * today's 112.5 gwei, which caps what a lying node can charge at roughly 1 QOR for the deploy (the largest tx).
+ */
+export const NODE_GAS_PRICE_MIN_WEI = 1_000_000_000n;
+export const NODE_GAS_PRICE_MAX_WEI = 1_000_000_000_000n;
+
+export function assertPlausibleNodePrice(nodeGasPriceWei: bigint): void {
+  if (nodeGasPriceWei < NODE_GAS_PRICE_MIN_WEI || nodeGasPriceWei > NODE_GAS_PRICE_MAX_WEI) {
+    throw new SignerError(
+      "NETWORK_UNAVAILABLE",
+      `the node quoted a gas price of ${nodeGasPriceWei} wei; a plausible price is ${NODE_GAS_PRICE_MIN_WEI} to ${NODE_GAS_PRICE_MAX_WEI} wei. Not using it to price a transaction. Nothing was sent.`,
+    );
+  }
+}
+
+/**
  * Turn the node's quote into what we will send. `eth_gasPrice` is base fee + the node's suggested tip, so for
  * eip1559 the base fee is recovered as `eth_gasPrice - eth_maxPriorityFeePerGas` (when the node's numbers do not
  * make sense, tip >= price, the whole quote is taken as the base: only ever a higher ceiling, never a lower one).
  */
 export function quoteFees(mode: FeeMode, nodeGasPriceWei: bigint, nodeTipWei = 0n): FeeQuote {
+  assertPlausibleNodePrice(nodeGasPriceWei);
   if (mode === "legacy") {
     const p = ceilDiv(nodeGasPriceWei * LEGACY_PRICE_HEADROOM_PER_MILLE, 1000n);
     return { mode, maxPriceWei: p, expectedPriceWei: p };

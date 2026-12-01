@@ -109,6 +109,23 @@ describe("classifySimulation: the node's answer, read by its gRPC status and not
     expect(classifySimulation(429, '{"code":2,"message":"slow down"}').status).toBe("unavailable");
   });
 
+  it("SIG-S-03c: a 21 000 stub (the EVM intrinsic cost) is not a believable Cosmos simulation: the floor is 100 000", async () => {
+    for (const used of ["21000", "99999"]) {
+      const f = vi.fn(
+        async () => new Response(JSON.stringify({ gas_info: { gas_used: used } }), { status: 200 }),
+      );
+      await expect(
+        buildPlan("register-pqc", id, NET, ON_CHAIN, f as never, {}, async () => {}),
+      ).rejects.toMatchObject({ code: "SIMULATION_IMPLAUSIBLE" });
+    }
+    const f = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ gas_info: { gas_used: "100000" } }), { status: 200 }),
+    );
+    const plan = await buildPlan("register-pqc", id, NET, ON_CHAIN, f as never, {}, async () => {});
+    expect(plan.gasSource).toBe("simulated");
+  });
+
   it("a zero or absurd gas_used is no estimate: unavailable, never ok (it would size a doomed gas limit)", () => {
     for (const used of ["0", "99999999999", "49100000"]) {
       expect(
