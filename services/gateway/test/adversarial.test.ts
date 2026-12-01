@@ -295,3 +295,48 @@ describe("owner actions", () => {
     expect(DAY).toBeGreaterThan(0);
   });
 });
+
+describe("request hygiene (after d4d0ff6)", () => {
+  const initBody = () =>
+    JSON.stringify({
+      blobs: [
+        {
+          role: "body",
+          size: 10,
+          fetchVerifiers: [{ kind: "link", id: "k", h: token().h }],
+          deleteVerifier: token().h,
+        },
+      ],
+    });
+
+  it("a JSON body sent as text/plain, a form type or no type is refused with 415 (no CORS-simple POST)", async () => {
+    const h = mk();
+    for (const type of [
+      "text/plain",
+      "application/x-www-form-urlencoded",
+      "multipart/form-data",
+      undefined,
+    ]) {
+      const r = await h.app.fetch(
+        new Request("http://gw.test/v1/uploads", {
+          method: "POST",
+          headers: type ? { "content-type": type } : {},
+          body: initBody(),
+        }),
+      );
+      expect(r.status, String(type)).toBe(415);
+    }
+  });
+
+  it("application/json with a charset parameter is accepted", async () => {
+    const h = mk();
+    const r = await h.app.fetch(
+      new Request("http://gw.test/v1/uploads", {
+        method: "POST",
+        headers: { "content-type": "application/json; charset=utf-8" },
+        body: initBody(),
+      }),
+    );
+    expect(r.status).toBe(201);
+  });
+});
