@@ -1,4 +1,3 @@
-import { gcm } from "@noble/ciphers/aes.js";
 import { mldsa87 } from "@qorechain/pqc";
 import {
   MAX_RECIPIENTS,
@@ -33,6 +32,7 @@ import {
   wrapTranscript,
 } from "./encoding.js";
 import { LiroError } from "./errors.js";
+import { gcmDecrypt, gcmEncrypt } from "./native.js";
 import {
   DEFAULT_MAX_CARD_AGE_MS,
   type DocContext,
@@ -297,7 +297,7 @@ export async function sealDocument(params: SealDocumentParams): Promise<SealedDo
   const ctxHash = contextHash(context, uploader.address, setDigest);
   const dek = entropy.take(DEK_LENGTH);
   const nonce = entropy.take(BODY_NONCE_LENGTH);
-  const bodyCiphertext = gcm(dek, nonce, ctxHash).encrypt(plaintext);
+  const bodyCiphertext = await gcmEncrypt(dek, nonce, ctxHash, plaintext);
   // A content-addressed uri: the ciphertext does not depend on the uri, so its hash is known before the manifest is built.
   const ciphertextHash = bodyHash(bodyCiphertext);
   const bodyUri = (params.bodyUri ?? "")
@@ -519,7 +519,7 @@ export async function openDocument(params: OpenDocumentParams): Promise<OpenedDo
   // 9. body
   let plaintext: Uint8Array;
   try {
-    plaintext = gcm(dek, m.body.nonce, ctxHash).decrypt(bodyCiphertext);
+    plaintext = await gcmDecrypt(dek, m.body.nonce, ctxHash, bodyCiphertext);
   } catch {
     throw new LiroError("BODY_DECRYPT_FAILED", "body failed AES-256-GCM authentication");
   }

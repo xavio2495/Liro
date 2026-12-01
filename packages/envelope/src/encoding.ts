@@ -1,7 +1,7 @@
-import { shake256 } from "@qorechain/pqc";
 import { ENVELOPE_VERSION, MAX_RECIPIENTS, parseEnvelope } from "@qorechain/qoreseal";
 import { addressFromBytes, parseAddress } from "@qorechain/qoresign";
 import { LiroError } from "./errors.js";
+import { shake256_32 } from "./native.js";
 import { type DocContext, MANIFEST_VERSION, type Manifest, type ManifestMember } from "./types.js";
 
 /**
@@ -164,7 +164,7 @@ function malformed(msg: string): LiroError {
 export function hash(domain: string, ...fields: Uint8Array[]): Uint8Array {
   const w = new Writer().str(domain);
   for (const f of fields) w.bytes(f);
-  return shake256(w.done(), HASH_LENGTH);
+  return shake256_32(w.done());
 }
 
 const cmp = (a: Uint8Array, b: Uint8Array): number => {
