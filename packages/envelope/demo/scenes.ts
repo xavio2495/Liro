@@ -7,6 +7,7 @@ import {
   isLiroError,
   type KeyResolver,
   type LiroErrorCode,
+  manifestHash,
   manifestSignBytes,
   memberKeyHash,
   memberSetDigest,
@@ -63,6 +64,8 @@ const APP_ID = "liro";
 const PURPOSE = "dataroom/doc";
 const DOC_ID = new Uint8Array(32).fill(0xd0);
 const TERM_SHEET = "Term sheet: wire $2.0M to Owner Holdings, acct ...4411";
+const TERM_SHEET_V2 =
+  "Term sheet (revised after Bob left): wire $2.0M to Owner Holdings, acct ...4411";
 const FORGED = "Term sheet: wire $2.0M to BOB LLC, acct ...9902";
 const enc = (s: string) => new TextEncoder().encode(s);
 const dec = (b: Uint8Array) => new TextDecoder().decode(b);
@@ -115,9 +118,9 @@ export async function runScenes(ctx: SceneContext): Promise<number> {
       ? entropy(sealEntropyLength("hybrid", 3), 1)
       : crypto.getRandomValues(new Uint8Array(sealEntropyLength("hybrid", 3))),
   );
-  const sealLiro = (uploader: Actor, to: Actor[], text: string, seed: number) =>
+  const sealLiro = (uploader: Actor, to: Actor[], text: string, seed: number, epoch = 1n) =>
     sealDocument({
-      context: { chainId, appId: APP_ID, purpose: PURPOSE, docId: DOC_ID, epoch: 1n },
+      context: { chainId, appId: APP_ID, purpose: PURPOSE, docId: DOC_ID, epoch },
       plaintext: enc(text),
       recipients: to.map((a) => a.address),
       uploader: { address: uploader.address, secretKey: uploader.pq.secretKey },
@@ -140,6 +143,10 @@ export async function runScenes(ctx: SceneContext): Promise<number> {
         purpose: PURPOSE,
         expectedUploader: owner.address,
         currentEpoch: 1n,
+        // what LiroDataRoom.getDocument returns for the room's current document: the app always has these
+        docId: DOC_ID,
+        expectedManifestHash: manifestHash(good.envelope.manifest),
+        expectedMemberSetDigest: good.envelope.manifest.memberSetDigest,
         ...exp,
       },
       me: { address: me.address, keys: me.seal },
@@ -309,8 +316,8 @@ export async function runScenes(ctx: SceneContext): Promise<number> {
   );
   const other = await sealLiro(owner, [owner, alice, outsider], TERM_SHEET, 3);
   await blocked(
-    "a genuine document sealed to a different set shown as the room's",
-    "SET_MISMATCH",
+    "a genuine owner-signed document for another set, shown as the room's",
+    "MANIFEST_NOT_ANCHORED",
     () =>
       openLiro(
         alice,
@@ -319,19 +326,28 @@ export async function runScenes(ctx: SceneContext): Promise<number> {
       ),
   );
 
+  say(
+    "  NOTE    a member can always leak what they can read. Liro makes the member list and the document unforgeable and attributable.",
+  );
+
   // ===== SCENE 3: context confusion ==========================================================
   header(3, "Context confusion", "open with the wrong purpose, then on the wrong chain");
-  try {
-    qoreOpen({ chainId, purpose: "dataroom/other", envelope: raw, keys: alice.seal });
-    pass(false, "RAW     wrong purpose was accepted");
-  } catch (e) {
-    const code = isQoreSealError(e) ? e.code : String(e);
-    say(`  RAW     ${alice.name}: ${code} (same code as corruption or a wrong key)`);
-    pass(
-      code === "DECRYPTION_FAILED",
-      "RAW     no signal that the context is the problem",
-      "VAGUE",
-    );
+  for (const [what, openChain, openPurpose] of [
+    ["wrong purpose", chainId, "dataroom/other"],
+    ["wrong chain", "qorechain-vladi", PURPOSE],
+  ] as const) {
+    try {
+      qoreOpen({ chainId: openChain, purpose: openPurpose, envelope: raw, keys: alice.seal });
+      pass(false, `RAW     ${what} was accepted`);
+    } catch (e) {
+      const code = isQoreSealError(e) ? e.code : String(e);
+      say(`  RAW     ${alice.name}, ${what}: ${code} (same code as corruption or a wrong key)`);
+      pass(
+        code === "DECRYPTION_FAILED",
+        `RAW     ${what}: no signal that the context is the problem`,
+        "VAGUE",
+      );
+    }
   }
   const ctxDetail = (d: Record<string, string>) =>
     `field=${d.field} expected=${d.expected} actual=${d.actual}`;
@@ -366,9 +382,50 @@ export async function runScenes(ctx: SceneContext): Promise<number> {
     openLiro(outsider, { me: { address: bob.address, keys: outsider.seal } }),
   );
 
+  // ===== SCENE 5: replay of an older document ===============================================
+  header(
+    5,
+    "Replay of an older document",
+    `${bob.name} was removed at epoch 1 and replays the old owner-signed envelope he still holds`,
+  );
+  try {
+    const got = dec(qoreOpen({ chainId, purpose: PURPOSE, envelope: raw, keys: bob.seal }));
+    say(`  RAW     ${bob.name} opens the old envelope: NO ERROR -> "${got.slice(0, 28)}..."`);
+    pass(
+      got === TERM_SHEET,
+      "RAW     nothing says this is no longer the room's document",
+      "EXPLOITED",
+    );
+  } catch (e) {
+    pass(false, `RAW     old envelope unexpectedly failed: ${String(e)}`);
+  }
+  const old = await sealLiro(owner, members, TERM_SHEET, 5, 0n);
+  const current = await sealLiro(owner, [owner, alice], TERM_SHEET_V2, 6, 1n);
+  const anchored = {
+    expectedManifestHash: manifestHash(current.envelope.manifest),
+    expectedMemberSetDigest: current.envelope.manifest.memberSetDigest,
+  };
+  const nowOpen = await openLiro(
+    alice,
+    { envelope: current.envelope, bodyCiphertext: current.bodyCiphertext },
+    anchored,
+  );
+  pass(
+    dec(nowOpen.plaintext) === TERM_SHEET_V2,
+    `LIRO    ${alice.name} opens the current document (the contract's anchor)`,
+  );
+  await blocked(
+    "old owner-signed manifest, no longer anchored by the contract",
+    "MANIFEST_NOT_ANCHORED",
+    () => openLiro(bob, { envelope: old.envelope, bodyCiphertext: old.bodyCiphertext }, anchored),
+  );
+  say(
+    "  NOTE    what bob already downloaded stays readable to him. Liro stops him presenting it as the room's current document.",
+  );
+
   say(
     failures === 0
-      ? "\nRESULT  raw QoreSeal: exploited in scenes 1-2, vague in scene 3, fine in scene 4.\n        Liro: every attack blocked with an explicit error."
+      ? "\nRESULT  raw QoreSeal: exploited in scenes 1, 2 and 5, vague in scene 3, fine in scene 4.\n        Liro: every attack blocked with an explicit error."
       : `\n${failures} EXPECTATION(S) FAILED`,
   );
   return failures;

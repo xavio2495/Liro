@@ -15,7 +15,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "demo": "tsc -p tsconfig.json && tsc -p demo/tsconfig.json && node demo/exploit-fix.ts"
+    "demo": "tsc -p tsconfig.json && tsc -p demo/tsconfig.json && node demo/dist/exploit-fix.js"
   },
   "dependencies": {
     "@qorechain/pqc": "0.2.3",
