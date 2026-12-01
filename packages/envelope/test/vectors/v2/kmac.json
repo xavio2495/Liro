@@ -1,0 +1,117 @@
+{
+  "cases": [
+    {
+      "description": "NIST SP 800-185 KMAC256 sample 4",
+      "expected": {
+        "out": "20c570c31346f703c9ac36c61c03cb64c3970d0cfc787e9b79599d273a68d2f7f69d4cc3de9d104a351689f27cf6f5951f0103f33f4f24871024d9c27773a8dd"
+      },
+      "id": "nist-sample-4",
+      "inputs": {
+        "custom": "My Tagged Application",
+        "key": "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f",
+        "msg": "00010203",
+        "outLen": 64
+      }
+    },
+    {
+      "description": "okm = KMAC256(DEK, bodyCtx||salt, 568 bits, liro/v2/body) split 32/32/7",
+      "expected": {
+        "bodyCommit": "cb48a30da1fbb164a5460794cbe43e8bbc91f03547e2bf1f6d67824917665107",
+        "encKey": "c6be2c3f7ad250378e20e42419973710d288cb3a255024154946c420de85039f",
+        "noncePrefix": "6860d9a909718d",
+        "okm": "c6be2c3f7ad250378e20e42419973710d288cb3a255024154946c420de85039fcb48a30da1fbb164a5460794cbe43e8bbc91f03547e2bf1f6d678249176651076860d9a909718d"
+      },
+      "id": "body-schedule",
+      "inputs": {
+        "bodyCtx": "86b178c8fdd0503ea6cbb29283328a69bd77a48a79e23be8a66c5415e3c71bcf",
+        "dek": "09d171b0ca62dff685a37314f71d8e7f6216a90ba9a22bb20b4b9b397e1cee58",
+        "salt16": "6412a7a193dd858037df087188a2aae5"
+      }
+    },
+    {
+      "description": "okm = KMAC256(DEK, bodyCtx||kind||index, 312 bits, liro/v2/sidecar)",
+      "expected": {
+        "encKey": "c342538000ea54b48f3cd33c90541a498fc5e5d0f90d695af18207cfe4741a4e",
+        "noncePrefix": "79cf2c8cd7cdb2",
+        "okm": "c342538000ea54b48f3cd33c90541a498fc5e5d0f90d695af18207cfe4741a4e79cf2c8cd7cdb2"
+      },
+      "id": "sidecar-schedule-kind1",
+      "inputs": {
+        "bodyCtx": "86b178c8fdd0503ea6cbb29283328a69bd77a48a79e23be8a66c5415e3c71bcf",
+        "dek": "09d171b0ca62dff685a37314f71d8e7f6216a90ba9a22bb20b4b9b397e1cee58",
+        "index": 0,
+        "kind": 1
+      }
+    },
+    {
+      "description": "okm = KMAC256(DEK, bodyCtx||kind||index, 312 bits, liro/v2/sidecar)",
+      "expected": {
+        "encKey": "ec169aff7c7b9fb526c5eab5c4628515448b6a6e74d9fdf13241d8ebb3d40506",
+        "noncePrefix": "b8529a8c700b73",
+        "okm": "ec169aff7c7b9fb526c5eab5c4628515448b6a6e74d9fdf13241d8ebb3d40506b8529a8c700b73"
+      },
+      "id": "sidecar-schedule-kind2",
+      "inputs": {
+        "bodyCtx": "86b178c8fdd0503ea6cbb29283328a69bd77a48a79e23be8a66c5415e3c71bcf",
+        "dek": "09d171b0ca62dff685a37314f71d8e7f6216a90ba9a22bb20b4b9b397e1cee58",
+        "index": 3,
+        "kind": 2
+      }
+    },
+    {
+      "description": "KMAC256 with customisation liro/v2/tag",
+      "expected": {
+        "out": "1d81b2648908450bbfa1999a680836a2"
+      },
+      "id": "derive-tag",
+      "inputs": {
+        "custom": "liro/v2/tag",
+        "key": "29a009cc526bcfddb25344e1c46a36b90e9dde9c667845e6b8ab0f669ef39afc",
+        "msg": "86c5986f35e48ae213b839d97450d6176418bd8c9980d0b6df9187950ae4a791e89ee87fcb2caadbfbeff3575b70c200",
+        "outLen": 16
+      }
+    },
+    {
+      "description": "KMAC256 with customisation liro/v2/link-kek",
+      "expected": {
+        "out": "7d1ddd1e5974a7d5aa55a911db94e4bfb29135869e26281006aaf50c6215caa2"
+      },
+      "id": "derive-link-kek",
+      "inputs": {
+        "custom": "liro/v2/link-kek",
+        "key": "3c9a416b390ebd62e77477a2fd297710bce5fd59473ea17afc7879329d9b0a83",
+        "msg": "a7beaea7ab9db3a34ad6dc9f64e91352364dde0eba5a47b46d5a4cfa0751cf93e31de372bee93003e768513f80025ed3",
+        "outLen": 32
+      }
+    },
+    {
+      "description": "KMAC256 with customisation liro/v2/link-fetch",
+      "expected": {
+        "out": "67486fa6cd8162ff481f5999f1d9b8f2af3d6e6d5666fc60b57427813014a2ca"
+      },
+      "id": "derive-link-fetch",
+      "inputs": {
+        "custom": "liro/v2/link-fetch",
+        "key": "f7bf227c3b3e0708fdcc2c7aa18813b312ade5f009711ed6ff4cc082c1bd5258",
+        "msg": "79c6b3b7f1b75fe999110098205a8df8a636ef1f0f070073d9bd9ca775fd59f9ddab0fdb0f495f61fe0b4d59749175d5",
+        "outLen": 32
+      }
+    },
+    {
+      "description": "the 32-byte output is NOT a prefix of the 64-byte output",
+      "expected": {
+        "out32": "097c34f7e8d3558ac74bdc7de539df029dd9fec8cbee5f541d2535229ec64d1f",
+        "out64": "48971ca1569f2304e17dbd7308d7abc163ef26a12d2a9b480a9dd9c247dd54df0972ff4767015c77be204aa0cc3eecba7df681feb8affbc5294d396071bdd920",
+        "prefix": false
+      },
+      "id": "length-is-bound",
+      "inputs": {
+        "custom": "s",
+        "key": "722de1b26e1c7848fdf7cce1370c28890e35e0516911035c51a16fa6a864824a",
+        "msg": "6d"
+      }
+    }
+  ],
+  "topic": "kmac",
+  "version": 1
+}

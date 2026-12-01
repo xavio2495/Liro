@@ -1,0 +1,158 @@
+"""The Liro v2 envelope formulas (SPEC-ENVELOPE-V2, sections 1 to 6), written independently of the TypeScript code.
+
+Only the parts the spec has frozen are here: framing, hashes, ids, contexts, the body key schedule, Padme and size
+classes, and the chunk Merkle tree. Everything that still depends on an open G1 question (member entries, leaves,
+manifest) is added after G1.
+"""
+import hashlib
+import struct
+
+import keccak
+
+CHUNK_SIZE = 1 << 20
+GCM_TAG = 16
+MAX_U64 = (1 << 64) - 1
+
+
+# ---- framing (identical to v1's Writer) -------------------------------------------------------------------------
+def u8(n: int) -> bytes:
+    if not 0 <= n <= 0xFF:
+        raise ValueError("u8 out of range")
+    return bytes([n])
+
+
+def u32(n: int) -> bytes:
+    if not 0 <= n <= 0xFFFFFFFF:
+        raise ValueError("u32 out of range")
+    return struct.pack(">I", n)
+
+
+def u64(n: int) -> bytes:
+    if not 0 <= n <= MAX_U64:
+        raise ValueError("u64 out of range")
+    return struct.pack(">Q", n)
+
+
+def bytes_(b: bytes) -> bytes:
+    return u32(len(b)) + b
+
+
+def str_(s: str) -> bytes:
+    return bytes_(s.encode("utf-8"))
+
+
+def H(domain: str, *fields: bytes) -> bytes:
+    """SHAKE256-32(str(domain) || bytes(f1) || ...): v1's hash() framing."""
+    return keccak.shake256(str_(domain) + b"".join(bytes_(f) for f in fields), 32)
+
+
+# ---- identifiers and contexts -----------------------------------------------------------------------------------
+def doc_id(room_id: bytes, doc_nonce: bytes) -> bytes:
+    assert len(room_id) == 32 and len(doc_nonce) == 16
+    return keccak.shake256(b"liro/v2/doc-id" + room_id + doc_nonce, 32)
+
+
+def body_ctx(chain_id: str, evm_chain_id: int, contract: bytes, room_id: bytes, doc_id_: bytes,
+             content_id: bytes, body_author: bytes, app_id: str, purpose: str) -> bytes:
+    assert len(contract) == 20 and len(content_id) == 16
+    return H("liro/v2/body-ctx", chain_id.encode(), u64(evm_chain_id), contract, room_id,
+             doc_id_, content_id, body_author, app_id.encode(), purpose.encode())
+
+
+# NOTE: in the TypeScript, `H(..., str(chainId), ...)` passes the string as one field, i.e. bytes(utf8). Here the
+# field is the raw utf8 and H() adds the length prefix once, which is the same bytes on the wire. (Checked in gen.py
+# against an explicit Writer encoding.)
+
+
+def body_schedule(dek: bytes, ctx: bytes, salt16: bytes) -> dict:
+    okm = keccak.kmac256(dek, ctx + salt16, 71, b"liro/v2/body")
+    return {"okm": okm, "encKey": okm[0:32], "bodyCommit": okm[32:64], "noncePrefix": okm[64:71]}
+
+
+def sidecar_schedule(dek: bytes, ctx: bytes, kind: int, index: int) -> dict:
+    okm = keccak.kmac256(dek, ctx + u8(kind) + u32(index), 39, b"liro/v2/sidecar")
+    return {"okm": okm, "encKey": okm[0:32], "noncePrefix": okm[32:39]}
+
+
+# ---- Padme and size classes -------------------------------------------------------------------------------------
+def padme(length: int) -> int:
+    if length < 2:
+        return length
+    e = length.bit_length() - 1
+    s = e.bit_length()  # floor(log2 e) + 1 for e >= 1
+    z = e - s
+    mask = (1 << z) - 1
+    return (length + mask) & ~mask
+
+
+def is_padded_size(role: str, size: int) -> bool:
+    if role in ("body", "sidecar", "roster"):
+        n = -(-size // (CHUNK_SIZE + GCM_TAG))
+        p = size - GCM_TAG * n
+        return n >= 1 and p >= 16 and -(-p // CHUNK_SIZE) == n and padme(p) == p
+    if role in ("envelope", "request"):
+        return 1 <= size <= 8 * 1024 * 1024
+    raise ValueError("unknown role")
+
+
+def chunk_count(padded_plain_len: int) -> int:
+    return max(1, -(-padded_plain_len // CHUNK_SIZE))
+
+
+def sized_padded(padded_plain_len: int) -> int:
+    return padded_plain_len + GCM_TAG * chunk_count(padded_plain_len)
+
+
+# ---- STREAM nonces and the chunk Merkle tree ---------------------------------------------------------------------
+def stream_nonce(prefix7: bytes, index: int, last: bool) -> bytes:
+    assert len(prefix7) == 7
+    return prefix7 + u32(index) + u8(1 if last else 0)
+
+
+def chunk_leaf(index: int, ct: bytes) -> bytes:
+    return H("liro/v2/chunk", u8(0x00), u32(index), ct)
+
+
+def chunk_node(left: bytes, right: bytes) -> bytes:
+    return H("liro/v2/chunk-node", u8(0x01), left, right)
+
+
+def merkle_root(leaves: list, node=chunk_node) -> bytes:
+    n = len(leaves)
+    if n == 0:
+        raise ValueError("no leaves")
+    if n == 1:
+        return leaves[0]
+    k = 1
+    while k * 2 < n:
+        k *= 2
+    return node(merkle_root(leaves[:k], node), merkle_root(leaves[k:], node))
+
+
+def merkle_path(leaves: list, index: int, node=chunk_node) -> list:
+    """Sibling hashes from the leaf up, each tagged 'L' or 'R' by the side the sibling is on."""
+    n = len(leaves)
+    if n == 1:
+        return []
+    k = 1
+    while k * 2 < n:
+        k *= 2
+    if index < k:
+        return merkle_path(leaves[:k], index, node) + [("R", merkle_root(leaves[k:], node))]
+    return merkle_path(leaves[k:], index - k, node) + [("L", merkle_root(leaves[:k], node))]
+
+
+def verify_path(leaf: bytes, path: list, root: bytes, node=chunk_node) -> bool:
+    cur = leaf
+    for side, sib in path:
+        cur = node(cur, sib) if side == "R" else node(sib, cur)
+    return cur == root
+
+
+def index_hash(leaves: list) -> bytes:
+    return H("liro/v2/chunk-index", b"".join(leaves))
+
+
+def seeded(label: str, n: int) -> bytes:
+    """Deterministic test bytes: SHAKE256 of an ASCII label. Never used as a secret."""
+    return hashlib.shake_256(b"liro-v2-vector-seed/" + label.encode()).digest(n)

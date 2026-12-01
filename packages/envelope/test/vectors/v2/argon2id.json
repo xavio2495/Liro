@@ -1,0 +1,53 @@
+{
+  "cases": [
+    {
+      "description": "RFC 9106 section 5.3 vector",
+      "expected": {
+        "tag": "0d640df58d78766c08c037a34a8b53c9d01ef0452d75b65eb52520e96b01e659"
+      },
+      "id": "rfc9106",
+      "inputs": {
+        "ad": "040404040404040404040404",
+        "mKiB": 32,
+        "p": 4,
+        "password": "0101010101010101010101010101010101010101010101010101010101010101",
+        "salt": "02020202020202020202020202020202",
+        "secret": "0303030303030303",
+        "t": 3,
+        "taglen": 32
+      }
+    },
+    {
+      "description": "m=64 KiB, t=2, p=1, 32-byte tag (test profile, not production)",
+      "expected": {
+        "tag": "74108e54f09ca99046987c6a873d5f6842e9723ddcc5e8745cab73198e10d0b8"
+      },
+      "id": "test-profile-0",
+      "inputs": {
+        "mKiB": 64,
+        "p": 1,
+        "password": "636f727265637420686f7273652062617474657279",
+        "salt": "6b8a27e462ef1643bc3859bd1e4abf1f",
+        "t": 2,
+        "taglen": 32
+      }
+    },
+    {
+      "description": "m=64 KiB, t=2, p=1, 32-byte tag (test profile, not production)",
+      "expected": {
+        "tag": "f64fbddab0799e59a7ed63eb0b2b9a960b02ae707f7f98d4d405334b44f18ccb"
+      },
+      "id": "test-profile-1",
+      "inputs": {
+        "mKiB": 64,
+        "p": 1,
+        "password": "",
+        "salt": "26ec26f6479877e1933b02dcc6eb8927",
+        "t": 2,
+        "taglen": 32
+      }
+    }
+  ],
+  "topic": "argon2id",
+  "version": 1
+}

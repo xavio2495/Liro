@@ -1,0 +1,362 @@
+{
+  "cases": [
+    {
+      "description": "Padme(L)",
+      "expected": {
+        "padded": 0
+      },
+      "id": "padme-0",
+      "inputs": {
+        "length": 0
+      }
+    },
+    {
+      "description": "Padme(L)",
+      "expected": {
+        "padded": 1
+      },
+      "id": "padme-1",
+      "inputs": {
+        "length": 1
+      }
+    },
+    {
+      "description": "Padme(L)",
+      "expected": {
+        "padded": 2
+      },
+      "id": "padme-2",
+      "inputs": {
+        "length": 2
+      }
+    },
+    {
+      "description": "Padme(L)",
+      "expected": {
+        "padded": 3
+      },
+      "id": "padme-3",
+      "inputs": {
+        "length": 3
+      }
+    },
+    {
+      "description": "Padme(L)",
+      "expected": {
+        "padded": 10
+      },
+      "id": "padme-9",
+      "inputs": {
+        "length": 9
+      }
+    },
+    {
+      "description": "Padme(L)",
+      "expected": {
+        "padded": 10
+      },
+      "id": "padme-10",
+      "inputs": {
+        "length": 10
+      }
+    },
+    {
+      "description": "Padme(L)",
+      "expected": {
+        "padded": 16
+      },
+      "id": "padme-16",
+      "inputs": {
+        "length": 16
+      }
+    },
+    {
+      "description": "Padme(L)",
+      "expected": {
+        "padded": 104
+      },
+      "id": "padme-100",
+      "inputs": {
+        "length": 100
+      }
+    },
+    {
+      "description": "Padme(L)",
+      "expected": {
+        "padded": 1024
+      },
+      "id": "padme-1000",
+      "inputs": {
+        "length": 1000
+      }
+    },
+    {
+      "description": "Padme(L)",
+      "expected": {
+        "padded": 1088
+      },
+      "id": "padme-1025",
+      "inputs": {
+        "length": 1025
+      }
+    },
+    {
+      "description": "Padme(L)",
+      "expected": {
+        "padded": 4096
+      },
+      "id": "padme-4096",
+      "inputs": {
+        "length": 4096
+      }
+    },
+    {
+      "description": "Padme(L)",
+      "expected": {
+        "padded": 65536
+      },
+      "id": "padme-65535",
+      "inputs": {
+        "length": 65535
+      }
+    },
+    {
+      "description": "Padme(L)",
+      "expected": {
+        "padded": 1048576
+      },
+      "id": "padme-1048575",
+      "inputs": {
+        "length": 1048575
+      }
+    },
+    {
+      "description": "Padme(L)",
+      "expected": {
+        "padded": 1048576
+      },
+      "id": "padme-1048576",
+      "inputs": {
+        "length": 1048576
+      }
+    },
+    {
+      "description": "Padme(L)",
+      "expected": {
+        "padded": 1081344
+      },
+      "id": "padme-1048577",
+      "inputs": {
+        "length": 1048577
+      }
+    },
+    {
+      "description": "Padme(L)",
+      "expected": {
+        "padded": 5373952
+      },
+      "id": "padme-5242885",
+      "inputs": {
+        "length": 5242885
+      }
+    },
+    {
+      "description": "Padme(L)",
+      "expected": {
+        "padded": 1006632960
+      },
+      "id": "padme-1000000000",
+      "inputs": {
+        "length": 1000000000
+      }
+    },
+    {
+      "description": "ciphertext size = Padme(L) + 16 per chunk; isPaddedSize accepts it",
+      "expected": {
+        "chunkCount": 1,
+        "isPaddedSize": true,
+        "paddedPlain": 16,
+        "sizePadded": 32
+      },
+      "id": "size-16",
+      "inputs": {
+        "bundleLen": 16
+      }
+    },
+    {
+      "description": "ciphertext size = Padme(L) + 16 per chunk; isPaddedSize accepts it",
+      "expected": {
+        "chunkCount": 1,
+        "isPaddedSize": true,
+        "paddedPlain": 1024,
+        "sizePadded": 1040
+      },
+      "id": "size-1000",
+      "inputs": {
+        "bundleLen": 1000
+      }
+    },
+    {
+      "description": "ciphertext size = Padme(L) + 16 per chunk; isPaddedSize accepts it",
+      "expected": {
+        "chunkCount": 1,
+        "isPaddedSize": true,
+        "paddedPlain": 1048576,
+        "sizePadded": 1048592
+      },
+      "id": "size-1048576",
+      "inputs": {
+        "bundleLen": 1048576
+      }
+    },
+    {
+      "description": "ciphertext size = Padme(L) + 16 per chunk; isPaddedSize accepts it",
+      "expected": {
+        "chunkCount": 2,
+        "isPaddedSize": true,
+        "paddedPlain": 1081344,
+        "sizePadded": 1081376
+      },
+      "id": "size-1053576",
+      "inputs": {
+        "bundleLen": 1053576
+      }
+    },
+    {
+      "description": "ciphertext size = Padme(L) + 16 per chunk; isPaddedSize accepts it",
+      "expected": {
+        "chunkCount": 3,
+        "isPaddedSize": true,
+        "paddedPlain": 3145728,
+        "sizePadded": 3145776
+      },
+      "id": "size-3145728",
+      "inputs": {
+        "bundleLen": 3145728
+      }
+    },
+    {
+      "description": "isPaddedSize('body', size)",
+      "expected": {
+        "valid": false
+      },
+      "id": "is-padded-0",
+      "inputs": {
+        "role": "body",
+        "size": 0
+      }
+    },
+    {
+      "description": "isPaddedSize('body', size)",
+      "expected": {
+        "valid": false
+      },
+      "id": "is-padded-1",
+      "inputs": {
+        "role": "body",
+        "size": 1
+      }
+    },
+    {
+      "description": "isPaddedSize('body', size)",
+      "expected": {
+        "valid": false
+      },
+      "id": "is-padded-15",
+      "inputs": {
+        "role": "body",
+        "size": 15
+      }
+    },
+    {
+      "description": "isPaddedSize('body', size)",
+      "expected": {
+        "valid": false
+      },
+      "id": "is-padded-31",
+      "inputs": {
+        "role": "body",
+        "size": 31
+      }
+    },
+    {
+      "description": "isPaddedSize('body', size)",
+      "expected": {
+        "valid": false
+      },
+      "id": "is-padded-1000",
+      "inputs": {
+        "role": "body",
+        "size": 1000
+      }
+    },
+    {
+      "description": "isPaddedSize('body', size)",
+      "expected": {
+        "valid": true
+      },
+      "id": "is-padded-1048592",
+      "inputs": {
+        "role": "body",
+        "size": 1048592
+      }
+    },
+    {
+      "description": "isPaddedSize('body', size)",
+      "expected": {
+        "valid": false
+      },
+      "id": "is-padded-1048593",
+      "inputs": {
+        "role": "body",
+        "size": 1048593
+      }
+    },
+    {
+      "description": "envelope/request: upper bound only",
+      "expected": {
+        "valid": false
+      },
+      "id": "is-padded-envelope-0",
+      "inputs": {
+        "role": "envelope",
+        "size": 0
+      }
+    },
+    {
+      "description": "envelope/request: upper bound only",
+      "expected": {
+        "valid": true
+      },
+      "id": "is-padded-envelope-1",
+      "inputs": {
+        "role": "envelope",
+        "size": 1
+      }
+    },
+    {
+      "description": "envelope/request: upper bound only",
+      "expected": {
+        "valid": true
+      },
+      "id": "is-padded-envelope-8388608",
+      "inputs": {
+        "role": "envelope",
+        "size": 8388608
+      }
+    },
+    {
+      "description": "envelope/request: upper bound only",
+      "expected": {
+        "valid": false
+      },
+      "id": "is-padded-envelope-8388609",
+      "inputs": {
+        "role": "envelope",
+        "size": 8388609
+      }
+    }
+  ],
+  "topic": "padme",
+  "version": 1
+}

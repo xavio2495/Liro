@@ -1,0 +1,46 @@
+{
+  "cases": [
+    {
+      "description": "docId = SHAKE256('liro/v2/doc-id' || roomId || docNonce)",
+      "expected": {
+        "docId": "076604fcd88db4e0a9472659aae139930b6e0ddf3479c4c934a6e8818d3a29db"
+      },
+      "id": "doc-id",
+      "inputs": {
+        "docNonce": "d1a84af235833a3d193c93313c496cf9",
+        "roomId": "6d2fb0d7e7b62cb1f612f19a7472a5edb6810fde2e9a1ad66fef8b232f8366da"
+      }
+    },
+    {
+      "description": "bodyCtx binds chain, evm chain id, contract, room, doc, content, author, app, purpose",
+      "expected": {
+        "bodyCtx": "0abbabd07d034b7066d73d24f963e0330be1dff9989354b8debc71a3524a8945"
+      },
+      "id": "body-ctx",
+      "inputs": {
+        "appId": "liro",
+        "bodyAuthor": "d25fdd7ecd72897aa7845f524fd03e126ff64889eb1e8e0cc07e6a542c70cff7",
+        "chainId": "qorechain-diana",
+        "contentId": "743168dd79415f91dc87a7158072adbd",
+        "contract": "ee832ad2330a4d9abf300976dcb5023489c05d94",
+        "docId": "076604fcd88db4e0a9472659aae139930b6e0ddf3479c4c934a6e8818d3a29db",
+        "evmChainId": 9800,
+        "purpose": "dataroom/doc",
+        "roomId": "6d2fb0d7e7b62cb1f612f19a7472a5edb6810fde2e9a1ad66fef8b232f8366da"
+      }
+    },
+    {
+      "description": "the same document on EVM chain 9801 has a different bodyCtx",
+      "expected": {
+        "bodyCtx": "bc62a1d7d5c83ff486345e79bad4a567d56c97b6c090d1a1e1dcb6e526537a31",
+        "differs": true
+      },
+      "id": "body-ctx-other-chain",
+      "inputs": {
+        "evmChainId": 9801
+      }
+    }
+  ],
+  "topic": "ids",
+  "version": 1
+}
