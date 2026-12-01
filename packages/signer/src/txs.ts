@@ -9,6 +9,7 @@ import {
   ContractFunctionRevertedError,
   createPublicClient,
   createWalletClient,
+  ExecutionRevertedError,
   encodeFunctionData,
   type Hex,
   http,
@@ -177,15 +178,64 @@ export interface CallPlan {
   };
 }
 
-function revertReason(err: unknown): string {
+/**
+ * What a failed EVM RPC call means. ONLY a decoded contract revert (or a bare "execution reverted") says
+ * anything about the call; every other failure (HTTP 5xx, 429, timeout, bad JSON, DNS) says nothing and must
+ * never be reported as "the contract would refuse this".
+ */
+export type EvmFailure = { kind: "revert"; reason: string } | { kind: "network"; message: string };
+
+export function classifyEvmError(err: unknown): EvmFailure {
   if (err instanceof BaseError) {
     const r = err.walk((e) => e instanceof ContractFunctionRevertedError);
     if (r instanceof ContractFunctionRevertedError) {
-      return r.data?.errorName ?? r.reason ?? r.shortMessage;
+      return { kind: "revert", reason: r.data?.errorName ?? r.reason ?? r.shortMessage };
     }
-    return err.shortMessage;
+    if (err.walk((e) => e instanceof ExecutionRevertedError)) {
+      return { kind: "revert", reason: "execution reverted" };
+    }
+    return { kind: "network", message: err.shortMessage };
   }
-  return String(err).slice(0, 200);
+  return { kind: "network", message: String(err).slice(0, 200) };
+}
+
+/** The planner's view of the node. The real one speaks viem and REST; tests hand in fakes. */
+export type EvmWindow = Awaited<ReturnType<typeof fetchEvmWindow>>;
+export interface PlanRpc {
+  hasCode(address: Hex): Promise<boolean>;
+  /** Throws a viem error if the call would revert or the RPC fails: see classifyEvmError. */
+  simulate(args: {
+    address: Hex;
+    abi: Abi;
+    functionName: string;
+    args: readonly unknown[];
+    account: Hex;
+  }): Promise<void>;
+  estimateGas(args: { account: Hex; to: Hex; data: Hex }): Promise<bigint>;
+  gasPrice(): Promise<bigint>;
+  window(address: string): Promise<EvmWindow>;
+}
+
+export function viemPlanRpc(net: Network): PlanRpc {
+  const pub = createPublicClient({
+    chain: chainFor(net),
+    transport: http(net.evmRpc, { fetchOptions: { redirect: "error" } }),
+  });
+  return {
+    hasCode: (address) => hasCode(net, address),
+    simulate: async (a) => {
+      await pub.simulateContract({
+        address: a.address,
+        abi: a.abi,
+        functionName: a.functionName,
+        args: a.args,
+        account: a.account,
+      });
+    },
+    estimateGas: (a) => pub.estimateGas(a),
+    gasPrice: () => pub.getGasPrice(),
+    window: (address) => fetchEvmWindow({ rest: net.rest, address, fetch: safeFetch }),
+  };
 }
 
 function clientFor(net: Network, chain: Chain) {
@@ -195,6 +245,20 @@ function clientFor(net: Network, chain: Chain) {
   });
 }
 
+/** Run one RPC step of the planner; any failure that is not a SignerError becomes NETWORK_UNAVAILABLE. */
+async function rpcStep<T>(label: string, fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (err) {
+    if (err instanceof SignerError) throw err;
+    const f = classifyEvmError(err);
+    throw new SignerError(
+      "NETWORK_UNAVAILABLE",
+      `${label} failed: ${f.kind === "network" ? f.message : f.reason}. Nothing was sent.`,
+    );
+  }
+}
+
 /** Everything needed to decide, with nothing sent: revert check, gas from the node, window fit. */
 export async function planCall(
   net: Network,
@@ -202,18 +266,19 @@ export async function planCall(
   contract: Hex,
   call: RoomCall,
   abi: Abi = loadAbi(),
+  rpc: PlanRpc = viemPlanRpc(net),
 ): Promise<CallPlan> {
-  if (!(await hasCode(net, contract))) {
+  if (!(await rpcStep("checking the contract code", () => rpc.hasCode(contract)))) {
     throw new SignerError("NO_CONTRACT", `no contract code at ${contract}`);
   }
-  const chain = chainFor(net);
-  const pub = clientFor(net, chain);
   const account = id.evmAddress as Hex;
   const data = encodeFunctionData({ abi, functionName: call.functionName, args: call.args });
 
+  // "Would revert" is a statement about the CONTRACT, so only a decoded revert may say it. An RPC that failed
+  // (503, timeout, bad JSON) is NETWORK_UNAVAILABLE: the operator must not go hunting for a contract problem.
   let wouldRevert: string | undefined;
   try {
-    await pub.simulateContract({
+    await rpc.simulate({
       address: contract,
       abi,
       functionName: call.functionName,
@@ -221,19 +286,38 @@ export async function planCall(
       account,
     });
   } catch (err) {
-    wouldRevert = revertReason(err);
+    const f = classifyEvmError(err);
+    if (f.kind === "network") {
+      throw new SignerError(
+        "NETWORK_UNAVAILABLE",
+        `simulating the call failed: ${f.message}. Nothing was sent.`,
+      );
+    }
+    wouldRevert = f.reason;
   }
   let gasLimit = FALLBACK_GAS;
   let gasSource: CallPlan["gasSource"] = "fallback";
   if (!wouldRevert) {
-    const est = await pub.estimateGas({ account, to: contract, data });
-    gasLimit = (est * 130n) / 100n;
-    gasSource = "estimated";
+    try {
+      const est = await rpc.estimateGas({ account, to: contract, data });
+      gasLimit = (est * 130n) / 100n;
+      gasSource = "estimated";
+    } catch (err) {
+      const f = classifyEvmError(err);
+      if (f.kind === "network") {
+        throw new SignerError(
+          "NETWORK_UNAVAILABLE",
+          `estimating gas failed: ${f.message}. Nothing was sent.`,
+        );
+      }
+      wouldRevert = f.reason;
+    }
   }
-  const gasPriceWei = ((await pub.getGasPrice()) * 150n) / 100n;
+  const gasPriceWei =
+    ((await rpcStep("reading the gas price", () => rpc.gasPrice())) * 150n) / 100n;
   const windowCostUqor = (gasLimit * gasPriceWei + WEI_PER_UQOR - 1n) / WEI_PER_UQOR;
 
-  const w = await fetchEvmWindow({ rest: net.rest, address: id.address, fetch: safeFetch });
+  const w = await rpcStep("reading the EVM window", () => rpc.window(id.address));
   const problems: string[] = [];
   if (!w.found || !w.live) problems.push("no live window");
   if (w.nativeOnly) problems.push("window is native-only");

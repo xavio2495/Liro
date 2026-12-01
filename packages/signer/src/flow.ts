@@ -13,6 +13,7 @@ import { type Network, SignerError } from "./config.js";
 import { safeFetch } from "./http.js";
 import type { Identity } from "./keys.js";
 import type { SendOpts } from "./personas.js";
+import { retryAsync } from "./retry.js";
 
 export type Step = "register-pqc" | "register-kem" | "open-window" | "send";
 
@@ -103,7 +104,69 @@ export interface TxPlan {
   accountOnChain: boolean;
   /** uqor moved by the tx itself (a send), on top of the fee. */
   valueUqor: bigint;
+  /**
+   * What the node said when asked to simulate the signed tx. A tx whose simulation was `refused` is NEVER
+   * broadcast; `skipped` only happens when the account does not exist yet (nothing to simulate against).
+   */
+  simulation: SimulationSummary;
 }
+
+export type SimulationSummary =
+  | { status: "ok" }
+  | { status: "skipped"; reason: string }
+  | { status: "refused"; code?: number; message: string };
+
+/** What one simulate request came to. `unavailable` is retried; `refused` and `ok` are final. */
+export type SimulationOutcome =
+  | { status: "ok"; gasUsed: bigint }
+  | { status: "refused"; code?: number; message: string }
+  | { status: "unavailable"; reason: string };
+
+/** gRPC status codes of a failure that says nothing about the tx: cancelled, deadline, exhausted, unimplemented, internal, unavailable, data loss. */
+const GRPC_NOT_ABOUT_THE_TX = new Set([1, 4, 8, 12, 13, 14, 15]);
+/**
+ * Read the node's answer to POST /cosmos/tx/v1beta1/simulate (pure, so it can be tested without a node).
+ * Measured on diana: a refusal is HTTP 500 with JSON {"code":2,"message":"...already registered..."}; an
+ * unimplemented route is 501 {"code":12}; a malformed tx is 500 {"code":2,...}. The gRPC `code` in the body,
+ * not the HTTP status, says whether the node judged the tx (refused) or failed to (unavailable).
+ */
+export function classifySimulation(status: number, bodyText: string): SimulationOutcome {
+  let json: unknown;
+  try {
+    json = JSON.parse(bodyText);
+  } catch {
+    return { status: "unavailable", reason: `HTTP ${status} with a non-JSON body` };
+  }
+  const o = (json ?? {}) as { gas_info?: { gas_used?: string }; code?: unknown; message?: unknown };
+  if (status >= 200 && status < 300) {
+    const used = o.gas_info?.gas_used;
+    return used && /^\d+$/.test(used)
+      ? { status: "ok", gasUsed: BigInt(used) }
+      : { status: "unavailable", reason: "the simulate answer has no gas_used" };
+  }
+  const code = typeof o.code === "number" ? o.code : undefined;
+  const message = typeof o.message === "string" ? o.message : "";
+  if (code === undefined || !message) {
+    return { status: "unavailable", reason: `HTTP ${status} without a gRPC status body` };
+  }
+  if (
+    GRPC_NOT_ABOUT_THE_TX.has(code) ||
+    status === 429 ||
+    status === 502 ||
+    status === 503 ||
+    status === 504
+  ) {
+    return {
+      status: "unavailable",
+      reason: `HTTP ${status}, gRPC ${code}: ${message.slice(0, 160)}`,
+    };
+  }
+  return { status: "refused", code, message: message.slice(0, 600) };
+}
+
+/** Retries for a simulation that could not be judged; the schedule is the CLI's single retry policy (see policy.ts). */
+const SIMULATE_ATTEMPTS = 3;
+const SIMULATE_BASE_DELAY_MS = 400;
 
 function buildMessages(step: Step, id: Identity, net: Network, extra: ExtraOpts) {
   const { window, send } = extra;
@@ -170,6 +233,7 @@ export async function buildPlan(
   state: ChainState,
   f: FetchLike = safeFetch,
   extra: ExtraOpts = {},
+  sleep?: (ms: number) => Promise<void>,
 ): Promise<TxPlan> {
   const signMode = step === "register-pqc" ? "classical" : "hybrid";
   const messages = buildMessages(step, id, net, extra);
@@ -184,17 +248,34 @@ export async function buildPlan(
     valueUqor: extra.send?.amountUqor ?? 0n,
   } as const;
 
-  // Estimate gas by simulating with the fixed cap, but only when the account exists.
+  // Estimate gas by simulating, but only when the account exists (a simulation needs its account number).
   let gas = FIXED_GAS[step];
   let gasSource: TxPlan["gasSource"] = "fixed-cap";
+  let simulation: SimulationSummary = {
+    status: "skipped",
+    reason: "the account does not exist on chain yet, so there is nothing to simulate against",
+  };
   if (state.account) {
-    const simulated = await simulateGas({ ...base, fee: feeFor(gas) }, id, net, f);
-    if (simulated !== null) {
-      gas = (simulated * 102n + 99n) / 100n + 2000n; // the chain's exact-hybrid-gas rule
+    const outcome = await simulateGas({ ...base, fee: feeFor(gas) }, id, net, f, sleep);
+    if (outcome.status === "ok") {
+      gas = (outcome.gasUsed * 102n + 99n) / 100n + 2000n; // the chain's exact-hybrid-gas rule
       gasSource = "simulated";
+      simulation = { status: "ok" };
+    } else if (outcome.status === "refused") {
+      // The node judged the tx and said no. Keep the cap only so a dry run has a fee to show; it is never sent.
+      simulation = {
+        status: "refused",
+        ...(outcome.code !== undefined ? { code: outcome.code } : {}),
+        message: outcome.message,
+      };
+    } else {
+      throw new SignerError(
+        "NETWORK_UNAVAILABLE",
+        `could not simulate the tx (${outcome.reason}) after ${SIMULATE_ATTEMPTS} tries. Nothing was sent.`,
+      );
     }
   }
-  return { ...base, gas, gasSource, fee: feeFor(gas) };
+  return { ...base, gas, gasSource, fee: feeFor(gas), simulation };
 }
 
 async function signPlan(
@@ -215,13 +296,12 @@ async function signPlan(
   });
 }
 
-/** null when the node cannot simulate (the caller keeps the fixed cap). */
-async function simulateGas(
+async function simulateOnce(
   plan: Pick<TxPlan, "signMode" | "messages" | "fee" | "accountNumber" | "sequence">,
   id: Identity,
   net: Network,
   f: FetchLike,
-): Promise<bigint | null> {
+): Promise<SimulationOutcome> {
   try {
     const signed = await signPlan(plan, id, net);
     const res = await f(`${net.rest}/cosmos/tx/v1beta1/simulate`, {
@@ -229,12 +309,32 @@ async function simulateGas(
       headers: { "content-type": "application/json", "user-agent": "liro-signer" },
       body: JSON.stringify({ tx_bytes: Buffer.from(signed.txRawBytes).toString("base64") }),
     });
-    if (!res.ok) return null;
-    const used = ((await res.json()) as { gas_info?: { gas_used?: string } }).gas_info?.gas_used;
-    return used ? BigInt(used) : null;
-  } catch {
-    return null;
+    return classifySimulation(res.status, await res.text());
+  } catch (err) {
+    return {
+      status: "unavailable",
+      reason: err instanceof Error ? err.message.slice(0, 160) : String(err),
+    };
   }
+}
+
+/** Simulate, retrying only what could not be judged. A refusal or a success is returned at once. */
+export async function simulateGas(
+  plan: Pick<TxPlan, "signMode" | "messages" | "fee" | "accountNumber" | "sequence">,
+  id: Identity,
+  net: Network,
+  f: FetchLike,
+  sleep?: (ms: number) => Promise<void>,
+): Promise<SimulationOutcome> {
+  return retryAsync(
+    () => simulateOnce(plan, id, net, f),
+    (o) => o.status === "unavailable",
+    {
+      attempts: SIMULATE_ATTEMPTS,
+      baseDelayMs: SIMULATE_BASE_DELAY_MS,
+      ...(sleep ? { sleep } : {}),
+    },
+  );
 }
 
 export interface DryRunReport {
@@ -247,6 +347,7 @@ export interface DryRunReport {
   messages: { typeUrl: string; sender: string; detail: string }[];
   fee: TxPlan["fee"];
   gasSource: TxPlan["gasSource"];
+  simulation: SimulationSummary;
   accountNumber: string;
   sequence: string;
   accountOnChain: boolean;
@@ -281,6 +382,7 @@ export async function dryRun(plan: TxPlan, id: Identity, net: Network): Promise<
     }),
     fee: plan.fee,
     gasSource: plan.gasSource,
+    simulation: plan.simulation,
     accountNumber: plan.accountNumber.toString(),
     sequence: plan.sequence.toString(),
     accountOnChain: plan.accountOnChain,
@@ -302,6 +404,13 @@ export async function broadcast(
   id: Identity,
   net: Network,
 ): Promise<BroadcastResult> {
+  // The last line of defence, checked before any connection: the node already said this tx would fail.
+  if (plan.simulation.status === "refused") {
+    throw new SignerError(
+      "TX_WOULD_FAIL",
+      `the node refused this tx when simulating it: ${plan.simulation.message}. Nothing was sent.`,
+    );
+  }
   const needed = BigInt(plan.fee.amount[0]?.amount ?? "0");
   const client = await StargateClient.connect(net.rpc);
   try {

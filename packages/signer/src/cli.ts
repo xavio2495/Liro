@@ -100,6 +100,13 @@ async function txStep(step: Step, p: Parsed, extra: ExtraOpts = {}) {
     wouldRefuse = `${err.code}: ${err.message}`;
   }
   const plan = await buildPlan(step, id, net, state, safeFetch, extra);
+  if (plan.simulation.status === "refused") {
+    // The node judged this tx and said no: never broadcast it. A dry run reports it like any other refusal.
+    const why = `TX_WOULD_FAIL: ${plan.simulation.message}`;
+    if (live)
+      throw new SignerError("TX_WOULD_FAIL", `${plan.simulation.message}. Nothing was sent.`);
+    wouldRefuse = wouldRefuse ?? why;
+  }
   if (!live) {
     json({ ...(await dryRun(plan, id, net)), ...(wouldRefuse ? { wouldRefuse } : {}) });
     return;
