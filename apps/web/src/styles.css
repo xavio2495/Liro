@@ -194,16 +194,28 @@ th {
 }
 .check {
   display: grid;
-  grid-template-columns: 5.5em 1fr;
-  gap: 4px 14px;
-  padding: 10px 0;
+  grid-template-columns: 5.5em minmax(16em, 27em) 1fr;
+  gap: 2px 16px;
+  align-items: baseline;
+  padding: 7px 0;
   border-bottom: 1px solid var(--line);
 }
 .check .detail {
-  grid-column: 2;
   color: var(--muted);
   font-size: 15px;
   word-break: break-word;
+}
+@media (max-width: 1000px) {
+  .check {
+    grid-template-columns: 5.5em 1fr;
+    padding: 10px 0;
+  }
+  .check .detail {
+    grid-column: 2;
+  }
+}
+.drop.compact {
+  padding: 12px;
 }
 .verdict {
   font-size: 22px;

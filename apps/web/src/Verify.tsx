@@ -76,14 +76,14 @@ export function Verify({ client, contract }: { client: Client; contract: Hex }) 
     <>
       <section className="card">
         <h2>Verify an envelope: no secret needed</h2>
-        <p className="note">
+        <p className="note" hidden={report !== null}>
           Drop an <code>.envelope</code> file, optionally with its <code>.body</code> and members'
           card <code>.json</code> files. Everything is checked in this page against the contract and
           the on-chain key registry: who signed it, for which members, at which epoch. Nothing is
           decrypted and no key ever enters the page.
         </p>
         <div
-          className={`drop${over ? " over" : ""}`}
+          className={`drop${over ? " over" : ""}${report ? " compact" : ""}`}
           onDragOver={(e) => {
             e.preventDefault();
             setOver(true);
