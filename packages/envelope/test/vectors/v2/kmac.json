@@ -29,33 +29,33 @@
       }
     },
     {
-      "description": "okm = KMAC256(DEK, bodyCtx||kind||index, 312 bits, liro/v2/sidecar)",
-      "expected": {
-        "encKey": "c342538000ea54b48f3cd33c90541a498fc5e5d0f90d695af18207cfe4741a4e",
-        "noncePrefix": "79cf2c8cd7cdb2",
-        "okm": "c342538000ea54b48f3cd33c90541a498fc5e5d0f90d695af18207cfe4741a4e79cf2c8cd7cdb2"
-      },
-      "id": "sidecar-schedule-kind1",
-      "inputs": {
-        "bodyCtx": "86b178c8fdd0503ea6cbb29283328a69bd77a48a79e23be8a66c5415e3c71bcf",
-        "dek": "09d171b0ca62dff685a37314f71d8e7f6216a90ba9a22bb20b4b9b397e1cee58",
-        "index": 0,
-        "kind": 1
-      }
-    },
-    {
-      "description": "okm = KMAC256(DEK, bodyCtx||kind||index, 312 bits, liro/v2/sidecar)",
+      "description": "thumbnail: okm = KMAC256(DEK, bodyCtx||2||index, 312 bits, liro/v2/sidecar)",
       "expected": {
         "encKey": "ec169aff7c7b9fb526c5eab5c4628515448b6a6e74d9fdf13241d8ebb3d40506",
         "noncePrefix": "b8529a8c700b73",
         "okm": "ec169aff7c7b9fb526c5eab5c4628515448b6a6e74d9fdf13241d8ebb3d40506b8529a8c700b73"
       },
-      "id": "sidecar-schedule-kind2",
+      "id": "sidecar-schedule-thumbnail",
       "inputs": {
         "bodyCtx": "86b178c8fdd0503ea6cbb29283328a69bd77a48a79e23be8a66c5415e3c71bcf",
         "dek": "09d171b0ca62dff685a37314f71d8e7f6216a90ba9a22bb20b4b9b397e1cee58",
         "index": 3,
         "kind": 2
+      }
+    },
+    {
+      "description": "roster: okm = KMAC256(RK, bodyCtx||1||0, 312 bits, liro/v2/roster); keyed by RK, not the DEK",
+      "expected": {
+        "encKey": "e0a872d7902723bbace2d022ff94fc8035592df60cfb5426cc07f3e7a85c1f5d",
+        "noncePrefix": "55326b64cead11",
+        "okm": "e0a872d7902723bbace2d022ff94fc8035592df60cfb5426cc07f3e7a85c1f5d55326b64cead11",
+        "rosterKeyCommit": "f7c2a898b5925a885f0dde71fcd90a53c198d354959a0c8c1216a4a8e3b783b4",
+        "sameAsDekKeyed": false
+      },
+      "id": "roster-schedule",
+      "inputs": {
+        "bodyCtx": "86b178c8fdd0503ea6cbb29283328a69bd77a48a79e23be8a66c5415e3c71bcf",
+        "rk": "83066fb85216ea8bf7e1dc41b7bda6380a87e8e6e4463db4b043af3debd18c0e"
       }
     },
     {

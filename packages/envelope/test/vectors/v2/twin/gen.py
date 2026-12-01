@@ -42,11 +42,15 @@ def topic_kmac():
     cases.append(case("body-schedule", "okm = KMAC256(DEK, bodyCtx||salt, 568 bits, liro/v2/body) split 32/32/7",
                       {"dek": hx(dek), "bodyCtx": hx(ctx), "salt16": hx(salt)},
                       {k: hx(v) for k, v in s.items()}))
-    for kind in (1, 2):
-        sc = spec.sidecar_schedule(dek, ctx, kind, 0 if kind == 1 else 3)
-        cases.append(case(f"sidecar-schedule-kind{kind}", "okm = KMAC256(DEK, bodyCtx||kind||index, 312 bits, liro/v2/sidecar)",
-                          {"dek": hx(dek), "bodyCtx": hx(ctx), "kind": kind, "index": 0 if kind == 1 else 3},
-                          {k: hx(v) for k, v in sc.items()}))
+    sc = spec.sidecar_schedule(dek, ctx, 2, 3)
+    cases.append(case("sidecar-schedule-thumbnail", "thumbnail: okm = KMAC256(DEK, bodyCtx||2||index, 312 bits, liro/v2/sidecar)",
+                      {"dek": hx(dek), "bodyCtx": hx(ctx), "kind": 2, "index": 3}, {k: hx(v) for k, v in sc.items()}))
+    rk = spec.seeded("kmac/rk", 32)
+    rs = spec.roster_schedule(rk, ctx)
+    cases.append(case("roster-schedule", "roster: okm = KMAC256(RK, bodyCtx||1||0, 312 bits, liro/v2/roster); keyed by RK, not the DEK",
+                      {"rk": hx(rk), "bodyCtx": hx(ctx)},
+                      {**{k: hx(v) for k, v in rs.items()}, "rosterKeyCommit": hx(spec.roster_key_commit(rk, ctx)),
+                       "sameAsDekKeyed": rs["okm"] == spec.roster_schedule(dek, ctx)["okm"]}))
     for name, custom in (("tag", b"liro/v2/tag"), ("link-kek", b"liro/v2/link-kek"), ("link-fetch", b"liro/v2/link-fetch")):
         k, x = spec.seeded(f"kmac/{name}/key", 32), spec.seeded(f"kmac/{name}/msg", 48)
         n = 16 if name == "tag" else 32
@@ -63,16 +67,22 @@ def topic_kmac():
 
 def topic_ids():
     room, nonce = spec.seeded("ids/room", 32), spec.seeded("ids/nonce", 16)
-    d = spec.doc_id(room, nonce)
     contract, content, author = spec.seeded("ids/contract", 20), spec.seeded("ids/content", 16), spec.seeded("ids/author", 32)
-    ctx = spec.body_ctx("qorechain-diana", 9800, contract, room, d, content, author, "liro", "dataroom/doc")
-    other = spec.body_ctx("qorechain-diana", 9801, contract, room, d, content, author, "liro", "dataroom/doc")
+    ctx = spec.body_ctx("qorechain-diana", 9800, contract, room, nonce, content, author, "liro", "dataroom/doc")
+    other = spec.body_ctx("qorechain-diana", 9801, contract, room, nonce, content, author, "liro", "dataroom/doc")
+    mh0 = spec.seeded("ids/manifest-hash-0", 32)
+    mh1 = spec.seeded("ids/manifest-hash-1", 32)
+    d0 = spec.doc_id_epoch0(room, mh0)
     return [
-        case("doc-id", "docId = SHAKE256('liro/v2/doc-id' || roomId || docNonce)",
-             {"roomId": hx(room), "docNonce": hx(nonce)}, {"docId": hx(d)}),
-        case("body-ctx", "bodyCtx binds chain, evm chain id, contract, room, doc, content, author, app, purpose",
+        case("doc-id-domain", "DOC_ID_DOMAIN = keccak256('liro/v2/doc-id')", {}, {"domain": hx(spec.DOC_ID_DOMAIN)}),
+        case("doc-id-epoch0", "docId = keccak256(DOC_ID_DOMAIN || roomId || manifestHash0) = keccak256(abi.encode(bytes32,bytes32,bytes32))",
+             {"roomId": hx(room), "manifestHash": hx(mh0)}, {"docId": hx(d0)}),
+        case("doc-id-depends-on-manifest", "a different epoch-0 manifest hash gives a different docId (anti-squat)",
+             {"roomId": hx(room), "manifestHash": hx(mh1)}, {"docId": hx(spec.doc_id_epoch0(room, mh1)),
+                                                              "equalsOther": spec.doc_id_epoch0(room, mh1) == d0}),
+        case("body-ctx", "bodyCtx binds chain, evm chain id, contract, room, docNonce, content, author, app, purpose (not docId, not epoch)",
              {"chainId": "qorechain-diana", "evmChainId": 9800, "contract": hx(contract), "roomId": hx(room),
-              "docId": hx(d), "contentId": hx(content), "bodyAuthor": hx(author), "appId": "liro", "purpose": "dataroom/doc"},
+              "docNonce": hx(nonce), "contentId": hx(content), "bodyAuthor": hx(author), "appId": "liro", "purpose": "dataroom/doc"},
              {"bodyCtx": hx(ctx)}),
         case("body-ctx-other-chain", "the same document on EVM chain 9801 has a different bodyCtx",
              {"evmChainId": 9801}, {"bodyCtx": hx(other), "differs": ctx != other}),

@@ -1,20 +1,40 @@
 {
   "cases": [
     {
-      "description": "docId = SHAKE256('liro/v2/doc-id' || roomId || docNonce)",
+      "description": "DOC_ID_DOMAIN = keccak256('liro/v2/doc-id')",
       "expected": {
-        "docId": "076604fcd88db4e0a9472659aae139930b6e0ddf3479c4c934a6e8818d3a29db"
+        "domain": "fc6975cfdaa1c842305dcb21fee5adfccfba54ccb47aff2e9cab9972685a145b"
       },
-      "id": "doc-id",
+      "id": "doc-id-domain",
+      "inputs": {}
+    },
+    {
+      "description": "docId = keccak256(DOC_ID_DOMAIN || roomId || manifestHash0) = keccak256(abi.encode(bytes32,bytes32,bytes32))",
+      "expected": {
+        "docId": "5c993da9cd8011a4de09a56ae6667888d6f453dd1c05f738c57f6f59f08ea1c5"
+      },
+      "id": "doc-id-epoch0",
       "inputs": {
-        "docNonce": "d1a84af235833a3d193c93313c496cf9",
+        "manifestHash": "a8961baae306476bf8f45998e209e4f4a25a4f22fd849442050558eadc4c2d15",
         "roomId": "6d2fb0d7e7b62cb1f612f19a7472a5edb6810fde2e9a1ad66fef8b232f8366da"
       }
     },
     {
-      "description": "bodyCtx binds chain, evm chain id, contract, room, doc, content, author, app, purpose",
+      "description": "a different epoch-0 manifest hash gives a different docId (anti-squat)",
       "expected": {
-        "bodyCtx": "0abbabd07d034b7066d73d24f963e0330be1dff9989354b8debc71a3524a8945"
+        "docId": "ad0748a6afc7f2a40185657fc54906e3cd5e5b8a66b3662ae9128790b4e9fcfd",
+        "equalsOther": false
+      },
+      "id": "doc-id-depends-on-manifest",
+      "inputs": {
+        "manifestHash": "df365471af005c5fc3cb637d6cda44f3b136f000e06ca3334ee58a30460cb72a",
+        "roomId": "6d2fb0d7e7b62cb1f612f19a7472a5edb6810fde2e9a1ad66fef8b232f8366da"
+      }
+    },
+    {
+      "description": "bodyCtx binds chain, evm chain id, contract, room, docNonce, content, author, app, purpose (not docId, not epoch)",
+      "expected": {
+        "bodyCtx": "f63501c6e722b23a55ac69bafbbbf827369693083340c7bcff3d806c358388de"
       },
       "id": "body-ctx",
       "inputs": {
@@ -23,7 +43,7 @@
         "chainId": "qorechain-diana",
         "contentId": "743168dd79415f91dc87a7158072adbd",
         "contract": "ee832ad2330a4d9abf300976dcb5023489c05d94",
-        "docId": "076604fcd88db4e0a9472659aae139930b6e0ddf3479c4c934a6e8818d3a29db",
+        "docNonce": "d1a84af235833a3d193c93313c496cf9",
         "evmChainId": 9800,
         "purpose": "dataroom/doc",
         "roomId": "6d2fb0d7e7b62cb1f612f19a7472a5edb6810fde2e9a1ad66fef8b232f8366da"
@@ -32,7 +52,7 @@
     {
       "description": "the same document on EVM chain 9801 has a different bodyCtx",
       "expected": {
-        "bodyCtx": "bc62a1d7d5c83ff486345e79bad4a567d56c97b6c090d1a1e1dcb6e526537a31",
+        "bodyCtx": "88b7b8699ec767998e99ec417f4e383881ca547715c008159fa80ae81ecb3692",
         "differs": true
       },
       "id": "body-ctx-other-chain",

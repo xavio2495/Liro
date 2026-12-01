@@ -47,21 +47,21 @@ def H(domain: str, *fields: bytes) -> bytes:
 
 
 # ---- identifiers and contexts -----------------------------------------------------------------------------------
-def doc_id(room_id: bytes, doc_nonce: bytes) -> bytes:
-    assert len(room_id) == 32 and len(doc_nonce) == 16
-    return keccak.shake256(b"liro/v2/doc-id" + room_id + doc_nonce, 32)
+DOC_ID_DOMAIN = keccak.keccak256(b"liro/v2/doc-id")
 
 
-def body_ctx(chain_id: str, evm_chain_id: int, contract: bytes, room_id: bytes, doc_id_: bytes,
+def doc_id_epoch0(room_id: bytes, manifest_hash: bytes) -> bytes:
+    """keccak256(abi.encode(DOC_ID_DOMAIN, roomId, manifestHash)): three 32-byte words (SPEC-CONTRACT-V2 2.2 step 8)."""
+    assert len(room_id) == 32 and len(manifest_hash) == 32
+    return keccak.keccak256(DOC_ID_DOMAIN + room_id + manifest_hash)
+
+
+def body_ctx(chain_id: str, evm_chain_id: int, contract: bytes, room_id: bytes, doc_nonce: bytes,
              content_id: bytes, body_author: bytes, app_id: str, purpose: str) -> bytes:
-    assert len(contract) == 20 and len(content_id) == 16
+    """Bound to docNonce, not docId: the epoch-0 docId is derived from a hash that contains bodyCommit (spec 3.2)."""
+    assert len(contract) == 20 and len(content_id) == 16 and len(doc_nonce) == 16
     return H("liro/v2/body-ctx", chain_id.encode(), u64(evm_chain_id), contract, room_id,
-             doc_id_, content_id, body_author, app_id.encode(), purpose.encode())
-
-
-# NOTE: in the TypeScript, `H(..., str(chainId), ...)` passes the string as one field, i.e. bytes(utf8). Here the
-# field is the raw utf8 and H() adds the length prefix once, which is the same bytes on the wire. (Checked in gen.py
-# against an explicit Writer encoding.)
+             doc_nonce, content_id, body_author, app_id.encode(), purpose.encode())
 
 
 def body_schedule(dek: bytes, ctx: bytes, salt16: bytes) -> dict:
@@ -70,8 +70,19 @@ def body_schedule(dek: bytes, ctx: bytes, salt16: bytes) -> dict:
 
 
 def sidecar_schedule(dek: bytes, ctx: bytes, kind: int, index: int) -> dict:
+    """Thumbnails (kind 2): keyed by the DEK."""
     okm = keccak.kmac256(dek, ctx + u8(kind) + u32(index), 39, b"liro/v2/sidecar")
     return {"okm": okm, "encKey": okm[0:32], "noncePrefix": okm[32:39]}
+
+
+def roster_schedule(rk: bytes, ctx: bytes) -> dict:
+    """The sealed roster (kind 1): keyed by the member-only roster key RK, never by the DEK."""
+    okm = keccak.kmac256(rk, ctx + u8(1) + u32(0), 39, b"liro/v2/roster")
+    return {"okm": okm, "encKey": okm[0:32], "noncePrefix": okm[32:39]}
+
+
+def roster_key_commit(rk: bytes, ctx: bytes) -> bytes:
+    return H("liro/v2/roster-key", rk, ctx)
 
 
 # ---- Padme and size classes -------------------------------------------------------------------------------------

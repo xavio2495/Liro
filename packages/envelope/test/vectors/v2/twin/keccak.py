@@ -77,6 +77,11 @@ def shake256(data: bytes, outlen: int) -> bytes:
     return _sponge(data, RATE_256, 0x1F, outlen)
 
 
+def keccak256(data: bytes) -> bytes:
+    """The original Keccak-256 (padding 0x01), as the EVM KECCAK256 opcode; NOT SHA3-256."""
+    return _sponge(data, 136, 0x01, 32)
+
+
 def sha3_256(data: bytes) -> bytes:
     return _sponge(data, 136, 0x06, 32)
 

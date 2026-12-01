@@ -36,6 +36,11 @@ want = bytes.fromhex(
 )
 expect("KMAC256 NIST sample 4", keccak.kmac256(key, bytes([0, 1, 2, 3]), 64, b"My Tagged Application"), want)
 
+# 2b. Keccak-256 (EVM) known answers
+expect("keccak256('')", keccak.keccak256(b""), bytes.fromhex("c5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470"))
+expect("keccak256('abc')", keccak.keccak256(b"abc"), bytes.fromhex("4e03657aea45a94fc7d47ba826c8d667c0d1e6e33a64a036ec44f58fa12d6c45"))
+expect("keccak256 differs from sha3_256", keccak.keccak256(b"abc") != keccak.sha3_256(b"abc"), True)
+
 # 3. cSHAKE with empty N and S is SHAKE
 expect("cSHAKE256 empty == SHAKE256", keccak.cshake256(b"abc", 40), hashlib.shake_256(b"abc").digest(40))
 
