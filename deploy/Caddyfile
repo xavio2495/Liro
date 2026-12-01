@@ -1,0 +1,9 @@
+# TLS terminates here. Only the public API is proxied: /metrics lives on a separate port that is never published.
+{$GATEWAY_HOST} {
+	encode zstd gzip
+	header -Server
+	reverse_proxy gateway:8787 {
+		# the gateway ignores X-Forwarded-For unless this proxy's address is in TRUSTED_PROXIES
+		header_up X-Forwarded-For {remote_host}
+	}
+}
