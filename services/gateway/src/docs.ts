@@ -46,6 +46,11 @@ export class DocService {
     req: RegisterDocRequest,
   ): Promise<{ status: 200 | 201; body: RegisterDocResponse }> {
     const { store, clock, config } = this.d;
+    // Without the envelope hash function a stranger could register junk bytes under a real, public manifest hash and
+    // have them served once the anchor matches. So the endpoint stays off until the hash check exists (dev may opt out).
+    if (!this.d.manifestHashOf && !config.limits.allowUnverifiedDocs) {
+      throw new ApiError("UNAVAILABLE", "document registration is not enabled on this gateway yet");
+    }
     const h = hashToken(uploadCap);
     const env = await store.getBlob(req.envelopeBlobId);
     const up = env ? await store.getUpload(env.uploadId) : undefined;
@@ -75,7 +80,7 @@ export class DocService {
     if (this.d.manifestHashOf) {
       const bytes = await this.readSmall(env);
       if (!bytes || this.d.manifestHashOf(bytes) !== req.manifestHash) {
-        throw new ApiError("BAD_REQUEST", "manifestHash does not match the envelope");
+        throw new ApiError("HASH_MISMATCH", "manifestHash does not match the envelope");
       }
     }
 

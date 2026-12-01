@@ -64,6 +64,8 @@ export interface Config {
     downloadSessionTtl: number;
     /** An unanchored docId registration is dropped after this. */
     unanchoredTtl: number;
+    /** Accept docId registrations although no envelope hash function is configured (tests and dev only: junk can be registered under a public hash). */
+    allowUnverifiedDocs: boolean;
     /** Per-docId cap on unanchored candidates (eviction would let an attacker evict the real one). */
     maxDocCandidates: number;
     tombstoneRetention: number;
@@ -271,6 +273,7 @@ export function parseConfig(env: Env): Config {
       getUrlTtl: 300,
       downloadSessionTtl: int(env, "DOWNLOAD_SESSION_TTL", DAY, 60, 7 * DAY),
       unanchoredTtl: DAY,
+      allowUnverifiedDocs: bool(env, "DOC_REGISTER_UNVERIFIED", profile === "dev"),
       maxDocCandidates: int(env, "MAX_DOC_CANDIDATES", 64, 1, 4096),
       tombstoneRetention: 30 * DAY,
       reminderLead: 2 * DAY,

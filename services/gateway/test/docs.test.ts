@@ -222,8 +222,8 @@ describe("register and resolve", () => {
     const sender = await transfer(h);
     const junk = await transfer(h, { envelope: bytes(600, 55) });
     const r = await register(h, junk, { manifestHash: hashOf(sender) });
-    expect(r.status).toBe(400);
-    expect(r.json.error.message).toContain("manifestHash");
+    expect(r.status).toBe(422);
+    expect(r.json.error.code).toBe("HASH_MISMATCH");
     expect((await register(h, sender)).status).toBe(201);
   });
 
@@ -312,6 +312,34 @@ describe("cache headers [R-3]", () => {
     await register(h, t);
     const r = await h.app.fetch(new Request(`http://gw.test/v1/d/${DOC}/envelope`));
     expect(r.headers.get("cache-control")).toBe("no-store");
+  });
+});
+
+describe("register is off until the envelope hash exists [S-1]", () => {
+  it("answers 503 and stores nothing in a production-like profile with no hash function", async () => {
+    const { h } = mk({ env: { DOC_REGISTER_UNVERIFIED: "false" } });
+    const t = await transfer(h);
+    const r = await register(h, t);
+    expect(r.status).toBe(503);
+    expect((await h.call("GET", `/v1/d/${DOC}`)).status).toBe(404);
+  });
+
+  it("is on when the hash function is configured, and a flip reads the chain", async () => {
+    const { h, chain } = mk({ hasher: true, env: { DOC_REGISTER_UNVERIFIED: "false" } });
+    const t = await transfer(h);
+    expect((await register(h, t)).status).toBe(201);
+    let reads = 0;
+    const real = chain.getDocument.bind(chain);
+    chain.getDocument = async (a, b) => {
+      reads++;
+      return real(a, b);
+    };
+    chain.setDocument(ROOM, DOC, record(hashOf(t)));
+    h.clock.advance(31);
+    await h.gw.docs.reconcile();
+    expect(reads).toBe(1);
+    const res = await h.call("GET", `/v1/d/${DOC}`);
+    expect(res.json.anchored).toBe(true);
   });
 });
 
