@@ -15,6 +15,10 @@ nothing. Add --broadcast to send it live. Unknown or misspelled flags are an err
                         bank send to alice, bob or outsider only; at most 20 QOR per tx
   open-window --blocks <n> --max-txs <n> --max-value-uqor <n> (--targets 0xA,0xB | --unscoped)
                         open an EVM window; scoped to the given contracts, or --unscoped (only to deploy)
+  close-window [--broadcast]
+                        close this account's EVM window now (takes effect in the same block). The dry run prints
+                        the window it would close; every EVM tx still allowed under it is lost, and a new window
+                        costs another Cosmos tx. Needs the ML-DSA key on chain.
   deploy [--broadcast] [--force] [--fee-mode eip1559|legacy]  deploy LiroDataRoom (needs a live UNSCOPED window sized for it; see the dry run)
   verify-envelope <envelope> [--doc <id>] [--body <file>] [--cards <dir>] [--contract <0x>] [--expect-codehash <0x..>] [--json]
                         KEYLESS: needs no mnemonic and decrypts nothing. Checks the signature against the uploader's
@@ -47,7 +51,7 @@ price +12.5% in full (about 27% more) and is the fallback if a node refuses type
                         open a document you are a member of. Uploader, manifest hash and epoch come from
                         LiroDataRoom.getDocument (--contract or LIRO_DATAROOM_ADDRESS), never from the
                         envelope. Writes the plaintext (mode 600) and prints a summary. Sends NO transaction.
-Flags on register-pqc, register-kem, send, open-window, deploy: [--broadcast]
+Flags on register-pqc, register-kem, send, open-window, close-window, deploy: [--broadcast]
 Exit codes (every command): 0 done, 1 failed (the chain, the contract or a check said no; network trouble),
 2 usage or input error (nothing was sent or verified), 3 verify-envelope only: partially verified.
 A Cosmos tx is simulated first and is NEVER sent if the node refuses it or cannot be asked (a node without the
@@ -65,6 +69,7 @@ export const COMMANDS = [
   "register-kem",
   "send",
   "open-window",
+  "close-window",
   "deploy",
   "window-status",
   "check-access",
@@ -85,6 +90,7 @@ const BROADCASTING = new Set([
   "register-kem",
   "send",
   "open-window",
+  "close-window",
   "deploy",
   "register-doc",
   "grant",

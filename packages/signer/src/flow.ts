@@ -3,6 +3,7 @@ import { StargateClient } from "@cosmjs/stargate";
 import { describeKemRegistryError } from "@qorechain/qoreseal";
 import {
   buildRegisterPqcKeyMsg,
+  closeEvmWindowMsg,
   EthNativeSigner,
   msg,
   openEvmWindowMsg,
@@ -18,7 +19,7 @@ import { NETWORK_POLICY } from "./policy.js";
 import { redactShort } from "./redact.js";
 import { retryAsync } from "./retry.js";
 
-export type Step = "register-pqc" | "register-kem" | "open-window" | "send";
+export type Step = "register-pqc" | "register-kem" | "open-window" | "close-window" | "send";
 
 export interface ExtraOpts {
   window?: WindowOpts;
@@ -39,6 +40,7 @@ const FIXED_GAS: Record<Step, bigint> = {
   "register-pqc": 600_000n,
   "register-kem": 400_000n,
   "open-window": 300_000n,
+  "close-window": 300_000n,
   send: 250_000n,
 };
 const ML_KEM_1024_ALGORITHM_ID = 2;
@@ -63,7 +65,7 @@ export function assertStepAllowed(step: Step, state: ChainState, id: Identity): 
     }
     return;
   }
-  if (step === "open-window" || step === "send") {
+  if (step === "open-window" || step === "close-window" || step === "send") {
     if (!state.pqc.registered || !equalBytes(state.pqc.publicKey, id.pqc.publicKey)) {
       throw new SignerError(
         "ORDER_NEEDS_PQC_KEY",
@@ -135,6 +137,7 @@ const GAS_CEILING: Record<Step, bigint> = {
   "register-pqc": 1_200_000n,
   "register-kem": 800_000n,
   "open-window": 600_000n,
+  "close-window": 600_000n,
   send: 500_000n,
 };
 
@@ -228,6 +231,7 @@ function buildMessages(step: Step, id: Identity, net: Network, extra: ExtraOpts)
       }),
     ];
   }
+  if (step === "close-window") return [closeEvmWindowMsg(id.address)];
   if (step === "register-pqc") {
     return [
       buildRegisterPqcKeyMsg(id.address, {

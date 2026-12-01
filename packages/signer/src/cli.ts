@@ -90,8 +90,9 @@ async function contractTx(call: RoomCall, live: boolean, p: Parsed, expectedUplo
 
 async function txStep(step: Step, p: Parsed, extra: ExtraOpts = {}) {
   const net = networkFromEnv();
-  await assertDianaEndpoints(net);
+  // The mnemonic is read BEFORE any network call: a missing one is a usage error (exit 2), not "the chain is down".
   const id = await deriveIdentity(readMnemonic());
+  await assertDianaEndpoints(net);
   const state = await readChainState(net, id.address);
   const live = p.flags.has("--broadcast");
   let wouldRefuse: string | undefined;
@@ -102,6 +103,19 @@ async function txStep(step: Step, p: Parsed, extra: ExtraOpts = {}) {
     if (live || !(err instanceof SignerError)) throw err;
     wouldRefuse = `${err.code}: ${err.message}`;
   }
+  let closes: unknown;
+  if (step === "close-window") {
+    const w = await fetchEvmWindow({ rest: net.rest, address: id.address, fetch: safeFetch });
+    closes = JSON.parse(JSON.stringify(w, (_k, v) => (typeof v === "bigint" ? v.toString() : v)));
+    if (!w.found || !w.live) {
+      const none = new SignerError(
+        "NO_WINDOW",
+        `${id.address} has no live EVM window: there is nothing to close`,
+      );
+      if (live) throw none;
+      wouldRefuse = wouldRefuse ?? `${none.code}: ${none.message}`;
+    }
+  }
   const plan = await buildPlan(step, id, net, state, safeFetch, extra);
   if (plan.simulation.status === "refused") {
     // The node judged this tx and said no: never broadcast it. A dry run reports it like any other refusal.
@@ -111,7 +125,11 @@ async function txStep(step: Step, p: Parsed, extra: ExtraOpts = {}) {
     wouldRefuse = wouldRefuse ?? why;
   }
   if (!live) {
-    json({ ...(await dryRun(plan, id, net)), ...(wouldRefuse ? { wouldRefuse } : {}) });
+    json({
+      ...(await dryRun(plan, id, net)),
+      ...(closes !== undefined ? { windowToClose: closes } : {}),
+      ...(wouldRefuse ? { wouldRefuse } : {}),
+    });
     return;
   }
   if (!plan.accountOnChain) {
@@ -226,6 +244,12 @@ async function main(argv: string[]) {
     case "open-window": {
       const p = parseArgs(args, WINDOW_SPEC);
       return txStep("open-window", p, { window: parseWindow(p) });
+    }
+    case "close-window": {
+      // Dry run unless --broadcast. Closing takes effect in the same block and ends EVERY EVM transaction this
+      // account can still send under the window (the dry run prints what is left); a new window costs a Cosmos tx.
+      const p = parseArgs(args, TX_SPEC);
+      return txStep("close-window", p);
     }
     case "deploy": {
       const p = parseArgs(args, { flags: ["--broadcast", "--force"], options: ["--fee-mode"] });
