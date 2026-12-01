@@ -1,0 +1,13 @@
+/claude-docs
+*.md
+.env
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+.env.*
+!.env.example
+contracts/out/
+contracts/cache/
+contracts/broadcast/
+contracts/lib/
