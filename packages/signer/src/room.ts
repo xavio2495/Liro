@@ -184,7 +184,6 @@ export interface SealFileArgs {
   maxCardAgeMs?: number;
   resolver: KeyResolver;
   now?: () => number;
-  testEntropy?: Uint8Array;
 }
 
 export interface SealSummary {
@@ -246,7 +245,6 @@ export async function sealFile(a: SealFileArgs): Promise<SealSummary> {
     bodyUri: uri,
     ...(a.maxCardAgeMs !== undefined ? { maxCardAgeMs: a.maxCardAgeMs } : {}),
     ...(a.now ? { now: a.now } : {}),
-    ...(a.testEntropy ? { testEntropy: a.testEntropy } : {}),
   });
   const m = sealed.envelope.manifest;
   mkdirSync(a.outDir, { recursive: true });
