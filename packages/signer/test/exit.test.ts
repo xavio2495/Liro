@@ -6,6 +6,12 @@ import { SignerError } from "../src/config.js";
 import { exitCodeForError } from "../src/exit.js";
 
 const CLI = fileURLToPath(new URL("../dist/cli.js", import.meta.url));
+
+// The global setup (vitest.global-setup.ts) builds this when it is missing or older than the source, so a missing
+// or stale build fails here instead of letting the CLI-level tests below skip or run old code.
+it("the built CLI exists for the CLI-level tests", () => {
+  expect(existsSync(CLI), `${CLI} is missing: run pnpm build`).toBe(true);
+});
 const ENVELOPE = fileURLToPath(
   new URL("../../../demo-room/doc-83321acf2317eb48-epoch1.envelope", import.meta.url),
 );
@@ -53,7 +59,7 @@ describe("exit codes: verify-envelope separates a mistyped command (2) from a fa
       timeout: 30_000,
     });
 
-  it.skipIf(!existsSync(CLI))("the built CLI exits 2 for each kind of usage or file error", () => {
+  it("the built CLI exits 2 for each kind of usage or file error", () => {
     const cases: string[][] = [
       ["verify-envelope", ENVELOPE, "--dryrun"], // unknown flag
       ["verify-envelope"], // no file argument
@@ -73,13 +79,10 @@ describe("exit codes: verify-envelope separates a mistyped command (2) from a fa
     }
   });
 
-  it.skipIf(!existsSync(CLI))(
-    "a well-formed command whose verification cannot run (network down) exits 1, not 2",
-    () => {
-      const r = run("verify-envelope", ENVELOPE);
-      expect(r.status).toBe(1);
-    },
-  );
+  it("a well-formed command whose verification cannot run (network down) exits 1, not 2", () => {
+    const r = run("verify-envelope", ENVELOPE);
+    expect(r.status).toBe(1);
+  });
 });
 
 describe("check-access takes the same contract flags as open and verify-envelope", () => {
@@ -95,40 +98,37 @@ describe("check-access takes the same contract flags as open and verify-envelope
     });
   const WHO = "qor1lgwn74jvwlqymec04gk2myzqmyl989fz84zx94";
 
-  it.skipIf(!existsSync(CLI))(
-    "accepts --contract and --expect-codehash, and refuses an unpinned foreign contract before the network",
-    () => {
-      const r = run("check-access", "--doc", "take-1", "--who", WHO, "--contract", OTHER);
-      expect(r.status).toBe(1); // check-access keeps the generic exit 1; only verify-envelope has exit 2
-      expect(r.stderr).toMatch(
-        /^liro-signer: INVALID_ARGUMENT: .*not the default contract.*--expect-codehash/,
-      );
-      expect(r.stderr).not.toMatch(/unknown flag/);
-      const bad = run(
-        "check-access",
-        "--doc",
-        "take-1",
-        "--who",
-        WHO,
-        "--contract",
-        OTHER,
-        "--expect-codehash",
-        "0x12",
-      );
-      expect(bad.stderr).toMatch(/INVALID_ARGUMENT: --expect-codehash must be/);
-      // with a well-formed pin it gets as far as the (unreachable) network, so the failure is not a usage error
-      const pinned = run(
-        "check-access",
-        "--doc",
-        "take-1",
-        "--who",
-        WHO,
-        "--contract",
-        OTHER,
-        "--expect-codehash",
-        `0x${"11".repeat(32)}`,
-      );
-      expect(pinned.stderr).not.toMatch(/INVALID_ARGUMENT/);
-    },
-  );
+  it("accepts --contract and --expect-codehash, and refuses an unpinned foreign contract before the network", () => {
+    const r = run("check-access", "--doc", "take-1", "--who", WHO, "--contract", OTHER);
+    expect(r.status).toBe(1); // check-access keeps the generic exit 1; only verify-envelope has exit 2
+    expect(r.stderr).toMatch(
+      /^liro-signer: INVALID_ARGUMENT: .*not the default contract.*--expect-codehash/,
+    );
+    expect(r.stderr).not.toMatch(/unknown flag/);
+    const bad = run(
+      "check-access",
+      "--doc",
+      "take-1",
+      "--who",
+      WHO,
+      "--contract",
+      OTHER,
+      "--expect-codehash",
+      "0x12",
+    );
+    expect(bad.stderr).toMatch(/INVALID_ARGUMENT: --expect-codehash must be/);
+    // with a well-formed pin it gets as far as the (unreachable) network, so the failure is not a usage error
+    const pinned = run(
+      "check-access",
+      "--doc",
+      "take-1",
+      "--who",
+      WHO,
+      "--contract",
+      OTHER,
+      "--expect-codehash",
+      `0x${"11".repeat(32)}`,
+    );
+    expect(pinned.stderr).not.toMatch(/INVALID_ARGUMENT/);
+  });
 });

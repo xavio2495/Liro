@@ -149,6 +149,12 @@ describe("runWrite: the pin is checked BEFORE anything is planned or sent", () =
 
 // The built CLI against an unreachable network: the pin is a usage error and must fail before any request.
 const CLI = fileURLToPath(new URL("../dist/cli.js", import.meta.url));
+
+// The global setup (vitest.global-setup.ts) builds this when it is missing or older than the source, so a missing
+// or stale build fails here instead of letting the CLI-level tests below skip or run old code.
+it("the built CLI exists for the CLI-level tests", () => {
+  expect(existsSync(CLI), `${CLI} is missing: run pnpm build`).toBe(true);
+});
 const runCli = (argv: string[], env: Record<string, string> = {}) =>
   spawnSync(process.execPath, [CLI, ...argv], {
     env: {
@@ -162,27 +168,24 @@ const runCli = (argv: string[], env: Record<string, string> = {}) =>
     timeout: 30_000,
   });
 
-describe.skipIf(!existsSync(CLI))(
-  "the built CLI refuses an unpinned contract for every write",
-  () => {
-    const DOC = `0x${"d0".repeat(32)}`;
-    const TO = "qor15n3jjkmpc86q79cc6xwwxl5xuh9xmqswzvwvwt";
-    const writes: string[][] = [
-      ["grant", "--doc", DOC, "--to", TO, "--expiry", "0"],
-      ["revoke", "--doc", DOC, "--to", TO],
-      ["record-access", "--doc", DOC],
-    ];
-    for (const argv of writes) {
-      it(`${argv[0]} --contract <foreign> without --expect-codehash fails before the network`, () => {
-        const r = runCli([...argv, "--contract", FOREIGN, "--broadcast"]);
-        expect(r.status).not.toBe(0);
-        expect(r.stderr).toMatch(/not the default contract; pass --expect-codehash/);
-      });
-      it(`${argv[0]} with a foreign LIRO_DATAROOM_ADDRESS and no pin fails before the network`, () => {
-        const r = runCli([...argv, "--broadcast"], { LIRO_DATAROOM_ADDRESS: FOREIGN });
-        expect(r.status).not.toBe(0);
-        expect(r.stderr).toMatch(/not the default contract; pass --expect-codehash/);
-      });
-    }
-  },
-);
+describe("the built CLI refuses an unpinned contract for every write", () => {
+  const DOC = `0x${"d0".repeat(32)}`;
+  const TO = "qor15n3jjkmpc86q79cc6xwwxl5xuh9xmqswzvwvwt";
+  const writes: string[][] = [
+    ["grant", "--doc", DOC, "--to", TO, "--expiry", "0"],
+    ["revoke", "--doc", DOC, "--to", TO],
+    ["record-access", "--doc", DOC],
+  ];
+  for (const argv of writes) {
+    it(`${argv[0]} --contract <foreign> without --expect-codehash fails before the network`, () => {
+      const r = runCli([...argv, "--contract", FOREIGN, "--broadcast"]);
+      expect(r.status).not.toBe(0);
+      expect(r.stderr).toMatch(/not the default contract; pass --expect-codehash/);
+    });
+    it(`${argv[0]} with a foreign LIRO_DATAROOM_ADDRESS and no pin fails before the network`, () => {
+      const r = runCli([...argv, "--broadcast"], { LIRO_DATAROOM_ADDRESS: FOREIGN });
+      expect(r.status).not.toBe(0);
+      expect(r.stderr).toMatch(/not the default contract; pass --expect-codehash/);
+    });
+  }
+});

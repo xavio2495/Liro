@@ -5,6 +5,12 @@ import { describe, expect, it } from "vitest";
 import { COMMANDS, commandHelp, helpRequest, USAGE } from "../src/help.js";
 
 const CLI = fileURLToPath(new URL("../dist/cli.js", import.meta.url));
+
+// The global setup (vitest.global-setup.ts) builds this when it is missing or older than the source, so a missing
+// or stale build fails here instead of letting the CLI-level tests below skip or run old code.
+it("the built CLI exists for the CLI-level tests", () => {
+  expect(existsSync(CLI), `${CLI} is missing: run pnpm build`).toBe(true);
+});
 const BROADCASTERS = [
   "register-pqc",
   "register-kem",
@@ -68,30 +74,27 @@ describe("--help", () => {
     expect(helpRequest(["register-pqc", "--broadcast"])).toBeNull();
   });
 
-  it.skipIf(!existsSync(CLI))(
-    "the built CLI prints help and sends nothing for `register-pqc --help --broadcast`",
-    () => {
-      // No mnemonic and an unreachable network: help must come before any key derivation or request.
-      const env = {
-        PATH: process.env.PATH ?? "",
-        QORE_REST: "https://127.0.0.1:1",
-        QORE_RPC: "https://127.0.0.1:1",
-      };
-      for (const argv of [
-        ["register-pqc", "--help", "--broadcast"],
-        ["send", "-h", "--broadcast", "--to", "x"],
-        ["deploy", "--help"],
-        ["--help"],
-      ]) {
-        const r = spawnSync(process.execPath, [CLI, ...argv], {
-          env,
-          encoding: "utf8",
-          timeout: 20_000,
-        });
-        expect(r.status, argv.join(" ")).toBe(0);
-        expect(r.stdout).toContain("liro-signer");
-        expect(r.stderr).toBe("");
-      }
-    },
-  );
+  it("the built CLI prints help and sends nothing for `register-pqc --help --broadcast`", () => {
+    // No mnemonic and an unreachable network: help must come before any key derivation or request.
+    const env = {
+      PATH: process.env.PATH ?? "",
+      QORE_REST: "https://127.0.0.1:1",
+      QORE_RPC: "https://127.0.0.1:1",
+    };
+    for (const argv of [
+      ["register-pqc", "--help", "--broadcast"],
+      ["send", "-h", "--broadcast", "--to", "x"],
+      ["deploy", "--help"],
+      ["--help"],
+    ]) {
+      const r = spawnSync(process.execPath, [CLI, ...argv], {
+        env,
+        encoding: "utf8",
+        timeout: 20_000,
+      });
+      expect(r.status, argv.join(" ")).toBe(0);
+      expect(r.stdout).toContain("liro-signer");
+      expect(r.stderr).toBe("");
+    }
+  });
 });
