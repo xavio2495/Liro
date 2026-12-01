@@ -97,10 +97,12 @@ describe("close-window on the built CLI", () => {
     expect(run(["close-window", "extra"], { QORE_MNEMONIC: MNEMONIC }).status).toBe(2);
   });
 
-  it("even with --broadcast it fails closed when the chain cannot be read (nothing is closed)", () => {
-    // a fresh mnemonic of our own: a published test vector is refused earlier (see test-mnemonic.test.ts)
-    const r = run(["close-window", "--broadcast"], { QORE_MNEMONIC: generateMnemonic(128) });
+  it("a dry run fails closed when the chain cannot be read, and --broadcast needs a persona (live-persona.test.ts)", () => {
+    const r = run(["close-window"], { QORE_MNEMONIC: generateMnemonic(128) });
     expect(r.status).toBe(1);
     expect(r.stdout).not.toMatch(/txHash|"sender"/);
+    const live = run(["close-window", "--broadcast"], { QORE_MNEMONIC: generateMnemonic(128) });
+    expect(live.status).toBe(2);
+    expect(live.stderr).toMatch(/NOT_A_PERSONA/);
   });
 });

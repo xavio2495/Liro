@@ -33,7 +33,7 @@ import { helpRequest, USAGE } from "./help.js";
 import { safeFetch } from "./http.js";
 import { deriveIdentity } from "./keys.js";
 import { assertDianaEndpoints } from "./net.js";
-import { parseSend } from "./personas.js";
+import { assertLivePersona, parseSend, registerLocalPersona } from "./personas.js";
 import { redact, safeJson } from "./redact.js";
 import { loadCards, restResolver } from "./resolver.js";
 import { openFile, parseDocId, parseEpoch, parseMembers, sealFile, viemRoomChain } from "./room.js";
@@ -76,7 +76,7 @@ async function contractTx(call: RoomCall, live: boolean, p: Parsed, expectedUplo
     ...(p.options.get("--fee-mode") ? { feeMode: p.options.get("--fee-mode") as string } : {}),
   });
   const net = networkFromEnv();
-  const id = await deriveIdentity(readSigningMnemonic(live));
+  const id = await signingIdentity(live);
   await assertDianaEndpoints(net);
   if (expectedUploader && expectedUploader !== id.address) {
     // The contract records msg.sender as the uploader; the envelope names its own. They must agree.
@@ -88,11 +88,18 @@ async function contractTx(call: RoomCall, live: boolean, p: Parsed, expectedUplo
   json(await runWrite(net, id, target, call, live));
 }
 
+/** The identity for a command that signs. A live (--broadcast) run needs a persona; a dry run may use any account. */
+async function signingIdentity(live: boolean) {
+  const id = await deriveIdentity(readSigningMnemonic(live));
+  if (live) assertLivePersona(id.address, PACKAGE_DIR);
+  return id;
+}
+
 async function txStep(step: Step, p: Parsed, extra: ExtraOpts = {}) {
   const net = networkFromEnv();
   // The mnemonic is read BEFORE any network call: a missing one is a usage error (exit 2), not "the chain is down".
   const live = p.flags.has("--broadcast");
-  const id = await deriveIdentity(readSigningMnemonic(live));
+  const id = await signingIdentity(live);
   await assertDianaEndpoints(net);
   const state = await readChainState(net, id.address);
   let wouldRefuse: string | undefined;
@@ -177,6 +184,7 @@ async function main(argv: string[]) {
       const mnemonic = generateMnemonic(256);
       writeFileSync(file, `QORE_MNEMONIC="${mnemonic}"\n`, { mode: 0o600, flag: "wx" });
       const id = await deriveIdentity(mnemonic);
+      registerLocalPersona(PACKAGE_DIR, name, id.address);
       json({ persona: name, envFile: file, address: id.address, evmAddress: id.evmAddress });
       return;
     }
@@ -254,7 +262,7 @@ async function main(argv: string[]) {
     case "deploy": {
       const p = parseArgs(args, { flags: ["--broadcast", "--force"], options: ["--fee-mode"] });
       const net = networkFromEnv();
-      const id = await deriveIdentity(readSigningMnemonic(p.flags.has("--broadcast")));
+      const id = await signingIdentity(p.flags.has("--broadcast"));
       await assertDianaEndpoints(net);
       const { bytecode, sha256 } = readBytecode();
       const plan = await planDeploy(net, id, bytecode, parseFeeMode(p.options.get("--fee-mode")));

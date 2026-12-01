@@ -10,6 +10,8 @@
 #                  and the chain steps are dry-runs.
 # Environment: NO_PAUSE=1 skips the "press enter" pauses.
 # Needs: node, jq, a built signer (pnpm build), the persona env files in packages/signer/, and .env at the repo root.
+# The signer only sends from the four demo personas (owner, alice, bob, outsider) or accounts made by init-persona:
+# a --broadcast from any other mnemonic is refused (NOT_A_PERSONA), so a wrong env file cannot spend a stranger's funds.
 # Plaintext is only ever written under /tmp/liro-live-<label>/. Testnet only.
 set -u -o pipefail
 

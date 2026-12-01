@@ -52,6 +52,9 @@ price +12.5% in full (about 27% more) and is the fallback if a node refuses type
                         LiroDataRoom.getDocument (--contract or LIRO_DATAROOM_ADDRESS), never from the
                         envelope. Writes the plaintext (mode 600) and prints a summary. Sends NO transaction.
 Flags on register-pqc, register-kem, send, open-window, close-window, deploy: [--broadcast]
+Sending is limited, for now, to the demo personas (owner, alice, bob, outsider) and accounts made by init-persona on this
+machine: --broadcast from any other mnemonic is refused (NOT_A_PERSONA, exit 2) before the network is touched. Dry runs
+and reads work with any account.
 Exit codes (every command): 0 done, 1 failed (the chain, the contract or a check said no; network trouble),
 2 usage or input error (nothing was sent or verified), 3 verify-envelope only: partially verified.
 A Cosmos tx is simulated first and is NEVER sent if the node refuses it or cannot be asked (a node without the

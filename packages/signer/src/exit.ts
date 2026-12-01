@@ -19,6 +19,7 @@ const USAGE_CODES = new Set([
   "NO_MNEMONIC",
   "BAD_MNEMONIC",
   "TEST_MNEMONIC",
+  "NOT_A_PERSONA",
 ]);
 /** Envelope errors about the input itself (a file that is not an envelope), as opposed to a verdict on a valid one. */
 const LIRO_USAGE_CODES = new Set(["INVALID_ARGUMENT", "MALFORMED_MANIFEST", "BODY_TOO_LARGE"]);
