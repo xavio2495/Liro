@@ -11,7 +11,7 @@ import { hexToBytes } from "viem";
 import { MAX_CARD_AGE_MS } from "./card.js";
 import { type Network, SignerError } from "./config.js";
 import { contractCodeHash, resolvePin } from "./evm.js";
-import { redactShort } from "./redact.js";
+import { escapeControl, redactShort } from "./redact.js";
 import { restResolver } from "./resolver.js";
 import { APP_ID, MAX_FILE_BYTES, PURPOSE, viemRoomChain } from "./room.js";
 
@@ -139,8 +139,11 @@ export async function verifyEnvelopeFile(a: VerifyArgs): Promise<VerifyOutcome> 
 
 export function formatReport(o: VerifyOutcome): string {
   const tag = { pass: "PASS", fail: "FAIL", skip: "SKIP" } as const;
-  const lines = o.report.checks.map(
-    (c) => `${tag[c.status]}  ${c.id.padEnd(9)} ${c.title}${c.detail ? `: ${c.detail}` : ""}`,
+  // titles and details can carry text from the envelope, the cards or the gateway: made printable, one line each
+  const lines = o.report.checks.map((c) =>
+    escapeControl(
+      `${tag[c.status]}  ${c.id.padEnd(9)} ${c.title}${c.detail ? `: ${c.detail}` : ""}`,
+    ),
   );
-  return [...lines, "", o.verdict].join("\n");
+  return [...lines, "", escapeControl(o.verdict)].join("\n");
 }

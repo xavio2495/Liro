@@ -34,7 +34,7 @@ import { safeFetch } from "./http.js";
 import { deriveIdentity } from "./keys.js";
 import { assertDianaEndpoints } from "./net.js";
 import { parseSend } from "./personas.js";
-import { redact } from "./redact.js";
+import { redact, safeJson } from "./redact.js";
 import { loadCards, restResolver } from "./resolver.js";
 import { openFile, parseDocId, parseEpoch, parseMembers, sealFile, viemRoomChain } from "./room.js";
 import {
@@ -58,7 +58,7 @@ import {
 
 const PACKAGE_DIR = fileURLToPath(new URL("../", import.meta.url));
 
-const json = (v: unknown) => console.log(JSON.stringify(v, null, 2));
+const json = (v: unknown) => console.log(safeJson(v));
 const TX_SPEC: ArgSpec = { flags: ["--broadcast"], options: [] };
 const WINDOW_SPEC: ArgSpec = {
   flags: ["--broadcast", "--unscoped"],
@@ -334,7 +334,7 @@ async function main(argv: string[]) {
       });
       console.log(
         p.flags.has("--json")
-          ? JSON.stringify({ ...out.report, verdict: out.verdict }, null, 2)
+          ? safeJson({ ...out.report, verdict: out.verdict })
           : formatReport(out),
       );
       process.exitCode = out.exitCode;
