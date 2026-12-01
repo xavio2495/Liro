@@ -13,15 +13,9 @@ import {
   qorToEvmAddress,
   sealDocument,
 } from "@liro/envelope";
-import {
-  BaseError,
-  bytesToHex,
-  ContractFunctionRevertedError,
-  createPublicClient,
-  hexToBytes,
-  parseAbi,
-} from "viem";
+import { BaseError, bytesToHex, ContractFunctionRevertedError, hexToBytes, parseAbi } from "viem";
 import { assertQorAddress } from "./chain.js";
+import { evmPublicClient } from "./clients.js";
 import { type Network, SignerError } from "./config.js";
 import { chainFor } from "./evm.js";
 import type { Identity } from "./keys.js";
@@ -63,10 +57,7 @@ export function viemRoomChain(net: Network, contract: string): RoomChain {
     throw new SignerError("INVALID_ARGUMENT", "contract must be a 0x… address");
   }
   const address = contract as `0x${string}`;
-  const client = createPublicClient({
-    chain: chainFor(net),
-    transport: evmTransport(net.evmRpc),
-  });
+  const client = evmPublicClient(net, chainFor(net));
   return {
     async getDocument(docId) {
       try {

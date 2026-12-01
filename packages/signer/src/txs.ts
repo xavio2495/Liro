@@ -7,7 +7,6 @@ import {
   BaseError,
   type Chain,
   ContractFunctionRevertedError,
-  createPublicClient,
   createWalletClient,
   ExecutionRevertedError,
   encodeFunctionData,
@@ -17,6 +16,7 @@ import {
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { assertQorAddress } from "./chain.js";
+import { evmPublicClient } from "./clients.js";
 import { type Network, SignerError } from "./config.js";
 import { assertCodeHash, chainFor, DEFAULT_CONTRACT, hasCode, resolvePin } from "./evm.js";
 import {
@@ -234,10 +234,7 @@ export interface PlanRpc {
 }
 
 export function viemPlanRpc(net: Network): PlanRpc {
-  const pub = createPublicClient({
-    chain: chainFor(net),
-    transport: evmTransport(net.evmRpc),
-  });
+  const pub = evmPublicClient(net, chainFor(net));
   return {
     hasCode: (address) => hasCode(net, address),
     simulate: async (a) => {
@@ -257,10 +254,7 @@ export function viemPlanRpc(net: Network): PlanRpc {
 }
 
 function clientFor(net: Network, chain: Chain) {
-  return createPublicClient({
-    chain,
-    transport: evmTransport(net.evmRpc),
-  });
+  return evmPublicClient(net, chainFor(net));
 }
 
 /** Run one RPC step of the planner; any failure that is not a SignerError becomes NETWORK_UNAVAILABLE. */

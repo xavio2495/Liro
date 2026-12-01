@@ -5,7 +5,6 @@ import { DEFAULT_DEPLOYMENT, LIRO } from "@liro/envelope";
 import { fetchEvmWindow } from "@qorechain/sdk";
 import {
   type Chain,
-  createPublicClient,
   createWalletClient,
   defineChain,
   type Hex,
@@ -14,6 +13,7 @@ import {
   parseAbi,
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
+import { evmPublicClient } from "./clients.js";
 import { type Network, SignerError } from "./config.js";
 import {
   DEFAULT_FEE_MODE,
@@ -74,10 +74,7 @@ export interface DeployRpc {
 }
 
 function viemDeployRpc(net: Network): DeployRpc {
-  const pub = createPublicClient({
-    chain: chainFor(net),
-    transport: evmTransport(net.evmRpc),
-  });
+  const pub = evmPublicClient(net, chainFor(net));
   return {
     estimateGas: (a) => pub.estimateGas(a),
     gasPrice: () => pub.getGasPrice(),
@@ -150,10 +147,7 @@ export async function deployContract(net: Network, id: Identity, bytecode: Hex, 
     chain,
     transport: evmTransport(net.evmRpc, { retry: false }),
   });
-  const pub = createPublicClient({
-    chain,
-    transport: evmTransport(net.evmRpc),
-  });
+  const pub = evmPublicClient(net, chain);
   const hash = await wallet.sendTransaction({
     account,
     chain,
@@ -208,10 +202,7 @@ export async function hasCode(net: Network, address: string): Promise<boolean> {
   if (!isAddress(address, { strict: true })) {
     throw new SignerError("INVALID_ARGUMENT", "LIRO_DATAROOM_ADDRESS is not a valid 0x address");
   }
-  const pub = createPublicClient({
-    chain: chainFor(net),
-    transport: evmTransport(net.evmRpc),
-  });
+  const pub = evmPublicClient(net, chainFor(net));
   const code = await pub.getCode({ address: address as Hex });
   return code !== undefined && code !== "0x";
 }
@@ -226,10 +217,7 @@ export async function contractCodeHash(net: Network, address: string): Promise<s
   if (!isAddress(address, { strict: true })) {
     throw new SignerError("INVALID_ARGUMENT", "contract is not a valid 0x address");
   }
-  const pub = createPublicClient({
-    chain: chainFor(net),
-    transport: evmTransport(net.evmRpc),
-  });
+  const pub = evmPublicClient(net, chainFor(net));
   const code = await pub.getCode({ address: address as Hex });
   if (!code || code === "0x") {
     throw new SignerError("NO_CONTRACT", `no contract code at ${address}`);
