@@ -14,6 +14,7 @@ import {
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { type Network, SignerError } from "./config.js";
+import { evmDeployGasLimit, type FeeMode, type FeeQuote, feeUqor, quoteFees } from "./gas.js";
 import { safeFetch } from "./http.js";
 import type { Identity } from "./keys.js";
 import { evmTransport, NETWORK_POLICY } from "./policy.js";
@@ -47,28 +48,57 @@ export function readBytecode(path = ARTIFACT): { bytecode: Hex; sha256: string }
 
 export interface DeployPlan {
   gasLimit: bigint;
-  /** wei, the fee cap we will send (and the window is sized against). */
+  /** How the deploy is priced and what it can cost (see gas.ts). */
+  fees: FeeQuote;
+  /** wei per gas ceiling the tx is sent with (legacy gasPrice, or eip1559 maxFeePerGas); the window is sized against it. */
   gasPriceWei: bigint;
-  /** uqor the window must hold for this one tx: gasLimit x fee cap, rounded up. */
+  /** uqor expected at today's quote: the node's estimate x the expected price. */
+  expectedFeeUqor: bigint;
+  /** uqor the window must hold for this one tx: gasLimit x the max price, rounded up. */
   windowCostUqor: bigint;
 }
 
-const WEI_PER_UQOR = 1_000_000_000_000n;
+/** The deploy planner's view of the node (tests hand in fakes). */
+export interface DeployRpc {
+  estimateGas(args: { account: Hex; data: Hex }): Promise<bigint>;
+  gasPrice(): Promise<bigint>;
+  maxPriorityFeePerGas(): Promise<bigint>;
+}
 
-/** Size the deploy from the node's own estimate, with headroom, never a guess. */
-export async function planDeploy(net: Network, id: Identity, bytecode: Hex): Promise<DeployPlan> {
+function viemDeployRpc(net: Network): DeployRpc {
   const pub = createPublicClient({
     chain: chainFor(net),
     transport: evmTransport(net.evmRpc),
   });
-  const [estimate, gasPrice] = await Promise.all([
-    pub.estimateGas({ account: id.evmAddress as Hex, data: bytecode }),
-    pub.getGasPrice(),
+  return {
+    estimateGas: (a) => pub.estimateGas(a),
+    gasPrice: () => pub.getGasPrice(),
+    maxPriorityFeePerGas: () => pub.estimateMaxPriorityFeePerGas(),
+  };
+}
+
+/** Size the deploy from the node's own estimate, with the headroom set in gas.ts, never a guess. */
+export async function planDeploy(
+  net: Network,
+  id: Identity,
+  bytecode: Hex,
+  feeMode: FeeMode = "legacy",
+  rpc: DeployRpc = viemDeployRpc(net),
+): Promise<DeployPlan> {
+  const [estimate, gasPrice, tip] = await Promise.all([
+    rpc.estimateGas({ account: id.evmAddress as Hex, data: bytecode }),
+    rpc.gasPrice(),
+    feeMode === "eip1559" ? rpc.maxPriorityFeePerGas() : Promise.resolve(0n),
   ]);
-  const gasLimit = (estimate * 125n) / 100n;
-  const gasPriceWei = (gasPrice * 150n) / 100n;
-  const windowCostUqor = (gasLimit * gasPriceWei + WEI_PER_UQOR - 1n) / WEI_PER_UQOR;
-  return { gasLimit, gasPriceWei, windowCostUqor };
+  const gasLimit = evmDeployGasLimit(estimate);
+  const fees = quoteFees(feeMode, gasPrice, tip);
+  return {
+    gasLimit,
+    fees,
+    gasPriceWei: fees.maxPriceWei,
+    expectedFeeUqor: feeUqor(estimate, fees.expectedPriceWei),
+    windowCostUqor: feeUqor(gasLimit, fees.maxPriceWei),
+  };
 }
 
 /** Contract creation needs a live window with no target list and not native-only. */
@@ -119,10 +149,15 @@ export async function deployContract(net: Network, id: Identity, bytecode: Hex, 
   const hash = await wallet.sendTransaction({
     account,
     chain,
-    type: "legacy",
     data: bytecode,
     gas: plan.gasLimit,
-    gasPrice: plan.gasPriceWei,
+    ...(plan.fees.mode === "eip1559"
+      ? {
+          type: "eip1559" as const,
+          maxFeePerGas: plan.fees.maxPriceWei,
+          maxPriorityFeePerGas: plan.fees.maxPriorityFeeWei ?? 0n,
+        }
+      : { type: "legacy" as const, gasPrice: plan.fees.maxPriceWei }),
   });
   const receipt = await pub.waitForTransactionReceipt({
     hash,

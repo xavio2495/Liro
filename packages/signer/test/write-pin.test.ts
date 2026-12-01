@@ -82,7 +82,9 @@ describe("runWrite: the pin is checked BEFORE anything is planned or sent", () =
     data: "0x",
     gasLimit: 100_000n,
     gasSource: "estimated",
+    fees: { mode: "legacy", maxPriceWei: 1n, expectedPriceWei: 1n },
     gasPriceWei: 1n,
+    expectedFeeUqor: 1n,
     windowCostUqor: 1n,
     window: {
       ok: true,
@@ -103,7 +105,7 @@ describe("runWrite: the pin is checked BEFORE anything is planned or sent", () =
     };
     return d as unknown as WriteDeps & typeof d;
   };
-  const target = { contract: FOREIGN as `0x${string}`, pin: PIN };
+  const target = { contract: FOREIGN as `0x${string}`, pin: PIN, feeMode: "legacy" as const };
 
   it("a code-hash mismatch aborts: nothing planned, nothing signed, nothing sent", async () => {
     const d = deps({

@@ -19,6 +19,14 @@ import { privateKeyToAccount } from "viem/accounts";
 import { assertQorAddress } from "./chain.js";
 import { type Network, SignerError } from "./config.js";
 import { assertCodeHash, chainFor, DEFAULT_CONTRACT, hasCode, resolvePin } from "./evm.js";
+import {
+  evmCallGasLimit,
+  type FeeMode,
+  type FeeQuote,
+  feeUqor,
+  parseFeeMode,
+  quoteFees,
+} from "./gas.js";
 import { safeFetch } from "./http.js";
 import type { Identity } from "./keys.js";
 import { evmTransport, NETWORK_POLICY } from "./policy.js";
@@ -26,7 +34,6 @@ import { evmTransport, NETWORK_POLICY } from "./policy.js";
 const ARTIFACT = fileURLToPath(
   new URL("../../../contracts/out/LiroDataRoom.sol/LiroDataRoom.json", import.meta.url),
 );
-const WEI_PER_UQOR = 1_000_000_000_000n;
 /** Shown in a dry run when the call would revert and no real estimate exists. */
 const FALLBACK_GAS = 300_000n;
 
@@ -163,7 +170,13 @@ export interface CallPlan {
   data: Hex;
   gasLimit: bigint;
   gasSource: "estimated" | "fallback";
+  /** How the tx will be priced and what it can cost (see gas.ts). */
+  fees: FeeQuote;
+  /** wei per gas ceiling the tx is sent with (legacy gasPrice, or eip1559 maxFeePerGas). */
   gasPriceWei: bigint;
+  /** uqor expected at today's quote: the gas the node estimated x the expected price. */
+  expectedFeeUqor: bigint;
+  /** uqor at the ceiling: gasLimit x the max price. The window must hold at least this. */
   windowCostUqor: bigint;
   /** Set when the node says the call would revert right now (wrong caller, no grant, bad epoch...). */
   wouldRevert?: string;
@@ -213,6 +226,8 @@ export interface PlanRpc {
   }): Promise<void>;
   estimateGas(args: { account: Hex; to: Hex; data: Hex }): Promise<bigint>;
   gasPrice(): Promise<bigint>;
+  /** eth_maxPriorityFeePerGas: only read for --fee-mode eip1559. */
+  maxPriorityFeePerGas(): Promise<bigint>;
   window(address: string): Promise<EvmWindow>;
 }
 
@@ -234,6 +249,7 @@ export function viemPlanRpc(net: Network): PlanRpc {
     },
     estimateGas: (a) => pub.estimateGas(a),
     gasPrice: () => pub.getGasPrice(),
+    maxPriorityFeePerGas: () => pub.estimateMaxPriorityFeePerGas(),
     window: (address) => fetchEvmWindow({ rest: net.rest, address, fetch: safeFetch }),
   };
 }
@@ -267,6 +283,7 @@ export async function planCall(
   call: RoomCall,
   abi: Abi = loadAbi(),
   rpc: PlanRpc = viemPlanRpc(net),
+  feeMode: FeeMode = "legacy",
 ): Promise<CallPlan> {
   if (!(await rpcStep("checking the contract code", () => rpc.hasCode(contract)))) {
     throw new SignerError("NO_CONTRACT", `no contract code at ${contract}`);
@@ -296,11 +313,13 @@ export async function planCall(
     wouldRevert = f.reason;
   }
   let gasLimit = FALLBACK_GAS;
+  let estimated: bigint | undefined;
   let gasSource: CallPlan["gasSource"] = "fallback";
   if (!wouldRevert) {
     try {
       const est = await rpc.estimateGas({ account, to: contract, data });
-      gasLimit = (est * 130n) / 100n;
+      estimated = est;
+      gasLimit = evmCallGasLimit(est);
       gasSource = "estimated";
     } catch (err) {
       const f = classifyEvmError(err);
@@ -313,9 +332,15 @@ export async function planCall(
       wouldRevert = f.reason;
     }
   }
-  const gasPriceWei =
-    ((await rpcStep("reading the gas price", () => rpc.gasPrice())) * 150n) / 100n;
-  const windowCostUqor = (gasLimit * gasPriceWei + WEI_PER_UQOR - 1n) / WEI_PER_UQOR;
+  const nodePrice = await rpcStep("reading the gas price", () => rpc.gasPrice());
+  const nodeTip =
+    feeMode === "eip1559"
+      ? await rpcStep("reading the priority fee", () => rpc.maxPriorityFeePerGas())
+      : 0n;
+  const fees = quoteFees(feeMode, nodePrice, nodeTip);
+  const gasPriceWei = fees.maxPriceWei;
+  const windowCostUqor = feeUqor(gasLimit, fees.maxPriceWei);
+  const expectedFeeUqor = feeUqor(estimated ?? gasLimit, fees.expectedPriceWei);
 
   const w = await rpcStep("reading the EVM window", () => rpc.window(id.address));
   const problems: string[] = [];
@@ -341,7 +366,9 @@ export async function planCall(
     data,
     gasLimit,
     gasSource,
+    fees,
     gasPriceWei,
+    expectedFeeUqor,
     windowCostUqor,
     ...(wouldRevert ? { wouldRevert } : {}),
     window: {
@@ -365,7 +392,12 @@ export function describePlan(p: CallPlan) {
     arguments: p.summary,
     gasLimit: p.gasLimit.toString(),
     gasSource: p.gasSource,
+    feeMode: p.fees.mode,
     gasPriceWei: p.gasPriceWei.toString(),
+    ...(p.fees.maxPriorityFeeWei !== undefined
+      ? { maxPriorityFeeWei: p.fees.maxPriorityFeeWei.toString() }
+      : {}),
+    expectedFeeUqor: p.expectedFeeUqor.toString(),
     windowCostUqor: p.windowCostUqor.toString(),
     ...(p.wouldRevert ? { wouldRevert: p.wouldRevert } : {}),
     window: p.window,
@@ -398,11 +430,16 @@ export async function sendCall(net: Network, id: Identity, plan: CallPlan, abi: 
   const hash = await wallet.sendTransaction({
     account,
     chain,
-    type: "legacy",
     to: plan.contract,
     data: plan.data,
     gas: plan.gasLimit,
-    gasPrice: plan.gasPriceWei,
+    ...(plan.fees.mode === "eip1559"
+      ? {
+          type: "eip1559" as const,
+          maxFeePerGas: plan.fees.maxPriceWei,
+          maxPriorityFeePerGas: plan.fees.maxPriorityFeeWei ?? 0n,
+        }
+      : { type: "legacy" as const, gasPrice: plan.fees.maxPriceWei }),
   });
   const receipt = await pub.waitForTransactionReceipt({
     hash,
@@ -429,6 +466,8 @@ export interface WriteTarget {
   contract: Hex;
   /** Lowercase keccak256 of the runtime code this call insists on. */
   pin: string;
+  /** How the tx is priced: `legacy` (default, proven on diana) or `eip1559` (opt-in). */
+  feeMode: FeeMode;
 }
 
 /**
@@ -437,14 +476,18 @@ export interface WriteTarget {
  * for any other). Pure: every usage error here is raised before any network call.
  */
 export function resolveWriteTarget(
-  opts: { contract?: string; expectCodeHash?: string } = {},
+  opts: { contract?: string; expectCodeHash?: string; feeMode?: string } = {},
   env: NodeJS.ProcessEnv = process.env,
 ): WriteTarget {
   const contract = opts.contract ?? roomAddress(env);
   if (!isAddress(contract, { strict: true })) {
     throw new SignerError("INVALID_ARGUMENT", "--contract is not a valid 0x address");
   }
-  return { contract: contract as Hex, pin: resolvePin(contract, opts.expectCodeHash).pinned };
+  return {
+    contract: contract as Hex,
+    pin: resolvePin(contract, opts.expectCodeHash).pinned,
+    feeMode: parseFeeMode(opts.feeMode),
+  };
 }
 
 export interface WriteDeps {
@@ -469,7 +512,15 @@ export async function runWrite(
   deps: WriteDeps = REAL_WRITE_DEPS,
 ) {
   const pinned = await deps.assertCodeHash(net, target.contract, target.pin);
-  const plan = await deps.planCall(net, id, target.contract, call);
+  const plan = await deps.planCall(
+    net,
+    id,
+    target.contract,
+    call,
+    undefined,
+    undefined,
+    target.feeMode,
+  );
   const report = { pinnedCodeHash: pinned.codeHash, ...describePlan(plan) };
   if (!live) return { dryRun: true, broadcast: false, ...report };
   return { ...report, ...(await deps.sendCall(net, id, plan)) };

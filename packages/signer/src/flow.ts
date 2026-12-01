@@ -10,6 +10,7 @@ import {
 } from "@qorechain/sdk";
 import type { ChainState, FetchLike } from "./chain.js";
 import { type Network, SignerError } from "./config.js";
+import { COSMOS_GAS_PRICE, exactHybridGas } from "./gas.js";
 import { safeFetch } from "./http.js";
 import type { Identity } from "./keys.js";
 import type { SendOpts } from "./personas.js";
@@ -39,8 +40,6 @@ const FIXED_GAS: Record<Step, bigint> = {
   "open-window": 300_000n,
   send: 250_000n,
 };
-/** Client-side gas price: the SDK default, above the 0.1 uqor/gas network floor. */
-const GAS_PRICE_NUM = 15n; // 0.15 uqor/gas = 15/100
 const ML_KEM_1024_ALGORITHM_ID = 2;
 
 export function equalBytes(a: Uint8Array | undefined, b: Uint8Array | undefined): boolean {
@@ -140,11 +139,6 @@ const GAS_CEILING: Record<Step, bigint> = {
 
 /** The chain refuses a Cosmos tx asking for more gas than this (the SDK checks it before signing too). */
 export const COSMOS_TX_GAS_CAP = 50_000_000n;
-
-/** The chain's "exact hybrid gas" rule: simulated gas x 1.02 (rounded up) + 2000. */
-export function exactHybridGas(simulatedGas: bigint): bigint {
-  return (simulatedGas * 102n + 99n) / 100n + 2000n;
-}
 
 /** HTTP statuses that describe the connection (auth, proxy, timeout, early hints), not the tx. */
 const HTTP_NOT_ABOUT_THE_TX = new Set([401, 403, 407, 408, 425, 429, 502, 503, 504]);
@@ -256,7 +250,9 @@ function buildMessages(step: Step, id: Identity, net: Network, extra: ExtraOpts)
 }
 
 function feeFor(gas: bigint): TxPlan["fee"] {
-  const amount = (gas * GAS_PRICE_NUM + 99n) / 100n; // ceil
+  const amount =
+    (gas * COSMOS_GAS_PRICE.numerator + COSMOS_GAS_PRICE.denominator - 1n) /
+    COSMOS_GAS_PRICE.denominator; // ceil
   return { amount: [{ denom: "uqor", amount: amount.toString() }], gas: gas.toString() };
 }
 
@@ -492,3 +488,5 @@ export async function broadcast(
     client.disconnect();
   }
 }
+
+export { exactHybridGas };

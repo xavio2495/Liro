@@ -406,6 +406,7 @@ describe("planCall: a failed RPC is NETWORK_UNAVAILABLE, a decoded revert is `wo
       simulate: vi.fn(async () => {}),
       estimateGas: vi.fn(async () => 50_000n),
       gasPrice: vi.fn(async () => 100_000_000_000n),
+      maxPriorityFeePerGas: vi.fn(async () => 12_500_000_000n),
       window: vi.fn(async () => WINDOW),
       ...over,
     };
@@ -413,10 +414,10 @@ describe("planCall: a failed RPC is NETWORK_UNAVAILABLE, a decoded revert is `wo
   };
   const plan = (r: PlanRpc) => planCall(NET, id, CONTRACT, CALL, ABI_FULL as never, r);
 
-  it("success: gas = estimate x 1.30, price = node x 1.5, window fits", async () => {
+  it("success: gas = estimate x 1.30, price = node x 1.125 (legacy), window fits", async () => {
     const p = await plan(rpc());
     expect(p.gasLimit).toBe(65_000n);
-    expect(p.gasPriceWei).toBe(150_000_000_000n);
+    expect(p.gasPriceWei).toBe(112_500_000_000n);
     expect(p.gasSource).toBe("estimated");
     expect(p.wouldRevert).toBeUndefined();
     expect(p.window.ok).toBe(true);

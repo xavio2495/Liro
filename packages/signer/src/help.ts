@@ -15,7 +15,7 @@ nothing. Add --broadcast to send it live. Unknown or misspelled flags are an err
                         bank send to alice, bob or outsider only; at most 20 QOR per tx
   open-window --blocks <n> --max-txs <n> --max-value-uqor <n> (--targets 0xA,0xB | --unscoped)
                         open an EVM window; scoped to the given contracts, or --unscoped (only to deploy)
-  deploy [--broadcast] [--force]  deploy LiroDataRoom (needs a live UNSCOPED window sized for it; see the dry run)
+  deploy [--broadcast] [--force] [--fee-mode legacy|eip1559]  deploy LiroDataRoom (needs a live UNSCOPED window sized for it; see the dry run)
   verify-envelope <envelope> [--doc <id>] [--body <file>] [--cards <dir>] [--contract <0x>] [--expect-codehash <0x..>] [--json]
                         KEYLESS: needs no mnemonic and decrypts nothing. Checks the signature against the uploader's
                         on-chain key, the contract's code hash and record, the member set and the epoch.
@@ -28,11 +28,14 @@ nothing. Add --broadcast to send it live. Unknown or misspelled flags are an err
 Contract calls (--contract or LIRO_DATAROOM_ADDRESS; dry-run by default, --broadcast sends; need a live window scoped to the
 contract). Like open/check-access/verify-envelope, the contract's runtime code must hash to the pin BEFORE anything is
 planned or signed: built in for the shipped contract, --expect-codehash for any other.
+EVM fees: the dry run prints expectedFeeUqor (what it should cost at today's quote) and windowCostUqor (the ceiling).
+--fee-mode legacy (default) pays the node's price +12.5%; eip1559 pays base fee + tip and refunds the rest, but is
+opt-in until a type-2 tx has been confirmed on the chain you use. Every buffer is documented in src/gas.ts.
   register-doc (--seal <seal-output.json> | --doc <id> --manifest-hash <0x..> --body-hash <0x..>
-                --member-set-digest <0x..> --epoch <n> --uri <uri>) [--contract <0x>] [--expect-codehash <0x..>]  owner only
-  grant --doc <id> --to <qor1,qor1> --expiry <unix-seconds|0> [--contract <0x>] [--expect-codehash <0x..>]   owner only
-  revoke --doc <id> --to <qor1> [--contract <0x>] [--expect-codehash <0x..>]   owner only
-  record-access --doc <id> [--contract <0x>] [--expect-codehash <0x..>]   run as a granted recipient
+                --member-set-digest <0x..> --epoch <n> --uri <uri>) [--contract <0x>] [--expect-codehash <0x..>] [--fee-mode legacy|eip1559]  owner only
+  grant --doc <id> --to <qor1,qor1> --expiry <unix-seconds|0> [--contract <0x>] [--expect-codehash <0x..>] [--fee-mode ..]   owner only
+  revoke --doc <id> --to <qor1> [--contract <0x>] [--expect-codehash <0x..>] [--fee-mode ..]   owner only
+  record-access --doc <id> [--contract <0x>] [--expect-codehash <0x..>] [--fee-mode ..]   run as a granted recipient
   seal <file> --doc <id> --to <qor1,qor1,...> --epoch <n> [--out <dir>] [--cards <dir>] [--uri <uri>]
                         seal a file to the members and sign the envelope with your ML-DSA-87 key. Sends NO
                         transaction. Writes <out>/doc-*.envelope and .body, prints docId, manifestHash,

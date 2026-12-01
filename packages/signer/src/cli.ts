@@ -28,6 +28,7 @@ import {
   type Step,
   type WindowOpts,
 } from "./flow.js";
+import { parseFeeMode } from "./gas.js";
 import { helpRequest, USAGE } from "./help.js";
 import { safeFetch } from "./http.js";
 import { deriveIdentity } from "./keys.js";
@@ -71,6 +72,7 @@ async function contractTx(call: RoomCall, live: boolean, p: Parsed, expectedUplo
     ...(p.options.get("--expect-codehash")
       ? { expectCodeHash: p.options.get("--expect-codehash") as string }
       : {}),
+    ...(p.options.get("--fee-mode") ? { feeMode: p.options.get("--fee-mode") as string } : {}),
   });
   const net = networkFromEnv();
   await assertDianaEndpoints(net);
@@ -225,12 +227,12 @@ async function main(argv: string[]) {
       return txStep("open-window", p, { window: parseWindow(p) });
     }
     case "deploy": {
-      const p = parseArgs(args, { flags: ["--broadcast", "--force"], options: [] });
+      const p = parseArgs(args, { flags: ["--broadcast", "--force"], options: ["--fee-mode"] });
       const net = networkFromEnv();
       await assertDianaEndpoints(net);
       const id = await deriveIdentity(readMnemonic());
       const { bytecode, sha256 } = readBytecode();
-      const plan = await planDeploy(net, id, bytecode);
+      const plan = await planDeploy(net, id, bytecode, parseFeeMode(p.options.get("--fee-mode")));
       const check = await assertDeployWindow(net, id, plan);
       const existing = process.env.LIRO_DATAROOM_ADDRESS?.trim();
       const alreadyDeployed = existing ? await hasCode(net, existing) : false;
@@ -241,7 +243,9 @@ async function main(argv: string[]) {
         evmAddress: id.evmAddress,
         bytecodeSha256: sha256,
         gasLimit: plan.gasLimit.toString(),
+        feeMode: plan.fees.mode,
         gasPriceWei: plan.gasPriceWei.toString(),
+        expectedFeeUqor: plan.expectedFeeUqor.toString(),
         windowCostUqor: plan.windowCostUqor.toString(),
         windowOk: check.ok,
         windowProblems: check.problems,
@@ -325,6 +329,7 @@ async function main(argv: string[]) {
           "--uri",
           "--contract",
           "--expect-codehash",
+          "--fee-mode",
         ],
       });
       const seal = p.options.get("--seal");
@@ -374,7 +379,7 @@ async function main(argv: string[]) {
     case "grant": {
       const p = parseArgs(args, {
         flags: ["--broadcast"],
-        options: ["--doc", "--to", "--expiry", "--contract", "--expect-codehash"],
+        options: ["--doc", "--to", "--expiry", "--contract", "--expect-codehash", "--fee-mode"],
       });
       const need = (k: string) => {
         const v = p.options.get(k);
@@ -395,7 +400,7 @@ async function main(argv: string[]) {
     case "revoke": {
       const p = parseArgs(args, {
         flags: ["--broadcast"],
-        options: ["--doc", "--to", "--contract", "--expect-codehash"],
+        options: ["--doc", "--to", "--contract", "--expect-codehash", "--fee-mode"],
       });
       const doc = p.options.get("--doc");
       const to = p.options.get("--to");
@@ -409,7 +414,7 @@ async function main(argv: string[]) {
     case "record-access": {
       const p = parseArgs(args, {
         flags: ["--broadcast"],
-        options: ["--doc", "--contract", "--expect-codehash"],
+        options: ["--doc", "--contract", "--expect-codehash", "--fee-mode"],
       });
       const doc = p.options.get("--doc");
       if (!doc) throw new SignerError("INVALID_ARGUMENT", "--doc is required");
