@@ -31,6 +31,7 @@ import {
 import { safeFetch } from "./http.js";
 import type { Identity } from "./keys.js";
 import { evmTransport, NETWORK_POLICY } from "./policy.js";
+import { redactShort } from "./redact.js";
 
 const ARTIFACT = fileURLToPath(
   new URL("../../../contracts/out/LiroDataRoom.sol/LiroDataRoom.json", import.meta.url),
@@ -208,9 +209,9 @@ export function classifyEvmError(err: unknown): EvmFailure {
     if (err.walk((e) => e instanceof ExecutionRevertedError)) {
       return { kind: "revert", reason: "execution reverted" };
     }
-    return { kind: "network", message: err.shortMessage };
+    return { kind: "network", message: redactShort(err.shortMessage, 200) };
   }
-  return { kind: "network", message: String(err).slice(0, 200) };
+  return { kind: "network", message: redactShort(String(err), 200) };
 }
 
 /** The planner's view of the node. The real one speaks viem and REST; tests hand in fakes. */

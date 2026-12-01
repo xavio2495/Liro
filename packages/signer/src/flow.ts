@@ -15,6 +15,7 @@ import { safeFetch } from "./http.js";
 import type { Identity } from "./keys.js";
 import type { SendOpts } from "./personas.js";
 import { NETWORK_POLICY } from "./policy.js";
+import { redactShort } from "./redact.js";
 import { retryAsync } from "./retry.js";
 
 export type Step = "register-pqc" | "register-kem" | "open-window" | "send";
@@ -353,7 +354,7 @@ async function simulateOnce(
   } catch (err) {
     return {
       status: "unavailable",
-      reason: err instanceof Error ? err.message.slice(0, 160) : String(err),
+      reason: redactShort(err instanceof Error ? err.message : String(err), 160),
     };
   }
 }

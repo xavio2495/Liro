@@ -24,6 +24,7 @@ import { type Network, SignerError } from "./config.js";
 import { chainFor } from "./evm.js";
 import type { Identity } from "./keys.js";
 import { evmTransport } from "./policy.js";
+import { redactShort } from "./redact.js";
 
 export const APP_ID = "liro";
 export const PURPOSE = "dataroom/doc";
@@ -95,7 +96,7 @@ export function viemRoomChain(net: Network, contract: string): RoomChain {
         // Anything else (RPC down, no contract at that address, ...) is NOT "unknown document".
         throw new SignerError(
           "NETWORK_UNAVAILABLE",
-          `getDocument on ${contract} failed: ${String(err).slice(0, 300)}`,
+          `getDocument on ${contract} failed: ${redactShort(String(err), 300)}`,
         );
       }
     },
@@ -110,7 +111,7 @@ export function viemRoomChain(net: Network, contract: string): RoomChain {
       } catch (err) {
         throw new SignerError(
           "NETWORK_UNAVAILABLE",
-          `hasAccess on ${contract} failed: ${String(err).slice(0, 300)}`,
+          `hasAccess on ${contract} failed: ${redactShort(String(err), 300)}`,
         );
       }
     },
@@ -369,7 +370,7 @@ export async function openFile(a: OpenFileArgs): Promise<OpenSummary> {
     }
   } catch (err) {
     warnings.push(
-      `could not read this account's grant status from the contract: ${String(err).slice(0, 200)}`,
+      `could not read this account's grant status from the contract: ${redactShort(String(err), 200)}`,
     );
   }
   mkdirSync(dirname(outFile), { recursive: true });

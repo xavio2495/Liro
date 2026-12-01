@@ -1,3 +1,4 @@
+import { redact } from "./redact.js";
 export interface Network {
   chainId: string;
   rest: string;
@@ -12,7 +13,7 @@ export class SignerError extends Error {
     readonly code: string,
     message: string,
   ) {
-    super(message);
+    super(redact(message));
     this.name = "SignerError";
   }
 }

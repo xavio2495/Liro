@@ -34,6 +34,7 @@ import { safeFetch } from "./http.js";
 import { deriveIdentity } from "./keys.js";
 import { assertDianaEndpoints } from "./net.js";
 import { parseSend } from "./personas.js";
+import { redact } from "./redact.js";
 import { loadCards, restResolver } from "./resolver.js";
 import { openFile, parseDocId, parseEpoch, parseMembers, sealFile, viemRoomChain } from "./room.js";
 import {
@@ -562,11 +563,11 @@ main(process.argv.slice(2)).catch((err: unknown) => {
   if (err instanceof LiroError) {
     // The envelope's explicit failure (UPLOADER_MISMATCH, COMMITMENT_FAILED, ...) is the product: show it.
     const details = err.details ? ` ${JSON.stringify(err.details)}` : "";
-    console.error(`liro-signer: ${err.code}: ${err.message}${details}`);
+    console.error(redact(`liro-signer: ${err.code}: ${err.message}${details}`));
   } else if (err instanceof SignerError) {
-    console.error(`liro-signer: ${err.code}: ${err.message}`);
+    console.error(redact(`liro-signer: ${err.code}: ${err.message}`));
   } else {
-    console.error(`liro-signer: ${err instanceof Error ? err.message : String(err)}`);
+    console.error(redact(`liro-signer: ${err instanceof Error ? err.message : String(err)}`));
   }
   process.exitCode = exitCodeForError(err);
 });

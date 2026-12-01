@@ -10,6 +10,7 @@ import { hexToBytes } from "viem";
 import { MAX_CARD_AGE_MS } from "./card.js";
 import { type Network, SignerError } from "./config.js";
 import { contractCodeHash, resolvePin } from "./evm.js";
+import { redactShort } from "./redact.js";
 import { restResolver } from "./resolver.js";
 import { APP_ID, MAX_FILE_BYTES, PURPOSE, viemRoomChain } from "./room.js";
 
@@ -74,7 +75,7 @@ export async function verifyEnvelopeFile(a: VerifyArgs): Promise<VerifyOutcome> 
     codeHash = await (a.codeHash ? a.codeHash() : contractCodeHash(a.net, a.contract));
   } catch (err) {
     if (err instanceof SignerError && err.code === "NO_CONTRACT") codeHash = null;
-    else codeHashError = String(err instanceof Error ? err.message : err).slice(0, 200);
+    else codeHashError = redactShort(String(err instanceof Error ? err.message : err), 200);
   }
 
   const chain = viemRoomChain(a.net, a.contract);

@@ -4,6 +4,7 @@ import type { KeyResolver } from "@liro/envelope";
 import type { RecipientCard } from "@qorechain/qoreseal";
 import { assertQorAddress, type FetchLike, readKeyState } from "./chain.js";
 import { type Network, SignerError } from "./config.js";
+import { redactShort } from "./redact.js";
 
 /**
  * Recipient cards the sender has collected (each recipient issues theirs with `liro-signer card --out`).
@@ -18,7 +19,10 @@ export function loadCards(dir: string): Map<string, RecipientCard> {
     try {
       card = JSON.parse(readFileSync(join(dir, name), "utf8")) as RecipientCard;
     } catch (err) {
-      throw new SignerError("CARD_FILE_INVALID", `${name} is not valid JSON: ${String(err)}`);
+      throw new SignerError(
+        "CARD_FILE_INVALID",
+        `${name} is not valid JSON: ${redactShort(String(err), 200)}`,
+      );
     }
     if (card?.version !== 1 || typeof card.address !== "string") {
       throw new SignerError("CARD_FILE_INVALID", `${name} is not a recipient card`);
