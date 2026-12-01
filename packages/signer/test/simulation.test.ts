@@ -102,6 +102,19 @@ describe("classifySimulation: the node's answer, read by its gRPC status and not
     expect(classifySimulation(429, '{"code":2,"message":"slow down"}').status).toBe("unavailable");
   });
 
+  it("a zero or absurd gas_used is no estimate: unavailable, never ok (it would size a doomed gas limit)", () => {
+    for (const used of ["0", "99999999999", "49100000"]) {
+      expect(
+        classifySimulation(200, JSON.stringify({ gas_info: { gas_used: used } })).status,
+        used,
+      ).toBe("unavailable");
+    }
+    // a usage whose limit (x1.02 + 2000) still fits under the 50,000,000 cap is accepted
+    expect(
+      classifySimulation(200, JSON.stringify({ gas_info: { gas_used: "49000000" } })).status,
+    ).toBe("ok");
+  });
+
   it("a 200 without gas_used and a JSON error without code/message are `unavailable`, never `ok`", () => {
     expect(classifySimulation(200, "{}").status).toBe("unavailable");
     expect(classifySimulation(500, '{"error":"x"}').status).toBe("unavailable");

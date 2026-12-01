@@ -1,6 +1,6 @@
 import type { FetchLike } from "./chain.js";
 import { type Network, SignerError } from "./config.js";
-import { safeFetch } from "./http.js";
+import { fetchJson, safeFetch } from "./http.js";
 
 const DIANA = "qorechain-diana";
 const DIANA_EVM_CHAIN_ID = "0x2648"; // 9800
@@ -18,16 +18,14 @@ function requireHttps(label: string, url: string) {
 }
 
 async function getJson(f: FetchLike, url: string, init?: RequestInit): Promise<unknown> {
-  try {
-    const res = await f(url, {
-      ...init,
-      headers: { "user-agent": "liro-signer", ...init?.headers },
-    });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return await res.json();
-  } catch (err) {
-    throw new SignerError("NETWORK_UNAVAILABLE", `${url} could not be read: ${String(err)}`);
+  const { status, json } = await fetchJson(f, url, init);
+  if (status < 200 || status >= 300 || json === undefined) {
+    throw new SignerError(
+      "NETWORK_UNAVAILABLE",
+      `${url} could not be read: HTTP ${status}${json === undefined ? " (no JSON body)" : ""}`,
+    );
   }
+  return json;
 }
 
 /**

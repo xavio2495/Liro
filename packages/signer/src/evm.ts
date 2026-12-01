@@ -8,7 +8,6 @@ import {
   createWalletClient,
   defineChain,
   type Hex,
-  http,
   isAddress,
   keccak256,
   parseAbi,
@@ -17,6 +16,7 @@ import { privateKeyToAccount } from "viem/accounts";
 import { type Network, SignerError } from "./config.js";
 import { safeFetch } from "./http.js";
 import type { Identity } from "./keys.js";
+import { evmTransport, NETWORK_POLICY } from "./policy.js";
 
 const ARTIFACT = fileURLToPath(
   new URL("../../../contracts/out/LiroDataRoom.sol/LiroDataRoom.json", import.meta.url),
@@ -59,7 +59,7 @@ const WEI_PER_UQOR = 1_000_000_000_000n;
 export async function planDeploy(net: Network, id: Identity, bytecode: Hex): Promise<DeployPlan> {
   const pub = createPublicClient({
     chain: chainFor(net),
-    transport: http(net.evmRpc, { fetchOptions: { redirect: "error" } }),
+    transport: evmTransport(net.evmRpc),
   });
   const [estimate, gasPrice] = await Promise.all([
     pub.estimateGas({ account: id.evmAddress as Hex, data: bytecode }),
@@ -106,14 +106,15 @@ export async function deployContract(net: Network, id: Identity, bytecode: Hex, 
       "derived EVM key does not match the account's 0x address",
     );
   }
+  // The send is never retried by the transport: a resend of the same raw tx would be answered "already known".
   const wallet = createWalletClient({
     account,
     chain,
-    transport: http(net.evmRpc, { fetchOptions: { redirect: "error" } }),
+    transport: evmTransport(net.evmRpc, { retry: false }),
   });
   const pub = createPublicClient({
     chain,
-    transport: http(net.evmRpc, { fetchOptions: { redirect: "error" } }),
+    transport: evmTransport(net.evmRpc),
   });
   const hash = await wallet.sendTransaction({
     account,
@@ -123,7 +124,11 @@ export async function deployContract(net: Network, id: Identity, bytecode: Hex, 
     gas: plan.gasLimit,
     gasPrice: plan.gasPriceWei,
   });
-  const receipt = await pub.waitForTransactionReceipt({ hash, timeout: 90_000 });
+  const receipt = await pub.waitForTransactionReceipt({
+    hash,
+    timeout: NETWORK_POLICY.inclusionTimeoutMs,
+    pollingInterval: NETWORK_POLICY.inclusionPollMs,
+  });
   if (receipt.status !== "success" || !receipt.contractAddress) {
     throw new SignerError(
       "DEPLOY_FAILED",
@@ -162,7 +167,7 @@ export async function hasCode(net: Network, address: string): Promise<boolean> {
   }
   const pub = createPublicClient({
     chain: chainFor(net),
-    transport: http(net.evmRpc, { fetchOptions: { redirect: "error" } }),
+    transport: evmTransport(net.evmRpc),
   });
   const code = await pub.getCode({ address: address as Hex });
   return code !== undefined && code !== "0x";
@@ -181,7 +186,7 @@ export async function contractCodeHash(net: Network, address: string): Promise<s
   }
   const pub = createPublicClient({
     chain: chainFor(net),
-    transport: http(net.evmRpc, { fetchOptions: { redirect: "error" } }),
+    transport: evmTransport(net.evmRpc),
   });
   const code = await pub.getCode({ address: address as Hex });
   if (!code || code === "0x") {

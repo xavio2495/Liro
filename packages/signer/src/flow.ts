@@ -13,6 +13,7 @@ import { type Network, SignerError } from "./config.js";
 import { safeFetch } from "./http.js";
 import type { Identity } from "./keys.js";
 import type { SendOpts } from "./personas.js";
+import { NETWORK_POLICY } from "./policy.js";
 import { retryAsync } from "./retry.js";
 
 export type Step = "register-pqc" | "register-kem" | "open-window" | "send";
@@ -122,6 +123,14 @@ export type SimulationOutcome =
   | { status: "refused"; code?: number; message: string }
   | { status: "unavailable"; reason: string };
 
+/** The chain refuses a Cosmos tx asking for more gas than this (the SDK checks it before signing too). */
+export const COSMOS_TX_GAS_CAP = 50_000_000n;
+
+/** The chain's "exact hybrid gas" rule: simulated gas x 1.02 (rounded up) + 2000. */
+export function exactHybridGas(simulatedGas: bigint): bigint {
+  return (simulatedGas * 102n + 99n) / 100n + 2000n;
+}
+
 /** gRPC status codes of a failure that says nothing about the tx: cancelled, deadline, exhausted, unimplemented, internal, unavailable, data loss. */
 const GRPC_NOT_ABOUT_THE_TX = new Set([1, 4, 8, 12, 13, 14, 15]);
 /**
@@ -140,9 +149,16 @@ export function classifySimulation(status: number, bodyText: string): Simulation
   const o = (json ?? {}) as { gas_info?: { gas_used?: string }; code?: unknown; message?: unknown };
   if (status >= 200 && status < 300) {
     const used = o.gas_info?.gas_used;
-    return used && /^\d+$/.test(used)
-      ? { status: "ok", gasUsed: BigInt(used) }
-      : { status: "unavailable", reason: "the simulate answer has no gas_used" };
+    if (!used || !/^\d+$/.test(used)) {
+      return { status: "unavailable", reason: "the simulate answer has no gas_used" };
+    }
+    const gasUsed = BigInt(used);
+    // A zero would size the gas limit at 2 000 (out of gas, fee lost); a value the chain would refuse to
+    // accept is no estimate either. Neither is a success.
+    if (gasUsed === 0n || exactHybridGas(gasUsed) > COSMOS_TX_GAS_CAP) {
+      return { status: "unavailable", reason: `implausible gas_used ${used}` };
+    }
+    return { status: "ok", gasUsed };
   }
   const code = typeof o.code === "number" ? o.code : undefined;
   const message = typeof o.message === "string" ? o.message : "";
@@ -164,9 +180,9 @@ export function classifySimulation(status: number, bodyText: string): Simulation
   return { status: "refused", code, message: message.slice(0, 600) };
 }
 
-/** Retries for a simulation that could not be judged; the schedule is the CLI's single retry policy (see policy.ts). */
-const SIMULATE_ATTEMPTS = 3;
-const SIMULATE_BASE_DELAY_MS = 400;
+/** Retries for a simulation that could not be judged: the CLI's single retry policy (policy.ts). */
+const SIMULATE_ATTEMPTS = NETWORK_POLICY.attempts;
+const SIMULATE_BASE_DELAY_MS = NETWORK_POLICY.baseDelayMs;
 
 function buildMessages(step: Step, id: Identity, net: Network, extra: ExtraOpts) {
   const { window, send } = extra;
@@ -258,7 +274,7 @@ export async function buildPlan(
   if (state.account) {
     const outcome = await simulateGas({ ...base, fee: feeFor(gas) }, id, net, f, sleep);
     if (outcome.status === "ok") {
-      gas = (outcome.gasUsed * 102n + 99n) / 100n + 2000n; // the chain's exact-hybrid-gas rule
+      gas = exactHybridGas(outcome.gasUsed);
       gasSource = "simulated";
       simulation = { status: "ok" };
     } else if (outcome.status === "refused") {

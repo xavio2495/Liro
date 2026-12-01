@@ -12,7 +12,6 @@ import {
   ExecutionRevertedError,
   encodeFunctionData,
   type Hex,
-  http,
   isAddress,
   parseEventLogs,
 } from "viem";
@@ -22,6 +21,7 @@ import { type Network, SignerError } from "./config.js";
 import { assertCodeHash, chainFor, DEFAULT_CONTRACT, hasCode, resolvePin } from "./evm.js";
 import { safeFetch } from "./http.js";
 import type { Identity } from "./keys.js";
+import { evmTransport, NETWORK_POLICY } from "./policy.js";
 
 const ARTIFACT = fileURLToPath(
   new URL("../../../contracts/out/LiroDataRoom.sol/LiroDataRoom.json", import.meta.url),
@@ -219,7 +219,7 @@ export interface PlanRpc {
 export function viemPlanRpc(net: Network): PlanRpc {
   const pub = createPublicClient({
     chain: chainFor(net),
-    transport: http(net.evmRpc, { fetchOptions: { redirect: "error" } }),
+    transport: evmTransport(net.evmRpc),
   });
   return {
     hasCode: (address) => hasCode(net, address),
@@ -241,7 +241,7 @@ export function viemPlanRpc(net: Network): PlanRpc {
 function clientFor(net: Network, chain: Chain) {
   return createPublicClient({
     chain,
-    transport: http(net.evmRpc, { fetchOptions: { redirect: "error" } }),
+    transport: evmTransport(net.evmRpc),
   });
 }
 
@@ -388,10 +388,11 @@ export async function sendCall(net: Network, id: Identity, plan: CallPlan, abi: 
       "derived EVM key does not match the account's 0x address",
     );
   }
+  // The send is never retried by the transport: a resend of the same raw tx would be answered "already known".
   const wallet = createWalletClient({
     account,
     chain,
-    transport: http(net.evmRpc, { fetchOptions: { redirect: "error" } }),
+    transport: evmTransport(net.evmRpc, { retry: false }),
   });
   const pub = clientFor(net, chain);
   const hash = await wallet.sendTransaction({
@@ -403,7 +404,11 @@ export async function sendCall(net: Network, id: Identity, plan: CallPlan, abi: 
     gas: plan.gasLimit,
     gasPrice: plan.gasPriceWei,
   });
-  const receipt = await pub.waitForTransactionReceipt({ hash, timeout: 90_000 });
+  const receipt = await pub.waitForTransactionReceipt({
+    hash,
+    timeout: NETWORK_POLICY.inclusionTimeoutMs,
+    pollingInterval: NETWORK_POLICY.inclusionPollMs,
+  });
   const events = parseEventLogs({ abi, logs: receipt.logs }).map((l) => l.eventName);
   if (receipt.status !== "success") {
     throw new SignerError(

@@ -1,7 +1,7 @@
 import { fetchKemKey } from "@qorechain/qoreseal/network";
 import { canonicalAccount, clearPqcStatusCache, fetchPqcStatus } from "@qorechain/sdk";
 import { type Network, SignerError } from "./config.js";
-import { safeFetch } from "./http.js";
+import { fetchJson, safeFetch } from "./http.js";
 
 export type FetchLike = typeof fetch;
 
@@ -37,22 +37,6 @@ function toBytes(v: string | Uint8Array | undefined): Uint8Array | undefined {
   return Uint8Array.from(Buffer.from(v, "base64"));
 }
 
-async function getJson(f: FetchLike, url: string): Promise<{ status: number; body: unknown }> {
-  let res: Response;
-  try {
-    res = await f(url, { headers: { "user-agent": "liro-signer" } });
-  } catch (err) {
-    throw new SignerError("NETWORK_UNAVAILABLE", `GET ${url} failed: ${String(err)}`);
-  }
-  let body: unknown = null;
-  try {
-    body = await res.json();
-  } catch {
-    // leave null
-  }
-  return { status: res.status, body };
-}
-
 interface BaseAccountJson {
   account_number?: string;
   sequence?: string;
@@ -65,18 +49,19 @@ export async function readAccount(
   f: FetchLike = safeFetch,
 ): Promise<ChainState["account"]> {
   assertQorAddress(address);
-  const { status, body } = await getJson(
-    f,
-    `${net.rest}/cosmos/auth/v1beta1/accounts/${encodeURIComponent(address)}`,
-  );
-  if (status === 404 || (status === 400 && JSON.stringify(body).includes("not found"))) return null;
+  const {
+    status,
+    json: body,
+    text,
+  } = await fetchJson(f, `${net.rest}/cosmos/auth/v1beta1/accounts/${encodeURIComponent(address)}`);
+  if (status === 404 || (status === 400 && text.includes("not found"))) return null;
   if (status !== 200) {
     throw new SignerError(
       "NETWORK_UNAVAILABLE",
       `account lookup for ${address} gave HTTP ${status}`,
     );
   }
-  const acc = (body as { account?: BaseAccountJson }).account;
+  const acc = (body as { account?: BaseAccountJson } | undefined)?.account;
   const base = acc?.base_account ?? acc;
   if (!base || base.account_number === undefined) {
     throw new SignerError("NETWORK_UNAVAILABLE", `unreadable account response for ${address}`);
@@ -90,7 +75,7 @@ export async function readBalance(
   f: FetchLike = safeFetch,
 ): Promise<bigint> {
   assertQorAddress(address);
-  const { status, body } = await getJson(
+  const { status, json: body } = await fetchJson(
     f,
     `${net.rest}/cosmos/bank/v1beta1/balances/${encodeURIComponent(address)}/by_denom?denom=uqor`,
   );
@@ -100,8 +85,11 @@ export async function readBalance(
       `balance lookup for ${address} gave HTTP ${status}`,
     );
   }
-  const amount = (body as { balance?: { amount?: string } }).balance?.amount;
-  return BigInt(amount ?? "0");
+  const amount = (body as { balance?: { amount?: unknown } } | undefined)?.balance?.amount;
+  if (typeof amount !== "string" || !/^\d+$/.test(amount)) {
+    throw new SignerError("NETWORK_UNAVAILABLE", `unreadable balance response for ${address}`);
+  }
+  return BigInt(amount);
 }
 
 /** Registry keys only (no account or balance), for checking a card. */

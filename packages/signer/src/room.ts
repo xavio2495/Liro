@@ -17,13 +17,13 @@ import {
   ContractFunctionRevertedError,
   createPublicClient,
   hexToBytes,
-  http,
   parseAbi,
 } from "viem";
 import { assertQorAddress } from "./chain.js";
 import { type Network, SignerError } from "./config.js";
 import { chainFor } from "./evm.js";
 import type { Identity } from "./keys.js";
+import { evmTransport } from "./policy.js";
 
 export const APP_ID = "liro";
 export const PURPOSE = "dataroom/doc";
@@ -62,7 +62,7 @@ export function viemRoomChain(net: Network, contract: string): RoomChain {
   const address = contract as `0x${string}`;
   const client = createPublicClient({
     chain: chainFor(net),
-    transport: http(net.evmRpc, { fetchOptions: { redirect: "error" } }),
+    transport: evmTransport(net.evmRpc),
   });
   return {
     async getDocument(docId) {
