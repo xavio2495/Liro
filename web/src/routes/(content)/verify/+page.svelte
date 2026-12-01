@@ -1,15 +1,7 @@
 <script lang="ts">
 	import { isDefaultContract, CONFIG } from '#lib/room/config.ts';
-	import { makeClient, readCodeHash, roomReader } from '#lib/room/chain.ts';
-	import { restKeyReader } from '#lib/room/rest.ts';
-	import {
-		contractIdentity,
-		type Dropped,
-		parseMaxAgeDays,
-		readDropped,
-		verdictText,
-		verifyDropped
-	} from '#lib/room/verify-run.ts';
+	import { verifyInWorker } from '#lib/room/verify-client.ts';
+	import { type Dropped, parseMaxAgeDays, readDropped, verdictText } from '#lib/room/verify-run.ts';
 	import type { VerifyReport } from '@liro/envelope';
 
 	let over = $state(false);
@@ -44,19 +36,7 @@
 		}
 		busy = true;
 		try {
-			const client = makeClient(CONFIG.evmRpc);
-			let codeHash: `0x${string}` | null = null;
-			let codeHashError: string | undefined;
-			try {
-				codeHash = await readCodeHash(client, CONFIG.contract as `0x${string}`);
-			} catch (e) {
-				codeHashError = (e instanceof Error ? e.message : String(e)).slice(0, 200);
-			}
-			report = await verifyDropped(d, age.ms, {
-				reader: roomReader(client, CONFIG.contract as `0x${string}`),
-				keys: restKeyReader(CONFIG.rest),
-				contract: contractIdentity(CONFIG.contract, codeHash, codeHashError)
-			});
+			report = await verifyInWorker(d, age.ms);
 		} catch (e) {
 			error = e instanceof Error ? e.message : String(e);
 		} finally {

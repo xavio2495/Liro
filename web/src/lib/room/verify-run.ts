@@ -11,8 +11,10 @@ import {
 	verifyEnvelopePublic
 } from '@liro/envelope';
 import type { RecipientCard } from '@qorechain/qoreseal';
+import { makeClient, readCodeHash, roomReader } from './chain.ts';
 import { CONFIG } from './config.ts';
 import { planFiles } from './plan.ts';
+import { restKeyReader } from './rest.ts';
 
 export interface Dropped {
 	envelope?: { name: string; bytes: Uint8Array };
@@ -127,4 +129,35 @@ export function verdictText(r: VerifyReport): {
 		cls: 'fail',
 		note: 'at least one public check failed, or a required one could not be completed'
 	};
+}
+
+export interface Endpoints {
+	evmRpc: string;
+	rest: string;
+	contract: string;
+}
+
+/**
+ * The whole check, network included: read the contract's code hash (a failed read is a failed check, never an
+ * abort), then verify. This is what runs inside the Web Worker, so hashing a large body never freezes the page.
+ */
+export async function runVerification(
+	dropped: Dropped,
+	maxCardAgeMs: number,
+	at: Endpoints = CONFIG
+): Promise<VerifyReport> {
+	const client = makeClient(at.evmRpc);
+	const contract = at.contract as `0x${string}`;
+	let codeHash: `0x${string}` | null = null;
+	let codeHashError: string | undefined;
+	try {
+		codeHash = await readCodeHash(client, contract);
+	} catch (e) {
+		codeHashError = (e instanceof Error ? e.message : String(e)).slice(0, 200);
+	}
+	return verifyDropped(dropped, maxCardAgeMs, {
+		reader: roomReader(client, contract),
+		keys: restKeyReader(at.rest),
+		contract: contractIdentity(at.contract, codeHash, codeHashError)
+	});
 }

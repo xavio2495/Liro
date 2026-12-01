@@ -124,3 +124,18 @@ describe('verifyDropped and verdictText', () => {
 		).rejects.toThrow(/no envelope/);
 	});
 });
+
+describe('runVerification (what the Web Worker runs)', () => {
+	it('an unreachable gateway is a failed or partial verdict, never a throw and never authentic', async () => {
+		const s = await sealed(owner, [alice]);
+		const d = await readDropped([file('doc.envelope', s.bytes)]);
+		const { runVerification } = await import('../src/lib/room/verify-run.ts');
+		const r = await runVerification(d, 30 * 86_400_000, {
+			evmRpc: 'http://127.0.0.1:1',
+			rest: 'http://127.0.0.1:1',
+			contract: CONFIG.contract
+		});
+		expect(r.ok).toBe(false);
+		expect(verdictText(r).label).not.toBe('AUTHENTIC');
+	}, 60_000);
+});
