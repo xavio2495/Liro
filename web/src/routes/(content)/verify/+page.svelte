@@ -1,7 +1,12 @@
 <script lang="ts">
 	import { isDefaultContract, CONFIG } from '#lib/room/config.ts';
 	import { verifyInWorker } from '#lib/room/verify-client.ts';
-	import { type Dropped, parseMaxAgeDays, readDropped, verdictText } from '#lib/room/verify-run.ts';
+	import {
+		type Dropped,
+		parseMaxAgeDays,
+		readDropped,
+		plainVerdict
+	} from '#lib/room/verify-run.ts';
 	import type { VerifyReport } from '@liro/envelope';
 
 	let over = $state(false);
@@ -13,7 +18,7 @@
 	let picker: HTMLInputElement | undefined = $state();
 
 	const isDefault = isDefaultContract(CONFIG.contract);
-	const verdict = $derived(report ? verdictText(report) : null);
+	const verdict = $derived(report ? plainVerdict(report) : null);
 
 	async function run(files: FileList | File[]) {
 		error = null;
@@ -52,15 +57,14 @@
 </script>
 
 <svelte:head>
-	<title>Verify a document · Liro</title>
+	<title>Advanced: check a file · Liro</title>
 </svelte:head>
 
-<h1>Verify a document</h1>
+<h1>Advanced: check a file</h1>
 <p class="lede">
-	Drop an <code>.envelope</code> file, optionally with its <code>.body</code> and the members’ card
-	<code>.json</code> files. The checks run in this page, against the room contract and the on-chain key
-	registry: who signed it, for which members, at which epoch. Nothing is decrypted, no key ever enters
-	the page, and your files do not leave your browser.
+	Most people never need this page: a link you are sent checks the document for you. If you were
+	given the files themselves, add them here and this page checks them against QoreChain, in your
+	browser. Nothing is opened, no key is asked for, and your files do not leave this page.
 </p>
 
 {#if !isDefault}
@@ -133,42 +137,55 @@
 {#if report && verdict}
 	<section aria-labelledby="verdict">
 		<h2 id="verdict">
-			<span class="badge {verdict.cls}">{verdict.label}</span>
+			<span class="badge {verdict.cls}">{verdict.headline.toUpperCase()}</span>
 		</h2>
-		<p>{verdict.note}</p>
-		<p class="note">
-			Checked against contract <code>{CONFIG.contract}</code>{isDefault
-				? ' (the default Liro room).'
-				: '.'}
-		</p>
-		<table>
-			<caption>The public checks, in order</caption>
-			<thead>
-				<tr>
-					<th scope="col">Result</th>
-					<th scope="col">Check</th>
-					<th scope="col">Detail</th>
-				</tr>
-			</thead>
-			<tbody>
-				{#each report.checks as c (c.id)}
+		{#each verdict.lines as line (line)}
+			<p>{line}</p>
+		{/each}
+		<details class="proof">
+			<summary>Show proof</summary>
+			<p class="note">
+				Checked against contract <code>{CONFIG.contract}</code>{isDefault
+					? ' (the default Liro room).'
+					: '.'}
+			</p>
+			<table>
+				<caption>The public checks, in order</caption>
+				<thead>
 					<tr>
-						<td><span class="badge {c.status}">{c.status.toUpperCase()}</span></td>
-						<td>{c.title}</td>
-						<td class="mono">{c.detail}</td>
+						<th scope="col">Result</th>
+						<th scope="col">Check</th>
+						<th scope="col">Detail</th>
 					</tr>
-				{/each}
-			</tbody>
-		</table>
-		<p class="note">
-			Not shown here, because it needs a member’s key: that your own entry unwraps and the body
-			decrypts. Use
-			<code>liro-signer open</code>.
-		</p>
+				</thead>
+				<tbody>
+					{#each report.checks as c (c.id)}
+						<tr>
+							<td><span class="badge {c.status}">{c.status.toUpperCase()}</span></td>
+							<td>{c.title}</td>
+							<td class="mono">{c.detail}</td>
+						</tr>
+					{/each}
+				</tbody>
+			</table>
+			<p class="note">
+				Not shown here, because it needs a member’s key: that your own copy unlocks and the document
+				opens. Use
+				<code>liro-signer open</code>.
+			</p>
+		</details>
 	</section>
 {/if}
 
 <style>
+	.proof {
+		margin-top: 14px;
+	}
+	.proof summary {
+		cursor: pointer;
+		font-weight: 600;
+		color: var(--accent);
+	}
 	.drop {
 		border: 2px dashed var(--hairline);
 		border-radius: var(--radius-md);

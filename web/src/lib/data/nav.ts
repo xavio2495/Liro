@@ -14,7 +14,7 @@ export interface NavLink {
 export const nav: NavLink[] = [
 	{ href: '/how-it-works/', label: 'How it works', secondary: true, heroLabel: 'How it works' },
 	{ href: '/rooms/', label: 'Rooms' },
-	{ href: '/verify/', label: 'Verify' },
+	{ href: '/verify/', label: 'Advanced' },
 	{ href: '/security/', label: 'Security' },
 	{ href: '/limits/', label: 'Limits' },
 	{ href: '/docs/', label: 'Docs', cta: true, heroLabel: 'Read the docs' }

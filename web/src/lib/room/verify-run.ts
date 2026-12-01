@@ -161,3 +161,57 @@ export async function runVerification(
 		contract: contractIdentity(at.contract, codeHash, codeHashError)
 	});
 }
+
+export interface PlainVerdict {
+	cls: 'pass' | 'skip' | 'fail';
+	/** One short headline: Authentic, Could not finish checking, Not verified. */
+	headline: string;
+	/** Sentences a person who has never heard of keys or hashes can act on. */
+	lines: string[];
+}
+
+const detailOf = (r: VerifyReport, id: string) => r.checks.find((c) => c.id === id)?.detail;
+
+/**
+ * The verdict in plain language, for the default view. Names only what the checks actually found: the signer and
+ * the document version come from the check details; what was not looked at (the encrypted file) is said, not hidden.
+ * The full check list stays behind "Show proof".
+ */
+export function plainVerdict(r: VerifyReport): PlainVerdict {
+	if (r.ok) {
+		const signer = detailOf(r, 'uploader')?.match(/qor1[0-9a-z]+/)?.[0];
+		const version = detailOf(r, 'epoch')?.match(/\d+/)?.[0];
+		const lines = [
+			`This document was signed by ${signer ?? 'the account recorded on QoreChain'} and is recorded on QoreChain${
+				version !== undefined ? ` (version ${version})` : ''
+			}. The record on the chain and the signed document agree.`
+		];
+		if (r.unchecked.includes('body')) {
+			lines.push(
+				'You did not add the encrypted file itself, so its contents were not compared with the record.'
+			);
+		} else {
+			lines.push('The encrypted file is exactly the one that was signed.');
+		}
+		return { cls: 'pass', headline: 'Authentic', lines };
+	}
+	if (r.partial) {
+		return {
+			cls: 'skip',
+			headline: 'Could not finish checking',
+			lines: [
+				'Nothing was found wrong, but one check could not be completed, most often because the network was unreachable.',
+				'Do not rely on this document yet. Try again in a moment.'
+			]
+		};
+	}
+	const failed = r.checks.filter((c) => c.status === 'fail').map((c) => c.title);
+	return {
+		cls: 'fail',
+		headline: 'Not verified',
+		lines: [
+			'Do not trust this document: it did not pass the checks.',
+			...(failed.length > 0 ? [`What failed: ${failed.join('; ')}.`] : [])
+		]
+	};
+}

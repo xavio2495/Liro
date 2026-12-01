@@ -5,6 +5,7 @@ import {
 	contractIdentity,
 	parseMaxAgeDays,
 	readDropped,
+	plainVerdict,
 	verdictText,
 	verifyDropped
 } from '../src/lib/room/verify-run.ts';
@@ -138,4 +139,45 @@ describe('runVerification (what the Web Worker runs)', () => {
 		expect(r.ok).toBe(false);
 		expect(verdictText(r).label).not.toBe('AUTHENTIC');
 	}, 60_000);
+});
+
+describe('plainVerdict', () => {
+	const run = async (
+		over: Parameters<typeof verifyDropped>[2] extends infer D ? Partial<D> : never = {}
+	) => {
+		const s = await sealed(owner, [alice]);
+		const d = await readDropped([file('doc.envelope', s.bytes)]);
+		return verifyDropped(d, 30 * 86_400_000, {
+			reader: readerOf(recordFor(s, qorToEvmAddress(owner.address))),
+			keys: keyReader([owner, alice]),
+			contract: pinnedContract,
+			nowMs: NOW,
+			...over
+		});
+	};
+	it('an authentic document names the signer and the version, and says the file was not compared', async () => {
+		const v = plainVerdict(await run());
+		expect(v).toMatchObject({ cls: 'pass', headline: 'Authentic' });
+		expect(v.lines[0]).toContain(owner.address);
+		expect(v.lines[0]).toMatch(/version 0/);
+		expect(v.lines.join(' ')).toMatch(/did not add the encrypted file/);
+	});
+	it('plain text never uses the words the default view must avoid', async () => {
+		const text = plainVerdict(await run()).lines.join(' ');
+		for (const w of ['envelope', 'epoch', 'hash', 'ML-DSA', 'manifest', 'KEM']) {
+			expect(text.toLowerCase()).not.toContain(w.toLowerCase());
+		}
+	});
+	it('a failure says do not trust it and names what failed', async () => {
+		const v = plainVerdict(
+			await run({ contract: { ...pinnedContract, codeHash: `0x${'ab'.repeat(32)}` } })
+		);
+		expect(v).toMatchObject({ cls: 'fail', headline: 'Not verified' });
+		expect(v.lines[0]).toMatch(/Do not trust/);
+		expect(v.lines[1]).toMatch(/What failed/);
+	});
+	it('a check that could not finish is never presented as authentic', async () => {
+		const v = plainVerdict(await run({ keys: keyReader([owner, alice], { broken: true }) }));
+		expect(v.headline).not.toBe('Authentic');
+	});
 });
