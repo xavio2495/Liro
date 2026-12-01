@@ -568,5 +568,5 @@ main(process.argv.slice(2)).catch((err: unknown) => {
   } else {
     console.error(`liro-signer: ${err instanceof Error ? err.message : String(err)}`);
   }
-  process.exitCode = exitCodeForError(process.argv[2], err);
+  process.exitCode = exitCodeForError(err);
 });

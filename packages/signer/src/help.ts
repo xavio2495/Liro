@@ -48,6 +48,8 @@ opt-in until a type-2 tx has been confirmed on the chain you use. Every buffer i
                         LiroDataRoom.getDocument (--contract or LIRO_DATAROOM_ADDRESS), never from the
                         envelope. Writes the plaintext (mode 600) and prints a summary. Sends NO transaction.
 Flags on register-pqc, register-kem, send, open-window, deploy: [--broadcast]
+Exit codes (every command): 0 done, 1 failed (the chain, the contract or a check said no; network trouble),
+2 usage or input error (nothing was sent or verified), 3 verify-envelope only: partially verified.
 A Cosmos tx is simulated first and is NEVER sent if the node refuses it or cannot be asked (a node without the
 simulate endpoint cannot be used for register-pqc, register-kem, send or open-window of an existing account).
 Network: every request times out after 15 s; idempotent reads are tried 3 times (400 ms, 800 ms backoff); a send is never retried.

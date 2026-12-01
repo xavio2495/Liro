@@ -1,11 +1,13 @@
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { LiroError, LiroErrorCode } from "@liro/envelope";
 import { describe, expect, it } from "vitest";
 import { SignerError } from "../src/config.js";
 import { exitCodeForError } from "../src/exit.js";
 
 const CLI = fileURLToPath(new URL("../dist/cli.js", import.meta.url));
+const SRC = fileURLToPath(new URL("../src/", import.meta.url));
 
 // The global setup (vitest.global-setup.ts) builds this when it is missing or older than the source, so a missing
 // or stale build fails here instead of letting the CLI-level tests below skip or run old code.
@@ -17,34 +19,68 @@ const ENVELOPE = fileURLToPath(
 );
 const OTHER = "0x9C2F20329750c16B215bDc50455d320De2a7Ba1c";
 
-describe("exit codes: verify-envelope separates a mistyped command (2) from a failed verification (1)", () => {
-  it("maps usage and input-file errors to 2 for verify-envelope only", () => {
+describe("exit codes: one scheme for every command (0 ok, 1 failed, 2 usage or input error)", () => {
+  it("usage and input errors are 2, whichever command raised them", () => {
     for (const code of [
       "INVALID_ARGUMENT",
       "FILE_NOT_FOUND",
       "FILE_TOO_LARGE",
       "CARD_FILE_INVALID",
+      "CARDS_DIR_MISSING",
+      "NO_MNEMONIC",
+      "BAD_MNEMONIC",
     ]) {
-      expect(exitCodeForError("verify-envelope", new SignerError(code, "x")), code).toBe(2);
-      expect(exitCodeForError("seal", new SignerError(code, "x")), `seal ${code}`).toBe(1);
+      expect(exitCodeForError(new SignerError(code, "x")), code).toBe(2);
     }
     for (const code of ["ENOENT", "ENOTDIR", "EISDIR", "EACCES"]) {
-      const e = Object.assign(new Error("fs"), { code });
-      expect(exitCodeForError("verify-envelope", e), code).toBe(2);
+      expect(exitCodeForError(Object.assign(new Error("fs"), { code })), code).toBe(2);
     }
+    // the envelope's own input errors: a bad argument, or a file that is not an envelope at all
+    expect(exitCodeForError(new LiroError("INVALID_ARGUMENT", "x"))).toBe(2);
+    expect(exitCodeForError(new LiroError("MALFORMED_MANIFEST", "x"))).toBe(2);
   });
 
-  it("everything else stays 1: network trouble, refusals, unknown errors", () => {
+  it("everything else is 1: network trouble, refusals, verdicts on a valid input, unknown errors", () => {
     for (const code of [
       "NETWORK_UNAVAILABLE",
       "NETWORK_REFUSED",
       "INSECURE_ENDPOINT",
       "CODEHASH_MISMATCH",
+      "TX_WOULD_FAIL",
+      "WOULD_REVERT",
+      "ORDER_NEEDS_PQC_KEY",
+      "EXISTS",
     ]) {
-      expect(exitCodeForError("verify-envelope", new SignerError(code, "x")), code).toBe(1);
+      expect(exitCodeForError(new SignerError(code, "x")), code).toBe(1);
     }
-    expect(exitCodeForError("verify-envelope", new Error("boom"))).toBe(1);
-    expect(exitCodeForError(undefined, new SignerError("INVALID_ARGUMENT", "x"))).toBe(1);
+    for (const code of [
+      "BAD_SIGNATURE",
+      "UPLOADER_MISMATCH",
+      "KEY_MISMATCH",
+      "COMMITMENT_FAILED",
+    ]) {
+      expect(exitCodeForError(new LiroError(code as never, "x")), code).toBe(1);
+    }
+    expect(exitCodeForError(new Error("boom"))).toBe(1);
+    expect(exitCodeForError(undefined)).toBe(1);
+  });
+
+  it("no signer error code means two things: none equals an envelope error code", () => {
+    const here = new Set<string>();
+    for (const f of readdirSync(SRC).filter((n) => n.endsWith(".ts"))) {
+      const text = readFileSync(`${SRC}${f}`, "utf8");
+      for (const m of text.matchAll(/new SignerError\(\s*"([A-Z][A-Z0-9_]*)"/g))
+        here.add(m[1] as string);
+      for (const m of text.matchAll(/^\s+"([A-Z][A-Z0-9_]+)",\s*$/gm)) here.add(m[1] as string);
+    }
+    const theirs = new Set<string>(Object.values(LiroErrorCode));
+    // Shared on purpose, with ONE meaning in both packages: INVALID_ARGUMENT (your input was wrong; exit 2) and
+    // CARD_TOO_OLD (a recipient card older than the allowed age). Anything else in common is a collision.
+    const SAME_MEANING = new Set(["INVALID_ARGUMENT", "CARD_TOO_OLD"]);
+    const clash = [...here].filter((c) => theirs.has(c) && !SAME_MEANING.has(c));
+    expect(clash).toEqual([]);
+    expect(here.has("BAD_ARGS")).toBe(false);
+    expect(here.has("EVM_KEY_MISMATCH")).toBe(true);
   });
 
   // The built CLI against an unreachable network: usage errors must exit 2 BEFORE any request is made.
@@ -100,7 +136,7 @@ describe("check-access takes the same contract flags as open and verify-envelope
 
   it("accepts --contract and --expect-codehash, and refuses an unpinned foreign contract before the network", () => {
     const r = run("check-access", "--doc", "take-1", "--who", WHO, "--contract", OTHER);
-    expect(r.status).toBe(1); // check-access keeps the generic exit 1; only verify-envelope has exit 2
+    expect(r.status).toBe(2); // an unpinned foreign contract is a usage error, like for every command
     expect(r.stderr).toMatch(
       /^liro-signer: INVALID_ARGUMENT: .*not the default contract.*--expect-codehash/,
     );
@@ -130,5 +166,46 @@ describe("check-access takes the same contract flags as open and verify-envelope
       `0x${"11".repeat(32)}`,
     );
     expect(pinned.stderr).not.toMatch(/INVALID_ARGUMENT/);
+  });
+
+  it("MEASURED on the built CLI: a usage error exits 2 for EVERY command, not just verify-envelope", () => {
+    const DOC = `0x${"d0".repeat(32)}`;
+    const Q = "qor15n3jjkmpc86q79cc6xwwxl5xuh9xmqswzvwvwt";
+    const cases: string[][] = [
+      ["frobnicate"],
+      ["status", "--nope"],
+      ["address", "extra"],
+      ["register-pqc", "--nope"],
+      ["register-kem", "--nope"],
+      ["send"],
+      ["open-window"],
+      ["deploy", "--nope"],
+      ["window-status", "--nope"],
+      ["check-access"],
+      ["check-access", "--doc", DOC, "--who", "QOR1UPPER"],
+      ["card", "--nope"],
+      ["verify-card"],
+      ["verify-card", "x.json", "--max-age-days", "999"],
+      ["seal"],
+      ["seal", "x.txt", "--doc", "d", "--to", Q, "--epoch", "-1"],
+      ["open"],
+      ["open", "x.envelope"],
+      ["register-doc"],
+      ["register-doc", "--seal", "a", "--doc", "d"],
+      ["grant", "--doc", DOC],
+      ["revoke", "--doc", DOC],
+      ["record-access"],
+      ["grant", "--doc", "--broadcast", "--to", Q, "--expiry", "0"],
+    ];
+    for (const argv of cases) {
+      const r = run(...argv);
+      expect(r.status, argv.join(" ")).toBe(2);
+      expect(r.stderr || r.stdout, argv.join(" ")).toMatch(/liro-signer|USAGE|liro-signer:/i);
+    }
+  });
+
+  it("a command that is well-formed but cannot reach the chain exits 1, not 2", () => {
+    const r = run("status", "--address", "qor15n3jjkmpc86q79cc6xwwxl5xuh9xmqswzvwvwt");
+    expect(r.status).toBe(1);
   });
 });

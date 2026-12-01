@@ -132,7 +132,7 @@ export async function deployContract(net: Network, id: Identity, bytecode: Hex, 
   const account = privateKeyToAccount(id.account.privateKey as Hex);
   if (account.address.toLowerCase() !== id.evmAddress.toLowerCase()) {
     throw new SignerError(
-      "KEY_MISMATCH",
+      "EVM_KEY_MISMATCH",
       "derived EVM key does not match the account's 0x address",
     );
   }

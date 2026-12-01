@@ -1,22 +1,31 @@
+import { LiroError } from "@liro/envelope";
 import { SignerError } from "./config.js";
 
-/** Error codes that mean "the command line or an input file was wrong", not "verification failed". */
+/**
+ * EXIT CODES, the same for every command:
+ *   0  done / authentic
+ *   1  failed: the chain, the contract or a check said no, or the network could not be reached (fails closed)
+ *   2  usage or input error: a mistyped flag, a missing argument, an unreadable or malformed input file, a missing
+ *      mnemonic. Nothing was sent and nothing was verified.
+ *   3  `verify-envelope` only: partially verified (nothing failed, but a required check could not be completed)
+ * The codes below are the SignerError/LiroError codes that mean "the command line or an input was wrong".
+ */
 const USAGE_CODES = new Set([
   "INVALID_ARGUMENT",
   "FILE_NOT_FOUND",
   "FILE_TOO_LARGE",
   "CARD_FILE_INVALID",
+  "CARDS_DIR_MISSING",
+  "NO_MNEMONIC",
+  "BAD_MNEMONIC",
 ]);
+/** Envelope errors about the input itself (a file that is not an envelope), as opposed to a verdict on a valid one. */
+const LIRO_USAGE_CODES = new Set(["INVALID_ARGUMENT", "MALFORMED_MANIFEST"]);
 const FS_USAGE_CODES = new Set(["ENOENT", "ENOTDIR", "EISDIR", "EACCES"]);
 
-/**
- * Exit code of a command that threw. `verify-envelope` separates a mistyped command or unreadable input (2)
- * from a verification that ran and failed (1), so a script can tell them apart. Every other command keeps 1.
- * (A verification that ran reports through its exit code 0 / 1 / 3 and never throws for a failed check.)
- */
-export function exitCodeForError(cmd: string | undefined, err: unknown): 1 | 2 {
-  if (cmd !== "verify-envelope") return 1;
+export function exitCodeForError(err: unknown): 1 | 2 {
   if (err instanceof SignerError) return USAGE_CODES.has(err.code) ? 2 : 1;
+  if (err instanceof LiroError) return LIRO_USAGE_CODES.has(err.code) ? 2 : 1;
   const code = (err as NodeJS.ErrnoException | undefined)?.code;
   return typeof code === "string" && FS_USAGE_CODES.has(code) ? 2 : 1;
 }

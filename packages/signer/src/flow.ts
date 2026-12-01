@@ -203,7 +203,7 @@ const SIMULATE_BASE_DELAY_MS = NETWORK_POLICY.baseDelayMs;
 function buildMessages(step: Step, id: Identity, net: Network, extra: ExtraOpts) {
   const { window, send } = extra;
   if (step === "send") {
-    if (!send) throw new SignerError("BAD_ARGS", "send needs send options");
+    if (!send) throw new SignerError("INVALID_ARGUMENT", "send needs send options");
     return [
       {
         typeUrl: "/cosmos.bank.v1beta1.MsgSend",
@@ -216,7 +216,7 @@ function buildMessages(step: Step, id: Identity, net: Network, extra: ExtraOpts)
     ];
   }
   if (step === "open-window") {
-    if (!window) throw new SignerError("BAD_ARGS", "open-window needs window options");
+    if (!window) throw new SignerError("INVALID_ARGUMENT", "open-window needs window options");
     return [
       openEvmWindowMsg({
         sender: id.address,
