@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -99,5 +99,34 @@ describe("on the built CLI", () => {
     const r = run(["close-window"], generateMnemonic(128));
     expect(r.stderr).not.toMatch(/NOT_A_PERSONA/);
     expect(r.status).toBe(1);
+  });
+});
+
+describe("registerLocalPersona is safe to repeat and to race (SIG-S-48)", () => {
+  it("keeps every entry, leaves no temporary file, and registering the same persona twice is harmless", () => {
+    const d = mkdtempSync(join(tmpdir(), "liro-personas3-"));
+    try {
+      const a = "qor1lgwn74jvwlqymec04gk2myzqmyl989fz84zx94";
+      const b = "qor1z87d39cs9eqqh5mkrgw9y0g2a4tcudjx69f5fk";
+      registerLocalPersona(d, "one", a);
+      registerLocalPersona(d, "two", b);
+      registerLocalPersona(d, "one", a);
+      expect(JSON.parse(readFileSync(join(d, LOCAL_PERSONAS_FILE), "utf8"))).toEqual({
+        one: a,
+        two: b,
+      });
+      expect(readdirSync(d)).toEqual([LOCAL_PERSONAS_FILE]);
+    } finally {
+      rmSync(d, { recursive: true, force: true });
+    }
+  });
+
+  it("a registry that cannot be written throws and creates nothing (init-persona registers before it writes the env file)", () => {
+    expect(() => registerLocalPersona("/proc/nonexistent-dir", "x", STRANGER)).toThrow();
+    const text = readFileSync(fileURLToPath(new URL("../src/main.ts", import.meta.url)), "utf8");
+    expect(text.indexOf("registerLocalPersona(PACKAGE_DIR")).toBeGreaterThan(0);
+    expect(text.indexOf("registerLocalPersona(PACKAGE_DIR")).toBeLessThan(
+      text.indexOf('QORE_MNEMONIC="${mnemonic}"'),
+    );
   });
 });

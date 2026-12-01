@@ -182,9 +182,12 @@ async function main(argv: string[]) {
         throw new SignerError("EXISTS", `${file} already exists; refusing to overwrite a mnemonic`);
       }
       const mnemonic = generateMnemonic(256);
-      writeFileSync(file, `QORE_MNEMONIC="${mnemonic}"\n`, { mode: 0o600, flag: "wx" });
       const id = await deriveIdentity(mnemonic);
+      // The address is registered BEFORE the env file is written: a failed registry write leaves nothing behind (the
+      // command can be re-run), and an env-file write that fails afterwards leaves only an allowed address whose
+      // mnemonic nobody holds, which cannot sign anything.
       registerLocalPersona(PACKAGE_DIR, name, id.address);
+      writeFileSync(file, `QORE_MNEMONIC="${mnemonic}"\n`, { mode: 0o600, flag: "wx" });
       json({ persona: name, envFile: file, address: id.address, evmAddress: id.evmAddress });
       return;
     }

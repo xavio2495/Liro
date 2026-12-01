@@ -13,8 +13,19 @@ export const BUILT_PACKAGES = [
   // order matters: the signer's types come from the envelope's dist
   { dir: "packages/envelope", marker: "dist/index.js" },
   // the signer's build is tsc and then scripts/bundle.mjs, which writes the marker last
-  { dir: "packages/signer", marker: "dist/main.bundle.mjs", after: "scripts/bundle.mjs" },
-] as const satisfies readonly { dir: string; marker: string; after?: string }[];
+  // (it also inlines the envelope, so a newer envelope build makes it stale)
+  {
+    dir: "packages/signer",
+    marker: "dist/main.bundle.mjs",
+    after: "scripts/bundle.mjs",
+    dependsOnDist: ["packages/envelope/dist"],
+  },
+] as const satisfies readonly {
+  dir: string;
+  marker: string;
+  after?: string;
+  dependsOnDist?: readonly string[];
+}[];
 
 /** Newest modification time (ms) of any .ts file under `dir`; 0 when there is none. */
 export function newestSourceMtime(dir: string): number {
@@ -27,11 +38,33 @@ export function newestSourceMtime(dir: string): number {
   return newest;
 }
 
-/** True when `<pkgDir>/<marker>` is missing or older than the newest file in `<pkgDir>/src`. */
-export function isStale(pkgDir: string, marker: string): boolean {
+/** Newest modification time (ms) of any .js file under `dir`; 0 when there is none. */
+export function newestBuiltMtime(dir: string): number {
+  if (!existsSync(dir)) return 0;
+  let newest = 0;
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) newest = Math.max(newest, newestBuiltMtime(path));
+    else if (entry.name.endsWith(".js")) newest = Math.max(newest, statSync(path).mtimeMs);
+  }
+  return newest;
+}
+
+/**
+ * True when `<pkgDir>/<marker>` is missing, older than the newest file in `<pkgDir>/src`, or older than any build
+ * output in `dependsOnDist` (directories of packages it was built from, relative to `root`).
+ */
+export function isStale(
+  pkgDir: string,
+  marker: string,
+  dependsOnDist: readonly string[] = [],
+  root = "",
+): boolean {
   const out = join(pkgDir, marker);
   if (!existsSync(out)) return true;
-  return newestSourceMtime(join(pkgDir, "src")) > statSync(out).mtimeMs;
+  const built = statSync(out).mtimeMs;
+  if (newestSourceMtime(join(pkgDir, "src")) > built) return true;
+  return dependsOnDist.some((d) => newestBuiltMtime(join(root, d)) > built);
 }
 
 export default function setup(): void {
@@ -39,7 +72,8 @@ export default function setup(): void {
   const tsc = resolve(root, "node_modules/typescript/bin/tsc");
   for (const { dir, marker, ...rest } of BUILT_PACKAGES) {
     const pkg = resolve(root, dir);
-    if (!isStale(pkg, marker)) continue;
+    const deps = "dependsOnDist" in rest ? rest.dependsOnDist : [];
+    if (!isStale(pkg, marker, deps, root)) continue;
     console.log(`[vitest] ${dir}/${marker} is missing or older than its source: building`);
     execFileSync(process.execPath, [tsc, "-p", join(pkg, "tsconfig.json")], {
       cwd: root,

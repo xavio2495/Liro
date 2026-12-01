@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { SignerError } from "./config.js";
 import { readBounded } from "./files.js";
@@ -77,12 +77,21 @@ function readLocal(dir: string): Record<string, string> {
   return {};
 }
 
-/** Remember a persona made by init-persona (address only). */
+/**
+ * Remember a persona made by init-persona (address only). The registry is rewritten through a temporary file and a
+ * rename, so a crash never leaves it half-written, and the entry is checked after the write: if another init-persona
+ * replaced the file in between (a lost update), the write is repeated with the other entry merged in.
+ */
 export function registerLocalPersona(dir: string, name: string, address: string): void {
-  const all = { ...readLocal(dir), [name]: address };
-  writeFileSync(join(dir, LOCAL_PERSONAS_FILE), `${JSON.stringify(all, null, 2)}\n`, {
-    mode: 0o600,
-  });
+  const file = join(dir, LOCAL_PERSONAS_FILE);
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const all = { ...readLocal(dir), [name]: address };
+    const tmp = `${file}.${process.pid}.${attempt}.tmp`;
+    writeFileSync(tmp, `${JSON.stringify(all, null, 2)}\n`, { mode: 0o600 });
+    renameSync(tmp, file);
+    if (readLocal(dir)[name] === address) return;
+  }
+  throw new SignerError("EXISTS", `could not record the persona ${name} in ${file}`);
 }
 
 /** The persona name for an address, or undefined. */

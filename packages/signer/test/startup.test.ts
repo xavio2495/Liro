@@ -128,3 +128,32 @@ describe("the single-file bundle (OPS-06)", () => {
     expect(st.status).toBe(2);
   });
 });
+
+describe("the CLI never runs a stale bundle (SIG-S-47)", () => {
+  it("bundleStaleReason: current, signer rebuilt after it, envelope rebuilt after it", async () => {
+    const { bundleStaleReason } = await import("../src/bundle-fresh.js");
+    const { utimesSync, writeFileSync: write, mkdirSync: mk } = await import("node:fs");
+    const d = join(tmp, "fresh");
+    mk(join(d, "env/sub"), { recursive: true });
+    const bundle = join(d, "main.bundle.mjs");
+    const main = join(d, "main.js");
+    const envFile = join(d, "env/sub/index.js");
+    for (const f of [bundle, main, envFile]) write(f, "");
+    const at = (f: string, s: number) => utimesSync(f, s, s);
+    at(main, 1000);
+    at(envFile, 1000);
+    at(bundle, 2000);
+    expect(bundleStaleReason(bundle, main, join(d, "env"))).toBeUndefined();
+    at(main, 3000);
+    expect(bundleStaleReason(bundle, main, join(d, "env"))).toMatch(/signer was rebuilt/);
+    at(main, 1000);
+    at(envFile, 3000);
+    expect(bundleStaleReason(bundle, main, join(d, "env"))).toMatch(/envelope was rebuilt/);
+  });
+
+  it("the entry point asks before it uses the bundle", () => {
+    const text = readFileSync(`${SRC}cli.ts`, "utf8");
+    expect(text).toMatch(/bundleStaleReason/);
+    expect(text).toMatch(/the bundle is stale/);
+  });
+});

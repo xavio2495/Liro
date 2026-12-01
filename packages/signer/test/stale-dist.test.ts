@@ -48,14 +48,49 @@ describe("the packages the setup builds", () => {
   const root = fileURLToPath(new URL("../../../", import.meta.url));
 
   it("are built before this test file runs, and are not stale", () => {
-    for (const { dir, marker } of BUILT_PACKAGES) {
+    for (const { dir, marker, ...rest } of BUILT_PACKAGES) {
       const pkg = join(root, dir);
+      const deps = "dependsOnDist" in rest ? rest.dependsOnDist : [];
       expect(existsSync(join(pkg, marker)), `${dir}/${marker}`).toBe(true);
-      expect(isStale(pkg, marker), `${dir} build is older than its source`).toBe(false);
+      expect(
+        isStale(pkg, marker, deps, root),
+        `${dir} build is older than its source or its dependencies`,
+      ).toBe(false);
     }
   });
 
   it("build the envelope before the signer (the signer reads the envelope's dist)", () => {
     expect(BUILT_PACKAGES.map((p) => p.dir)).toEqual(["packages/envelope", "packages/signer"]);
+  });
+});
+
+describe("a build is also stale when a package it was built from was rebuilt (SIG-S-47)", () => {
+  it("isStale: a newer dependency build makes the bundle stale even though its own sources are old", () => {
+    const root = mkdtempSync(join(tmpdir(), "liro-dep-"));
+    try {
+      mkdirSync(join(root, "pkg/src"), { recursive: true });
+      mkdirSync(join(root, "pkg/dist"));
+      mkdirSync(join(root, "dep/dist/sub"), { recursive: true });
+      writeFileSync(join(root, "pkg/src/a.ts"), "");
+      writeFileSync(join(root, "pkg/dist/bundle.mjs"), "");
+      writeFileSync(join(root, "dep/dist/sub/x.js"), "");
+      at(join(root, "pkg/src/a.ts"), 1_000);
+      at(join(root, "pkg/dist/bundle.mjs"), 2_000);
+      at(join(root, "dep/dist/sub/x.js"), 1_500);
+      expect(isStale(join(root, "pkg"), "dist/bundle.mjs", ["dep/dist"], root)).toBe(false);
+      at(join(root, "dep/dist/sub/x.js"), 3_000);
+      expect(isStale(join(root, "pkg"), "dist/bundle.mjs", ["dep/dist"], root)).toBe(true);
+      // not listed as a dependency: not considered
+      expect(isStale(join(root, "pkg"), "dist/bundle.mjs", [], root)).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("the signer's build is declared to depend on the envelope's dist", () => {
+    const signer = BUILT_PACKAGES.find((p) => p.dir === "packages/signer");
+    expect(signer && "dependsOnDist" in signer ? signer.dependsOnDist : []).toContain(
+      "packages/envelope/dist",
+    );
   });
 });
