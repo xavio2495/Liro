@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { parseArgs, positiveInt, positiveNumber } from "../src/args.js";
+import {
+  normalizeTargets,
+  parseArgs,
+  parseWindow,
+  positiveInt,
+  positiveNumber,
+} from "../src/args.js";
 import { assertCardFresh } from "../src/card.js";
 import { assertQorAddress } from "../src/chain.js";
 import { SignerError } from "../src/config.js";
@@ -130,5 +136,96 @@ describe("endpoint check", () => {
     expect(await codeOf(() => assertDianaEndpoints(net, down as unknown as typeof fetch))).toBe(
       "NETWORK_UNAVAILABLE",
     );
+  });
+});
+
+describe("window targets and scope", () => {
+  const OK = "0x1111111111111111111111111111111111111111";
+  const win = (...a: string[]) =>
+    parseWindow(
+      parseArgs(["--blocks", "10", "--max-txs", "2", "--max-value-uqor", "400000", ...a], {
+        flags: ["--unscoped"],
+        options: ["--blocks", "--max-txs", "--max-value-uqor", "--targets"],
+      }),
+    );
+
+  it("requires exactly one of --targets or --unscoped", async () => {
+    expect(await codeOf(() => win())).toBe("INVALID_ARGUMENT");
+    expect(await codeOf(() => win("--unscoped", "--targets", OK))).toBe("INVALID_ARGUMENT");
+    expect(win("--unscoped").allowedTargets).toEqual([]);
+    expect(win("--targets", OK).allowedTargets).toEqual([OK]);
+  });
+
+  it("dedupes and lowercases targets, and rejects the zero address, junk and bad checksums", async () => {
+    expect(normalizeTargets([OK, OK.toUpperCase().replace("0X", "0x")])).toEqual([OK]);
+    const badSum = "0xFa1D3f564c77C04dE70fAA2CaD9040d93E539522".replace("Fa1D", "fA1D");
+    const goodSum = "0xFa1D3f564c77C04dE70fAA2CaD9040d93E539522";
+    expect(normalizeTargets([goodSum])).toEqual([goodSum.toLowerCase()]);
+    for (const bad of [
+      "0x0000000000000000000000000000000000000000",
+      badSum,
+      "0x123",
+      "qor1xyz",
+      "",
+    ]) {
+      expect(await codeOf(() => normalizeTargets([bad]))).toBe("INVALID_ARGUMENT");
+    }
+    const many = Array.from(
+      { length: 17 },
+      (_, i) => `0x${(i + 1).toString(16).padStart(40, "0")}`,
+    );
+    expect(await codeOf(() => normalizeTargets(many))).toBe("INVALID_ARGUMENT");
+  });
+});
+
+describe("more guards", () => {
+  it("caps the card max age at 365 days", async () => {
+    const card = { issuedAt: "2026-12-01T12:00:00Z" };
+    const now = new Date("2026-12-02T00:00:00Z");
+    expect(await codeOf(() => assertCardFresh(card, { maxAgeMs: 366 * 86_400_000, now }))).toBe(
+      "INVALID_ARGUMENT",
+    );
+    expect(
+      await codeOf(() => assertCardFresh(card, { maxAgeMs: 365 * 86_400_000, now })),
+    ).toBeUndefined();
+  });
+
+  it("treats a non-string EVM chain id as NETWORK_REFUSED, not a TypeError", async () => {
+    const net = {
+      chainId: "qorechain-diana",
+      rest: "https://r.test",
+      rpc: "https://p.test",
+      evmRpc: "https://e.test",
+    };
+    const ok = (b: unknown) => new Response(JSON.stringify(b), { status: 200 });
+    for (const result of [undefined, null, 9800, { x: 1 }, ["0x2648"]]) {
+      const f = async (url: string | URL | Request) => {
+        const u = String(url);
+        if (u.includes("node_info"))
+          return ok({ default_node_info: { network: "qorechain-diana" } });
+        if (u.startsWith("https://p.test"))
+          return ok({ result: { node_info: { network: "qorechain-diana" } } });
+        return ok({ result });
+      };
+      expect(await codeOf(() => assertDianaEndpoints(net, f as unknown as typeof fetch))).toBe(
+        "NETWORK_REFUSED",
+      );
+    }
+  });
+
+  it("refuses a redirect instead of following it", async () => {
+    const { safeFetch } = await import("../src/http.js");
+    const orig = globalThis.fetch;
+    let seen: RequestInit | undefined;
+    globalThis.fetch = (async (_u: unknown, init?: RequestInit) => {
+      seen = init;
+      return new Response("{}");
+    }) as typeof fetch;
+    try {
+      await safeFetch("https://x.test");
+    } finally {
+      globalThis.fetch = orig;
+    }
+    expect(seen?.redirect).toBe("error");
   });
 });

@@ -11,6 +11,8 @@ import type { Identity } from "./keys.js";
 
 /** Cards carry no expiry of their own, only issuedAt, so Liro enforces a max age. */
 export const DEFAULT_MAX_CARD_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+/** No card is trusted for longer than this, whatever the caller asks for. */
+export const MAX_CARD_AGE_MS = 365 * 24 * 60 * 60 * 1000;
 const CLOCK_SKEW_MS = 5 * 60 * 1000;
 
 export function assertCardFresh(
@@ -18,10 +20,10 @@ export function assertCardFresh(
   opts: { maxAgeMs?: number; now?: Date } = {},
 ): void {
   const maxAge = opts.maxAgeMs ?? DEFAULT_MAX_CARD_AGE_MS;
-  if (!Number.isFinite(maxAge) || maxAge <= 0) {
+  if (!Number.isFinite(maxAge) || maxAge <= 0 || maxAge > MAX_CARD_AGE_MS) {
     throw new SignerError(
       "INVALID_ARGUMENT",
-      `max card age must be a finite positive number of ms, got ${maxAge}`,
+      `max card age must be a finite number of ms, above 0 and at most 365 days, got ${maxAge}`,
     );
   }
   const now = (opts.now ?? new Date()).getTime();

@@ -10,6 +10,7 @@ import {
 } from "@qorechain/sdk";
 import type { ChainState, FetchLike } from "./chain.js";
 import { type Network, SignerError } from "./config.js";
+import { safeFetch } from "./http.js";
 import type { Identity } from "./keys.js";
 
 export type Step = "register-pqc" | "register-kem" | "open-window";
@@ -136,7 +137,7 @@ function feeFor(gas: bigint): TxPlan["fee"] {
 }
 
 function signerFor(id: Identity, net: Network, signMode: TxPlan["signMode"]) {
-  return new EthNativeSigner(id.account, { signMode, rest: net.rest });
+  return new EthNativeSigner(id.account, { signMode, rest: net.rest, fetch: safeFetch });
 }
 
 export async function buildPlan(
@@ -144,7 +145,7 @@ export async function buildPlan(
   id: Identity,
   net: Network,
   state: ChainState,
-  f: FetchLike = fetch,
+  f: FetchLike = safeFetch,
   window?: WindowOpts,
 ): Promise<TxPlan> {
   const signMode = step === "register-pqc" ? "classical" : "hybrid";
@@ -278,6 +279,14 @@ export async function broadcast(
   const needed = BigInt(plan.fee.amount[0]?.amount ?? "0");
   const client = await StargateClient.connect(net.rpc);
   try {
+    // The RPC the tx is about to go to must itself say it is diana (the check in net.ts used /status).
+    const live = await client.getChainId();
+    if (live !== net.chainId) {
+      throw new SignerError(
+        "NETWORK_REFUSED",
+        `broadcast RPC reports chain "${live}", not ${net.chainId}`,
+      );
+    }
     const signer = signerFor(id, net, plan.signMode);
     const res = await signer.signAndBroadcast(client, {
       chainId: net.chainId,

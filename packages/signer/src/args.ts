@@ -1,4 +1,6 @@
+import { isAddress } from "viem";
 import { SignerError } from "./config.js";
+import type { WindowOpts } from "./flow.js";
 
 export interface ArgSpec {
   flags: readonly string[];
@@ -56,4 +58,59 @@ export function positiveInt(name: string, v: string, max: number): number {
   const n = positiveNumber(name, v);
   if (!Number.isInteger(n) || n > max) throw bad(`${name} must be an integer from 1 to ${max}`);
   return n;
+}
+
+const MAX_TARGETS = 16;
+
+/**
+ * Window targets: each must be a 20-byte 0x address (mixed case must carry a valid checksum),
+ * never the zero address. Returned lowercase, deduplicated, in the order given.
+ */
+export function normalizeTargets(list: readonly string[]): string[] {
+  const seen = new Set<string>();
+  for (const t of list) {
+    if (!isAddress(t, { strict: true })) {
+      throw bad(`--targets entry ${t} is not a valid 0x address (or its checksum is wrong)`);
+    }
+    const lower = t.toLowerCase();
+    if (/^0x0{40}$/.test(lower)) throw bad("--targets must not contain the zero address");
+    seen.add(lower);
+  }
+  if (seen.size === 0) throw bad("--targets is empty");
+  if (seen.size > MAX_TARGETS) throw bad(`--targets takes at most ${MAX_TARGETS} addresses`);
+  return [...seen];
+}
+
+export function parseWindow(p: Parsed): WindowOpts {
+  const need = (k: string) => {
+    const v = p.options.get(k);
+    if (!v)
+      throw new SignerError(
+        "INVALID_ARGUMENT",
+        `${k} is required (windows are never opened by default)`,
+      );
+    return v;
+  };
+  const maxValue = need("--max-value-uqor");
+  if (!/^[1-9]\d*$/.test(maxValue)) {
+    throw new SignerError("INVALID_ARGUMENT", "--max-value-uqor must be a positive integer");
+  }
+  // Scoped is the default: say which contract the window is for, or say --unscoped on purpose.
+  const hasTargets = p.options.has("--targets");
+  const unscoped = p.flags.has("--unscoped");
+  if (hasTargets === unscoped) {
+    throw new SignerError(
+      "INVALID_ARGUMENT",
+      "give exactly one of --targets <0xA,0xB> (scoped) or --unscoped (needed only to deploy a contract)",
+    );
+  }
+  const targets = hasTargets
+    ? normalizeTargets((p.options.get("--targets") as string).split(","))
+    : [];
+  return {
+    blocks: positiveInt("--blocks", need("--blocks"), 17_280),
+    maxTxs: positiveInt("--max-txs", need("--max-txs"), 1_000),
+    maxValueUqor: BigInt(maxValue),
+    allowedTargets: targets,
+  };
 }

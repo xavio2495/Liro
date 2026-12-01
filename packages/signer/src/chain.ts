@@ -1,6 +1,7 @@
 import { fetchKemKey } from "@qorechain/qoreseal/network";
 import { canonicalAccount, clearPqcStatusCache, fetchPqcStatus } from "@qorechain/sdk";
 import { type Network, SignerError } from "./config.js";
+import { safeFetch } from "./http.js";
 
 export type FetchLike = typeof fetch;
 
@@ -61,7 +62,7 @@ interface BaseAccountJson {
 export async function readAccount(
   net: Network,
   address: string,
-  f: FetchLike = fetch,
+  f: FetchLike = safeFetch,
 ): Promise<ChainState["account"]> {
   assertQorAddress(address);
   const { status, body } = await getJson(
@@ -86,7 +87,7 @@ export async function readAccount(
 export async function readBalance(
   net: Network,
   address: string,
-  f: FetchLike = fetch,
+  f: FetchLike = safeFetch,
 ): Promise<bigint> {
   assertQorAddress(address);
   const { status, body } = await getJson(
@@ -107,7 +108,7 @@ export async function readBalance(
 export async function readKeyState(
   net: Network,
   address: string,
-  f: FetchLike = fetch,
+  f: FetchLike = safeFetch,
 ): Promise<Pick<ChainState, "pqc" | "kem">> {
   assertQorAddress(address);
   // The SDK caches registration answers; a fresh read is the whole point here.
@@ -125,7 +126,7 @@ export async function readKeyState(
 export async function readChainState(
   net: Network,
   address: string,
-  f: FetchLike = fetch,
+  f: FetchLike = safeFetch,
 ): Promise<ChainState> {
   const [keys, account, balanceUqor] = await Promise.all([
     readKeyState(net, address, f),

@@ -4,11 +4,11 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { RecipientCard } from "@qorechain/qoreseal";
 import { fetchEvmWindow, generateMnemonic } from "@qorechain/sdk";
-import { type ArgSpec, type Parsed, parseArgs, positiveInt, positiveNumber } from "./args.js";
-import { issueCard, verifyCardAgainstChain } from "./card.js";
+import { type ArgSpec, type Parsed, parseArgs, parseWindow, positiveNumber } from "./args.js";
+import { issueCard, MAX_CARD_AGE_MS, verifyCardAgainstChain } from "./card.js";
 import { assertQorAddress, readChainState, readKeyState } from "./chain.js";
 import { networkFromEnv, readMnemonic, SignerError } from "./config.js";
-import { assertDeployWindow, deployContract, planDeploy, readBytecode } from "./evm.js";
+import { assertDeployWindow, deployContract, hasCode, planDeploy, readBytecode } from "./evm.js";
 import {
   assertStepAllowed,
   broadcast,
@@ -17,6 +17,7 @@ import {
   type Step,
   type WindowOpts,
 } from "./flow.js";
+import { safeFetch } from "./http.js";
 import { deriveIdentity } from "./keys.js";
 import { assertDianaEndpoints } from "./net.js";
 
@@ -35,49 +36,22 @@ nothing. Add --broadcast to send it live. Unknown or misspelled flags are an err
   status                read-only: which keys are registered on chain
   register-pqc          step 1: register the ML-DSA-87 key (classical-signed, the account's first tx)
   register-kem          step 2: register the ML-KEM-1024 key (hybrid-signed, needs step 1)
-  open-window --blocks <n> --max-txs <n> --max-value-uqor <n> [--targets 0xA,0xB]
-                        open an EVM window; without --targets it is unscoped (needed to deploy)
-  deploy [--broadcast]  deploy LiroDataRoom (needs a live UNSCOPED window sized for it; see the dry run)
+  open-window --blocks <n> --max-txs <n> --max-value-uqor <n> (--targets 0xA,0xB | --unscoped)
+                        open an EVM window; scoped to the given contracts, or --unscoped (only to deploy)
+  deploy [--broadcast] [--force]  deploy LiroDataRoom (needs a live UNSCOPED window sized for it; see the dry run)
   window-status         read-only: the account's EVM window
   card [--out <file>]   step 3: issue a signed recipient card (needs steps 1 and 2)
   verify-card <file> [--max-age-days <n>]   check a card against the chain keys and its age
 Flags on register-pqc, register-kem, open-window, deploy: [--broadcast]
+--force (deploy) deploys even if LIRO_DATAROOM_ADDRESS already has code.
 `;
 
 const json = (v: unknown) => console.log(JSON.stringify(v, null, 2));
 const TX_SPEC: ArgSpec = { flags: ["--broadcast"], options: [] };
 const WINDOW_SPEC: ArgSpec = {
-  flags: ["--broadcast"],
+  flags: ["--broadcast", "--unscoped"],
   options: ["--blocks", "--max-txs", "--max-value-uqor", "--targets"],
 };
-
-function parseWindow(p: Parsed): WindowOpts {
-  const need = (k: string) => {
-    const v = p.options.get(k);
-    if (!v)
-      throw new SignerError(
-        "INVALID_ARGUMENT",
-        `${k} is required (windows are never opened by default)`,
-      );
-    return v;
-  };
-  const maxValue = need("--max-value-uqor");
-  if (!/^[1-9]\d*$/.test(maxValue)) {
-    throw new SignerError("INVALID_ARGUMENT", "--max-value-uqor must be a positive integer");
-  }
-  const targets = (p.options.get("--targets") ?? "").split(",").filter(Boolean);
-  for (const t of targets) {
-    if (!/^0x[0-9a-fA-F]{40}$/.test(t)) {
-      throw new SignerError("INVALID_ARGUMENT", `--targets entry ${t} is not a 0x address`);
-    }
-  }
-  return {
-    blocks: positiveInt("--blocks", need("--blocks"), 17_280),
-    maxTxs: positiveInt("--max-txs", need("--max-txs"), 1_000),
-    maxValueUqor: BigInt(maxValue),
-    allowedTargets: targets,
-  };
-}
 
 async function txStep(step: Step, p: Parsed, window?: WindowOpts) {
   const net = networkFromEnv();
@@ -93,7 +67,7 @@ async function txStep(step: Step, p: Parsed, window?: WindowOpts) {
     if (live || !(err instanceof SignerError)) throw err;
     wouldRefuse = `${err.code}: ${err.message}`;
   }
-  const plan = await buildPlan(step, id, net, state, fetch, window);
+  const plan = await buildPlan(step, id, net, state, safeFetch, window);
   if (!live) {
     json({ ...(await dryRun(plan, id, net)), ...(wouldRefuse ? { wouldRefuse } : {}) });
     return;
@@ -178,15 +152,18 @@ async function main(argv: string[]) {
       return txStep("open-window", p, parseWindow(p));
     }
     case "deploy": {
-      const p = parseArgs(args, TX_SPEC);
+      const p = parseArgs(args, { flags: ["--broadcast", "--force"], options: [] });
       const net = networkFromEnv();
       await assertDianaEndpoints(net);
       const id = await deriveIdentity(readMnemonic());
       const { bytecode, sha256 } = readBytecode();
       const plan = await planDeploy(net, id, bytecode);
       const check = await assertDeployWindow(net, id, plan);
+      const existing = process.env.LIRO_DATAROOM_ADDRESS?.trim();
+      const alreadyDeployed = existing ? await hasCode(net, existing) : false;
       const report = {
         dryRun: !p.flags.has("--broadcast"),
+        alreadyDeployed,
         sender: id.address,
         evmAddress: id.evmAddress,
         bytecodeSha256: sha256,
@@ -201,6 +178,12 @@ async function main(argv: string[]) {
         json(report);
         return;
       }
+      if (alreadyDeployed && !p.flags.has("--force")) {
+        throw new SignerError(
+          "ALREADY_DEPLOYED",
+          `LIRO_DATAROOM_ADDRESS ${existing} already has code; a second deploy only burns gas. Pass --force to deploy anyway.`,
+        );
+      }
       if (!check.ok) {
         throw new SignerError("WINDOW_NOT_READY", check.problems.join("; "));
       }
@@ -212,7 +195,7 @@ async function main(argv: string[]) {
       const net = networkFromEnv();
       await assertDianaEndpoints(net);
       const id = await deriveIdentity(readMnemonic());
-      const w = await fetchEvmWindow({ rest: net.rest, address: id.address });
+      const w = await fetchEvmWindow({ rest: net.rest, address: id.address, fetch: safeFetch });
       json(JSON.parse(JSON.stringify(w, (_k, v) => (typeof v === "bigint" ? v.toString() : v))));
       return;
     }
@@ -232,6 +215,9 @@ async function main(argv: string[]) {
       const p = parseArgs(args, { flags: [], options: ["--max-age-days"], positionals: 1 });
       const days = p.options.get("--max-age-days");
       const maxAgeMs = days ? positiveNumber("--max-age-days", days) * 86_400_000 : undefined;
+      if (maxAgeMs !== undefined && maxAgeMs > MAX_CARD_AGE_MS) {
+        throw new SignerError("INVALID_ARGUMENT", "--max-age-days is capped at 365");
+      }
       const card = JSON.parse(
         readFileSync(resolve(p.positionals[0] as string), "utf8"),
       ) as RecipientCard;

@@ -9,10 +9,12 @@ import {
   defineChain,
   type Hex,
   http,
+  isAddress,
   parseAbi,
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { type Network, SignerError } from "./config.js";
+import { safeFetch } from "./http.js";
 import type { Identity } from "./keys.js";
 
 const ARTIFACT = fileURLToPath(
@@ -54,7 +56,10 @@ const WEI_PER_UQOR = 1_000_000_000_000n;
 
 /** Size the deploy from the node's own estimate, with headroom, never a guess. */
 export async function planDeploy(net: Network, id: Identity, bytecode: Hex): Promise<DeployPlan> {
-  const pub = createPublicClient({ chain: chainFor(net), transport: http(net.evmRpc) });
+  const pub = createPublicClient({
+    chain: chainFor(net),
+    transport: http(net.evmRpc, { fetchOptions: { redirect: "error" } }),
+  });
   const [estimate, gasPrice] = await Promise.all([
     pub.estimateGas({ account: id.evmAddress as Hex, data: bytecode }),
     pub.getGasPrice(),
@@ -67,7 +72,7 @@ export async function planDeploy(net: Network, id: Identity, bytecode: Hex): Pro
 
 /** Contract creation needs a live window with no target list and not native-only. */
 export async function assertDeployWindow(net: Network, id: Identity, plan: DeployPlan) {
-  const w = await fetchEvmWindow({ rest: net.rest, address: id.address });
+  const w = await fetchEvmWindow({ rest: net.rest, address: id.address, fetch: safeFetch });
   const problems: string[] = [];
   if (!w.found || !w.live) problems.push("no live window");
   if (w.allowedTargets.length > 0)
@@ -100,8 +105,15 @@ export async function deployContract(net: Network, id: Identity, bytecode: Hex, 
       "derived EVM key does not match the account's 0x address",
     );
   }
-  const wallet = createWalletClient({ account, chain, transport: http(net.evmRpc) });
-  const pub = createPublicClient({ chain, transport: http(net.evmRpc) });
+  const wallet = createWalletClient({
+    account,
+    chain,
+    transport: http(net.evmRpc, { fetchOptions: { redirect: "error" } }),
+  });
+  const pub = createPublicClient({
+    chain,
+    transport: http(net.evmRpc, { fetchOptions: { redirect: "error" } }),
+  });
   const hash = await wallet.sendTransaction({
     account,
     chain,
@@ -137,4 +149,20 @@ export async function deployContract(net: Network, id: Identity, bytecode: Hex, 
     block: receipt.blockNumber.toString(),
     effectiveGasPriceWei: receipt.effectiveGasPrice.toString(),
   };
+}
+
+/**
+ * True when `address` already holds code on the node. A configured address that already has the
+ * contract means a second deploy would only burn gas, so deploy refuses it unless forced.
+ */
+export async function hasCode(net: Network, address: string): Promise<boolean> {
+  if (!isAddress(address, { strict: true })) {
+    throw new SignerError("INVALID_ARGUMENT", "LIRO_DATAROOM_ADDRESS is not a valid 0x address");
+  }
+  const pub = createPublicClient({
+    chain: chainFor(net),
+    transport: http(net.evmRpc, { fetchOptions: { redirect: "error" } }),
+  });
+  const code = await pub.getCode({ address: address as Hex });
+  return code !== undefined && code !== "0x";
 }

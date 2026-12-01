@@ -1,5 +1,6 @@
 import type { FetchLike } from "./chain.js";
 import { type Network, SignerError } from "./config.js";
+import { safeFetch } from "./http.js";
 
 const DIANA = "qorechain-diana";
 const DIANA_EVM_CHAIN_ID = "0x2648"; // 9800
@@ -34,7 +35,7 @@ async function getJson(f: FetchLike, url: string, init?: RequestInit): Promise<u
  * says it is qorechain-diana (REST and RPC) and EVM chain 9800. A mistyped or hostile QORE_REST /
  * QORE_RPC can then never point a signed tx at another chain.
  */
-export async function assertDianaEndpoints(net: Network, f: FetchLike = fetch): Promise<void> {
+export async function assertDianaEndpoints(net: Network, f: FetchLike = safeFetch): Promise<void> {
   requireHttps("QORE_REST", net.rest);
   requireHttps("QORE_RPC", net.rpc);
   requireHttps("QORE_EVM_RPC", net.evmRpc);
@@ -57,7 +58,7 @@ export async function assertDianaEndpoints(net: Network, f: FetchLike = fetch): 
   if (rpcNet !== DIANA) {
     throw new SignerError("NETWORK_REFUSED", `RPC reports network "${rpcNet}", not ${DIANA}`);
   }
-  if (evmId?.toLowerCase() !== DIANA_EVM_CHAIN_ID) {
-    throw new SignerError("NETWORK_REFUSED", `EVM RPC reports chain id ${evmId}, not 9800`);
+  if (typeof evmId !== "string" || evmId.toLowerCase() !== DIANA_EVM_CHAIN_ID) {
+    throw new SignerError("NETWORK_REFUSED", `EVM RPC reports chain id ${String(evmId)}, not 9800`);
   }
 }
