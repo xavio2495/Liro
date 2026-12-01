@@ -48,6 +48,7 @@ contract LiroDataRoom {
     error NotOwner();
     error UnknownDocument();
     error StaleEpoch();
+    error WrongEpoch();
     error EmptyField();
     error NoGrant();
     error NoAccess();
@@ -62,7 +63,8 @@ contract LiroDataRoom {
         owner = msg.sender;
     }
 
-    /// @notice Register a document, or move it to a newer epoch after a membership change.
+    /// @notice Register a document at epoch 0, or move it to the next epoch (exactly +1) after a
+    ///         membership change.
     /// @dev The record keeps msg.sender as the uploader and the signed manifest's hash. Only the
     ///      owner can call this, so a co-recipient cannot register a manifest they re-signed.
     ///      Readers check the envelope against `getDocument`, not against what the envelope claims.
@@ -78,7 +80,13 @@ contract LiroDataRoom {
             revert EmptyField();
         }
         Document storage d = _documents[docId];
-        if (d.exists && epoch <= d.epoch) revert StaleEpoch();
+        if (d.exists) {
+            if (epoch <= d.epoch) revert StaleEpoch();
+            // exactly one step per rotation: a jump (up to uint64 max) would freeze the document
+            if (epoch != d.epoch + 1) revert WrongEpoch();
+        } else if (epoch != 0) {
+            revert WrongEpoch();
+        }
         d.uploader = msg.sender;
         d.manifestHash = manifestHash;
         d.bodyHash = bodyHash;
@@ -94,6 +102,7 @@ contract LiroDataRoom {
     function grant(bytes32 docId, address[] calldata recipients, uint64 expiry) external onlyOwner {
         Document storage d = _documents[docId];
         if (!d.exists) revert UnknownDocument();
+        if (recipients.length == 0) revert EmptyField();
         if (expiry != 0 && expiry <= block.timestamp) revert BadExpiry();
         for (uint256 i = 0; i < recipients.length; i++) {
             address r = recipients[i];
@@ -140,7 +149,10 @@ contract LiroDataRoom {
         return (d.uploader, d.manifestHash, d.bodyHash, d.uri, d.memberSetDigest, d.epoch);
     }
 
-    function getGrant(bytes32 docId, address who) external view returns (Grant memory) {
-        return _grants[docId][who];
+    /// @notice The stored grant, with `active` true only while it is live, as `hasAccess` sees it
+    ///         (right epoch, not revoked, not expired).
+    function getGrant(bytes32 docId, address who) external view returns (Grant memory g) {
+        g = _grants[docId][who];
+        g.active = hasAccess(docId, who);
     }
 }

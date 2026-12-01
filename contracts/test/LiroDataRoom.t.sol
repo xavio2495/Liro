@@ -39,7 +39,7 @@ contract LiroDataRoomTest is Test {
     }
 
     function _register() internal {
-        room.registerDocument(DOC, MANIFEST, BODY, URI, SET1, 1);
+        room.registerDocument(DOC, MANIFEST, BODY, URI, SET1, 0);
     }
 
     function _one(address a) internal pure returns (address[] memory r) {
@@ -54,7 +54,7 @@ contract LiroDataRoomTest is Test {
 
     function test_registerEmitsAndStores() public {
         vm.expectEmit(true, true, false, true);
-        emit DocumentRegistered(DOC, owner, MANIFEST, BODY, URI, SET1, 1);
+        emit DocumentRegistered(DOC, owner, MANIFEST, BODY, URI, SET1, 0);
         _register();
         (address up, bytes32 m, bytes32 b, string memory u, bytes32 s, uint64 e) = room.getDocument(DOC);
         assertEq(up, owner);
@@ -62,13 +62,13 @@ contract LiroDataRoomTest is Test {
         assertEq(b, BODY);
         assertEq(u, URI);
         assertEq(s, SET1);
-        assertEq(e, 1);
+        assertEq(e, 0);
     }
 
     function test_registerOnlyOwner() public {
         vm.prank(mallory);
         vm.expectRevert(LiroDataRoom.NotOwner.selector);
-        room.registerDocument(DOC, MANIFEST, BODY, URI, SET1, 1);
+        room.registerDocument(DOC, MANIFEST, BODY, URI, SET1, 0);
     }
 
     function test_coRecipientCannotRegisterForgedManifest() public {
@@ -77,7 +77,7 @@ contract LiroDataRoomTest is Test {
         // alice is a recipient but not the owner: she cannot replace the record
         vm.prank(alice);
         vm.expectRevert(LiroDataRoom.NotOwner.selector);
-        room.registerDocument(DOC, MANIFEST2, BODY, URI, SET1, 2);
+        room.registerDocument(DOC, MANIFEST2, BODY, URI, SET1, 1);
         (address up, bytes32 m,,,,) = room.getDocument(DOC);
         assertEq(up, owner);
         assertEq(m, MANIFEST);
@@ -85,33 +85,33 @@ contract LiroDataRoomTest is Test {
 
     function test_registerRejectsEmptyFields() public {
         vm.expectRevert(LiroDataRoom.EmptyField.selector);
-        room.registerDocument(DOC, MANIFEST, 0, URI, SET1, 1);
+        room.registerDocument(DOC, MANIFEST, 0, URI, SET1, 0);
         vm.expectRevert(LiroDataRoom.EmptyField.selector);
-        room.registerDocument(DOC, 0, BODY, URI, SET1, 1);
+        room.registerDocument(DOC, 0, BODY, URI, SET1, 0);
         vm.expectRevert(LiroDataRoom.EmptyField.selector);
-        room.registerDocument(DOC, MANIFEST, BODY, "", SET1, 1);
+        room.registerDocument(DOC, MANIFEST, BODY, "", SET1, 0);
         vm.expectRevert(LiroDataRoom.EmptyField.selector);
-        room.registerDocument(DOC, MANIFEST, BODY, URI, 0, 1);
+        room.registerDocument(DOC, MANIFEST, BODY, URI, 0, 0);
         vm.expectRevert(LiroDataRoom.EmptyField.selector);
-        room.registerDocument(0, MANIFEST, BODY, URI, SET1, 1);
+        room.registerDocument(0, MANIFEST, BODY, URI, SET1, 0);
     }
 
     function test_reregisterNeedsHigherEpoch() public {
         _register();
         vm.expectRevert(LiroDataRoom.StaleEpoch.selector);
-        room.registerDocument(DOC, MANIFEST, BODY, URI, SET2, 1);
-        room.registerDocument(DOC, MANIFEST2, BODY, URI, SET2, 2);
+        room.registerDocument(DOC, MANIFEST, BODY, URI, SET2, 0);
+        room.registerDocument(DOC, MANIFEST2, BODY, URI, SET2, 1);
         (address up, bytes32 m,,, bytes32 s, uint64 e) = room.getDocument(DOC);
         assertEq(up, owner);
         assertEq(m, MANIFEST2);
         assertEq(s, SET2);
-        assertEq(e, 2);
+        assertEq(e, 1);
     }
 
     function test_grantEmitsAndGivesAccess() public {
         _register();
         vm.expectEmit(true, true, false, true);
-        emit GrantIssued(DOC, alice, BODY, URI, 1, 0);
+        emit GrantIssued(DOC, alice, BODY, URI, 0, 0);
         room.grant(DOC, _one(alice), 0);
         assertTrue(room.hasAccess(DOC, alice));
         assertFalse(room.hasAccess(DOC, bob));
@@ -163,7 +163,7 @@ contract LiroDataRoomTest is Test {
         _register();
         room.grant(DOC, _one(alice), 0);
         vm.expectEmit(true, true, false, true);
-        emit Revoked(DOC, alice, 1);
+        emit Revoked(DOC, alice, 0);
         room.revoke(DOC, alice);
         assertFalse(room.hasAccess(DOC, alice));
     }
@@ -185,7 +185,7 @@ contract LiroDataRoomTest is Test {
         _register();
         room.grant(DOC, _one(alice), 0);
         vm.expectEmit(true, true, false, true);
-        emit Accessed(DOC, alice, BODY, 1);
+        emit Accessed(DOC, alice, BODY, 0);
         vm.prank(alice);
         room.recordAccess(DOC);
     }
@@ -210,12 +210,45 @@ contract LiroDataRoomTest is Test {
         rs[1] = bob;
         room.grant(DOC, rs, 0);
         // bob is removed: new epoch, only alice is re-granted
-        room.registerDocument(DOC, MANIFEST2, BODY, URI, SET2, 2);
+        room.registerDocument(DOC, MANIFEST2, BODY, URI, SET2, 1);
         assertFalse(room.hasAccess(DOC, alice));
         assertFalse(room.hasAccess(DOC, bob));
         room.grant(DOC, _one(alice), 0);
         assertTrue(room.hasAccess(DOC, alice));
         assertFalse(room.hasAccess(DOC, bob));
-        assertEq(room.getGrant(DOC, alice).epoch, 2);
+        assertEq(room.getGrant(DOC, alice).epoch, 1);
+    }
+
+    function test_firstRegistrationMustBeEpochZero() public {
+        vm.expectRevert(LiroDataRoom.WrongEpoch.selector);
+        room.registerDocument(DOC, MANIFEST, BODY, URI, SET1, 1);
+    }
+
+    function test_rotationMustBeExactlyOneStep() public {
+        _register();
+        vm.expectRevert(LiroDataRoom.WrongEpoch.selector);
+        room.registerDocument(DOC, MANIFEST2, BODY, URI, SET2, 2);
+        vm.expectRevert(LiroDataRoom.WrongEpoch.selector);
+        room.registerDocument(DOC, MANIFEST2, BODY, URI, SET2, type(uint64).max);
+        room.registerDocument(DOC, MANIFEST2, BODY, URI, SET2, 1);
+    }
+
+    function test_grantRejectsEmptyRecipients() public {
+        _register();
+        vm.expectRevert(LiroDataRoom.EmptyField.selector);
+        room.grant(DOC, new address[](0), 0);
+    }
+
+    function test_getGrantMatchesHasAccess() public {
+        _register();
+        room.grant(DOC, _one(alice), 0);
+        assertTrue(room.getGrant(DOC, alice).active);
+        room.registerDocument(DOC, MANIFEST2, BODY, URI, SET2, 1);
+        assertFalse(room.hasAccess(DOC, alice));
+        assertFalse(room.getGrant(DOC, alice).active);
+        room.grant(DOC, _one(alice), 0);
+        assertTrue(room.getGrant(DOC, alice).active);
+        room.revoke(DOC, alice);
+        assertFalse(room.getGrant(DOC, alice).active);
     }
 }
