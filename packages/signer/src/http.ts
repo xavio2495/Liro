@@ -1,3 +1,4 @@
+import { policyFetch } from "@liro/envelope";
 import { SignerError } from "./config.js";
 import { NETWORK_POLICY } from "./policy.js";
 import { retryAsync } from "./retry.js";
@@ -10,16 +11,16 @@ export const timing: { sleep: (ms: number) => Promise<void>; requestTimeoutMs: n
 
 /**
  * Every outbound request goes through here (REST, Tendermint RPC, and anything handed to the SDK as its fetch).
- * - It refuses redirects: a node (or whatever sits in front of it) that answers with a 3xx must not be able to
- *   bounce a read, or a signed tx, to a different host.
- * - It enforces the per-request timeout of NETWORK_POLICY, and still honours an abort signal the caller passes
+ * It is the envelope's policyFetch (the same timeout and redirect rules the web app uses) set to one attempt:
+ * - it refuses redirects: a node (or whatever sits in front of it) that answers with a 3xx must not be able to
+ *   bounce a read, or a signed tx, to a different host;
+ * - it enforces the per-request timeout of NETWORK_POLICY, and still honours an abort signal the caller passes
  *   (the SDK passes its own), whichever fires first.
  */
-export const safeFetch: typeof fetch = (input, init) => {
-  const timeout = AbortSignal.timeout(timing.requestTimeoutMs);
-  const signal = init?.signal ? AbortSignal.any([init.signal, timeout]) : timeout;
-  return fetch(input, { ...init, redirect: "error", signal });
-};
+export const safeFetch: typeof fetch = (input, init) =>
+  // One attempt only: the retry layers are fetchJson (our reads, which also cover a body that stalls after the
+  // headers) and the SDK's own helpers. Stacking policyFetch's retries on top would multiply the attempts (3 x 3 x 3).
+  policyFetch({ policy: { attempts: 1, requestTimeoutMs: timing.requestTimeoutMs } })(input, init);
 
 const TRANSIENT_STATUS = (s: number) => s === 408 || s === 425 || s === 429 || s >= 500;
 
