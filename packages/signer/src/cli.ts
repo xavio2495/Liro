@@ -46,6 +46,7 @@ import {
   roomAddress,
   sendCall,
 } from "./txs.js";
+import { formatReport, verifyEnvelopeFile } from "./verify.js";
 
 const PACKAGE_DIR = fileURLToPath(new URL("../", import.meta.url));
 
@@ -67,6 +68,10 @@ nothing. Add --broadcast to send it live. Unknown or misspelled flags are an err
   open-window --blocks <n> --max-txs <n> --max-value-uqor <n> (--targets 0xA,0xB | --unscoped)
                         open an EVM window; scoped to the given contracts, or --unscoped (only to deploy)
   deploy [--broadcast] [--force]  deploy LiroDataRoom (needs a live UNSCOPED window sized for it; see the dry run)
+  verify-envelope <envelope> [--doc <id>] [--body <file>] [--cards <dir>] [--contract <0x>] [--expect-codehash <0x..>] [--json]
+                        KEYLESS: needs no mnemonic and decrypts nothing. Checks the signature against the uploader's
+                        on-chain key, the contract's code hash and record, the member set and the epoch.
+                        Exit 0 authentic, 1 a check failed, 3 partially verified (not authentic).
   check-access --doc <id> --who <qor1>   read-only: does the contract list a live grant?
   window-status         read-only: the account's EVM window
   card [--out <file>]   step 3: issue a signed recipient card (needs steps 1 and 2)
@@ -279,6 +284,47 @@ async function main(argv: string[]) {
         throw new SignerError("WINDOW_NOT_READY", check.problems.join("; "));
       }
       json({ ...report, ...(await deployContract(net, id, bytecode, plan)) });
+      return;
+    }
+    case "verify-envelope": {
+      // Keyless: no mnemonic, no decryption. What anyone can check about a published envelope.
+      const p = parseArgs(args, {
+        flags: ["--json"],
+        options: [
+          "--doc",
+          "--body",
+          "--cards",
+          "--contract",
+          "--expect-codehash",
+          "--max-age-days",
+        ],
+        positionals: 1,
+      });
+      const days = p.options.get("--max-age-days");
+      const maxAgeMs = days ? positiveNumber("--max-age-days", days) * 86_400_000 : undefined;
+      const cardsDir = p.options.get("--cards");
+      const net = networkFromEnv();
+      await assertDianaEndpoints(net);
+      const out = await verifyEnvelopeFile({
+        net,
+        envelopeFile: resolve(p.positionals[0] as string),
+        contract: p.options.get("--contract") ?? readRoomAddress(),
+        ...(p.options.get("--body")
+          ? { bodyFile: resolve(p.options.get("--body") as string) }
+          : {}),
+        ...(cardsDir ? { cards: loadCards(resolve(cardsDir)) } : {}),
+        ...(p.options.get("--expect-codehash")
+          ? { expectCodeHash: p.options.get("--expect-codehash") as string }
+          : {}),
+        ...(p.options.get("--doc") ? { docId: parseDocId(p.options.get("--doc") as string) } : {}),
+        ...(maxAgeMs !== undefined ? { maxAgeMs } : {}),
+      });
+      console.log(
+        p.flags.has("--json")
+          ? JSON.stringify({ ...out.report, verdict: out.verdict }, null, 2)
+          : formatReport(out),
+      );
+      process.exitCode = out.exitCode;
       return;
     }
     case "register-doc": {
