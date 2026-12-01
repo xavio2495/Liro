@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import DemoBanner from '#lib/components/DemoBanner.svelte';
+	import ShareDialog from '#lib/components/ShareDialog.svelte';
+	import { ShareModel } from '#lib/share/model.ts';
 	import { sendCopy } from '#lib/copy/strings.ts';
 	import { fmtDate, fmtDateTime, fmtSize } from '#lib/format.ts';
 	import { getEngine, getGateway } from '#lib/services.ts';
@@ -14,6 +16,7 @@
 	let copied = $state<'link' | 'password' | null>(null);
 	let origin = $state('');
 	let left = $state<number | null>(null);
+	let share = $state<ShareModel | null>(null);
 
 	onMount(() => {
 		origin = location.origin;
@@ -44,6 +47,19 @@
 		} catch {
 			/* clipboard blocked: the text is on screen to select */
 		}
+	}
+	function openShare() {
+		if (!s.result) return;
+		share = new ShareModel({
+			gateway: getGateway(),
+			blobIds: s.result.blobIds,
+			deleteToken: s.result.deleteToken,
+			ttlChoices: s.config?.ttlDays ?? [7],
+			initial: {
+				link: { on: true, ttlDays: s.ttlDays, limit: s.downloadLimit },
+				people: s.people.map((id) => ({ id, expiresInDays: null }))
+			}
+		});
 	}
 	function addPerson(e: SubmitEvent) {
 		e.preventDefault();
@@ -100,9 +116,18 @@
 			{sendCopy.soleSender}. <a href="/docs/quickstart/">{sendCopy.createId}</a>: {sendCopy.createIdNote}
 		</p>
 		<p class="actions">
+			<button type="button" class="btn primary" onclick={openShare}>{sendCopy.shareMore}</button>
 			<button type="button" class="btn" onclick={() => flow.reset()}>Send another</button>
 		</p>
 	</section>
+	{#if share}
+		<ShareDialog
+			model={share}
+			name={s.files[0]?.name ?? 'file'}
+			url={link}
+			onclose={() => (share = null)}
+		/>
+	{/if}
 {:else if s.phase === 'sending' || s.phase === 'recording'}
 	<section aria-labelledby="sending-h">
 		<h2 id="sending-h">{sendCopy.sending(s.files.length, fmtSize(total))}</h2>
