@@ -6,9 +6,13 @@ const alice = persona(1);
 const b64 = (b: Uint8Array) => btoa(String.fromCharCode(...b));
 const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status });
 
-function fetchOf(routes: { account: () => Response; kem: () => Response }): typeof fetch {
+function fetchOf(
+  routes: { account: () => Response; kem: () => Response },
+  node: () => Response = () => json({ default_node_info: { network: "qorechain-diana" } }),
+): typeof fetch {
   return (async (url: string | URL | Request) => {
     const u = String(url);
+    if (u.includes("/cosmos/base/tendermint/v1beta1/node_info")) return node();
     if (u.includes("/pqc/v1/account/")) return routes.account();
     if (u.includes("/pqc/v1/kem/")) return routes.kem();
     return new Response("?", { status: 404 });
@@ -73,5 +77,40 @@ describe("restKeyReader", () => {
     const r = restKeyReader("https://rest.invalid", registered);
     for (const a of ["QOR1ABC", "qor1../../x", "", alice.address.toUpperCase()])
       await expect(r.get(a)).rejects.toThrow(/canonical/);
+  });
+
+  it("refuses a gateway that is not diana, before believing any key it serves", async () => {
+    const routes = {
+      account: () => json({ found: true, account: { public_key: b64(alice.pq.publicKey) } }),
+      kem: () => json({ found: true, key: { public_key: b64(alice.seal.mlkemPublicKey) } }),
+    };
+    const wrong = fetchOf(routes, () =>
+      json({ default_node_info: { network: "qorechain-vladi" } }),
+    );
+    await expect(restKeyReader("https://rest.invalid", wrong).get(alice.address)).rejects.toThrow(
+      /not qorechain-diana/,
+    );
+    const noInfo = fetchOf(routes, () => json({}));
+    await expect(restKeyReader("https://rest.invalid", noInfo).get(alice.address)).rejects.toThrow(
+      /not qorechain-diana/,
+    );
+  });
+
+  it("a failed network check is retried, not cached", async () => {
+    let calls = 0;
+    const f = fetchOf(
+      {
+        account: () => json({ found: false }),
+        kem: () => json({ found: false }),
+      },
+      () =>
+        ++calls === 1
+          ? new Response("down", { status: 503 })
+          : json({ default_node_info: { network: "qorechain-diana" } }),
+    );
+    const r = restKeyReader("https://rest.invalid", f);
+    await expect(r.get(alice.address)).rejects.toThrow(/503/);
+    expect(await r.get(alice.address)).toEqual({});
+    expect(calls).toBe(2);
   });
 });

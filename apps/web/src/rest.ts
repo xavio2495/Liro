@@ -1,16 +1,6 @@
-import { isCanonicalQorAddress } from "@liro/envelope";
+import { isCanonicalQorAddress, type KeyReader, type OnChainKeys } from "@liro/envelope";
 
-export interface OnChainKeys {
-  /** ML-DSA-87 public key (2592 bytes), if registered. */
-  mldsa?: Uint8Array;
-  /** ML-KEM-1024 encapsulation key (1568 bytes), if registered. */
-  kem?: Uint8Array;
-}
-
-export interface KeyReader {
-  /** Resolves with whatever is registered (possibly nothing). THROWS on a transport/HTTP error: that is never "not registered". */
-  get(address: string): Promise<OnChainKeys>;
-}
+export type { KeyReader, OnChainKeys };
 
 const MLDSA87_PK = 2592;
 const MLKEM1024_PK = 1568;
@@ -33,12 +23,35 @@ async function getJson(f: typeof fetch, url: string): Promise<unknown> {
   return res.json();
 }
 
+const EXPECTED_NETWORK = "qorechain-diana";
+
 /** Public chain registry over REST (CORS is open on the diana gateway): /qorechain/pqc/v1/account/{addr} and /kem/{addr}. */
 export function restKeyReader(rest: string, f: typeof fetch = fetch): KeyReader {
   const base = rest.replace(/\/+$/, "");
+  // The gateway must say it is diana before any key it serves is believed; a failed check is retried, never cached.
+  let network: Promise<void> | undefined;
+  const ensureNetwork = (): Promise<void> => {
+    if (!network) {
+      const mine: Promise<void> = getJson(
+        f,
+        `${base}/cosmos/base/tendermint/v1beta1/node_info`,
+      ).then((j) => {
+        const n = (j as { default_node_info?: { network?: string } }).default_node_info?.network;
+        if (n !== EXPECTED_NETWORK) {
+          throw new Error(`REST gateway reports network "${n}", not ${EXPECTED_NETWORK}`);
+        }
+      });
+      mine.catch(() => {
+        if (network === mine) network = undefined;
+      });
+      network = mine;
+    }
+    return network;
+  };
   return {
     async get(address) {
       if (!isCanonicalQorAddress(address)) throw new Error("not a canonical qor1 address");
+      await ensureNetwork();
       const [acc, kem] = await Promise.all([
         getJson(f, `${base}/qorechain/pqc/v1/account/${address}`),
         getJson(f, `${base}/qorechain/pqc/v1/kem/${address}`),

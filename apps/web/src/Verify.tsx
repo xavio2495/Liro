@@ -1,8 +1,9 @@
 import type { RecipientCard } from "@qorechain/qoreseal";
 import { useRef, useState } from "react";
-import { type Client, roomReader } from "./chain.js";
+import { type Client, readCodeHash, roomReader } from "./chain.js";
 import { CONFIG } from "./config.js";
 import type { Hex } from "./model.js";
+import { planFiles } from "./plan.js";
 import { restKeyReader } from "./rest.js";
 import { type VerifyReport, verifyEnvelope } from "./verify.js";
 
@@ -11,24 +12,31 @@ interface Files {
   body?: { name: string; bytes: Uint8Array };
   cards: RecipientCard[];
   ignored: string[];
+  errors: string[];
 }
 
-/** Sort dropped files by what they are: .envelope, .body, or a card (*.json). Anything else is listed, never guessed at. */
+/** Sort dropped files by what they are (see planFiles) and read only the ones that will be used. */
 async function classify(list: FileList | File[]): Promise<Files> {
-  const out: Files = { cards: [], ignored: [] };
-  for (const f of Array.from(list)) {
-    const bytes = new Uint8Array(await f.arrayBuffer());
-    if (f.name.endsWith(".envelope")) out.envelope = { name: f.name, bytes };
-    else if (f.name.endsWith(".body")) out.body = { name: f.name, bytes };
-    else if (f.name.endsWith(".json")) {
-      try {
-        const card = JSON.parse(new TextDecoder().decode(bytes)) as RecipientCard;
-        if (card?.version === 1 && typeof card.address === "string") out.cards.push(card);
-        else out.ignored.push(`${f.name} (not a recipient card)`);
-      } catch {
-        out.ignored.push(`${f.name} (not JSON)`);
-      }
-    } else out.ignored.push(f.name);
+  const all = Array.from(list);
+  const plan = planFiles(all.map((f) => ({ name: f.name, size: f.size })));
+  const out: Files = { cards: [], ignored: [...plan.ignored], errors: [...plan.errors] };
+  if (plan.errors.length > 0) return out;
+  const read = async (i: number) => new Uint8Array(await (all[i] as File).arrayBuffer());
+  if (plan.envelope !== undefined) {
+    out.envelope = { name: (all[plan.envelope] as File).name, bytes: await read(plan.envelope) };
+  }
+  if (plan.body !== undefined) {
+    out.body = { name: (all[plan.body] as File).name, bytes: await read(plan.body) };
+  }
+  for (const i of plan.cards) {
+    const name = (all[i] as File).name;
+    try {
+      const card = JSON.parse(new TextDecoder().decode(await read(i))) as RecipientCard;
+      if (card?.version === 1 && typeof card.address === "string") out.cards.push(card);
+      else out.ignored.push(`${name} (not a recipient card)`);
+    } catch {
+      out.ignored.push(`${name} (not JSON)`);
+    }
   }
   return out;
 }
@@ -42,20 +50,37 @@ export function Verify({ client, contract }: { client: Client; contract: Hex }) 
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const pick = useRef<HTMLInputElement>(null);
+  const isDefault = contract.toLowerCase() === CONFIG.contract.toLowerCase();
 
   async function run(list: FileList | File[]) {
     setErr(null);
     setReport(null);
     const f = await classify(list);
     setFiles(f);
+    if (f.errors.length > 0) return setErr(f.errors.join("; "));
     if (!f.envelope)
       return setErr(
         "drop the .envelope file (optionally with its .body and member card .json files)",
       );
     setBusy(true);
     try {
+      let codeHash: Hex | null = null;
+      let codeHashError: string | undefined;
+      try {
+        codeHash = await readCodeHash(client, contract);
+      } catch (e) {
+        codeHashError = (e instanceof Error ? e.message : String(e)).slice(0, 200);
+      }
+      const contractInfo = {
+        address: contract,
+        codeHash,
+        ...(codeHashError ? { codeHashError } : {}),
+        pinnedCodeHash: CONFIG.codeHash,
+        isDefault: contract.toLowerCase() === CONFIG.contract.toLowerCase(),
+      };
       setReport(
         await verifyEnvelope({
+          contract: contractInfo,
           envelopeBytes: f.envelope.bytes,
           ...(f.body ? { bodyBytes: f.body.bytes } : {}),
           cards: f.cards,
@@ -76,6 +101,13 @@ export function Verify({ client, contract }: { client: Client; contract: Hex }) 
     <>
       <section className="card">
         <h2>Verify an envelope: no secret needed</h2>
+        {!isDefault && (
+          <div className="banner err">
+            WARNING: this is not the default Liro room contract ({CONFIG.contract}). Anyone can
+            deploy a contract that vouches for any file. Results below are only trustworthy if this
+            contract's code is the pinned LiroDataRoom; the contract check says so.
+          </div>
+        )}
         <p className="note" hidden={report !== null}>
           Drop an <code>.envelope</code> file, optionally with its <code>.body</code> and members'
           card <code>.json</code> files. Everything is checked in this page against the contract and
@@ -123,15 +155,23 @@ export function Verify({ client, contract }: { client: Client; contract: Hex }) 
           <div className="verdict">
             {report.ok ? (
               <span className="badge pass">AUTHENTIC</span>
+            ) : report.partial ? (
+              <span className="badge skip">PARTIALLY VERIFIED</span>
             ) : (
               <span className="badge fail">NOT VERIFIED</span>
             )}{" "}
             <span className="note">
               {report.ok
                 ? "signed by the recorded uploader, anchored by the contract, for the member set it records"
-                : "at least one public check failed, or a required one could not be completed"}
+                : report.partial
+                  ? "nothing failed, but a required check could not be completed; do not treat this as authentic"
+                  : "at least one public check failed, or a required one could not be completed"}
             </span>
           </div>
+          <p className="note">
+            Checked against contract <code>{contract}</code>
+            {isDefault ? " (the default Liro room)." : "."}
+          </p>
           {report.checks.map((c) => (
             <div className="check" key={c.id}>
               <span className={`badge ${c.status}`}>{MARK[c.status]}</span>

@@ -29,6 +29,10 @@ export const LIMITS: ReadonlyArray<{ title: string; body: string }> = [
     body: "Only an issue date. Liro enforces a maximum age (30 days) but a card cannot be revoked inside that window.",
   },
   {
+    title: "One gateway, no light client",
+    body: "Every on-chain fact this page and the CLI use (the contract record, the key registry, the code hash) comes from one HTTPS gateway, with no light client and no second source. A compromised gateway could serve a matching forged key and record.",
+  },
+  {
     title: "Testnet only",
     body: "qorechain-diana. Nothing here has been reviewed for mainnet; custom precompiles and the qor_ RPC namespace do not exist there.",
   },

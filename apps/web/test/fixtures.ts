@@ -135,3 +135,12 @@ export const readerOf = (rec: DocRecord | null | Error): RoomReader => ({
     return rec;
   },
 });
+
+/** The contract identity of a genuine room: the code hash the page pins. Tests that need a mismatch override it. */
+const PINNED = `0x${"6d".repeat(32)}`;
+export const pinnedContract = {
+  address: "0x201182cf11d32f379ad340202b4130b1cd12dea0",
+  codeHash: PINNED,
+  pinnedCodeHash: PINNED,
+  isDefault: true,
+};

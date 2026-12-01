@@ -7,6 +7,7 @@ import {
   NOW,
   type Persona,
   persona,
+  pinnedContract,
   readerOf,
   recordFor,
   sealed,
@@ -26,6 +27,7 @@ const run = async (
   verifyEnvelope({
     envelopeBytes: s.bytes,
     reader: readerOf(rec),
+    contract: pinnedContract,
     keys: keyReader(all),
     expected: { chainId: CHAIN_ID, appId: "liro", purpose: "dataroom/doc" },
     nowMs: NOW,

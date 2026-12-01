@@ -1,6 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Audit } from "./Audit.js";
-import { type Client, makeClient, readBlockTimes, readHasAccess, readRoomEvents } from "./chain.js";
+import {
+  type Client,
+  ensureDiana,
+  makeClient,
+  readBlockTimes,
+  readHasAccess,
+  readRoomEvents,
+} from "./chain.js";
 import { CONFIG } from "./config.js";
 import { Documents } from "./Documents.js";
 import { Limits } from "./Limits.js";
@@ -57,9 +64,7 @@ export function App() {
     setBusy(true);
     setProgress("reading chain head…");
     try {
-      const chainId = await c.getChainId();
-      if (chainId !== 9800)
-        throw new Error(`RPC reports chain id ${chainId}, this explorer reads diana (9800) only`);
+      await ensureDiana(c);
       const head = await c.getBlockNumber();
       const events = await readRoomEvents(c, contract, BigInt(start), head, (d, t) =>
         setProgress(`reading logs ${d}/${t}…`),
@@ -70,7 +75,7 @@ export function App() {
       const pairs = room.documents.flatMap((d) =>
         d.grants.map((g) => [d.docId, g.recipient] as const),
       );
-      await pool(pairs, 4, async ([docId, who]) => {
+      await pool(pairs, 2, async ([docId, who]) => {
         try {
           access.set(accessKey(docId, who), await readHasAccess(c, contract, docId, who));
         } catch {

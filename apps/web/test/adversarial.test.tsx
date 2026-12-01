@@ -10,7 +10,16 @@ import { Documents } from "../src/Documents.js";
 import { Limits } from "../src/Limits.js";
 import { buildRoom, type Hex, type RoomEvent } from "../src/model.js";
 import { verifyEnvelope } from "../src/verify.js";
-import { CHAIN_ID, keyReader, NOW, persona, readerOf, recordFor, sealed } from "./fixtures.js";
+import {
+  CHAIN_ID,
+  keyReader,
+  NOW,
+  persona,
+  pinnedContract,
+  readerOf,
+  recordFor,
+  sealed,
+} from "./fixtures.js";
 
 // Reviewer-written probes for the read-only explorer: forged verification inputs, model edge cases, XSS.
 
@@ -31,6 +40,7 @@ async function run(over: Record<string, unknown> = {}) {
     report: await verifyEnvelope({
       envelopeBytes: s.bytes,
       reader: readerOf(rec),
+      contract: pinnedContract,
       keys: keyReader(everyone),
       expected,
       nowMs: NOW,

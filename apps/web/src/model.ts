@@ -92,6 +92,14 @@ const toQor = (evm: Hex): string => {
   }
 };
 
+/** Unix seconds up to the year 9999 print as ISO dates; anything later (uint64 max is the usual "never") prints as far future. */
+const YEAR_9999 = 253_402_300_799n;
+export function fmtExpiry(expiry: bigint): string {
+  if (expiry === 0n) return "no expiry";
+  if (expiry > YEAR_9999) return "never (far future)";
+  return new Date(Number(expiry) * 1000).toISOString().replace(".000Z", "Z");
+}
+
 export const shortHex = (h: string, head = 8, tail = 6): string =>
   h.length <= head + tail + 1 ? h : `${h.slice(0, head)}…${h.slice(-tail)}`;
 
@@ -141,9 +149,9 @@ export function buildRoom(events: readonly RoomEvent[], nowSec: bigint): RoomVie
         note = `issued at epoch ${g.epoch}; the room is at epoch ${current.epoch}, so it was invalidated`;
       } else if (g.expiry !== 0n && nowSec > g.expiry) {
         status = "expired";
-        note = `expired at ${new Date(Number(g.expiry) * 1000).toISOString()}`;
+        note = `expired at ${fmtExpiry(g.expiry)}`;
       } else if (g.expiry !== 0n) {
-        note = `granted at epoch ${g.epoch}, expires ${new Date(Number(g.expiry) * 1000).toISOString()}`;
+        note = `granted at epoch ${g.epoch}, expires ${fmtExpiry(g.expiry)}`;
       }
       grants.push({
         recipient: g.recipient,
@@ -192,7 +200,7 @@ export function buildRoom(events: readonly RoomEvent[], nowSec: bigint): RoomVie
           return {
             ...base,
             actor: toQor(e.recipient),
-            detail: `epoch ${e.epoch}, ${e.expiry === 0n ? "no expiry" : `expires ${new Date(Number(e.expiry) * 1000).toISOString()}`}`,
+            detail: `epoch ${e.epoch}, ${e.expiry === 0n ? "no expiry" : `expires ${fmtExpiry(e.expiry)}`}`,
           };
         case "Accessed":
           return {

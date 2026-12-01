@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildRoom, type Hex, type RoomEvent } from "../src/model.js";
+import { buildRoom, fmtExpiry, type Hex, type RoomEvent } from "../src/model.js";
 
 const DOC = `0x${"d0".repeat(32)}` as Hex;
 const OWNER = "0xa4E3295b61c1F40F1718d19ce37E86e5cA6D820E" as Hex;
@@ -124,5 +124,34 @@ describe("documents, epochs and audit trail", () => {
 
   it("no events, no documents", () => {
     expect(buildRoom([], NOW)).toEqual({ documents: [], audit: [] });
+  });
+});
+
+describe("expiry formatting never crashes the room", () => {
+  it("0 is no expiry, a normal time is an ISO date, and anything past year 9999 is far future", () => {
+    expect(fmtExpiry(0n)).toBe("no expiry");
+    expect(fmtExpiry(1_800_000_000n)).toBe("2027-01-15T08:00:00Z");
+    expect(fmtExpiry(253_402_300_799n)).toBe("9999-12-31T23:59:59Z");
+    for (const e of [253_402_300_800n, 8_640_000_000_001n, 10n ** 13n, 2n ** 64n - 1n]) {
+      expect(fmtExpiry(e)).toBe("never (far future)");
+    }
+  });
+
+  it("a uint64-max 'never expires' grant renders as live with a readable note, in the grant and the audit log", () => {
+    const events: RoomEvent[] = [registered(1, 0n), granted(2, ALICE, 0n, 2n ** 64n - 1n)];
+    const room = buildRoom(events, NOW);
+    const g = room.documents[0]?.grants[0];
+    expect(g?.status).toBe("live");
+    expect(g?.note).toMatch(/never \(far future\)/);
+    expect(room.audit[0]?.detail).toMatch(/never \(far future\)/);
+  });
+
+  it("an enormous expiry that is already past 'now' cannot be expired, and one in the past still is", () => {
+    expect(grantOf([registered(1, 0n), granted(2, ALICE, 0n, 2n ** 64n - 1n)], ALICE)?.status).toBe(
+      "live",
+    );
+    expect(grantOf([registered(1, 0n), granted(2, ALICE, 0n, NOW - 1n)], ALICE)?.note).toMatch(
+      /expired at 20/,
+    );
   });
 });

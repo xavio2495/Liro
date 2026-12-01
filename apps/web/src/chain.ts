@@ -4,9 +4,11 @@ import {
   createPublicClient,
   hexToBytes,
   http,
+  keccak256,
   type PublicClient,
 } from "viem";
 import { ROOM_ABI } from "./abi.js";
+import { CONFIG } from "./config.js";
 import type { Hex, RoomEvent } from "./model.js";
 import type { DocRecord, RoomReader } from "./verify.js";
 
@@ -17,7 +19,36 @@ const MAX_WINDOWS = 400;
 export type Client = PublicClient;
 
 export function makeClient(evmRpc: string): Client {
-  return createPublicClient({ transport: http(evmRpc, { fetchOptions: { redirect: "error" } }) });
+  return createPublicClient({
+    transport: http(evmRpc, {
+      fetchOptions: { redirect: "error" },
+      // the public gateway answers 503 "too many concurrent requests" under load: back off and retry
+      retryCount: 6,
+      retryDelay: 400,
+    }),
+  });
+}
+
+const dianaChecked = new WeakMap<Client, Promise<void>>();
+/** Every read path calls this first: an RPC that is not diana (EVM chain 9800) is refused, whichever tab asked. */
+export function ensureDiana(client: Client): Promise<void> {
+  let p = dianaChecked.get(client);
+  if (!p) {
+    const mine: Promise<void> = client.getChainId().then((id) => {
+      if (id !== CONFIG.evmChainId) {
+        throw new Error(
+          `RPC reports chain id ${id}; this explorer reads diana (${CONFIG.evmChainId}) only`,
+        );
+      }
+    });
+    mine.catch(() => {
+      // a failed check is retried next time, never cached
+      if (dianaChecked.get(client) === mine) dianaChecked.delete(client);
+    });
+    dianaChecked.set(client, mine);
+    p = mine;
+  }
+  return p;
 }
 
 const eventItems = ROOM_ABI.filter((i) => i.type === "event");
@@ -29,6 +60,7 @@ export async function readRoomEvents(
   toBlock: bigint,
   onProgress?: (done: number, total: number) => void,
 ): Promise<RoomEvent[]> {
+  await ensureDiana(client);
   if (fromBlock > toBlock) return [];
   const total = Number((toBlock - fromBlock) / SPAN) + 1;
   if (total > MAX_WINDOWS) {
@@ -109,6 +141,7 @@ export async function readHasAccess(
   docId: Hex,
   who: Hex,
 ): Promise<boolean> {
+  await ensureDiana(client);
   return client.readContract({
     address: contract,
     abi: ROOM_ABI,
@@ -121,11 +154,12 @@ export async function readBlockTimes(
   client: Client,
   blocks: readonly bigint[],
 ): Promise<Map<bigint, bigint>> {
+  await ensureDiana(client);
   const out = new Map<bigint, bigint>();
   const todo = [...new Set(blocks)].slice(-60); // newest 60 distinct blocks keep the gateway happy
-  for (let i = 0; i < todo.length; i += 6) {
+  for (let i = 0; i < todo.length; i += 3) {
     await Promise.all(
-      todo.slice(i, i + 6).map(async (n) => {
+      todo.slice(i, i + 3).map(async (n) => {
         try {
           out.set(n, (await client.getBlock({ blockNumber: n })).timestamp);
         } catch {
@@ -140,6 +174,7 @@ export async function readBlockTimes(
 export function roomReader(client: Client, contract: Hex): RoomReader {
   return {
     async getDocument(docId): Promise<DocRecord | null> {
+      await ensureDiana(client); // the Verify tab reads through here, so it is guarded too
       try {
         const [uploader, manifestHash, bodyHash, uri, memberSetDigest, epoch] =
           await client.readContract({
@@ -169,4 +204,11 @@ export function roomReader(client: Client, contract: Hex): RoomReader {
       }
     },
   };
+}
+
+/** keccak256 of the runtime code at `contract`, or null if there is no code there. */
+export async function readCodeHash(client: Client, contract: Hex): Promise<Hex | null> {
+  await ensureDiana(client);
+  const code = await client.getCode({ address: contract });
+  return !code || code === "0x" ? null : keccak256(code);
 }
