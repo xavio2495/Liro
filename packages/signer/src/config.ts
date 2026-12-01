@@ -75,3 +75,38 @@ export function scrubbedEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.Proces
   const { QORE_MNEMONIC: _drop, ...rest } = env;
   return rest;
 }
+
+/**
+ * Published BIP-39 test mnemonics. Their accounts exist on real networks, funded and used by strangers (the all-"abandon"
+ * account on diana held 713,888 uqor and a window of its own when checked), so a transaction signed with one would
+ * move someone else's funds. Dry runs with them are fine (the tests rely on that); sending is refused.
+ */
+const TEST_VECTORS = new Set([
+  "legal winner thank year wave sausage worth useful legal winner thank yellow",
+  "letter advice cage absurd amount doctor acoustic avoid letter advice cage above",
+  "zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo wrong",
+  // Hardhat / Foundry (anvil) default development mnemonic: its accounts are funded and drained on every public chain
+  "test test test test test test test test test test test junk",
+]);
+
+export function isKnownTestMnemonic(mnemonic: string): boolean {
+  const words = normalise(mnemonic)?.toLowerCase().split(" ") ?? [];
+  if (TEST_VECTORS.has(words.join(" "))) return true;
+  // the "abandon ... about/agent/art" and "zoo ... vote/wrong" families of every length
+  const body = words.slice(0, -1);
+  return (
+    body.length >= 11 && (body.every((w) => w === "abandon") || body.every((w) => w === "zoo"))
+  );
+}
+
+/** The mnemonic for a command that signs: a dry run may use anything, a live send never a published test vector. */
+export function readSigningMnemonic(live: boolean, env: NodeJS.ProcessEnv = process.env): string {
+  const m = readMnemonic(env);
+  if (live && isKnownTestMnemonic(m)) {
+    throw new SignerError(
+      "TEST_MNEMONIC",
+      "QORE_MNEMONIC is a published BIP-39 test mnemonic: its account is real and belongs to strangers, so nothing is sent with it (dry runs are fine). Make your own with init-persona.",
+    );
+  }
+  return m;
+}

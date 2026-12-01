@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { generateMnemonic } from "@qorechain/sdk";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import type { ChainState } from "../src/chain.js";
 import { assertStepAllowed, broadcast, buildPlan, dryRun } from "../src/flow.js";
@@ -97,7 +98,8 @@ describe("close-window on the built CLI", () => {
   });
 
   it("even with --broadcast it fails closed when the chain cannot be read (nothing is closed)", () => {
-    const r = run(["close-window", "--broadcast"], { QORE_MNEMONIC: MNEMONIC });
+    // a fresh mnemonic of our own: a published test vector is refused earlier (see test-mnemonic.test.ts)
+    const r = run(["close-window", "--broadcast"], { QORE_MNEMONIC: generateMnemonic(128) });
     expect(r.status).toBe(1);
     expect(r.stdout).not.toMatch(/txHash|"sender"/);
   });

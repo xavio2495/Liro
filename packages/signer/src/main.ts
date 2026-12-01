@@ -8,7 +8,7 @@ import { bytesToHex } from "viem";
 import { type ArgSpec, type Parsed, parseArgs, parseWindow } from "./args.js";
 import { issueCard, parseMaxAgeDays, verifyCardAgainstChain } from "./card.js";
 import { assertQorAddress, readChainState, readKeyState } from "./chain.js";
-import { networkFromEnv, readMnemonic, SignerError } from "./config.js";
+import { networkFromEnv, readMnemonic, readSigningMnemonic, SignerError } from "./config.js";
 import {
   assertCodeHash,
   assertDeployWindow,
@@ -76,8 +76,8 @@ async function contractTx(call: RoomCall, live: boolean, p: Parsed, expectedUplo
     ...(p.options.get("--fee-mode") ? { feeMode: p.options.get("--fee-mode") as string } : {}),
   });
   const net = networkFromEnv();
+  const id = await deriveIdentity(readSigningMnemonic(live));
   await assertDianaEndpoints(net);
-  const id = await deriveIdentity(readMnemonic());
   if (expectedUploader && expectedUploader !== id.address) {
     // The contract records msg.sender as the uploader; the envelope names its own. They must agree.
     throw new SignerError(
@@ -91,10 +91,10 @@ async function contractTx(call: RoomCall, live: boolean, p: Parsed, expectedUplo
 async function txStep(step: Step, p: Parsed, extra: ExtraOpts = {}) {
   const net = networkFromEnv();
   // The mnemonic is read BEFORE any network call: a missing one is a usage error (exit 2), not "the chain is down".
-  const id = await deriveIdentity(readMnemonic());
+  const live = p.flags.has("--broadcast");
+  const id = await deriveIdentity(readSigningMnemonic(live));
   await assertDianaEndpoints(net);
   const state = await readChainState(net, id.address);
-  const live = p.flags.has("--broadcast");
   let wouldRefuse: string | undefined;
   try {
     assertStepAllowed(step, state, id);
@@ -254,8 +254,8 @@ async function main(argv: string[]) {
     case "deploy": {
       const p = parseArgs(args, { flags: ["--broadcast", "--force"], options: ["--fee-mode"] });
       const net = networkFromEnv();
+      const id = await deriveIdentity(readSigningMnemonic(p.flags.has("--broadcast")));
       await assertDianaEndpoints(net);
-      const id = await deriveIdentity(readMnemonic());
       const { bytecode, sha256 } = readBytecode();
       const plan = await planDeploy(net, id, bytecode, parseFeeMode(p.options.get("--fee-mode")));
       const check = await assertDeployWindow(net, id, plan);
