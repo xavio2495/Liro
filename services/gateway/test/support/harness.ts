@@ -56,6 +56,13 @@ export function makeHarness(
     PUBLIC_BASE_URL: "http://gw.test",
     ALLOWED_ORIGINS: APP_ORIGIN,
     MAX_BLOB_BYTES: String(64 * 1024 * 1024),
+    // generous by default: tests that exercise a limit set their own
+    ANON_UPLOADS_PER_HOUR: "100000",
+    ANON_OPEN_UPLOADS: "1000",
+    ANON_BYTES_PER_DAY: String(1024 ** 4),
+    ANON_PENDING_BYTES: String(1024 ** 4),
+    GLOBAL_UPLOADS_PER_MINUTE: "1000000",
+    PUBLIC_REQUESTS_PER_MINUTE: "1000000",
     ...(o.s3
       ? {
           STORAGE: "s3",
@@ -81,6 +88,7 @@ export function makeHarness(
       })
     : undefined;
   const gw = createGateway(config, {
+    peerAddress: (c) => c.req.header("x-test-peer") ?? "198.51.100.1",
     clock,
     store: new SqliteStore(":memory:"),
     ...(s3 ? { fetch: s3.fetch as typeof fetch } : {}),

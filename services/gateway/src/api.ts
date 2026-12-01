@@ -51,8 +51,17 @@ export interface InitBlob {
 
 export interface InitUploadRequest {
   blobs: InitBlob[];
-  /** bytes32 hex. */
+  /** bytes32 (64 lowercase hex, no 0x). */
   roomId?: string;
+  /** Solution of a GET /v1/pow challenge; required for anonymous uploads when proof of work is on. */
+  pow?: { challenge: string; x: string };
+}
+
+export interface PowChallengeResponse {
+  challenge: string;
+  /** Leading zero bits of SHA-256(challenge + ":" + x) the solution needs. */
+  difficulty: number;
+  expiresAt: number;
 }
 
 export interface InitBlobResponse {

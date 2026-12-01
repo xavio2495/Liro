@@ -1,8 +1,11 @@
 // HTTP layer (Hono). Handlers only parse, authenticate the capability header and call the service.
 
 import { randomBytes } from "node:crypto";
+import { getConnInfo } from "@hono/node-server/conninfo";
 import type { Context } from "hono";
 import { Hono } from "hono";
+import type { AbuseGuard } from "./abuse.js";
+import { type ClientId, resolveClient } from "./clientip.js";
 import type { Config } from "./config.js";
 import type { DocService } from "./docs.js";
 import { ApiError, notFound } from "./errors.js";
@@ -74,6 +77,9 @@ function bearer(c: Context): string {
 export interface AppDeps {
   service: GatewayService;
   docs: DocService;
+  guard: AbuseGuard;
+  /** The socket address of the caller. Defaults to the Node socket; tests inject one. */
+  peerAddress?: (c: Context) => string | undefined;
   storage: BlobStorage;
   config: Config;
   log?: (event: string, fields?: Record<string, string | number>) => void;
@@ -81,7 +87,20 @@ export interface AppDeps {
 
 export function createApp(d: AppDeps): Hono {
   const app = new Hono();
-  const { service, docs, config } = d;
+  const { service, docs, config, guard } = d;
+  const peerOf =
+    d.peerAddress ??
+    ((c: Context) => {
+      try {
+        return getConnInfo(c).remote.address;
+      } catch {
+        return undefined;
+      }
+    });
+  const clientOf = (c: Context): ClientId =>
+    resolveClient(peerOf(c), c.req.header("x-forwarded-for"), config.trustedCidrs);
+  /** Throttle for the cheap public endpoints. */
+  const throttle = (c: Context): void => guard.rate(clientOf(c));
   const origins = new Set(config.allowedOrigins);
   const log = d.log ?? (() => {});
 
@@ -146,11 +165,21 @@ export function createApp(d: AppDeps): Hono {
     }
   });
 
-  app.get("/v1/config", (c) => c.json(service.publicConfig(storageOrigins(config))));
+  app.get("/v1/config", (c) => {
+    throttle(c);
+    return c.json(service.publicConfig(storageOrigins(config)));
+  });
+  app.get("/v1/pow", (c) => {
+    throttle(c);
+    const size = c.req.query("size");
+    if (size !== undefined && !/^\d{1,15}$/.test(size))
+      throw new ApiError("BAD_REQUEST", "bad size");
+    return c.json(guard.issuePow(size === undefined ? 0 : Number(size)));
+  });
 
   // ---- uploads ----
   app.post("/v1/uploads", async (c) =>
-    c.json(await service.initUpload(parseInit(await readJson(c))), 201),
+    c.json(await service.initUpload(parseInit(await readJson(c)), { client: clientOf(c) }), 201),
   );
   app.get("/v1/uploads/:id", async (c) =>
     c.json(await service.uploadStatus(c.req.param("id"), bearer(c))),
@@ -179,10 +208,14 @@ export function createApp(d: AppDeps): Hono {
   });
 
   // ---- blobs ----
-  app.post("/v1/blobs/:blobId/token", async (c) =>
-    c.json(await service.mintToken(c.req.param("blobId"), parseToken(await readJson(c)))),
-  );
-  app.get("/v1/blobs/:blobId/meta", async (c) => c.json(await service.meta(c.req.param("blobId"))));
+  app.post("/v1/blobs/:blobId/token", async (c) => {
+    throttle(c);
+    return c.json(await service.mintToken(c.req.param("blobId"), parseToken(await readJson(c))));
+  });
+  app.get("/v1/blobs/:blobId/meta", async (c) => {
+    throttle(c);
+    return c.json(await service.meta(c.req.param("blobId")));
+  });
   app.delete("/v1/blobs/:blobId", async (c) => {
     await service.deleteBlob(c.req.param("blobId"), bearer(c));
     return c.body(null, 204);
@@ -193,10 +226,12 @@ export function createApp(d: AppDeps): Hono {
   });
 
   // ---- documents by docId (SPEC-SERVICES §2.6) ----
-  app.get("/v1/d/:docId", async (c) =>
-    c.json(await docs.resolve(parseDocId(c.req.param("docId")))),
-  );
+  app.get("/v1/d/:docId", async (c) => {
+    throttle(c);
+    return c.json(await docs.resolve(parseDocId(c.req.param("docId"))));
+  });
   const publicBytes = (which: "envelope" | "roster") => async (c: Context) => {
+    throttle(c);
     const q = c.req.query("epoch");
     if (q !== undefined && !/^\d{1,7}$/.test(q)) throw new ApiError("BAD_REQUEST", "bad epoch");
     const r = await docs.blobOf(

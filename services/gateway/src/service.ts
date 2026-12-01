@@ -1,5 +1,6 @@
 // Gateway logic, independent of HTTP. Everything here handles ciphertext metadata and capability hashes only.
 import { createHash } from "node:crypto";
+import type { AbuseGuard } from "./abuse.js";
 import type {
   CompleteRequest,
   CompleteResponse,
@@ -15,6 +16,7 @@ import type {
   TokenResponse,
   UploadStatusResponse,
 } from "./api.js";
+import type { ClientId } from "./clientip.js";
 import type { Clock } from "./clock.js";
 import type { Config } from "./config.js";
 import { BLOB_ID_RE, hashToken, randomBytesB64u, randomId, safeEqual } from "./crypto.js";
@@ -40,6 +42,8 @@ export interface ServiceDeps {
   config: Config;
   policy?: AccessPolicy;
   roomPolicy?: RoomPolicy;
+  /** Admission control for anonymous uploads (PoW, quotas, pools). Absent in unit tests that do not need it. */
+  guard?: AbuseGuard;
   /** `isPaddedSize(role, size)` from the envelope package once it exists. Required when ENFORCE_PADDED_SIZES=true. */
   sizePolicy?: (role: BlobRole, size: number) => boolean;
   log?: Log;
@@ -57,6 +61,7 @@ export class GatewayService {
   private readonly roomPolicy: RoomPolicy | undefined;
   private readonly sizePolicy: ((role: BlobRole, size: number) => boolean) | undefined;
   private readonly log: Log;
+  private readonly guard: AbuseGuard | undefined;
   private verifyRunning = false;
   private verifyActive = 0;
   private readonly verifyWaiters: (() => void)[] = [];
@@ -70,6 +75,7 @@ export class GatewayService {
     this.roomPolicy = d.roomPolicy;
     this.sizePolicy = d.sizePolicy;
     this.log = d.log ?? (() => {});
+    this.guard = d.guard;
     if (d.config.limits.enforcePaddedSizes && !d.sizePolicy) {
       throw new Error(
         "ENFORCE_PADDED_SIZES=true needs a sizePolicy (isPaddedSize from the envelope package)",
@@ -88,7 +94,7 @@ export class GatewayService {
       defaultTtlDays: l.defaultTtlDays,
       downloadSessionTtl: l.downloadSessionTtl,
       storageOrigins,
-      powRequired: false,
+      powRequired: this.guard?.powEnabled ?? false,
     };
   }
 
@@ -117,7 +123,7 @@ export class GatewayService {
 
   async initUpload(
     req: InitUploadRequest,
-    ctx: { ipKey?: string } = {},
+    ctx: { client?: ClientId } = {},
   ): Promise<InitUploadResponse> {
     const l = this.cfg.limits;
     if (req.blobs.length > MAX_BLOBS_PER_UPLOAD)
@@ -142,6 +148,10 @@ export class GatewayService {
         throw new ApiError("BAD_REQUEST", "duplicate verifier");
     }
 
+    // Admission control (proof of work, quotas, capacity) before anything is created.
+    const total = req.blobs.reduce((a, b) => a + b.size, 0);
+    if (this.guard && ctx.client) await this.guard.admitUpload(ctx.client, total, req.pow);
+
     const now = this.clock.now();
     const uploadId = randomId();
     const uploadCap = randomBytesB64u(32);
@@ -152,7 +162,7 @@ export class GatewayService {
       createdAt: now,
       expiresAt: now + l.uploadSessionTtl,
       roomId: req.roomId ?? null,
-      ipKey: ctx.ipKey ?? null,
+      ipKey: this.guard && ctx.client ? this.guard.tag(ctx.client) : null,
     };
 
     const rows: BlobRow[] = [];

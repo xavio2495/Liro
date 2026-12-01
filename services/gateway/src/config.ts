@@ -1,6 +1,8 @@
 // Environment-only configuration, parsed once. A bad or contradictory value stops the process (never a silent default
 // for a security setting). Every secret also has a <NAME>_FILE form for Docker secrets.
 import { readFileSync } from "node:fs";
+import type { AbuseConfig } from "./abuse.js";
+import { type Cidr, parseCidr } from "./clientip.js";
 
 export class ConfigError extends Error {
   constructor(message: string) {
@@ -33,6 +35,9 @@ export interface Config {
   publicBaseUrl: string;
   allowedOrigins: string[];
   trustedProxies: string[];
+  /** Parsed form of `trustedProxies`. */
+  trustedCidrs: Cidr[];
+  abuse: AbuseConfig;
   /** Network label returned by the resolve endpoint. */
   networkId: string;
   dataDir: string;
@@ -191,6 +196,13 @@ export function parseConfig(env: Env): Config {
   if (Math.ceil(maxBlobBytes / partSize) > maxParts)
     throw new ConfigError("MAX_BLOB_BYTES needs more than 10,000 parts at this PART_SIZE");
 
+  const trustedProxies = list(env, "TRUSTED_PROXIES");
+  const trustedCidrs = trustedProxies.map((p) => {
+    const c = parseCidr(p);
+    if (!c) throw new ConfigError(`TRUSTED_PROXIES has an invalid entry: ${p}`);
+    return c;
+  });
+
   const ttlDays = { drop: [1, 3, 7, 15, 30], room: [90, 180, 365] };
   const defaultTtlDays = int(env, "DEFAULT_TTL_DAYS", 7, 1, 30);
   if (!ttlDays.drop.includes(defaultTtlDays))
@@ -203,7 +215,20 @@ export function parseConfig(env: Env): Config {
     metricsAddr: read(env, "METRICS_ADDR") ?? "127.0.0.1:9464",
     publicBaseUrl,
     allowedOrigins,
-    trustedProxies: list(env, "TRUSTED_PROXIES"),
+    trustedProxies,
+    trustedCidrs,
+    abuse: {
+      powBits: int(env, "POW_BITS", profile === "production" ? 16 : 0, 0, 28),
+      bytesPerDay: int(env, "ANON_BYTES_PER_DAY", 2 * 1024 * MIB, 1, Number.MAX_SAFE_INTEGER),
+      uploadsPerHour: int(env, "ANON_UPLOADS_PER_HOUR", 30, 1, 100_000),
+      openUploads: int(env, "ANON_OPEN_UPLOADS", 4, 1, 1000),
+      pendingBytes: int(env, "ANON_PENDING_BYTES", 4 * 1024 * MIB, 1, Number.MAX_SAFE_INTEGER),
+      aggregateMultiplier: int(env, "AGGREGATE_MULTIPLIER", 8, 1, 1000),
+      globalUploadsPerMinute: int(env, "GLOBAL_UPLOADS_PER_MINUTE", 300, 1, 1_000_000),
+      publicRequestsPerMinute: int(env, "PUBLIC_REQUESTS_PER_MINUTE", 120, 1, 1_000_000),
+      maxTotalBytes: int(env, "MAX_TOTAL_BYTES", 0, 0, Number.MAX_SAFE_INTEGER),
+      anonymousShare: int(env, "ANON_POOL_PERCENT", 50, 1, 100) / 100,
+    },
     networkId: read(env, "NETWORK_ID") ?? "qorechain-diana",
     dataDir: read(env, "DATA_DIR") ?? "./data",
     storage,

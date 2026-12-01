@@ -54,7 +54,7 @@ function hex64(v: unknown, what: string): string {
 }
 
 export function parseInit(body: unknown, maxBlobs = 16): InitUploadRequest {
-  const o = rec(body, "request", ["blobs", "roomId"]);
+  const o = rec(body, "request", ["blobs", "roomId", "pow"]);
   const blobs = arr(o.blobs, "blobs", maxBlobs).map((b, i): InitBlob => {
     const r = rec(b, `blobs[${i}]`, [
       "role",
@@ -89,6 +89,13 @@ export function parseInit(body: unknown, maxBlobs = 16): InitUploadRequest {
   });
   if (blobs.length === 0) bad("blobs must not be empty");
   const out: InitUploadRequest = { blobs };
+  if (o.pow !== undefined) {
+    const p = rec(o.pow, "pow", ["challenge", "x"]);
+    if (typeof p.challenge !== "string" || p.challenge.length > 256)
+      bad("pow.challenge is invalid");
+    if (typeof p.x !== "string" || p.x.length > 64) bad("pow.x is invalid");
+    out.pow = { challenge: p.challenge as string, x: p.x as string };
+  }
   if (o.roomId !== undefined) {
     if (typeof o.roomId !== "string" || !HEX64.test(o.roomId))
       bad("roomId must be 64 lowercase hex characters");

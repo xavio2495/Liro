@@ -129,6 +129,11 @@ export interface GatewayStore {
   pendingEvents(limit: number): Promise<OutboxEvent[]>;
   markDelivered(seqs: number[], at: number): Promise<void>;
   totalReadyBytes(): Promise<number>;
+  /** Bytes held in a lifecycle class (pending, ready or withdrawn): the capacity pools. */
+  totalBytes(blobClass: BlobClass): Promise<number>;
+  countOpenUploads(ipTag: string): Promise<number>;
+  /** Bytes declared by blobs of this client's open uploads that are not finished. */
+  pendingBytes(ipTag: string): Promise<number>;
   /** Candidates are keyed by (docId, epoch, manifestHash, uploadId). `full` when the per-docId cap is reached. */
   insertDoc(row: DocRow, maxCandidates: number): Promise<"created" | "exists" | "full">;
   getDocRows(docId: string): Promise<DocRow[]>;
@@ -348,7 +353,10 @@ export class SqliteStore implements GatewayStore {
   }
 
   async setUploadState(id: string, state: UploadState): Promise<void> {
-    this.db.prepare("UPDATE uploads SET state = ? WHERE id = ?").run(state, id);
+    // The client tag is only kept while an upload is open.
+    if (state === "open")
+      this.db.prepare("UPDATE uploads SET state = ? WHERE id = ?").run(state, id);
+    else this.db.prepare("UPDATE uploads SET state = ?, ip_key = NULL WHERE id = ?").run(state, id);
   }
 
   async getBlobsByUpload(uploadId: string): Promise<BlobRow[]> {
@@ -664,6 +672,32 @@ export class SqliteStore implements GatewayStore {
       .prepare("DELETE FROM docs WHERE state = 'unanchored' AND expires_at <= ?")
       .run(now);
     return Number(r.changes);
+  }
+
+  async totalBytes(blobClass: BlobClass): Promise<number> {
+    const r = this.db
+      .prepare(
+        "SELECT COALESCE(SUM(size), 0) AS n FROM blobs WHERE blob_class = ? AND state IN ('pending','verifying','ready','withdrawn','expiring')",
+      )
+      .get(blobClass) as { n: number };
+    return r.n;
+  }
+
+  async countOpenUploads(ipTag: string): Promise<number> {
+    const r = this.db
+      .prepare("SELECT COUNT(*) AS n FROM uploads WHERE state = 'open' AND ip_key = ?")
+      .get(ipTag) as { n: number };
+    return r.n;
+  }
+
+  async pendingBytes(ipTag: string): Promise<number> {
+    const r = this.db
+      .prepare(
+        `SELECT COALESCE(SUM(b.size), 0) AS n FROM blobs b JOIN uploads u ON u.id = b.upload_id
+         WHERE u.state = 'open' AND u.ip_key = ? AND b.state = 'pending'`,
+      )
+      .get(ipTag) as { n: number };
+    return r.n;
   }
 
   close(): void {

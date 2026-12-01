@@ -4,14 +4,15 @@
 
 /** Role bits (draft): UPLOADER 1, GRANTOR 2, GUARDIAN 4, RELAYER 8. */
 export const ROLE = { UPLOADER: 1, GRANTOR: 2, GUARDIAN: 4, RELAYER: 8 } as const;
-/** Room flag bits (draft). */
+/** Room flag bits (16-bit, per the contract draft). */
 export const ROOM_FLAG = {
   PUBLIC_ROSTER: 1,
   PUBLIC_ATTESTATION: 2,
   CHAT_EVENTS: 4,
   RECEIPTS_REQUIRED: 8,
-  MIGRATED: 1 << 30,
-  PAUSED: 2 ** 31,
+  ADMIN_CONFIRM: 16,
+  MIGRATED: 1 << 14,
+  PAUSED: 1 << 15,
 } as const;
 
 export interface DocumentRecord {
@@ -33,8 +34,8 @@ export interface ChainReader {
   /** Revocation timestamps per leaf (0 = not revoked). */
   isRevoked(roomId: string, docId: string, leaves: string[]): Promise<bigint[]>;
   /**
-   * The manifest hash anchored at a given epoch, or null. `getDocument` only holds the latest epoch; older epochs come
-   * from the DocumentAnchored events (indexer or logs). Optional: a reader without it can only confirm the latest epoch.
+   * The manifest hash anchored at a given epoch, or null (contract `anchorAt(roomId, docId, epoch)`: the contract keeps
+   * every epoch's hash on chain, so this never depends on logs). Optional only for readers that predate it.
    */
   getAnchoredHash?(roomId: string, docId: string, epoch: number): Promise<string | null>;
   roleOf(roomId: string, account: string): Promise<number>;
