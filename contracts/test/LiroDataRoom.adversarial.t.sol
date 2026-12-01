@@ -266,7 +266,7 @@ contract LiroDataRoomAdversarialTest is Test {
         assertEq(l.length, 1);
         assertEq(l[0].topics[0], keccak256("GrantIssued(bytes32,address,bytes32,string,uint64,uint64)"));
         (bytes32 bh, string memory u, uint64 ep, uint64 ex) = abi.decode(l[0].data, (bytes32, string, uint64, uint64));
-        (, , bytes32 sbh, string memory su,, uint64 sep) = room.getDocument(DOC);
+        (,, bytes32 sbh, string memory su,, uint64 sep) = room.getDocument(DOC);
         assertEq(bh, sbh);
         assertEq(u, su);
         assertEq(ep, sep);
@@ -286,15 +286,15 @@ contract LiroDataRoomAdversarialTest is Test {
     // ---- register validation ----
     function test_registerRejectsZeroFields() public {
         vm.expectRevert(LiroDataRoom.EmptyField.selector);
-        room.registerDocument(0, MAN, BODY, URI, SET1,0);
+        room.registerDocument(0, MAN, BODY, URI, SET1, 0);
         vm.expectRevert(LiroDataRoom.EmptyField.selector);
-        room.registerDocument(DOC, MAN, 0, URI, SET1,0);
+        room.registerDocument(DOC, MAN, 0, URI, SET1, 0);
         vm.expectRevert(LiroDataRoom.EmptyField.selector);
-        room.registerDocument(DOC, MAN, BODY, URI, 0,0);
+        room.registerDocument(DOC, MAN, BODY, URI, 0, 0);
         vm.expectRevert(LiroDataRoom.EmptyField.selector);
-        room.registerDocument(DOC, MAN, BODY, "", SET1,0);
+        room.registerDocument(DOC, MAN, BODY, "", SET1, 0);
         vm.expectRevert(LiroDataRoom.EmptyField.selector);
-        room.registerDocument(DOC, 0, BODY, URI, SET1,0);
+        room.registerDocument(DOC, 0, BODY, URI, SET1, 0);
     }
 
     // follow-up: uploader + manifestHash recorded and updated on rotation
