@@ -1,0 +1,24 @@
+{
+  "chainId": "qorechain-diana",
+  "evmChainId": 9800,
+  "contract": "0x201182cf11d32f379ad340202b4130b1cd12dea0",
+  "contractCodeHash": "0x6deea3c07a31766623ca578b9a0a10a614b5ecdecf37e337e126dfa7d9e8619c",
+  "docId": "0x83321acf2317eb48c0277a1bfa38537ccf629c37a2007ba34ad400c127429e16",
+  "epoch": 1,
+  "uri": "liro:body/1f448bb10829af17a2ed4e92e4962086f00adb0999c233e29a42f11817ddd4cd",
+  "manifestHash": "0xe87d0b23468e2c30ac442f4a0f45ed5c92bbf98bd7bb6146e9cc06ff6a7e45e5",
+  "uploader": "qor15n3jjkmpc86q79cc6xwwxl5xuh9xmqswzvwvwt",
+  "members": {
+    "owner": "qor15n3jjkmpc86q79cc6xwwxl5xuh9xmqswzvwvwt",
+    "alice": "qor1lgwn74jvwlqymec04gk2myzqmyl989fz84zx94",
+    "bob": "qor1z87d39cs9eqqh5mkrgw9y0g2a4tcudjx69f5fk"
+  },
+  "outsider": "qor16w5p2cngfumcra2d7yrgzc6960l5ewrz47z3jl",
+  "txs": {
+    "deploy": "0xbcdefa32a595ea9e670158a7ffd6e661c254c97309c54ae6ca29ea05bbfb3ea4",
+    "registerDocumentEpoch1": "0x7aca579daf4201711beb1795c3994d1cfee029fe143ebff3e5aa81a601bf4115",
+    "grantEpoch1": "0x11982a9ecbb4145bfd3652cdbfe0d1662cec14ab284d4b22a8f1b4bd8687c23f",
+    "aliceRecordAccess": "0x776dd4f52fa08a5c8cdcc7be59eacc02405aebeda632f5f5fad186f66ed898b2"
+  },
+  "open": "node --env-file=<persona env> packages/signer/dist/cli.js open demo-room/doc-83321acf2317eb48-epoch1.envelope --doc 0x83321acf2317eb48c0277a1bfa38537ccf629c37a2007ba34ad400c127429e16"
+}
