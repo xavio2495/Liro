@@ -12,8 +12,7 @@
 
 	const path = $derived(page.url.pathname);
 	// the docs entry stays active on every docs page; clicking the active entry closes the tile
-	const isActive = (href: string) =>
-		href === '/docs/' ? path.startsWith('/docs/') : path === href;
+	const isActive = (href: string) => path === href || (href !== '/' && path.startsWith(href));
 </script>
 
 <nav class="notch" class:in={boot.ready} aria-label="Primary">

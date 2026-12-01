@@ -1,0 +1,130 @@
+// What the Verify page does, without the page: sort the dropped files, validate the card age, and run the public
+// checks from @liro/envelope against the contract and the key registry. Plain functions, so they are tested without a
+// browser and can move into a Web Worker as they are.
+import {
+	CARD_AGE,
+	type ContractInfo,
+	pinnedContractInfo,
+	type KeyReader,
+	type RoomReader,
+	type VerifyReport,
+	verifyEnvelopePublic
+} from '@liro/envelope';
+import type { RecipientCard } from '@qorechain/qoreseal';
+import { CONFIG } from './config.ts';
+import { planFiles } from './plan.ts';
+
+export interface Dropped {
+	envelope?: { name: string; bytes: Uint8Array };
+	body?: { name: string; bytes: Uint8Array };
+	cards: RecipientCard[];
+	ignored: string[];
+	errors: string[];
+}
+
+/** Sort dropped files by what they are (see planFiles) and read only the ones that will be used. */
+export async function readDropped(list: readonly File[]): Promise<Dropped> {
+	const plan = planFiles(list.map((f) => ({ name: f.name, size: f.size })));
+	const out: Dropped = { cards: [], ignored: [...plan.ignored], errors: [...plan.errors] };
+	if (plan.errors.length > 0) return out;
+	const read = async (i: number) => new Uint8Array(await (list[i] as File).arrayBuffer());
+	if (plan.envelope !== undefined) {
+		out.envelope = { name: (list[plan.envelope] as File).name, bytes: await read(plan.envelope) };
+	}
+	if (plan.body !== undefined) {
+		out.body = { name: (list[plan.body] as File).name, bytes: await read(plan.body) };
+	}
+	for (const i of plan.cards) {
+		const name = (list[i] as File).name;
+		try {
+			const card = JSON.parse(new TextDecoder().decode(await read(i))) as RecipientCard;
+			if (card?.version === 1 && typeof card.address === 'string') out.cards.push(card);
+			else out.ignored.push(`${name} (not a recipient card)`);
+		} catch {
+			out.ignored.push(`${name} (not JSON)`);
+		}
+	}
+	return out;
+}
+
+/** Days -> milliseconds for the card age limit: a whole or decimal number above 0 and at most the shared cap. */
+export function parseMaxAgeDays(
+	text: string
+): { ok: true; ms: number; days: number } | { ok: false; error: string } {
+	const t = text.trim();
+	const maxDays = CARD_AGE.maxMs / 86_400_000;
+	if (!/^\d+(\.\d+)?$/.test(t)) return { ok: false, error: 'Enter a number of days.' };
+	const days = Number(t);
+	if (!Number.isFinite(days) || days <= 0 || days > maxDays) {
+		return { ok: false, error: `The card age limit must be above 0 and at most ${maxDays} days.` };
+	}
+	return { ok: true, ms: days * 86_400_000, days };
+}
+
+/** The contract identity this page checks: the pinned code hash, and the owner pin only for the default deployment. */
+export function contractIdentity(
+	contract: string,
+	codeHash: string | null,
+	codeHashError?: string
+): ContractInfo {
+	// the owner pin exists only for the default deployment; a build that pins another code hash says so here
+	return {
+		...pinnedContractInfo(contract, codeHash, codeHashError),
+		pinnedCodeHash: CONFIG.codeHash
+	};
+}
+
+export interface VerifyDeps {
+	reader: RoomReader;
+	keys: KeyReader;
+	contract: ContractInfo;
+	nowMs?: number;
+}
+
+export async function verifyDropped(
+	dropped: Dropped,
+	maxCardAgeMs: number,
+	deps: VerifyDeps
+): Promise<VerifyReport> {
+	if (!dropped.envelope) throw new Error('no envelope file was dropped');
+	return verifyEnvelopePublic({
+		envelopeBytes: dropped.envelope.bytes,
+		...(dropped.body ? { bodyBytes: dropped.body.bytes } : {}),
+		cards: dropped.cards,
+		reader: deps.reader,
+		keys: deps.keys,
+		contract: deps.contract,
+		expected: { chainId: CONFIG.chainId, appId: CONFIG.appId, purpose: CONFIG.purpose },
+		nowMs: deps.nowMs ?? Date.now(),
+		maxCardAgeMs
+	});
+}
+
+/** One line a person can read: what the verdict means, and what it did not check. */
+export function verdictText(r: VerifyReport): {
+	label: string;
+	cls: 'pass' | 'skip' | 'fail';
+	note: string;
+} {
+	if (r.ok) {
+		const unchecked =
+			r.unchecked.length > 0 ? ` (${r.unchecked.map((u) => `${u} not checked`).join(', ')})` : '';
+		return {
+			label: 'AUTHENTIC',
+			cls: 'pass',
+			note: `signed by the recorded uploader, anchored by the contract, for the member set it records${unchecked}`
+		};
+	}
+	if (r.partial) {
+		return {
+			label: 'PARTIALLY VERIFIED',
+			cls: 'skip',
+			note: 'nothing failed, but a required check could not be completed; do not treat this as authentic'
+		};
+	}
+	return {
+		label: 'NOT VERIFIED',
+		cls: 'fail',
+		note: 'at least one public check failed, or a required one could not be completed'
+	};
+}

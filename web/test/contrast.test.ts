@@ -47,6 +47,13 @@ describe.each([
 		}
 	}
 
+	it('status badges: surface-0 text on the error fill, ink-1 text on the neutral badge fill', () => {
+		expect(ratio(t['surface-0'] as string, t['status-error'] as string)).toBeGreaterThanOrEqual(
+			4.5
+		);
+		expect(ratio(t['ink-1'] as string, t['surface-1'] as string)).toBeGreaterThanOrEqual(4.5);
+	});
+
 	it('button text (surface-0) on the accent and on the hover accent', () => {
 		expect(ratio(t['surface-0'] as string, t.accent as string)).toBeGreaterThanOrEqual(4.5);
 		expect(ratio(t['surface-0'] as string, t['accent-deep'] as string)).toBeGreaterThanOrEqual(4.5);
