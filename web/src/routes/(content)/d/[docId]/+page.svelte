@@ -96,6 +96,22 @@
 		<p>{downloadCopy.recordedOn(fmtDateTime(ok.recordedAt))}</p>
 		<p>{downloadCopy.notChanged}</p>
 		{#if ok.sharedWith !== null}<p>{downloadCopy.sharedWith(ok.sharedWith)}</p>{/if}
+		{#if ok.changedBy}<p>{downloadCopy.changedBy(ok.changedBy)}</p>{/if}
+		{#if ok.senderChangedFrom !== undefined}
+			<div class="callout warn" role="alert">
+				<p><strong>{downloadCopy.senderChangedTitle}</strong></p>
+				<p>
+					{downloadCopy.senderChangedBody} ({downloadCopy
+						.olderVersion(ok.senderChangedFrom)
+						.replace(/^.*Showing/, 'Showing')})
+				</p>
+			</div>
+		{/if}
+		{#if ok.rightsNote}
+			<p class="callout warn" role="note">
+				{ok.rightsNote === 'unchecked' ? downloadCopy.rightsUnchecked : downloadCopy.rightsRemoved}
+			</p>
+		{/if}
 		{#if ok.olderVersion !== undefined}
 			<p class="callout warn" role="alert">{downloadCopy.olderVersion(ok.olderVersion)}</p>
 		{/if}

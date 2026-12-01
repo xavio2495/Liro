@@ -113,6 +113,13 @@ export const downloadCopy = {
 	sharedWith: (n: number) => `Shared with ${plural(n, 'person', 'people')}`,
 	openWithSigner: 'Open with your Liro signer',
 	expiredTitle: 'This link has expired or was withdrawn by the sender.',
+	changedBy: (name: string) => `Changed by ${name}`,
+	senderChangedTitle: 'Sender changed: not verified',
+	senderChangedBody:
+		'A newer version was recorded by someone other than the original sender. Showing the last version from the original sender.',
+	rightsUnchecked: "The signer's upload rights couldn't be checked.",
+	rightsRemoved:
+		'The signer no longer has upload rights. This version was recorded while they did.',
 	incompleteTitle: 'This link is incomplete. Ask the sender for the whole link.',
 	mismatchTitle: "This file doesn't match the record on QoreChain. Do not trust it.",
 	unreachableTitle: "We couldn't reach QoreChain to check this file. Try again.",

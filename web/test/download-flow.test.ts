@@ -98,6 +98,19 @@ describe('a verified document', () => {
 	});
 });
 
+describe('sender-changed and upload-rights notes', () => {
+	it('a version by a different sender is flagged, a team edit names who changed it, and rights notes show', async () => {
+		const { source } = setup();
+		const changed = await open(source, 'demo-changed');
+		expect(changed.state.phase).toBe('ready');
+		expect(changed.state.view).toMatchObject({ senderChangedFrom: 2 });
+		const team = await open(source, 'demo-teamedit');
+		expect(team.state.view).toMatchObject({ changedBy: 'Bob' });
+		const rights = await open(source, 'demo-rights');
+		expect(rights.state.view).toMatchObject({ rightsNote: 'removed' });
+	});
+});
+
 describe('downloading', () => {
 	it('moves through downloading and finishing, and releases the files only at the end (a zip for several)', async () => {
 		const { source } = setup();

@@ -38,6 +38,12 @@ export type DocView =
 			sharedWith: number | null;
 			/** Set when a newer version is on chain but not validly signed: the version shown instead. */
 			olderVersion?: number;
+			/** Set when a newer version was recorded by a different sender (not continuous with the original): the version shown instead. */
+			senderChangedFrom?: number;
+			/** A team room let another uploader continue the document: who made the latest change. */
+			changedBy?: string;
+			/** The signer's upload rights: could not be checked, or were removed after this version was recorded. */
+			rightsNote?: 'unchecked' | 'removed';
 			/** Visible before unlocking: how many files (names stay inside until unlocked). */
 			fileCount: number;
 	  } & Verdict)

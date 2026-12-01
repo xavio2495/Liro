@@ -22,6 +22,7 @@ const SAMPLE: Record<string, unknown[]> = {
 	fromSender: ['Alice'],
 	sentBy: ['Alice', 'qor1abcd…wxyz'],
 	sentByAddress: ['qor1abcd…wxyz'],
+	changedBy: ['Alice'],
 	downloading: [40],
 	sharedWith: [8],
 	olderVersion: [2],
@@ -66,6 +67,18 @@ describe('plain language on every default screen', () => {
 		expect(downloadCopy.expiredTitle).toMatch(/expired or was withdrawn/);
 		expect(downloadCopy.mismatchTitle).toMatch(/Do not trust it\.$/);
 		expect(downloadCopy.unreachableTitle).toMatch(/couldn't reach QoreChain/);
+	});
+
+	it('the sender-changed screens say what happened and never read as verified', () => {
+		expect(downloadCopy.senderChangedTitle).toMatch(/not verified/i);
+		expect(downloadCopy.rightsUnchecked).toMatch(/couldn't be checked/);
+		for (const t of [
+			downloadCopy.senderChangedTitle,
+			downloadCopy.senderChangedBody,
+			downloadCopy.rightsUnchecked
+		]) {
+			expect(t.toLowerCase()).not.toMatch(/\bauthentic\b/);
+		}
 	});
 
 	it('a check that could not finish is never worded as verified', () => {

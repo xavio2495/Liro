@@ -88,6 +88,27 @@ function demoView(id: string): DocView | null {
 				...base,
 				olderVersion: 2
 			};
+		case 'demo-changed':
+			return {
+				kind: 'ok',
+				sender: { name: 'Alice', address: 'qor1abcdefghijklmnopqrstuvwxyz0123456789wxyz' },
+				...base,
+				senderChangedFrom: 2
+			};
+		case 'demo-teamedit':
+			return {
+				kind: 'ok',
+				sender: { name: 'Alice', address: 'qor1abcdefghijklmnopqrstuvwxyz0123456789wxyz' },
+				...base,
+				changedBy: 'Bob'
+			};
+		case 'demo-rights':
+			return {
+				kind: 'ok',
+				sender: { name: 'Alice', address: 'qor1abcdefghijklmnopqrstuvwxyz0123456789wxyz' },
+				...base,
+				rightsNote: 'removed'
+			};
 		case 'demo-expired':
 			return { kind: 'expired' };
 		case 'demo-mismatch':
