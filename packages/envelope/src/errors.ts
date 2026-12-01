@@ -50,6 +50,10 @@ export const LiroErrorCode = {
   BODY_HASH_MISMATCH: "BODY_HASH_MISMATCH",
   /** AES-256-GCM rejected the body after the commitment and hash checks passed. */
   BODY_DECRYPT_FAILED: "BODY_DECRYPT_FAILED",
+  /** The plaintext or body ciphertext is larger than the limit for in-memory, single-shot AES-GCM. */
+  BODY_TOO_LARGE: "BODY_TOO_LARGE",
+  /** An unexpected exception (not a QoreSeal error) while unwrapping: a bug or a broken environment, not a forged file. */
+  INTERNAL_ERROR: "INTERNAL_ERROR",
 } as const;
 
 export type LiroErrorCode = (typeof LiroErrorCode)[keyof typeof LiroErrorCode];

@@ -1,4 +1,4 @@
-import { mldsa87 } from "@qorechain/pqc";
+import { mldsa87, shake256 } from "@qorechain/pqc";
 import {
   MAX_RECIPIENTS,
   QoreSealError,
@@ -10,6 +10,7 @@ import {
   verifyRecipientCard,
 } from "@qorechain/qoreseal";
 import { sealEntropyLength, sealWithEntropy } from "@qorechain/qoreseal/testing";
+import { FILE_LIMITS } from "./config.js";
 import {
   APP_ID_RE,
   assertQorAddress,
@@ -33,6 +34,7 @@ import {
 } from "./encoding.js";
 import { LiroError } from "./errors.js";
 import { gcmDecrypt, gcmEncrypt } from "./native.js";
+import { mapLimit } from "./pool.js";
 import {
   DEFAULT_MAX_CARD_AGE_MS,
   type DocContext,
@@ -53,7 +55,11 @@ export const BODY_HASH_PLACEHOLDER = "{bodyHash}";
 /** FIPS 204 ML-DSA-87 sizes. Pinned here so the manifest layer needs no qoresign runtime dependency (a test checks them). */
 export const ML_DSA_87_SECRET_KEY_LENGTH = 4896;
 
+/** AES-GCM tag bytes appended to every body ciphertext. */
+const GCM_TAG_BYTES = 16;
 const CARD_CLOCK_SKEW_MS = 5 * 60 * 1000;
+/** Registry lookups in flight at once while resolving recipients. */
+const DEFAULT_RESOLVE_CONCURRENCY = 8;
 /** Bytes of QoreSeal test entropy for one hybrid, single-recipient seal. */
 const ENTRY_ENTROPY = sealEntropyLength("hybrid", 1);
 
@@ -134,6 +140,15 @@ export async function sealDocument(params: SealDocumentParams): Promise<SealedDo
   const { context, plaintext, recipients, uploader, resolver } = params;
   checkContext(context);
   if (!(plaintext instanceof Uint8Array)) throw invalid("plaintext must be a Uint8Array");
+  const maxBody = params.maxBodyBytes ?? FILE_LIMITS.bodyBytes;
+  if (!Number.isFinite(maxBody) || maxBody < 0)
+    throw invalid("maxBodyBytes must be a finite, non-negative number");
+  if (plaintext.length > maxBody) {
+    throw new LiroError("BODY_TOO_LARGE", "plaintext is larger than the in-memory limit", {
+      size: String(plaintext.length),
+      limit: String(maxBody),
+    });
+  }
   if (!Array.isArray(recipients) || recipients.length === 0 || recipients.length > MAX_RECIPIENTS) {
     throw invalid(`between 1 and ${MAX_RECIPIENTS} recipients are required`);
   }
@@ -164,20 +179,34 @@ export async function sealDocument(params: SealDocumentParams): Promise<SealedDo
     throw invalid(`testEntropy must be ${testEntropyLength(recipients.length)} bytes`);
   }
 
-  // 0. the signing key must be the one registered on-chain for uploader.address, or nobody could verify the envelope
-  const upReg = await resolveEntry(resolver, uploader.address);
+  // Each address is asked once, however many times it appears (the uploader is usually a recipient too).
+  const asked = new Map<string, Promise<RegistryEntry | null>>();
+  const resolveOnce = (address: string) => {
+    let p = asked.get(address);
+    if (!p) {
+      p = resolveEntry(resolver, address);
+      asked.set(address, p);
+    }
+    return p;
+  };
+
+  // 0. the signing key must be the one registered on-chain for uploader.address, or nobody could verify the envelope.
+  // Fail fast and cheaply here (no signature needed): an ML-DSA secret key carries tr = SHAKE256(public key, 64).
+  // The signature made at the end is then verified against the registered key, which is the authoritative check.
+  const upReg = await resolveOnce(uploader.address);
   if (!upReg?.mldsaPublicKey) {
     throw new LiroError("UPLOADER_UNRESOLVED", "no ML-DSA-87 key registered for the uploader", {
       address: uploader.address,
     });
   }
-  const probe = new TextEncoder().encode("liro/v1/uploader-key-probe");
-  if (!mldsa87.verify(upReg.mldsaPublicKey, probe, mldsa87.sign(uploader.secretKey, probe))) {
-    throw new LiroError(
+  const keyMismatch = () =>
+    new LiroError(
       "UPLOADER_KEY_MISMATCH",
       "uploader.secretKey does not match the ML-DSA-87 key registered on-chain for this address",
       { address: uploader.address },
     );
+  if (!bytesEqual(uploader.secretKey.subarray(64, 128), shake256(upReg.mldsaPublicKey, 64))) {
+    throw keyMismatch();
   }
 
   // 1. resolve + verify recipients (sorted so entropy order is canonical)
@@ -188,8 +217,15 @@ export async function sealDocument(params: SealDocumentParams): Promise<SealedDo
     x25519PublicKey: Uint8Array;
     keyHash: Uint8Array;
   }> = [];
-  for (const address of sorted) {
-    const reg = await resolveEntry(resolver, address);
+  // The lookups are the slow part (network): run them side by side. Checking stays in sorted order, so the first
+  // problem reported is the same one every time.
+  const regs = await mapLimit(
+    sorted,
+    params.concurrency ?? DEFAULT_RESOLVE_CONCURRENCY,
+    resolveOnce,
+  );
+  for (const [i, address] of sorted.entries()) {
+    const reg = regs[i];
     if (!reg?.mlkemPublicKey || !reg.mldsaPublicKey) {
       throw new LiroError("RECIPIENT_UNRESOLVED", "no registered keys for recipient", {
         address,
@@ -341,7 +377,10 @@ export async function sealDocument(params: SealDocumentParams): Promise<SealedDo
     createdAt: BigInt(Math.floor(nowMs / 1000)),
   };
   if (manifest.createdAt < 0n || manifest.createdAt > MAX_U64) throw invalid("clock out of range");
-  const signature = mldsa87.sign(uploader.secretKey, manifestSignBytes(manifest));
+  const signBytes = manifestSignBytes(manifest);
+  const signature = mldsa87.sign(uploader.secretKey, signBytes);
+  // The one signature is also the proof that the secret key belongs to the registered public key.
+  if (!mldsa87.verify(upReg.mldsaPublicKey, signBytes, signature)) throw keyMismatch();
   return { envelope: { manifest, signature }, bodyCiphertext };
 }
 
@@ -362,6 +401,16 @@ export async function openDocument(params: OpenDocumentParams): Promise<OpenedDo
   const m = envelope?.manifest;
   if (!m || !(envelope.signature instanceof Uint8Array)) throw invalid("envelope is malformed");
   if (!(bodyCiphertext instanceof Uint8Array)) throw invalid("bodyCiphertext must be a Uint8Array");
+
+  const maxBody = params.maxBodyBytes ?? FILE_LIMITS.bodyBytes;
+  if (!Number.isFinite(maxBody) || maxBody < 0)
+    throw invalid("maxBodyBytes must be a finite, non-negative number");
+  if (bodyCiphertext.length > maxBody + GCM_TAG_BYTES) {
+    throw new LiroError("BODY_TOO_LARGE", "body ciphertext is larger than the in-memory limit", {
+      size: String(bodyCiphertext.length),
+      limit: String(maxBody),
+    });
+  }
 
   assertQorAddress(expected?.expectedUploader, "expectedUploader");
   assertQorAddress(me?.address, "me.address");
@@ -501,12 +550,18 @@ export async function openDocument(params: OpenDocumentParams): Promise<OpenedDo
       aad: transcript,
     });
   } catch (e) {
+    // Only QoreSeal's own failure means "this entry does not unwrap". Anything else is a bug or a broken
+    // environment, and must not be reported as a forged file.
+    if (!(e instanceof QoreSealError)) {
+      throw new LiroError("INTERNAL_ERROR", "unexpected error while unwrapping our entry", {
+        stage: "unwrap",
+        cause: e instanceof Error ? e.name : "unknown",
+      });
+    }
     throw new LiroError(
       "ENTRY_UNWRAP_FAILED",
       "QoreSeal could not unwrap our entry although the signed context checked out",
-      {
-        cause: e instanceof QoreSealError ? e.code : "unknown",
-      },
+      { cause: e.code },
     );
   }
   if (dek.length !== DEK_LENGTH || !ctEqual(keyCommitment(dek), m.keyCommitment)) {

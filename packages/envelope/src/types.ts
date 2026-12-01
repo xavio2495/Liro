@@ -100,6 +100,10 @@ export interface SealDocumentParams {
   maxCardAgeMs?: number;
   /** Clock for card-age checks and `createdAt`. Default `Date.now`. */
   now?: () => number;
+  /** Largest plaintext accepted, bytes. Default `FILE_LIMITS.bodyBytes` (64 MiB): the cipher runs in memory in one shot. */
+  maxBodyBytes?: number;
+  /** Registry lookups in flight at once while resolving recipients (default 8, at most 32). */
+  concurrency?: number;
   /**
    * TEST ONLY: all randomness (DEK, body nonce, QoreSeal per-recipient entropy) drawn from these bytes.
    * Length: `testEntropyLength(recipients)`. Never set in production.
@@ -144,6 +148,8 @@ export interface OpenDocumentParams {
   me: { address: string; keys: SealKeyPair };
   /** Resolves `expected.expectedUploader`'s ML-DSA-87 key from the chain registry. */
   resolver: KeyResolver;
+  /** Largest body ciphertext accepted, bytes. Default `FILE_LIMITS.bodyBytes` (64 MiB): the cipher runs in memory in one shot. */
+  maxBodyBytes?: number;
 }
 
 export interface OpenedDocument {
