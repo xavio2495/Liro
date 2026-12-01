@@ -84,17 +84,33 @@ const common = (file: string) => ({
   codeHash: async () => DEFAULT_CODE_HASH,
   nowMs: NOW,
 });
+/** The uploader is registered; every other account has no keys on chain (a clean, honest "not registered"). */
 const keysFor = (id: Identity) => ({
   get: async (a: string) => (a === id.address ? { mldsa: id.pqc.publicKey } : {}),
 });
+/** The uploader is registered; every lookup of anyone else FAILS (the registry/gateway is down): a lookup that could not be completed. */
+const downKeys = (id: Identity, counter?: { calls: number }) => ({
+  get: async (a: string) => {
+    if (counter) counter.calls++;
+    if (a === id.address) return { mldsa: id.pqc.publicKey };
+    throw new Error("gateway down");
+  },
+});
+/** Everyone is registered. */
+const fullKeys = (id: Identity) => ({
+  get: async (a: string) =>
+    a === id.address
+      ? { mldsa: id.pqc.publicKey }
+      : { mldsa: id.pqc.publicKey, kem: new Uint8Array(1568) },
+});
 
 describe("exit codes: 0 authentic, 1 a check failed, 3 partial; a partial can never be 0", () => {
-  it("more than 64 members: nothing fails, the member lookup is skipped -> exit 3, ok false, PARTIALLY VERIFIED", async () => {
+  it("a member lookup that cannot be completed (registry down): nothing fails, members SKIP -> exit 3, ok false, PARTIALLY VERIFIED", async () => {
     const { file, record, m } = build(65, "partial");
     const out = await verifyEnvelopeFile({
       ...common(file),
       reader: { getDocument: async () => record },
-      keys: keysFor(up),
+      keys: downKeys(up),
       docId: m.docId,
     });
     expect(out.report.checks.filter((c) => c.status === "fail")).toEqual([]);
@@ -105,12 +121,54 @@ describe("exit codes: 0 authentic, 1 a check failed, 3 partial; a partial can ne
     expect(formatReport(out)).not.toMatch(/AUTHENTIC/);
   });
 
+  it("after repeated failed lookups the rest are not attempted (a dead registry is not hammered)", async () => {
+    const { file, record } = build(200, "give-up");
+    const counter = { calls: 0 };
+    const out = await verifyEnvelopeFile({
+      ...common(file),
+      reader: { getDocument: async () => record },
+      keys: downKeys(up, counter),
+    });
+    expect(out.exitCode).toBe(3);
+    expect(counter.calls).toBeLessThan(60); // 1 uploader + at most 16 failures + the lookups already in flight
+  });
+
+  it("a room above the old 64-member ceiling is verified in full: 100 registered members -> AUTHENTIC, exit 0", async () => {
+    const { file, record, m } = build(100, "hundred");
+    const out = await verifyEnvelopeFile({
+      ...common(file),
+      reader: { getDocument: async () => record },
+      keys: fullKeys(up),
+      docId: m.docId,
+    });
+    expect(out.report.checks.find((c) => c.id === "members")?.status).toBe("pass");
+    expect(out.exitCode).toBe(0);
+    expect(out.report.ok).toBe(true);
+  });
+
+  it("a member with no keys on chain is a FAIL (exit 1), not a skip, at any room size", async () => {
+    for (const n of [3, 64, 65, 100]) {
+      const { file, record } = build(n, `nokeys-${n}`);
+      const out = await verifyEnvelopeFile({
+        ...common(file),
+        reader: { getDocument: async () => record },
+        keys: keysFor(up),
+      });
+      expect(out.report.checks.find((c) => c.id === "members")?.status, `n=${n}`).toBe("fail");
+      expect(out.exitCode, `n=${n}`).toBe(1);
+    }
+  });
+
+  it("a manifest with more than 1,024 members (QoreSeal's limit) is refused at encode time", () => {
+    expect(() => build(1025, "too-many")).toThrow();
+  });
+
   it("a matching --doc cannot upgrade a partial to authentic", async () => {
     const { file, record, m } = build(65, "partial-doc");
     const out = await verifyEnvelopeFile({
       ...common(file),
       reader: { getDocument: async () => record },
-      keys: keysFor(up),
+      keys: downKeys(up),
       docId: m.docId,
     });
     expect(out.report.checks.find((c) => c.id === "doc")?.status).toBe("pass");
@@ -122,19 +180,8 @@ describe("exit codes: 0 authentic, 1 a check failed, 3 partial; a partial can ne
     const out = await verifyEnvelopeFile({
       ...common(file),
       reader: { getDocument: async () => ({ ...record, epoch: record.epoch + 1n }) },
-      keys: keysFor(up),
+      keys: downKeys(up),
     });
-    expect(out.exitCode).toBe(1);
-  });
-
-  it("64 members are looked up: members without registered keys FAIL (exit 1), never skipped", async () => {
-    const { file, record } = build(64, "sixty-four");
-    const out = await verifyEnvelopeFile({
-      ...common(file),
-      reader: { getDocument: async () => record },
-      keys: keysFor(up),
-    });
-    expect(out.report.checks.find((c) => c.id === "members")?.status).toBe("fail");
     expect(out.exitCode).toBe(1);
   });
 });
@@ -218,6 +265,45 @@ describe("every read error is a FAIL line, never a crash and never a PASS", () =
     });
     expect(out.report.checks.find((c) => c.id === "uploader")?.status).toBe("fail");
     expect(out.exitCode).toBe(1);
+  });
+});
+
+describe("the contract's record must match the signed manifest (recordmatch), with no body file needed", () => {
+  const st = (o: Awaited<ReturnType<typeof verifyEnvelopeFile>>, id: string) =>
+    o.report.checks.find((c) => c.id === id)?.status;
+
+  it("a record whose body hash differs from the signed one -> recordmatch FAIL, exit 1", async () => {
+    const { file, record } = build(3, "rm-body");
+    const out = await verifyEnvelopeFile({
+      ...common(file),
+      reader: { getDocument: async () => ({ ...record, bodyHash: fill(32, 9) }) },
+      keys: keysFor(up),
+    });
+    expect(st(out, "recordmatch")).toBe("fail");
+    expect(out.exitCode).toBe(1);
+  });
+
+  it("a record whose location (uri) differs from the signed one -> recordmatch FAIL, exit 1", async () => {
+    const { file, record } = build(3, "rm-uri");
+    const out = await verifyEnvelopeFile({
+      ...common(file),
+      reader: { getDocument: async () => ({ ...record, uri: "liro:body/other" }) },
+      keys: keysFor(up),
+    });
+    expect(st(out, "recordmatch")).toBe("fail");
+    expect(out.exitCode).toBe(1);
+  });
+
+  it("a consistent record passes it, and the optional checks that were not run are listed as unchecked", async () => {
+    const { file, record } = build(3, "rm-ok");
+    const out = await verifyEnvelopeFile({
+      ...common(file),
+      reader: { getDocument: async () => record },
+      keys: fullKeys(up),
+    });
+    expect(st(out, "recordmatch")).toBe("pass");
+    expect(out.report.unchecked).toEqual(expect.arrayContaining(["body", "cards"]));
+    expect(out.exitCode).toBe(0);
   });
 });
 
