@@ -1,0 +1,111 @@
+export const USAGE = `liro-signer: local signer for Liro (testnet qorechain-diana only)
+
+The mnemonic is read from the QORE_MNEMONIC environment variable only.
+  node --env-file=packages/signer/.env.<persona> packages/signer/dist/cli.js <command>
+
+Commands that send a transaction are DRY-RUN BY DEFAULT: they sign offline, print the tx and send
+nothing. Add --broadcast to send it live. Unknown or misspelled flags are an error.
+
+  init-persona <name>   generate a mnemonic into packages/signer/.env.<name> (mode 600), print addresses
+  address               print the qor1 and 0x addresses
+  status [--address <qor1>]   read-only: which keys are registered on chain (--address needs no mnemonic)
+  register-pqc          step 1: register the ML-DSA-87 key (classical-signed, the account's first tx)
+  register-kem          step 2: register the ML-KEM-1024 key (hybrid-signed, needs step 1)
+  send --to <persona qor1> --amount-uqor <n>
+                        bank send to alice, bob or outsider only; at most 20 QOR per tx
+  open-window --blocks <n> --max-txs <n> --max-value-uqor <n> (--targets 0xA,0xB | --unscoped)
+                        open an EVM window; scoped to the given contracts, or --unscoped (only to deploy)
+  deploy [--broadcast] [--force]  deploy LiroDataRoom (needs a live UNSCOPED window sized for it; see the dry run)
+  verify-envelope <envelope> [--doc <id>] [--body <file>] [--cards <dir>] [--contract <0x>] [--expect-codehash <0x..>] [--json]
+                        KEYLESS: needs no mnemonic and decrypts nothing. Checks the signature against the uploader's
+                        on-chain key, the contract's code hash and record, the member set and the epoch.
+                        Exit 0 authentic, 1 a check failed, 3 partially verified (not authentic).
+  check-access --doc <id> --who <qor1>   read-only: does the contract list a live grant?
+  window-status         read-only: the account's EVM window
+  card [--out <file>]   step 3: issue a signed recipient card (needs steps 1 and 2)
+  verify-card <file> [--max-age-days <n>]   check a card against the chain keys and its age
+Contract calls (LIRO_DATAROOM_ADDRESS; dry-run by default, --broadcast sends; need a live window scoped to the contract):
+  register-doc (--seal <seal-output.json> | --doc <id> --manifest-hash <0x..> --body-hash <0x..>
+                --member-set-digest <0x..> --epoch <n> --uri <uri>)    owner only
+  grant --doc <id> --to <qor1,qor1> --expiry <unix-seconds|0>           owner only
+  revoke --doc <id> --to <qor1>                                         owner only
+  record-access --doc <id>                                              run as a granted recipient
+  seal <file> --doc <id> --to <qor1,qor1,...> --epoch <n> [--out <dir>] [--cards <dir>] [--uri <uri>]
+                        seal a file to the members and sign the envelope with your ML-DSA-87 key. Sends NO
+                        transaction. Writes <out>/doc-*.envelope and .body, prints docId, manifestHash,
+                        bodyHash, memberSetDigest, epoch and uri: exactly registerDocument's arguments.
+                        --doc is 0x + 64 hex (bytes32) or a label [a-z0-9._-]; --cards holds each
+                        member's card (default ./cards); --out defaults to ./liro-out.
+  open <envelope> --doc <id> [--contract <0x>] [--body <file>] [--out <file>] [--expect-codehash <0x..>]
+                        open a document you are a member of. Uploader, manifest hash and epoch come from
+                        LiroDataRoom.getDocument (--contract or LIRO_DATAROOM_ADDRESS), never from the
+                        envelope. Writes the plaintext (mode 600) and prints a summary. Sends NO transaction.
+Flags on register-pqc, register-kem, send, open-window, deploy: [--broadcast]
+--force (deploy) deploys even if LIRO_DATAROOM_ADDRESS already has code.
+`;
+
+/** Every command the CLI dispatches. A test checks each has a help block. */
+export const COMMANDS = [
+  "init-persona",
+  "address",
+  "status",
+  "register-pqc",
+  "register-kem",
+  "send",
+  "open-window",
+  "deploy",
+  "window-status",
+  "check-access",
+  "card",
+  "verify-card",
+  "verify-envelope",
+  "seal",
+  "open",
+  "register-doc",
+  "grant",
+  "revoke",
+  "record-access",
+] as const;
+
+/** Commands that can send a transaction: dry-run unless --broadcast. */
+const BROADCASTING = new Set([
+  "register-pqc",
+  "register-kem",
+  "send",
+  "open-window",
+  "deploy",
+  "register-doc",
+  "grant",
+  "revoke",
+  "record-access",
+]);
+
+/** The usage lines of one command (its line plus continuation lines), or null if it has none. */
+export function commandHelp(cmd: string): string | null {
+  const lines = USAGE.split("\n");
+  const start = lines.findIndex((l) => l.startsWith(`  ${cmd} `) || l === `  ${cmd}`);
+  if (start < 0) return null;
+  const block = [lines[start] as string];
+  for (let i = start + 1; i < lines.length; i++) {
+    const l = lines[i] as string;
+    if (!l.startsWith("    ")) break; // continuation lines are indented deeper than command lines
+    block.push(l);
+  }
+  const foot = BROADCASTING.has(cmd)
+    ? ["", "Dry-run by default: it signs offline and prints the tx. Add --broadcast to send it."]
+    : [];
+  return [`liro-signer ${cmd}`, "", ...block, ...foot].join("\n");
+}
+
+/**
+ * `--help` / `-h` anywhere in the arguments. Returns what to print and the exit code, or null when
+ * help was not asked for. No command (or help first) prints the global usage; a known command prints
+ * its own; an unknown command prints the global usage and exits 2 (a typo is still a failure).
+ */
+export function helpRequest(argv: readonly string[]): { text: string; exitCode: 0 | 2 } | null {
+  if (!argv.includes("--help") && !argv.includes("-h")) return null;
+  const cmd = argv[0];
+  if (cmd === undefined || cmd.startsWith("-")) return { text: USAGE, exitCode: 0 };
+  const text = commandHelp(cmd);
+  return text ? { text, exitCode: 0 } : { text: USAGE, exitCode: 2 };
+}
