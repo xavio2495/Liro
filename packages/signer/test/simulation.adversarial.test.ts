@@ -65,10 +65,10 @@ describe("classifySimulation: refusals and transport failures", () => {
     if (r.status === "refused") expect(r.message.length).toBeLessThanOrEqual(600);
   });
 
-  it("a gateway or proxy that answers 401/403 with a gRPC-shaped body is called a refusal of the TX", () => {
-    // Not unsafe (nothing is sent) but the wording would blame the tx for an auth problem.
-    expect(kind(403, J({ code: 7, message: "forbidden by waf" }))).toBe("refused");
-    expect(kind(401, J({ code: 16, message: "no key" }))).toBe("refused");
+  it("a gateway or proxy that answers 401/403 with a gRPC-shaped body is about the connection, not a refusal of the TX", () => {
+    // Was pinned as "refused" (safe but it blamed the tx for an auth problem); fixed: the HTTP status wins.
+    expect(kind(403, J({ code: 7, message: "forbidden by waf" }))).toBe("unavailable");
+    expect(kind(401, J({ code: 16, message: "no key" }))).toBe("unavailable");
   });
 
   it("an in-band OK status on an error HTTP code is not a success", () => {

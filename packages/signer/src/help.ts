@@ -44,6 +44,9 @@ planned or signed: built in for the shipped contract, --expect-codehash for any 
                         LiroDataRoom.getDocument (--contract or LIRO_DATAROOM_ADDRESS), never from the
                         envelope. Writes the plaintext (mode 600) and prints a summary. Sends NO transaction.
 Flags on register-pqc, register-kem, send, open-window, deploy: [--broadcast]
+A Cosmos tx is simulated first and is NEVER sent if the node refuses it or cannot be asked (a node without the
+simulate endpoint cannot be used for register-pqc, register-kem, send or open-window of an existing account).
+Network: every request times out after 15 s; idempotent reads are tried 3 times (400 ms, 800 ms backoff); a send is never retried.
 --force (deploy) deploys even if LIRO_DATAROOM_ADDRESS already has code.
 `;
 

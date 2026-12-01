@@ -123,6 +123,21 @@ export type SimulationOutcome =
   | { status: "refused"; code?: number; message: string }
   | { status: "unavailable"; reason: string };
 
+/**
+ * A simulated gas figure outside this range is not believed, whatever the node says: the gas limit sets the
+ * fee (the chain charges the limit, not the use), so a hostile or broken gateway that answered "49,000,000"
+ * would otherwise pick a ~7.5 QOR fee. The ceilings are 2x the fixed caps above, and the measured usage on
+ * diana (register-pqc 299 k, register-kem 268 k, open-window 189 k, send 201 k) sits well inside them.
+ * Worst fee at a ceiling: register-pqc 1.2 M gas x 0.15 = 180 k uqor (0.18 QOR).
+ */
+const GAS_FLOOR = 21_000n;
+const GAS_CEILING: Record<Step, bigint> = {
+  "register-pqc": 1_200_000n,
+  "register-kem": 800_000n,
+  "open-window": 600_000n,
+  send: 500_000n,
+};
+
 /** The chain refuses a Cosmos tx asking for more gas than this (the SDK checks it before signing too). */
 export const COSMOS_TX_GAS_CAP = 50_000_000n;
 
@@ -130,6 +145,12 @@ export const COSMOS_TX_GAS_CAP = 50_000_000n;
 export function exactHybridGas(simulatedGas: bigint): bigint {
   return (simulatedGas * 102n + 99n) / 100n + 2000n;
 }
+
+/** HTTP statuses that describe the connection (auth, proxy, timeout, early hints), not the tx. */
+const HTTP_NOT_ABOUT_THE_TX = new Set([401, 403, 407, 408, 425, 429, 502, 503, 504]);
+/** Node errors that arrive as gRPC "unknown" (code 2) although they are transient, not a verdict on the tx. */
+const TRANSIENT_MESSAGE =
+  /context deadline exceeded|mempool is full|timed? ?out|connection (refused|reset)|\beof\b|too many (concurrent )?requests|temporarily unavailable|service unavailable|try again/i;
 
 /** gRPC status codes of a failure that says nothing about the tx: cancelled, deadline, exhausted, unimplemented, internal, unavailable, data loss. */
 const GRPC_NOT_ABOUT_THE_TX = new Set([1, 4, 8, 12, 13, 14, 15]);
@@ -140,6 +161,9 @@ const GRPC_NOT_ABOUT_THE_TX = new Set([1, 4, 8, 12, 13, 14, 15]);
  * not the HTTP status, says whether the node judged the tx (refused) or failed to (unavailable).
  */
 export function classifySimulation(status: number, bodyText: string): SimulationOutcome {
+  if (HTTP_NOT_ABOUT_THE_TX.has(status)) {
+    return { status: "unavailable", reason: `HTTP ${status}` };
+  }
   let json: unknown;
   try {
     json = JSON.parse(bodyText);
@@ -167,10 +191,8 @@ export function classifySimulation(status: number, bodyText: string): Simulation
   }
   if (
     GRPC_NOT_ABOUT_THE_TX.has(code) ||
-    status === 429 ||
-    status === 502 ||
-    status === 503 ||
-    status === 504
+    HTTP_NOT_ABOUT_THE_TX.has(status) ||
+    TRANSIENT_MESSAGE.test(message)
   ) {
     return {
       status: "unavailable",
@@ -274,6 +296,12 @@ export async function buildPlan(
   if (state.account) {
     const outcome = await simulateGas({ ...base, fee: feeFor(gas) }, id, net, f, sleep);
     if (outcome.status === "ok") {
+      if (outcome.gasUsed < GAS_FLOOR || outcome.gasUsed > GAS_CEILING[step]) {
+        throw new SignerError(
+          "SIMULATION_IMPLAUSIBLE",
+          `the node simulated ${outcome.gasUsed} gas for ${step}; a plausible figure is ${GAS_FLOOR} to ${GAS_CEILING[step]}. Not using it to size a fee. Nothing was sent.`,
+        );
+      }
       gas = exactHybridGas(outcome.gasUsed);
       gasSource = "simulated";
       simulation = { status: "ok" };

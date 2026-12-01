@@ -38,6 +38,13 @@ const ON_CHAIN: ChainState = {
   account: { accountNumber: 7n, sequence: 3n },
   balanceUqor: 5_000_000n,
 };
+const SEND = { to: "qor1lgwn74jvwlqymec04gk2myzqmyl989fz84zx94", amountUqor: 1n, persona: "alice" };
+const WINDOW = {
+  blocks: 100,
+  maxTxs: 1,
+  maxValueUqor: 1000n,
+  allowedTargets: ["0x201182cf11d32f379ad340202b4130b1cd12dea0"],
+};
 let id: Identity;
 beforeAll(async () => {
   id = await deriveIdentity(MNEMONIC);
@@ -113,6 +120,30 @@ describe("classifySimulation: the node's answer, read by its gRPC status and not
     expect(
       classifySimulation(200, JSON.stringify({ gas_info: { gas_used: "49000000" } })).status,
     ).toBe("ok");
+  });
+
+  it("auth, proxy and timeout statuses are about the connection, not the tx: unavailable even with a refusal-shaped body", () => {
+    for (const status of [401, 403, 407, 408, 425]) {
+      expect(
+        classifySimulation(status, '{"code":7,"message":"forbidden"}').status,
+        `${status}`,
+      ).toBe("unavailable");
+    }
+  });
+
+  it("transient node errors that arrive as gRPC code 2 are unavailable, a real refusal with code 2 is not", () => {
+    for (const message of [
+      "context deadline exceeded",
+      "mempool is full: number of txs 5000 (max: 5000)",
+      "read tcp 10.0.0.1:26657: connection reset by peer",
+      "post failed: EOF",
+      "service temporarily unavailable, please try again",
+    ]) {
+      expect(classifySimulation(500, JSON.stringify({ code: 2, message })).status, message).toBe(
+        "unavailable",
+      );
+    }
+    expect(classifySimulation(500, REFUSED_BODY).status).toBe("refused");
   });
 
   it("a 200 without gas_used and a JSON error without code/message are `unavailable`, never `ok`", () => {
@@ -198,6 +229,39 @@ describe("buildPlan: a simulation that failed is never silently replaced by a fi
     const plan = await buildPlan("register-kem", id, NET, ON_CHAIN, f as never, {}, sleep);
     expect(f).toHaveBeenCalledTimes(2);
     expect(plan.simulation.status).toBe("ok");
+  });
+
+  it("a simulated figure outside the plausible range for the step is refused, so a hostile gateway cannot pick the fee", async () => {
+    const used = (n: bigint): [number, string] => [
+      200,
+      JSON.stringify({ gas_info: { gas_used: n.toString() } }),
+    ];
+    // 49,000,000 passes the chain cap but would mean a ~7.5 QOR fee for a send
+    for (const n of [1n, 20_999n, 500_001n, 49_000_000n]) {
+      await expect(
+        buildPlan("send", id, NET, ON_CHAIN, fakeFetch([used(n)]) as never, { send: SEND }, sleep),
+        `${n}`,
+      ).rejects.toMatchObject({ code: "SIMULATION_IMPLAUSIBLE" });
+    }
+    // the measured usage of each step is accepted
+    const measured: Array<["register-pqc" | "register-kem" | "open-window" | "send", bigint]> = [
+      ["register-pqc", 299_317n],
+      ["register-kem", 268_226n],
+      ["open-window", 189_740n],
+      ["send", 201_211n],
+    ];
+    for (const [step, n] of measured) {
+      const plan = await buildPlan(
+        step,
+        id,
+        NET,
+        ON_CHAIN,
+        fakeFetch([used(n)]) as never,
+        step === "send" ? { send: SEND } : step === "open-window" ? { window: WINDOW } : {},
+        sleep,
+      );
+      expect(plan.gasSource, step).toBe("simulated");
+    }
   });
 
   it("an account that does not exist yet is not simulated at all; the plan says why", async () => {
