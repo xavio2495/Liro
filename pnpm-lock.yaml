@@ -29,6 +29,12 @@ importers:
       '@qorechain/evm':
         specifier: 0.14.0
         version: 0.14.0(viem@2.58.8(typescript@5.9.3))
+      '@qorechain/pqc':
+        specifier: 0.2.3
+        version: 0.2.3
+      '@qorechain/qoreseal':
+        specifier: 0.1.0
+        version: 0.1.0
       '@qorechain/sdk':
         specifier: 0.14.0
         version: 0.14.0(viem@2.58.8(typescript@5.9.3))
@@ -42,6 +48,9 @@ importers:
         specifier: ^2.21.0
         version: 2.58.8(typescript@5.9.3)
     devDependencies:
+      '@qorechain/qoresign':
+        specifier: 0.1.0
+        version: 0.1.0
       '@types/react':
         specifier: ^18.3.0
         version: 18.3.32
