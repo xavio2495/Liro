@@ -138,7 +138,7 @@ jobs:
         env:
           FOUNDRY_PROFILE: v2
           FORGE_SNAPSHOT_CHECK: "true"
-        run: forge test --match-path 'test/v2/gas/*'
+        run: forge test --isolate --match-path 'test/v2/gas/*'
       - name: V2 coverage floor (lines 95%, branches 90%)
         if: steps.v2.outputs.present == 'true'
         env:
