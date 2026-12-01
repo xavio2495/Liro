@@ -8,7 +8,7 @@
     "liro-signer": "./dist/cli.js"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && node scripts/bundle.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "start": "node ./dist/cli.js"
   },
@@ -19,5 +19,8 @@
     "@qorechain/qoreseal": "0.1.0",
     "@qorechain/sdk": "0.14.0",
     "viem": "2.58.8"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.12"
   }
 }

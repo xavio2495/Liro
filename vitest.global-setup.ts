@@ -12,8 +12,9 @@ import { fileURLToPath } from "node:url";
 export const BUILT_PACKAGES = [
   // order matters: the signer's types come from the envelope's dist
   { dir: "packages/envelope", marker: "dist/index.js" },
-  { dir: "packages/signer", marker: "dist/cli.js" },
-] as const;
+  // the signer's build is tsc and then scripts/bundle.mjs, which writes the marker last
+  { dir: "packages/signer", marker: "dist/main.bundle.mjs", after: "scripts/bundle.mjs" },
+] as const satisfies readonly { dir: string; marker: string; after?: string }[];
 
 /** Newest modification time (ms) of any .ts file under `dir`; 0 when there is none. */
 export function newestSourceMtime(dir: string): number {
@@ -36,7 +37,7 @@ export function isStale(pkgDir: string, marker: string): boolean {
 export default function setup(): void {
   const root = dirname(fileURLToPath(import.meta.url));
   const tsc = resolve(root, "node_modules/typescript/bin/tsc");
-  for (const { dir, marker } of BUILT_PACKAGES) {
+  for (const { dir, marker, ...rest } of BUILT_PACKAGES) {
     const pkg = resolve(root, dir);
     if (!isStale(pkg, marker)) continue;
     console.log(`[vitest] ${dir}/${marker} is missing or older than its source: building`);
@@ -44,5 +45,7 @@ export default function setup(): void {
       cwd: root,
       stdio: "inherit",
     });
+    const after = "after" in rest ? rest.after : undefined;
+    if (after) execFileSync(process.execPath, [join(pkg, after)], { cwd: pkg, stdio: "inherit" });
   }
 }

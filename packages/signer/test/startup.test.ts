@@ -86,3 +86,45 @@ describe("the compile cache", () => {
     expect(await enableCompileCache(env)).toBe(false);
   });
 });
+
+describe("the single-file bundle (OPS-06)", () => {
+  const BUNDLE = fileURLToPath(new URL("../dist/main.bundle.mjs", import.meta.url));
+  const run = (argv: string[], env: Record<string, string> = {}) =>
+    spawnSync(process.execPath, [CLI, ...argv], {
+      env: { PATH: process.env.PATH ?? "", XDG_CACHE_HOME: tmp, ...env },
+      encoding: "utf8",
+      timeout: 30_000,
+    });
+
+  it("exists after a build, holds its dependencies inline, and imports no package at run time", () => {
+    const text = readFileSync(BUNDLE, "utf8");
+    expect(text.length).toBeGreaterThan(1_000_000);
+    const bare = [...text.matchAll(/^import .* from ["']([^./"'][^"']*)["'];?$/gm)].map(
+      (m) => m[1],
+    );
+    expect(bare.filter((m) => !m?.startsWith("node:"))).toEqual([]);
+  });
+
+  it("the bundled and the unbundled CLI behave the same: same exit code and same message for the same inputs", () => {
+    for (const argv of [
+      ["address"],
+      ["verify-card"],
+      ["seal"],
+      ["frobnicate"],
+      ["status", "--nope"],
+    ]) {
+      const a = run(argv);
+      const b = run(argv, { LIRO_NO_BUNDLE: "1" });
+      expect(a.status, argv.join(" ")).toBe(b.status);
+      expect(a.stderr, argv.join(" ")).toBe(b.stderr);
+      expect(a.stdout, argv.join(" ")).toBe(b.stdout);
+    }
+  });
+
+  it("the paths computed from import.meta.url still resolve from the bundle (the package dir and the contract artifact)", () => {
+    const r = run(["init-persona", "../escape"]); // refused by the name check, which runs before any file is touched
+    expect(r.status).toBe(2);
+    const st = run(["deploy"], { QORE_MNEMONIC: "x" });
+    expect(st.status).toBe(2);
+  });
+});
