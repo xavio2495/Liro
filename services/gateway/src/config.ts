@@ -37,6 +37,10 @@ export interface Config {
   storage: StorageConfig;
   limits: {
     maxBlobBytes: number;
+    /** Total declared bytes of one upload (all its blobs). */
+    maxUploadBytes: number;
+    /** Whole-object hashes running at once (inline verification on `complete`). */
+    verifyConcurrency: number;
     partSize: number;
     maxParts: number;
     /** Allowed TTL buckets per blob class (days). `drop` objects never outlive 32 days, `room` objects 367. */
@@ -198,6 +202,14 @@ export function parseConfig(env: Env): Config {
     storage,
     limits: {
       maxBlobBytes,
+      maxUploadBytes: int(
+        env,
+        "MAX_UPLOAD_BYTES",
+        maxBlobBytes + 1024 * MIB,
+        1,
+        Number.MAX_SAFE_INTEGER,
+      ),
+      verifyConcurrency: int(env, "VERIFY_CONCURRENCY", 2, 1, 16),
       partSize,
       maxParts,
       ttlDays,

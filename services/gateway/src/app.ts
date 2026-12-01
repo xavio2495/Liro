@@ -26,6 +26,10 @@ export function storageOrigins(cfg: Config): string[] {
 }
 
 async function readJson(c: Context): Promise<unknown> {
+  // A cross-origin page can send text/plain without a preflight; only application/json (which needs one) is accepted.
+  if (!/^application\/json\s*(;.*)?$/i.test(c.req.header("content-type") ?? "")) {
+    throw new ApiError("UNSUPPORTED_MEDIA_TYPE", "Content-Type must be application/json");
+  }
   const declared = c.req.header("content-length");
   if (declared !== undefined && Number(declared) > MAX_JSON_BYTES)
     throw new ApiError("TOO_LARGE", "request body is too large");

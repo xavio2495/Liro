@@ -75,7 +75,7 @@ export interface InitUploadResponse {
 
 export interface UploadStatusBlob {
   blobId: string;
-  state: "pending" | "verifying" | "ready" | "withdrawn" | "deleted" | "expired";
+  state: "pending" | "verifying" | "ready" | "withdrawn" | "expiring" | "deleted" | "expired";
   mode: "single" | "multipart";
   partSize: number;
   partCount: number;

@@ -8,7 +8,15 @@ import type { BlobClass } from "./storage/types.js";
 export type BlobRole = "body" | "envelope" | "roster" | "sidecar" | "request";
 export type VerifierKind = "member" | "link" | "request";
 export type UploadState = "open" | "completed" | "aborted" | "expired";
-export type BlobState = "pending" | "verifying" | "ready" | "withdrawn" | "deleted" | "expired";
+/** `expiring`: the sweeper has claimed the blob and is deleting its object; the row ends up `expired`. */
+export type BlobState =
+  | "pending"
+  | "verifying"
+  | "ready"
+  | "withdrawn"
+  | "expiring"
+  | "deleted"
+  | "expired";
 
 export interface UploadRow {
   id: string;
@@ -76,6 +84,14 @@ export interface GatewayStore {
   getBlob(blobId: string): Promise<BlobRow | undefined>;
   blobsInState(state: BlobState, limit: number): Promise<BlobRow[]>;
   updateBlob(blobId: string, patch: Partial<Omit<BlobRow, "blobId" | "uploadId">>): Promise<void>;
+  /** Compare-and-set: applies the patch only while the row is still in one of `states`. Returns whether it applied. */
+  updateBlobIf(
+    blobId: string,
+    states: BlobState[],
+    patch: Partial<Omit<BlobRow, "blobId" | "uploadId">>,
+  ): Promise<boolean>;
+  /** Compare-and-set: ready|withdrawn with expires_at <= now becomes `expiring`. False if a PATCH got there first. */
+  claimExpired(blobId: string, now: number): Promise<boolean>;
   getVerifiers(blobId: string, kind: VerifierKind): Promise<VerifierRow[]>;
   /** Atomic: validates a live session or opens a new one and counts the download against the limit. */
   mintDownload(a: {
@@ -305,20 +321,49 @@ export class SqliteStore implements GatewayStore {
     ).map(toBlob);
   }
 
-  async updateBlob(
-    blobId: string,
-    patch: Partial<Omit<BlobRow, "blobId" | "uploadId">>,
-  ): Promise<void> {
+  private setClause(patch: Partial<Omit<BlobRow, "blobId" | "uploadId">>): {
+    sets: string;
+    vals: (string | number | null)[];
+  } {
     const keys = Object.keys(patch) as (keyof BlobRow)[];
-    if (keys.length === 0) return;
     const sets = keys.map((k) => `${BLOB_COLS[k]} = ?`).join(", ");
     const vals = keys.map((k) => {
       const v = patch[k as keyof typeof patch];
       return typeof v === "boolean" ? (v ? 1 : 0) : (v ?? null);
     });
-    this.db
-      .prepare(`UPDATE blobs SET ${sets} WHERE blob_id = ?`)
-      .run(...(vals as (string | number | null)[]), blobId);
+    return { sets, vals: vals as (string | number | null)[] };
+  }
+
+  async updateBlob(
+    blobId: string,
+    patch: Partial<Omit<BlobRow, "blobId" | "uploadId">>,
+  ): Promise<void> {
+    if (Object.keys(patch).length === 0) return;
+    const { sets, vals } = this.setClause(patch);
+    this.db.prepare(`UPDATE blobs SET ${sets} WHERE blob_id = ?`).run(...vals, blobId);
+  }
+
+  async updateBlobIf(
+    blobId: string,
+    states: BlobState[],
+    patch: Partial<Omit<BlobRow, "blobId" | "uploadId">>,
+  ): Promise<boolean> {
+    if (Object.keys(patch).length === 0) return true;
+    const { sets, vals } = this.setClause(patch);
+    const marks = states.map(() => "?").join(", ");
+    const r = this.db
+      .prepare(`UPDATE blobs SET ${sets} WHERE blob_id = ? AND state IN (${marks})`)
+      .run(...vals, blobId, ...states);
+    return Number(r.changes) > 0;
+  }
+
+  async claimExpired(blobId: string, now: number): Promise<boolean> {
+    const r = this.db
+      .prepare(
+        "UPDATE blobs SET state = 'expiring' WHERE blob_id = ? AND state IN ('ready','withdrawn') AND expires_at IS NOT NULL AND expires_at <= ?",
+      )
+      .run(blobId, now);
+    return Number(r.changes) > 0;
   }
 
   async getVerifiers(blobId: string, kind: VerifierKind): Promise<VerifierRow[]> {
@@ -389,7 +434,7 @@ export class SqliteStore implements GatewayStore {
     return (
       this.db
         .prepare(
-          "SELECT * FROM blobs WHERE state IN ('ready','withdrawn') AND expires_at IS NOT NULL AND expires_at <= ? LIMIT ?",
+          "SELECT * FROM blobs WHERE state IN ('ready','withdrawn','expiring') AND expires_at IS NOT NULL AND expires_at <= ? LIMIT ?",
         )
         .all(now, limit) as Row[]
     ).map(toBlob);

@@ -135,7 +135,11 @@ describe("public surface", () => {
     );
     expect(huge.status).toBe(413);
     const notJson = await h.app.fetch(
-      new Request("http://gw.test/v1/uploads", { method: "POST", body: "{nope" }),
+      new Request("http://gw.test/v1/uploads", {
+        method: "POST",
+        body: "{nope",
+        headers: { "content-type": "application/json" },
+      }),
     );
     expect(notJson.status).toBe(400);
     expect((await h.call("GET", "/v1/uploads/aaaaaaaaaaaaaaaaaaaaaaaaaa")).status).toBe(401);
@@ -777,5 +781,166 @@ describe("store", () => {
     expect((await b.pendingEvents(5))[0]).toMatchObject({ kind: "download", at: 5 });
     b.close();
     void loadOrCreateFsKey;
+  });
+});
+
+describe("review fixes (dev-tester findings on a625ac0)", () => {
+  it("never deletes an object whose lifetime was extended after the sweeper listed it", async () => {
+    const h = mk();
+    const a = await uploadOne(h, bytes(300, 1), { ttlDays: 1 });
+    const b = await uploadOne(h, bytes(300, 2), { ttlDays: 1 });
+    h.clock.advance(2 * DAY);
+    const realDelete = h.gw.storage.delete.bind(h.gw.storage);
+    let patched = 0;
+    h.gw.storage.delete = async (key: string) => {
+      if (!patched++) {
+        const r = await h.call("PATCH", `/v1/blobs/${b.blobId}`, {
+          bearer: b.del.token,
+          body: { ttlDays: 7 },
+        });
+        expect(r.status).toBe(204);
+      }
+      return realDelete(key);
+    };
+    const swept = await h.gw.service.sweep();
+    const rowB = await h.gw.store.getBlob(b.blobId);
+    expect(rowB?.state).toBe("ready");
+    expect(await h.gw.storage.head(rowB?.storageKey as string)).not.toBeNull();
+    expect((await h.gw.store.getBlob(a.blobId))?.state).toBe("expired");
+    expect(swept.expired).toBe(1);
+  });
+
+  it("answers a PATCH that loses the race with the sweeper with 409, not 204", async () => {
+    const h = mk();
+    const u = await uploadOne(h, bytes(300), { ttlDays: 1 });
+    h.clock.advance(2 * DAY);
+    expect(await h.gw.store.claimExpired(u.blobId, h.clock.now())).toBe(true);
+    expect(await h.gw.store.claimExpired(u.blobId, h.clock.now())).toBe(false); // only one claimant
+    const r = await h.call("PATCH", `/v1/blobs/${u.blobId}`, {
+      bearer: u.del.token,
+      body: { ttlDays: 7 },
+    });
+    expect(r.status).toBe(409);
+    expect((await download(h, u)).json.error.code).toBe("GONE");
+  });
+
+  it("finishes a claim left behind by a crashed sweeper on the next pass", async () => {
+    const h = mk();
+    const u = await uploadOne(h, bytes(300), { ttlDays: 1 });
+    h.clock.advance(2 * DAY);
+    await h.gw.store.claimExpired(u.blobId, h.clock.now()); // sweeper died after claiming, before deleting
+    expect((await h.gw.service.sweep()).expired).toBe(1);
+    const row = await h.gw.store.getBlob(u.blobId);
+    expect(row?.state).toBe("expired");
+    expect(await h.gw.storage.head(row?.storageKey as string)).toBeNull();
+  });
+
+  it("refuses a body that is not application/json (cross-origin simple requests skip the preflight)", async () => {
+    const h = mk();
+    const body = JSON.stringify({
+      blobs: [{ role: "body", size: 10, deleteVerifier: "a".repeat(64) }],
+    });
+    for (const ct of [
+      "text/plain",
+      "application/x-www-form-urlencoded",
+      "multipart/form-data",
+      "",
+    ]) {
+      const r = await h.app.fetch(
+        new Request("http://gw.test/v1/uploads", {
+          method: "POST",
+          body,
+          headers: ct ? { "content-type": ct } : {},
+        }),
+      );
+      expect(r.status, ct).toBe(415);
+    }
+    const ok = await h.app.fetch(
+      new Request("http://gw.test/v1/uploads", {
+        method: "POST",
+        body,
+        headers: { "content-type": "application/json; charset=utf-8" },
+      }),
+    );
+    expect(ok.status).toBe(201);
+    expect(
+      (
+        await h.app.fetch(
+          new Request("http://gw.test/v1/uploads", {
+            method: "POST",
+            body,
+            headers: { "content-type": "text/plain" },
+          }),
+        )
+      ).status,
+    ).toBe(415);
+  });
+
+  it("does not re-tag the object when a promotion is rejected for exceeding the room maximum", async () => {
+    const h = mk({ s3: true, overrides: { roomPolicy: { allowPromotion: async () => true } } });
+    const u = await uploadOne(h, bytes(200), { ttlDays: 7 });
+    const key = (await h.gw.store.getBlob(u.blobId))?.storageKey as string;
+    h.clock.advance(DAY); // 365 days from now is now past creation + 365 days
+    const r = await h.call("PATCH", `/v1/blobs/${u.blobId}`, {
+      bearer: u.del.token,
+      body: { ttlDays: 365 },
+    });
+    expect(r.status).toBe(400);
+    expect(h.s3?.tags(key)).toEqual({ "liro-class": "drop" });
+    expect((await h.gw.store.getBlob(u.blobId))?.blobClass).toBe("drop");
+  });
+
+  it("caps the total declared size of one upload", async () => {
+    const h = mk({ env: { MAX_UPLOAD_BYTES: "1000" } });
+    const blob = (size: number) => ({ role: "body", size, deleteVerifier: "a".repeat(64) });
+    expect(
+      (await h.call("POST", "/v1/uploads", { body: { blobs: [blob(600), blob(600)] } })).json.error
+        .code,
+    ).toBe("TOO_LARGE");
+    expect(
+      (await h.call("POST", "/v1/uploads", { body: { blobs: [blob(500), blob(500)] } })).status,
+    ).toBe(201);
+  });
+
+  it("runs at most VERIFY_CONCURRENCY whole-object hashes at once", async () => {
+    const h = mk({ env: { VERIFY_CONCURRENCY: "1" } });
+    const uploads = [];
+    for (let i = 0; i < 3; i++) {
+      const data = bytes(2000, i + 1);
+      const init = await h.call("POST", "/v1/uploads", {
+        body: {
+          blobs: [
+            {
+              role: "body",
+              size: data.length,
+              sha256: sha256(data),
+              deleteVerifier: "a".repeat(64),
+            },
+          ],
+        },
+      });
+      await h.send(init.json.blobs[0].partUrls[0], data);
+      uploads.push(init);
+    }
+    let active = 0;
+    let max = 0;
+    const realRead = h.gw.storage.read.bind(h.gw.storage);
+    h.gw.storage.read = async (key, range) => {
+      active++;
+      max = Math.max(max, active);
+      await new Promise((r) => setTimeout(r, 15));
+      const stream = await realRead(key, range);
+      return stream.pipeThrough(new TransformStream({ flush: () => void active-- }));
+    };
+    const results = await Promise.all(
+      uploads.map((u) =>
+        h.call("POST", `/v1/uploads/${u.json.uploadId}/complete`, {
+          bearer: u.json.uploadCap,
+          body: { blobs: [{ blobId: u.json.blobs[0].blobId }] },
+        }),
+      ),
+    );
+    expect(results.map((r) => r.status)).toEqual([200, 200, 200]);
+    expect(max).toBe(1);
   });
 });

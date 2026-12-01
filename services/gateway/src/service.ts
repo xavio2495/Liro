@@ -58,6 +58,8 @@ export class GatewayService {
   private readonly sizePolicy: ((role: BlobRole, size: number) => boolean) | undefined;
   private readonly log: Log;
   private verifyRunning = false;
+  private verifyActive = 0;
+  private readonly verifyWaiters: (() => void)[] = [];
 
   constructor(d: ServiceDeps) {
     this.store = d.store;
@@ -120,6 +122,9 @@ export class GatewayService {
     const l = this.cfg.limits;
     if (req.blobs.length > MAX_BLOBS_PER_UPLOAD)
       throw new ApiError("BAD_REQUEST", "too many blobs");
+    if (req.blobs.reduce((a, b) => a + b.size, 0) > l.maxUploadBytes) {
+      throw new ApiError("TOO_LARGE", "the upload is larger than the maximum");
+    }
     for (const b of req.blobs) {
       if (b.size > l.maxBlobBytes)
         throw new ApiError("TOO_LARGE", "blob is larger than the maximum");
@@ -298,7 +303,7 @@ export class GatewayService {
   private async abortUpload(up: UploadRow, state: "aborted" | "expired"): Promise<void> {
     const now = this.clock.now();
     for (const b of await this.store.getBlobsByUpload(up.id)) {
-      if (b.state === "deleted" || b.state === "expired") continue;
+      if (b.state === "deleted" || b.state === "expired" || b.state === "expiring") continue;
       if (b.mode === "multipart" && b.providerUploadId)
         await this.storage.abortMultipart(b.storageKey, b.providerUploadId).catch(() => {});
       await this.storage.delete(b.storageKey);
@@ -405,6 +410,22 @@ export class GatewayService {
 
   /** Streams the stored object once and compares SHA-256. A mismatch deletes it. */
   private async verifySha256(b: BlobRow): Promise<void> {
+    // At most `verifyConcurrency` whole-object hashes at once, so parallel completes cannot exhaust CPU and egress.
+    if (this.verifyActive >= this.cfg.limits.verifyConcurrency) {
+      await new Promise<void>((resolve) => this.verifyWaiters.push(resolve));
+    } else {
+      this.verifyActive++;
+    }
+    try {
+      await this.hashObject(b);
+    } finally {
+      const next = this.verifyWaiters.shift();
+      if (next) next();
+      else this.verifyActive--;
+    }
+  }
+
+  private async hashObject(b: BlobRow): Promise<void> {
     const h = createHash("sha256");
     const reader = (await this.storage.read(b.storageKey)).getReader();
     for (;;) {
@@ -464,7 +485,12 @@ export class GatewayService {
     if (!blob) safeEqual(DUMMY_HASH, h ?? "f".repeat(64));
     if (!blob || !match || h === null) throw notFound();
 
-    if (blob.state === "withdrawn" || blob.state === "deleted" || blob.state === "expired") {
+    if (
+      blob.state === "withdrawn" ||
+      blob.state === "deleted" ||
+      blob.state === "expired" ||
+      blob.state === "expiring"
+    ) {
       throw new ApiError("GONE", "this file has expired or was withdrawn");
     }
     const now = this.clock.now();
@@ -510,7 +536,7 @@ export class GatewayService {
 
   async deleteBlob(blobId: string, deleteToken: string): Promise<void> {
     const b = await this.authBlobOwner(blobId, deleteToken);
-    if (b.state === "deleted" || b.state === "expired") return; // idempotent
+    if (b.state === "deleted" || b.state === "expired" || b.state === "expiring") return; // idempotent
     if (b.mode === "multipart" && b.providerUploadId && b.state === "pending") {
       await this.storage.abortMultipart(b.storageKey, b.providerUploadId).catch(() => {});
     }
@@ -545,22 +571,24 @@ export class GatewayService {
         if (cls === "room" || !(await this.roomPolicy?.allowPromotion(b))) {
           throw new ApiError("FORBIDDEN", "a longer lifetime needs a room");
         }
+        // Refuse before touching the object: a rejected PATCH must not leave it with the long-lived tag.
+        if (newExpiry > b.createdAt + MAX_LIFE_DAYS.room * DAY)
+          throw new ApiError("BAD_REQUEST", "lifetime exceeds the room maximum");
         // Tag first, database second: a crash between the two keeps data longer, never shorter.
         await this.storage.retag(b.storageKey, "room");
         cls = "room";
         update.blobClass = "room";
-        if (newExpiry > b.createdAt + MAX_LIFE_DAYS.room * DAY)
-          throw new ApiError("BAD_REQUEST", "lifetime exceeds the room maximum");
       }
       update.ttlDays = patch.ttlDays;
       update.expiresAt = newExpiry;
       update.reminded = false;
-      if (b.state === "ready" && newExpiry <= now)
-        throw new ApiError("BAD_REQUEST", "ttlDays must be positive");
     }
     if (patch.downloadLimit !== undefined) update.downloadLimit = patch.downloadLimit;
     if (patch.withdraw) update.state = "withdrawn";
-    await this.store.updateBlob(blobId, update);
+    // Only while the blob is still in a state we may change: the sweeper may have claimed it in the meantime.
+    if (!(await this.store.updateBlobIf(blobId, ["ready", "withdrawn"], update))) {
+      throw new ApiError("CONFLICT", "blob changed or expired while updating");
+    }
   }
 
   // ---- background work ------------------------------------------------------------------------------------------
@@ -576,11 +604,14 @@ export class GatewayService {
     const l = this.cfg.limits;
     let expired = 0;
     for (const b of await this.store.dueExpired(now, 500)) {
+      // Claim first (compare-and-set), so a PATCH that extended this blob after the batch was listed wins, and only a
+      // claimed row loses its object. A row already `expiring` is a leftover from a crash and is finished here.
+      if (b.state !== "expiring" && !(await this.store.claimExpired(b.blobId, now))) continue;
       try {
         await this.storage.delete(b.storageKey);
       } catch {
         this.log("sweep_delete_failed");
-        continue;
+        continue; // stays `expiring`, retried on the next pass
       }
       await this.store.updateBlob(b.blobId, {
         state: "expired",
