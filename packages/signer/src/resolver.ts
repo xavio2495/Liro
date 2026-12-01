@@ -25,7 +25,10 @@ export function loadCards(dir: string): Map<string, RecipientCard> {
     }
     assertQorAddress(card.address);
     if (cards.has(card.address)) {
-      throw new SignerError("CARD_FILE_INVALID", `two cards for ${card.address} (${name} is the second)`);
+      throw new SignerError(
+        "CARD_FILE_INVALID",
+        `two cards for ${card.address} (${name} is the second)`,
+      );
     }
     cards.set(card.address, card);
   }
@@ -57,8 +60,12 @@ export function restResolver(opts: RestResolverOptions): KeyResolver {
       const card = opts.cards?.get(address);
       return {
         address,
-        ...(state.kem.registered && state.kem.publicKey ? { mlkemPublicKey: state.kem.publicKey } : {}),
-        ...(state.pqc.registered && state.pqc.publicKey ? { mldsaPublicKey: state.pqc.publicKey } : {}),
+        ...(state.kem.registered && state.kem.publicKey
+          ? { mlkemPublicKey: state.kem.publicKey }
+          : {}),
+        ...(state.pqc.registered && state.pqc.publicKey
+          ? { mldsaPublicKey: state.pqc.publicKey }
+          : {}),
         ...(card ? { card } : {}),
       };
     },

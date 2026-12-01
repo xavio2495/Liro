@@ -20,6 +20,8 @@ import {
 import { safeFetch } from "./http.js";
 import { deriveIdentity } from "./keys.js";
 import { assertDianaEndpoints } from "./net.js";
+import { loadCards, restResolver } from "./resolver.js";
+import { openFile, parseDocId, parseEpoch, parseMembers, sealFile, viemRoomChain } from "./room.js";
 
 const PACKAGE_DIR = fileURLToPath(new URL("../", import.meta.url));
 
@@ -42,6 +44,16 @@ nothing. Add --broadcast to send it live. Unknown or misspelled flags are an err
   window-status         read-only: the account's EVM window
   card [--out <file>]   step 3: issue a signed recipient card (needs steps 1 and 2)
   verify-card <file> [--max-age-days <n>]   check a card against the chain keys and its age
+  seal <file> --doc <id> --to <qor1,qor1,...> --epoch <n> [--out <dir>] [--cards <dir>] [--uri <uri>]
+                        seal a file to the members and sign the envelope with your ML-DSA-87 key. Sends NO
+                        transaction. Writes <out>/doc-*.envelope and .body, prints docId, manifestHash,
+                        bodyHash, memberSetDigest, epoch and uri: exactly registerDocument's arguments.
+                        --doc is 0x + 64 hex (bytes32) or a label [a-z0-9._-]; --cards holds each
+                        member's card (default ./cards); --out defaults to ./liro-out.
+  open <envelope> --doc <id> [--contract <0x>] [--body <file>] [--out <file>]
+                        open a document you are a member of. Uploader, manifest hash and epoch come from
+                        LiroDataRoom.getDocument (--contract or LIRO_DATAROOM_ADDRESS), never from the
+                        envelope. Writes the plaintext (mode 600) and prints a summary. Sends NO transaction.
 Flags on register-pqc, register-kem, open-window, deploy: [--broadcast]
 --force (deploy) deploys even if LIRO_DATAROOM_ADDRESS already has code.
 `;
@@ -227,6 +239,80 @@ async function main(argv: string[]) {
       const state = await readKeyState(net, card.address);
       verifyCardAgainstChain({ card, chainId: net.chainId, state, maxAgeMs });
       json({ ok: true, address: card.address, issuedAt: card.issuedAt });
+      return;
+    }
+    case "seal": {
+      const p = parseArgs(args, {
+        flags: [],
+        options: ["--doc", "--to", "--epoch", "--out", "--cards", "--uri"],
+        positionals: 1,
+      });
+      const need = (k: string) => {
+        const v = p.options.get(k);
+        if (!v) throw new SignerError("INVALID_ARGUMENT", `${k} is required`);
+        return v;
+      };
+      const docId = parseDocId(need("--doc"));
+      const members = parseMembers(need("--to"));
+      const epoch = parseEpoch(need("--epoch"));
+      const cardsDir = resolve(p.options.get("--cards") ?? "cards");
+      if (!existsSync(cardsDir)) {
+        throw new SignerError(
+          "CARDS_DIR_MISSING",
+          `${cardsDir} does not exist. Put each member's card (liro-signer card --out <file>) there, or pass --cards <dir>.`,
+        );
+      }
+      const net = networkFromEnv();
+      await assertDianaEndpoints(net);
+      const id = await deriveIdentity(readMnemonic());
+      const resolver = restResolver({ net, cards: loadCards(cardsDir) });
+      json(
+        await sealFile({
+          id,
+          net,
+          file: resolve(p.positionals[0] as string),
+          docId,
+          members,
+          epoch,
+          outDir: resolve(p.options.get("--out") ?? "liro-out"),
+          resolver,
+          ...(p.options.get("--uri") ? { uri: p.options.get("--uri") as string } : {}),
+        }),
+      );
+      return;
+    }
+    case "open": {
+      const p = parseArgs(args, {
+        flags: [],
+        options: ["--doc", "--contract", "--body", "--out"],
+        positionals: 1,
+      });
+      const doc = p.options.get("--doc");
+      if (!doc) throw new SignerError("INVALID_ARGUMENT", "--doc is required");
+      const contract = p.options.get("--contract") ?? process.env.LIRO_DATAROOM_ADDRESS;
+      if (!contract) {
+        throw new SignerError(
+          "INVALID_ARGUMENT",
+          "no contract: pass --contract <0x> or set LIRO_DATAROOM_ADDRESS",
+        );
+      }
+      const net = networkFromEnv();
+      await assertDianaEndpoints(net);
+      const id = await deriveIdentity(readMnemonic());
+      json(
+        await openFile({
+          id,
+          net,
+          envelopeFile: resolve(p.positionals[0] as string),
+          docId: parseDocId(doc),
+          chain: viemRoomChain(net, contract),
+          resolver: restResolver({ net }),
+          ...(p.options.get("--body")
+            ? { bodyFile: resolve(p.options.get("--body") as string) }
+            : {}),
+          ...(p.options.get("--out") ? { outFile: p.options.get("--out") as string } : {}),
+        }),
+      );
       return;
     }
     default:
