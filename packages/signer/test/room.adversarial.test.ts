@@ -309,12 +309,20 @@ describe("open: file rules and anchors", () => {
     expect(readFileSync(target, "utf8")).toBe("keep me");
   });
 
-  it("an RPC outage on the (logging-only) hasAccess read still aborts without writing plaintext", async () => {
+  it("an RPC outage on the (informational) hasAccess read warns, writes the plaintext, and reports grantLive null", async () => {
     const { s, docId } = await sealOne();
-    expect(await code(() => openFile(openArgs(s, docId, chainOf(rec(s, owner), "throw"))))).toBe(
-      "NETWORK_UNAVAILABLE",
-    );
-    expect(existsSync(s.envelopeFile.replace(/\.envelope$/, ".plaintext"))).toBe(false);
+    const sum = await openFile(openArgs(s, docId, chainOf(rec(s, owner), "throw")));
+    expect(sum.grantLive).toBeNull();
+    expect(sum.warnings.join(" ")).toContain("could not read this account's grant status");
+    expect(readFileSync(sum.outFile, "utf8")).toContain("SECRET-PLAINTEXT-MARKER");
+    expect(statSync(sum.outFile).mode & 0o777).toBe(0o600);
+  });
+
+  it("hasAccess false warns but still opens (decryption does not depend on the grant)", async () => {
+    const { s, docId } = await sealOne();
+    const sum = await openFile(openArgs(s, docId, chainOf(rec(s, owner), false)));
+    expect(sum.grantLive).toBe(false);
+    expect(sum.warnings.join(" ")).toContain("no live grant");
   });
 
   it("seal refuses a second run into the same directory and leaves the first files intact", async () => {
