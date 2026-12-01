@@ -57,9 +57,10 @@ describe("mnemonics", () => {
     const words = Array.from({ length: 24 }, () => "legal");
     expect(R(`x ${words.join(" ")} y`)).toBe("x [mnemonic redacted] y");
   });
-  it("11 words in a row are not mistaken for a mnemonic", () => {
-    const words = Array.from({ length: 11 }, () => "legal").join(" ");
+  it("7 words in a row are not mistaken for a mnemonic (the threshold is 8 since SIG-S-46: a truncated mnemonic is still removed)", () => {
+    const words = Array.from({ length: 7 }, () => "legal").join(" ");
     expect(R(words)).toBe(words);
+    expect(R(Array.from({ length: 11 }, () => "legal").join(" "))).toBe("[mnemonic redacted]");
   });
 });
 

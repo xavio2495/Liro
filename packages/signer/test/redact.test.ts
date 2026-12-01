@@ -53,7 +53,7 @@ describe("redact: credentials and mnemonics", () => {
     expect(out).toContain("[mnemonic redacted]");
   });
 
-  it("any run of 12 or more lowercase words, even a mnemonic we were never given", () => {
+  it("any run of 8 or more wordlist words, even a mnemonic we were never given", () => {
     const other = "zoo wrong wrap wish wise wire wing wine win wild whip wheel";
     // (the word before it must not itself be a BIP-39 word, or it joins the run: "seed", "input" and "error" all are)
     expect(redact(`[1] ${other}.`, {})).toBe("[1] [mnemonic redacted].");
@@ -127,9 +127,26 @@ describe("the vendored BIP-39 wordlist", () => {
     expect(redact(prose, {})).toBe(prose);
   });
 
-  it("a run shorter than 12 wordlist words is not a mnemonic", () => {
-    const eleven =
-      "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon";
-    expect(redact(eleven, {})).toBe(eleven);
+  it("a run shorter than 8 wordlist words is not treated as a mnemonic; 8 or more is, even cut off mid-phrase (SIG-S-46)", () => {
+    const seven = "abandon ability able about above absent absorb";
+    expect(redact(seven, {})).toBe(seven);
+    expect(redact(`${seven} abstract`, {})).toBe("[mnemonic redacted]");
+    // the 11-word truncation of a real mnemonic
+    expect(
+      redact(
+        "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon",
+        {},
+      ),
+    ).toBe("[mnemonic redacted]");
+  });
+
+  it("4-letter prefixes, which BIP-39 wallets accept, are recognised too", () => {
+    expect(redact("aban abil able abou abov abse abso abst", {})).toBe("[mnemonic redacted]");
+  });
+
+  it("but prose full of short ordinary words is left alone", () => {
+    const prose =
+      "when this node gave back that data from over here, then what will come of all this?";
+    expect(redact(prose, {})).toBe(prose);
   });
 });

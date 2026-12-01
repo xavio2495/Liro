@@ -9,7 +9,7 @@ import { BIP39_ENGLISH } from "./bip39-words.js";
  *  - URLs keep scheme and host only: the path (RPC providers put API keys there: /v2/<key>), the query, the fragment
  *    and any user:password@ are dropped.
  *  - Credential-looking assignments (api_key=..., token: ..., Authorization: Bearer ...) lose their value.
- *  - A mnemonic is removed both as the exact words held in QORE_MNEMONIC and as any run of 12 or more lowercase words.
+ *  - A mnemonic is removed both as the exact words held in QORE_MNEMONIC and as any run of 8 or more BIP-39 words.
  *  - Control characters are made visible (see `escapeControl`): a gateway, a card or an envelope must not be able to
  *    move the cursor, recolour the screen, set the window title or reorder the text with escape sequences.
  */
@@ -22,15 +22,23 @@ const CREDENTIAL_RE =
 const SCHEMELESS_URL_RE =
   /\b((?:[a-z0-9-]+\.)+[a-z]{2,}|\d{1,3}(?:\.\d{1,3}){3}|localhost)(:\d{1,5})?\/[^\s"'<>)\]},;]+/gi;
 const WORD_TOKEN_RE = /[A-Za-z]+/g;
-/** Fewer words than this is not a mnemonic (BIP-39 has 12, 15, 18, 21 or 24). */
-const MNEMONIC_MIN_WORDS = 12;
+/**
+ * Fewer words than this is not treated as a mnemonic. BIP-39 has 12, 15, 18, 21 or 24, but a truncated copy (a pasted
+ * fragment, a cut log line) is still most of one, so 8 consecutive wordlist words are removed.
+ */
+const MNEMONIC_MIN_WORDS = 8;
 /** Longest gap between two words of one mnemonic: a space, a comma and a space, a quote and a bracket, CRLF... */
 const MNEMONIC_MAX_SEPARATOR = 6;
 
 const REDACTED = "[redacted]";
 
+/** The first four letters identify a BIP-39 word, and wallets accept them alone ("aban aban ..."). */
+const BIP39_PREFIXES: ReadonlySet<string> = new Set([...BIP39_ENGLISH].map((w) => w.slice(0, 4)));
+const isMnemonicWord = (w: string): boolean =>
+  BIP39_ENGLISH.has(w) || (w.length === 4 && BIP39_PREFIXES.has(w));
+
 /**
- * Replace every run of 12 or more consecutive BIP-39 words by a marker, whatever the case and whatever separates them
+ * Replace every run of 8 or more consecutive BIP-39 words by a marker, whatever the case and whatever separates them
  * (spaces, no-break spaces, newlines, commas, quotes, a JSON array). Matching the real wordlist, not "any twelve short
  * words", keeps ordinary error prose readable.
  */
@@ -46,7 +54,7 @@ function redactMnemonicRuns(text: string): string {
   };
   for (const m of words) {
     const at = m.index ?? 0;
-    const inList = BIP39_ENGLISH.has(m[0].toLowerCase());
+    const inList = isMnemonicWord(m[0].toLowerCase());
     const gap = text.slice(prevEnd, at);
     const joined = runLen > 0 && gap.length <= MNEMONIC_MAX_SEPARATOR && !/[A-Za-z0-9]/.test(gap);
     if (!inList || !joined) {
