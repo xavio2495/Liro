@@ -46,7 +46,7 @@ contract LiroCouncilFuzzTest is Test {
         }
     }
 
-    /// Nobody outside the owner set can propose, confirm, revoke, cancel-as-owner or execute.
+    /// Nobody outside the owner set can propose, confirm, revoke, queue, cancel or execute.
     function testFuzz_strangersNeverAct(address who) public {
         address[] memory o = _owners(3);
         LiroCouncil c = new LiroCouncil(o, 2, 0);
@@ -63,7 +63,9 @@ contract LiroCouncilFuzzTest is Test {
         c.revokeConfirmation(id);
         vm.expectRevert(LiroCouncil.NotOwner.selector);
         c.execute(id);
-        vm.expectRevert(LiroCouncil.NotProposer.selector);
+        vm.expectRevert(LiroCouncil.NotOwner.selector);
+        c.queue(id);
+        vm.expectRevert(LiroCouncil.NotOwner.selector);
         c.cancel(id);
         vm.stopPrank();
     }

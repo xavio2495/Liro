@@ -79,11 +79,12 @@ contract CouncilHandler is Test {
         uint256 k = council.threshold();
         uint256 d = council.delay();
         (,,, uint64 createdAt,,,) = council.getProposal(id);
+        uint256 qAt = council.quorumAtOf(id);
         vm.prank(_actor(who));
         try council.execute(id) {
             ++executions;
             if (live < k) ++quorumViolations;
-            if (block.timestamp < uint256(createdAt) + d) ++delayViolations;
+            if (d != 0 && (qAt == 0 || block.timestamp < qAt + d)) ++delayViolations;
             if (block.timestamp > uint256(createdAt) + council.PROPOSAL_TTL()) ++expiredRuns;
             if (ran[id]) ++doubleRuns;
             ran[id] = true;
@@ -121,8 +122,16 @@ contract CouncilHandler is Test {
             vm.prank(actors[i]);
             try council.confirm(id) {} catch {}
         }
+        vm.prank(a);
+        try council.queue(id) {} catch {}
         if (mode % 5 != 0) vm.warp(block.timestamp + council.delay());
         _tryExecute(who, id);
+    }
+
+    function queue(uint256 who, uint256 id) external {
+        if (council.proposalCount() == 0) return;
+        vm.prank(_actor(who));
+        try council.queue(id % council.proposalCount()) {} catch {}
     }
 
     function warp(uint256 dt) external {
@@ -149,7 +158,7 @@ contract LiroCouncilInvariantTest is Test {
         target = new CouncilTarget();
         handler = new CouncilHandler(council, target, actors);
         targetContract(address(handler));
-        bytes4[] memory sel = new bytes4[](8);
+        bytes4[] memory sel = new bytes4[](9);
         sel[0] = CouncilHandler.proposePoke.selector;
         sel[1] = CouncilHandler.proposeSelf.selector;
         sel[2] = CouncilHandler.confirm.selector;
@@ -158,6 +167,7 @@ contract LiroCouncilInvariantTest is Test {
         sel[5] = CouncilHandler.execute.selector;
         sel[6] = CouncilHandler.warp.selector;
         sel[7] = CouncilHandler.cycle.selector;
+        sel[8] = CouncilHandler.queue.selector;
         targetSelector(FuzzSelector({addr: address(handler), selectors: sel}));
     }
 

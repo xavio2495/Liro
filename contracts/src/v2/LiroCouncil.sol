@@ -12,12 +12,26 @@ pragma solidity 0.8.28;
 ///      lock closes the re-entry path.
 ///
 ///      A proposal is a call `target.call(data)`. Owners and the threshold change only through the
-///      council itself (a proposal whose target is this contract). `delay` is the number of seconds
-///      that must pass after a proposal is made before it can run, which gives every owner time to
-///      read it and withdraw a confirmation. A proposal that is not executed within `PROPOSAL_TTL`
-///      expires, so an old, forgotten proposal can never be run after the owner set has changed.
-///      Only confirmations from the CURRENT owners count: an owner who was removed after confirming
-///      no longer contributes to the quorum.
+///      council itself (a proposal whose target is this contract).
+///
+///      Timing. `delay` runs from the moment the proposal REACHES its quorum (`quorumAt`), not from the
+///      moment it was made, so a group that waits out a delay and then confirms last gets no shortcut:
+///      the other owners and any outside watcher (a room guardian, for instance) see the complete,
+///      runnable proposal for `delay` seconds before it can run. Reaching the quorum, or dropping below
+///      it, is recorded when someone touches the proposal (`propose`, `confirm`, `revokeConfirmation`
+///      or `queue`); a quorum that appears without a touch, for example because the threshold was
+///      lowered, has to be recorded with `queue` before a proposal with a nonzero `delay` can run.
+///      `PROPOSAL_TTL` counts from the creation of the proposal: one that has not run in time expires,
+///      so an old, forgotten proposal can never be run after the owner set has changed. `delay` and
+///      `threshold` are read when `execute` runs, so changing either applies to proposals that are
+///      already open.
+///
+///      Only confirmations from the CURRENT owners count. A confirmation is tied to the era in which
+///      its owner was added; an owner who is removed and later added again starts with no confirmations.
+///      Only an owner can run `execute`. `cancel` is for the proposer and works only while the proposer
+///      is still an owner. There is deliberately no veto by other owners: it would let one compromised
+///      owner block the council for ever. Room safety does not depend on the council's liveness,
+///      because a room's guardians pause and revoke on their own.
 contract LiroCouncil {
     /// @notice The most owners a council can have. It bounds the loops below.
     uint256 public constant MAX_OWNERS = 16;
@@ -32,6 +46,7 @@ contract LiroCouncil {
         uint64 createdAt;
         bool executed;
         bool cancelled;
+        uint64 quorumAt; // 0 = not at quorum when last touched
         address target;
         bytes data;
     }
@@ -42,7 +57,10 @@ contract LiroCouncil {
     uint64 public delay;
     uint256 public proposalCount;
     mapping(uint256 id => Proposal) private _proposals;
-    mapping(uint256 id => mapping(address owner => bool)) private _confirmed;
+    /// @dev era in which each owner confirmed; counts only if it equals the owner's current era
+    mapping(uint256 id => mapping(address owner => uint256)) private _confirmedEra;
+    mapping(address owner => uint256) private _era; // 0 = not an owner
+    uint256 private _eraCounter;
     bool private _locked;
 
     event Proposed(uint256 indexed id, address indexed proposer, address indexed target, bytes data);
@@ -50,6 +68,8 @@ contract LiroCouncil {
     event ConfirmationRevoked(uint256 indexed id, address indexed owner);
     event Executed(uint256 indexed id, address indexed executor);
     event Cancelled(uint256 indexed id);
+    event QuorumReached(uint256 indexed id, uint64 at);
+    event QuorumLost(uint256 indexed id);
     event OwnerAdded(address indexed owner);
     event OwnerRemoved(address indexed owner);
     event ThresholdChanged(uint256 threshold);
@@ -68,6 +88,7 @@ contract LiroCouncil {
     error AlreadyDone();
     error Expired();
     error NotReady();
+    error NotQueued();
     error NoQuorum();
     error Reentrancy();
 
@@ -88,9 +109,7 @@ contract LiroCouncil {
         for (uint256 i; i < owners_.length; ++i) {
             address o = owners_[i];
             if (o == address(0) || isOwner[o]) revert BadOwner();
-            isOwner[o] = true;
-            _owners.push(o);
-            emit OwnerAdded(o);
+            _add(o);
         }
         threshold = threshold_;
         delay = delay_;
@@ -110,41 +129,54 @@ contract LiroCouncil {
         p.createdAt = uint64(block.timestamp);
         p.target = target;
         p.data = data;
-        _confirmed[id][msg.sender] = true;
+        _confirmedEra[id][msg.sender] = _era[msg.sender];
         emit Proposed(id, msg.sender, target, data);
         emit Confirmed(id, msg.sender);
+        _touch(id, p);
     }
 
     function confirm(uint256 id) external onlyOwner {
-        _open(id);
-        if (_confirmed[id][msg.sender]) revert AlreadyConfirmed();
-        _confirmed[id][msg.sender] = true;
+        Proposal storage p = _open(id);
+        if (_isConfirmed(id, msg.sender)) revert AlreadyConfirmed();
+        _confirmedEra[id][msg.sender] = _era[msg.sender];
         emit Confirmed(id, msg.sender);
+        _touch(id, p);
     }
 
     function revokeConfirmation(uint256 id) external onlyOwner {
-        _open(id);
-        if (!_confirmed[id][msg.sender]) revert NotConfirmed();
-        _confirmed[id][msg.sender] = false;
+        Proposal storage p = _open(id);
+        if (!_isConfirmed(id, msg.sender)) revert NotConfirmed();
+        _confirmedEra[id][msg.sender] = 0;
         emit ConfirmationRevoked(id, msg.sender);
+        _touch(id, p);
     }
 
-    /// @notice Withdraw a proposal. Only its proposer can, and only while it is still open.
-    function cancel(uint256 id) external {
+    /// @notice Record that a proposal is at quorum now (or no longer is). Needed only when the quorum
+    ///         appeared without a `confirm`, for example after the threshold was lowered.
+    function queue(uint256 id) external onlyOwner {
+        _touch(id, _open(id));
+    }
+
+    /// @notice Withdraw a proposal. Only its proposer can, only while still an owner, and only while it is open.
+    function cancel(uint256 id) external onlyOwner {
         Proposal storage p = _open(id);
         if (msg.sender != p.proposer) revert NotProposer();
         p.cancelled = true;
         emit Cancelled(id);
     }
 
-    /// @notice Run a proposal that has a quorum of current owners, has waited out `delay`, and has not expired.
+    /// @notice Run a proposal that has a quorum of current owners, has waited out `delay` since reaching it,
+    ///         and has not expired.
     /// @dev Reverts with the target's own revert data when the call fails, so error selectors survive.
     function execute(uint256 id) external onlyOwner {
         if (_locked) revert Reentrancy();
         Proposal storage p = _open(id);
-        // forge-lint: disable-next-line(block-timestamp)  (deadlines of days; a few seconds of skew do not matter)
-        if (block.timestamp < uint256(p.createdAt) + delay) revert NotReady();
         if (confirmations(id) < threshold) revert NoQuorum();
+        if (delay != 0) {
+            if (p.quorumAt == 0) revert NotQueued();
+            // forge-lint: disable-next-line(block-timestamp)  (a delay of hours or days; seconds of skew do not matter)
+            if (block.timestamp < uint256(p.quorumAt) + delay) revert NotReady();
+        }
         p.executed = true;
         _locked = true;
         (bool ok, bytes memory ret) = p.target.call(p.data);
@@ -161,9 +193,7 @@ contract LiroCouncil {
 
     function addOwner(address owner_) external onlySelf {
         if (owner_ == address(0) || isOwner[owner_] || _owners.length >= MAX_OWNERS) revert BadOwner();
-        isOwner[owner_] = true;
-        _owners.push(owner_);
-        emit OwnerAdded(owner_);
+        _add(owner_);
     }
 
     /// @dev The threshold must still be reachable afterwards.
@@ -176,10 +206,8 @@ contract LiroCouncil {
     function swapOwner(address oldOwner, address newOwner) external onlySelf {
         if (!isOwner[oldOwner] || newOwner == address(0) || isOwner[newOwner]) revert BadOwner();
         _remove(oldOwner);
-        isOwner[newOwner] = true;
-        _owners.push(newOwner);
         emit OwnerRemoved(oldOwner);
-        emit OwnerAdded(newOwner);
+        _add(newOwner);
     }
 
     function changeThreshold(uint256 threshold_) external onlySelf {
@@ -232,13 +260,18 @@ contract LiroCouncil {
     }
 
     function isConfirmed(uint256 id, address owner_) external view returns (bool) {
-        return _confirmed[id][owner_];
+        return _isConfirmed(id, owner_);
+    }
+
+    /// @notice When the proposal was last recorded as reaching its quorum, 0 if it is not at quorum.
+    function quorumAtOf(uint256 id) external view returns (uint64) {
+        return _proposals[id].quorumAt;
     }
 
     /// @notice Confirmations from the current owners only.
     function confirmations(uint256 id) public view returns (uint256 n) {
         for (uint256 i; i < _owners.length; ++i) {
-            if (_confirmed[id][_owners[i]]) ++n;
+            if (_isConfirmed(id, _owners[i])) ++n;
         }
     }
 
@@ -252,8 +285,33 @@ contract LiroCouncil {
         if (block.timestamp > uint256(p.createdAt) + PROPOSAL_TTL) revert Expired();
     }
 
+    function _isConfirmed(uint256 id, address owner_) private view returns (bool) {
+        uint256 era = _era[owner_];
+        return era != 0 && _confirmedEra[id][owner_] == era;
+    }
+
+    /// @dev Record that the proposal has (or has lost) its quorum, once per transition.
+    function _touch(uint256 id, Proposal storage p) private {
+        bool atQuorum = confirmations(id) >= threshold;
+        if (atQuorum && p.quorumAt == 0) {
+            p.quorumAt = uint64(block.timestamp);
+            emit QuorumReached(id, p.quorumAt);
+        } else if (!atQuorum && p.quorumAt != 0) {
+            p.quorumAt = 0;
+            emit QuorumLost(id);
+        }
+    }
+
+    function _add(address owner_) private {
+        isOwner[owner_] = true;
+        _era[owner_] = ++_eraCounter;
+        _owners.push(owner_);
+        emit OwnerAdded(owner_);
+    }
+
     function _remove(address owner_) private {
         isOwner[owner_] = false;
+        _era[owner_] = 0;
         uint256 n = _owners.length;
         for (uint256 i; i < n; ++i) {
             if (_owners[i] == owner_) {

@@ -277,6 +277,191 @@ contract LiroCouncilTest is Test {
         assertEq(target.calls(), 0);
     }
 
+    // ---------------------------------------------------------------- delay runs from the quorum
+
+    function _delayCouncil(uint64 d_) internal returns (LiroCouncil dc) {
+        address[] memory o = new address[](3);
+        o[0] = a;
+        o[1] = b;
+        o[2] = c;
+        dc = new LiroCouncil(o, 2, d_);
+    }
+
+    function test_delayRunsFromQuorumNotFromCreation() public {
+        LiroCouncil dc = _delayCouncil(1 days);
+        vm.prank(a);
+        uint256 id = dc.propose(address(target), abi.encodeCall(CouncilTarget.poke, (5)));
+        assertEq(dc.quorumAtOf(id), 0);
+
+        // the proposal sits with one confirmation for three days, then the second one arrives
+        vm.warp(block.timestamp + 3 days);
+        vm.prank(b);
+        dc.confirm(id);
+        assertEq(dc.quorumAtOf(id), block.timestamp);
+
+        vm.prank(a);
+        vm.expectRevert(LiroCouncil.NotReady.selector); // same block as the quorum: no shortcut
+        dc.execute(id);
+        vm.warp(block.timestamp + 1 days - 1);
+        vm.prank(a);
+        vm.expectRevert(LiroCouncil.NotReady.selector);
+        dc.execute(id);
+        vm.warp(block.timestamp + 1);
+        vm.prank(a);
+        dc.execute(id);
+        assertEq(target.last(), 5);
+    }
+
+    function test_losingTheQuorumRestartsTheClock() public {
+        LiroCouncil dc = _delayCouncil(1 days);
+        vm.prank(a);
+        uint256 id = dc.propose(address(target), abi.encodeCall(CouncilTarget.poke, (6)));
+        vm.prank(b);
+        dc.confirm(id);
+        uint256 first = dc.quorumAtOf(id);
+        assertEq(first, block.timestamp);
+
+        vm.warp(block.timestamp + 23 hours);
+        vm.prank(b);
+        dc.revokeConfirmation(id);
+        assertEq(dc.quorumAtOf(id), 0);
+        vm.warp(block.timestamp + 2 hours);
+        vm.prank(b);
+        dc.confirm(id); // quorum again, a new clock
+        assertEq(dc.quorumAtOf(id), block.timestamp);
+        vm.prank(a);
+        vm.expectRevert(LiroCouncil.NotReady.selector);
+        dc.execute(id);
+        vm.warp(block.timestamp + 1 days);
+        vm.prank(a);
+        dc.execute(id);
+    }
+
+    function test_aQuorumThatAppearsWithoutATouchMustBeQueued() public {
+        // threshold 3 of 3: two confirmations are not a quorum; then the threshold is lowered by a proposal
+        address[] memory o = new address[](3);
+        o[0] = a;
+        o[1] = b;
+        o[2] = c;
+        LiroCouncil dc = new LiroCouncil(o, 3, 1 hours);
+        vm.prank(a);
+        uint256 id = dc.propose(address(target), abi.encodeCall(CouncilTarget.poke, (8)));
+        vm.prank(b);
+        dc.confirm(id);
+        assertEq(dc.quorumAtOf(id), 0);
+
+        vm.prank(address(dc));
+        dc.changeThreshold(2); // the two confirmations are now a quorum, but nobody touched the proposal
+        vm.prank(a);
+        vm.expectRevert(LiroCouncil.NotQueued.selector);
+        dc.execute(id);
+        vm.prank(c);
+        dc.queue(id);
+        assertEq(dc.quorumAtOf(id), block.timestamp);
+        vm.warp(block.timestamp + 1 hours);
+        vm.prank(a);
+        dc.execute(id);
+        assertEq(target.last(), 8);
+    }
+
+    function test_noDelayNeedsNoQueue() public {
+        // delay 0: a quorum that appeared by a threshold change runs at once
+        address[] memory o = new address[](3);
+        o[0] = a;
+        o[1] = b;
+        o[2] = c;
+        LiroCouncil dc = new LiroCouncil(o, 3, 0);
+        vm.prank(a);
+        uint256 id = dc.propose(address(target), abi.encodeCall(CouncilTarget.poke, (9)));
+        vm.prank(b);
+        dc.confirm(id);
+        vm.prank(address(dc));
+        dc.changeThreshold(2);
+        vm.prank(a);
+        dc.execute(id);
+        assertEq(target.last(), 9);
+    }
+
+    function test_changingTheDelayAppliesToOpenProposals() public {
+        LiroCouncil dc = _delayCouncil(1 days);
+        vm.prank(a);
+        uint256 id = dc.propose(address(target), abi.encodeCall(CouncilTarget.poke, (4)));
+        vm.prank(b);
+        dc.confirm(id);
+        vm.prank(address(dc));
+        dc.changeDelay(0); // retroactive by design (documented)
+        vm.prank(a);
+        dc.execute(id);
+        assertEq(target.last(), 4);
+    }
+
+    // ---------------------------------------------------------------- an owner who is removed and added again
+
+    function test_aRemovedOwnersConfirmationDoesNotRevive() public {
+        uint256 id = _poke(3); // a confirms
+        vm.prank(b);
+        council.confirm(id);
+        assertEq(council.confirmations(id), 2);
+
+        // b is removed through a proposal confirmed by a and c, then added back through another one
+        uint256 rm = _propose(a, address(council), abi.encodeCall(LiroCouncil.removeOwner, (b)));
+        vm.prank(c);
+        council.confirm(rm);
+        vm.prank(a);
+        council.execute(rm);
+        assertEq(council.confirmations(id), 1);
+        assertFalse(council.isConfirmed(id, b));
+
+        uint256 add = _propose(a, address(council), abi.encodeCall(LiroCouncil.addOwner, (b)));
+        vm.prank(c);
+        council.confirm(add);
+        vm.prank(a);
+        council.execute(add);
+
+        assertTrue(council.isOwner(b));
+        assertEq(council.confirmations(id), 1, "the old confirmation must stay dead");
+        assertFalse(council.isConfirmed(id, b));
+        vm.prank(a);
+        vm.expectRevert(LiroCouncil.NoQuorum.selector);
+        council.execute(id);
+        // b must confirm again, and can
+        vm.prank(b);
+        council.confirm(id);
+        assertEq(council.confirmations(id), 2);
+    }
+
+    function test_aRemovedProposerCannotCancel() public {
+        uint256 id = _propose(c, address(target), abi.encodeCall(CouncilTarget.poke, (1)));
+        uint256 rm = _propose(a, address(council), abi.encodeCall(LiroCouncil.removeOwner, (c)));
+        vm.prank(b);
+        council.confirm(rm);
+        vm.prank(a);
+        council.execute(rm);
+        vm.prank(c);
+        vm.expectRevert(LiroCouncil.NotOwner.selector);
+        council.cancel(id);
+    }
+
+    function test_aSwappedInOwnerStartsWithNoConfirmations() public {
+        uint256 id = _poke(2); // a
+        vm.prank(c);
+        council.confirm(id);
+        uint256 sw = _propose(a, address(council), abi.encodeCall(LiroCouncil.swapOwner, (c, d)));
+        vm.prank(b);
+        council.confirm(sw);
+        vm.prank(a);
+        council.execute(sw);
+        assertEq(council.confirmations(id), 1);
+        assertFalse(council.isConfirmed(id, d));
+    }
+
+    function test_queueIsRefusedForAStranger() public {
+        uint256 id = _poke(1);
+        vm.prank(stranger);
+        vm.expectRevert(LiroCouncil.NotOwner.selector);
+        council.queue(id);
+    }
+
     // ---------------------------------------------------------------- membership by proposal
 
     function _selfProposal(bytes memory data) internal returns (uint256 id) {
