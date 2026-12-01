@@ -18,7 +18,7 @@ import {
 import { privateKeyToAccount } from "viem/accounts";
 import { assertQorAddress } from "./chain.js";
 import { type Network, SignerError } from "./config.js";
-import { chainFor, DEFAULT_CONTRACT, hasCode } from "./evm.js";
+import { assertCodeHash, chainFor, DEFAULT_CONTRACT, hasCode, resolvePin } from "./evm.js";
 import { safeFetch } from "./http.js";
 import type { Identity } from "./keys.js";
 
@@ -333,4 +333,55 @@ export async function sendCall(net: Network, id: Identity, plan: CallPlan, abi: 
     gasUsed: receipt.gasUsed.toString(),
     events,
   };
+}
+
+/** Where a write goes and what its code must hash to. */
+export interface WriteTarget {
+  contract: Hex;
+  /** Lowercase keccak256 of the runtime code this call insists on. */
+  pin: string;
+}
+
+/**
+ * The contract a write command targets: `--contract`, else LIRO_DATAROOM_ADDRESS (writes never guess a
+ * default), plus the code-hash pin it must match (built-in for the shipped contract, `--expect-codehash`
+ * for any other). Pure: every usage error here is raised before any network call.
+ */
+export function resolveWriteTarget(
+  opts: { contract?: string; expectCodeHash?: string } = {},
+  env: NodeJS.ProcessEnv = process.env,
+): WriteTarget {
+  const contract = opts.contract ?? roomAddress(env);
+  if (!isAddress(contract, { strict: true })) {
+    throw new SignerError("INVALID_ARGUMENT", "--contract is not a valid 0x address");
+  }
+  return { contract: contract as Hex, pin: resolvePin(contract, opts.expectCodeHash).pinned };
+}
+
+export interface WriteDeps {
+  assertCodeHash: typeof assertCodeHash;
+  planCall: typeof planCall;
+  sendCall: typeof sendCall;
+}
+
+const REAL_WRITE_DEPS: WriteDeps = { assertCodeHash, planCall, sendCall };
+
+/**
+ * One path for every LiroDataRoom write: the contract's code must hash to the pin BEFORE anything is
+ * planned or signed (the reads already enforce the same rule), then plan (revert check, gas, window fit),
+ * and send only when `live`.
+ */
+export async function runWrite(
+  net: Network,
+  id: Identity,
+  target: WriteTarget,
+  call: RoomCall,
+  live: boolean,
+  deps: WriteDeps = REAL_WRITE_DEPS,
+) {
+  const pinned = await deps.assertCodeHash(net, target.contract, target.pin);
+  const plan = await deps.planCall(net, id, target.contract, call);
+  const report = { pinnedCodeHash: pinned.codeHash, ...describePlan(plan) };
+  if (!live) return { dryRun: true, broadcast: false, ...report };
+  return { ...report, ...(await deps.sendCall(net, id, plan)) };
 }

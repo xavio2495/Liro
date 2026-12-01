@@ -25,12 +25,14 @@ nothing. Add --broadcast to send it live. Unknown or misspelled flags are an err
   window-status         read-only: the account's EVM window
   card [--out <file>]   step 3: issue a signed recipient card (needs steps 1 and 2)
   verify-card <file> [--max-age-days <n>]   check a card against the chain keys and its age
-Contract calls (LIRO_DATAROOM_ADDRESS; dry-run by default, --broadcast sends; need a live window scoped to the contract):
+Contract calls (--contract or LIRO_DATAROOM_ADDRESS; dry-run by default, --broadcast sends; need a live window scoped to the
+contract). Like open/check-access/verify-envelope, the contract's runtime code must hash to the pin BEFORE anything is
+planned or signed: built in for the shipped contract, --expect-codehash for any other.
   register-doc (--seal <seal-output.json> | --doc <id> --manifest-hash <0x..> --body-hash <0x..>
-                --member-set-digest <0x..> --epoch <n> --uri <uri>)    owner only
-  grant --doc <id> --to <qor1,qor1> --expiry <unix-seconds|0>           owner only
-  revoke --doc <id> --to <qor1>                                         owner only
-  record-access --doc <id>                                              run as a granted recipient
+                --member-set-digest <0x..> --epoch <n> --uri <uri>) [--contract <0x>] [--expect-codehash <0x..>]  owner only
+  grant --doc <id> --to <qor1,qor1> --expiry <unix-seconds|0> [--contract <0x>] [--expect-codehash <0x..>]   owner only
+  revoke --doc <id> --to <qor1> [--contract <0x>] [--expect-codehash <0x..>]   owner only
+  record-access --doc <id> [--contract <0x>] [--expect-codehash <0x..>]   run as a granted recipient
   seal <file> --doc <id> --to <qor1,qor1,...> --epoch <n> [--out <dir>] [--cards <dir>] [--uri <uri>]
                         seal a file to the members and sign the envelope with your ML-DSA-87 key. Sends NO
                         transaction. Writes <out>/doc-*.envelope and .body, prints docId, manifestHash,

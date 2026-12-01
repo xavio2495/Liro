@@ -36,17 +36,15 @@ import { parseSend } from "./personas.js";
 import { loadCards, restResolver } from "./resolver.js";
 import { openFile, parseDocId, parseEpoch, parseMembers, sealFile, viemRoomChain } from "./room.js";
 import {
-  describePlan,
   grantCall,
-  planCall,
   type RegisterDocFields,
   type RoomCall,
   readRoomAddress,
   recordAccessCall,
   registerDocCall,
+  resolveWriteTarget,
   revokeCall,
-  roomAddress,
-  sendCall,
+  runWrite,
 } from "./txs.js";
 import {
   assertMaxAge,
@@ -65,8 +63,15 @@ const WINDOW_SPEC: ArgSpec = {
   options: ["--blocks", "--max-txs", "--max-value-uqor", "--targets"],
 };
 
-/** One path for every LiroDataRoom call: plan (revert check, gas, window fit), then send only on --broadcast. */
-async function contractTx(call: RoomCall, live: boolean, expectedUploader?: string) {
+/** One path for every LiroDataRoom write: pin the contract's code, plan, then send only on --broadcast. */
+async function contractTx(call: RoomCall, live: boolean, p: Parsed, expectedUploader?: string) {
+  // Usage errors (a foreign contract without a pin, a malformed address) come first and need no network.
+  const target = resolveWriteTarget({
+    ...(p.options.get("--contract") ? { contract: p.options.get("--contract") as string } : {}),
+    ...(p.options.get("--expect-codehash")
+      ? { expectCodeHash: p.options.get("--expect-codehash") as string }
+      : {}),
+  });
   const net = networkFromEnv();
   await assertDianaEndpoints(net);
   const id = await deriveIdentity(readMnemonic());
@@ -77,12 +82,7 @@ async function contractTx(call: RoomCall, live: boolean, expectedUploader?: stri
       `the seal output was made by ${expectedUploader} but this account is ${id.address}; readers would reject the envelope (UPLOADER_MISMATCH)`,
     );
   }
-  const plan = await planCall(net, id, roomAddress(), call);
-  if (!live) {
-    json({ dryRun: true, broadcast: false, ...describePlan(plan) });
-    return;
-  }
-  json({ ...describePlan(plan), ...(await sendCall(net, id, plan)) });
+  json(await runWrite(net, id, target, call, live));
 }
 
 async function txStep(step: Step, p: Parsed, extra: ExtraOpts = {}) {
@@ -316,6 +316,8 @@ async function main(argv: string[]) {
           "--member-set-digest",
           "--epoch",
           "--uri",
+          "--contract",
+          "--expect-codehash",
         ],
       });
       const seal = p.options.get("--seal");
@@ -360,12 +362,12 @@ async function main(argv: string[]) {
           uri: need("--uri"),
         };
       }
-      return contractTx(registerDocCall(fields), p.flags.has("--broadcast"), sealUploader);
+      return contractTx(registerDocCall(fields), p.flags.has("--broadcast"), p, sealUploader);
     }
     case "grant": {
       const p = parseArgs(args, {
         flags: ["--broadcast"],
-        options: ["--doc", "--to", "--expiry"],
+        options: ["--doc", "--to", "--expiry", "--contract", "--expect-codehash"],
       });
       const need = (k: string) => {
         const v = p.options.get(k);
@@ -381,23 +383,34 @@ async function main(argv: string[]) {
         parseMembers(need("--to")),
         need("--expiry"),
       );
-      return contractTx(call, p.flags.has("--broadcast"));
+      return contractTx(call, p.flags.has("--broadcast"), p);
     }
     case "revoke": {
-      const p = parseArgs(args, { flags: ["--broadcast"], options: ["--doc", "--to"] });
+      const p = parseArgs(args, {
+        flags: ["--broadcast"],
+        options: ["--doc", "--to", "--contract", "--expect-codehash"],
+      });
       const doc = p.options.get("--doc");
       const to = p.options.get("--to");
       if (!doc || !to) throw new SignerError("INVALID_ARGUMENT", "--doc and --to are required");
       return contractTx(
         revokeCall(bytesToHex(parseDocId(doc)), assertQorAddress(to)),
         p.flags.has("--broadcast"),
+        p,
       );
     }
     case "record-access": {
-      const p = parseArgs(args, { flags: ["--broadcast"], options: ["--doc"] });
+      const p = parseArgs(args, {
+        flags: ["--broadcast"],
+        options: ["--doc", "--contract", "--expect-codehash"],
+      });
       const doc = p.options.get("--doc");
       if (!doc) throw new SignerError("INVALID_ARGUMENT", "--doc is required");
-      return contractTx(recordAccessCall(bytesToHex(parseDocId(doc))), p.flags.has("--broadcast"));
+      return contractTx(
+        recordAccessCall(bytesToHex(parseDocId(doc))),
+        p.flags.has("--broadcast"),
+        p,
+      );
     }
     case "check-access": {
       // Read-only: does the contract currently list a live grant for this account on this document?

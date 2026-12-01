@@ -9,7 +9,7 @@ import {
 import { hexToBytes } from "viem";
 import { MAX_CARD_AGE_MS } from "./card.js";
 import { type Network, SignerError } from "./config.js";
-import { contractCodeHash, DEFAULT_CODE_HASH, DEFAULT_CONTRACT } from "./evm.js";
+import { contractCodeHash, resolvePin } from "./evm.js";
 import { restResolver } from "./resolver.js";
 import { APP_ID, MAX_FILE_BYTES, PURPOSE, viemRoomChain } from "./room.js";
 
@@ -45,22 +45,7 @@ function readCapped(file: string): Uint8Array {
   return new Uint8Array(readFileSync(file));
 }
 
-/** Everything that can be checked without a secret: signature, contract anchor, member set, epoch. No decryption. */
-/** The code-hash pin to check against, or a usage error. Needs no network. */
-export function resolvePin(contract: string, expectCodeHash?: string) {
-  const isDefault = contract.toLowerCase() === DEFAULT_CONTRACT;
-  const pinned = (expectCodeHash ?? (isDefault ? DEFAULT_CODE_HASH : undefined))?.toLowerCase();
-  if (!pinned) {
-    throw new SignerError(
-      "INVALID_ARGUMENT",
-      `${contract} is not the default contract; pass --expect-codehash <keccak256 of its runtime code>`,
-    );
-  }
-  if (!/^0x[0-9a-f]{64}$/.test(pinned)) {
-    throw new SignerError("INVALID_ARGUMENT", "--expect-codehash must be 0x + 64 hex characters");
-  }
-  return { pinned, isDefault };
-}
+export { resolvePin };
 
 export function assertMaxAge(maxAgeMs: number | undefined): void {
   if (maxAgeMs !== undefined && (!(maxAgeMs > 0) || maxAgeMs > MAX_CARD_AGE_MS)) {

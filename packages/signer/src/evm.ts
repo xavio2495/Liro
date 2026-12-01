@@ -191,6 +191,29 @@ export async function contractCodeHash(net: Network, address: string): Promise<s
 }
 
 /**
+ * The code-hash pin to check `contract` against, or a usage error. Pure: it touches no network, so a
+ * mistyped or unpinned contract is refused before anything is read or signed.
+ * The default contract has a built-in pin; any other needs `--expect-codehash`.
+ */
+export function resolvePin(
+  contract: string,
+  expectCodeHash?: string,
+): { pinned: string; isDefault: boolean } {
+  const isDefault = contract.toLowerCase() === DEFAULT_CONTRACT;
+  const pinned = (expectCodeHash ?? (isDefault ? DEFAULT_CODE_HASH : undefined))?.toLowerCase();
+  if (!pinned) {
+    throw new SignerError(
+      "INVALID_ARGUMENT",
+      `${contract} is not the default contract; pass --expect-codehash <keccak256 of its runtime code>`,
+    );
+  }
+  if (!/^0x[0-9a-f]{64}$/.test(pinned)) {
+    throw new SignerError("INVALID_ARGUMENT", "--expect-codehash must be 0x + 64 hex characters");
+  }
+  return { pinned, isDefault };
+}
+
+/**
  * The trust root of `open`: the contract it reads uploader, anchor and epoch from. Its runtime code
  * must hash to what the reader expects, or a look-alike contract could hand back any record.
  * The default contract has a built-in pin; any other address needs --expect-codehash.
