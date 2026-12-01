@@ -1,4 +1,9 @@
-import { isCanonicalQorAddress, type KeyReader, type OnChainKeys } from "@liro/envelope";
+import {
+  isCanonicalQorAddress,
+  type KeyReader,
+  type OnChainKeys,
+  policyFetch,
+} from "@liro/envelope";
 
 export type { KeyReader, OnChainKeys };
 
@@ -26,7 +31,8 @@ async function getJson(f: typeof fetch, url: string): Promise<unknown> {
 const EXPECTED_NETWORK = "qorechain-diana";
 
 /** Public chain registry over REST (CORS is open on the diana gateway): /qorechain/pqc/v1/account/{addr} and /kem/{addr}. */
-export function restKeyReader(rest: string, f: typeof fetch = fetch): KeyReader {
+// The default fetch is the shared network policy: 15 s timeout, two retries on 429/5xx, no redirects.
+export function restKeyReader(rest: string, f: typeof fetch = policyFetch()): KeyReader {
   const base = rest.replace(/\/+$/, "");
   // The gateway must say it is diana before any key it serves is believed; a failed check is retried, never cached.
   let network: Promise<void> | undefined;

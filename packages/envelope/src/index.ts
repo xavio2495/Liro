@@ -38,6 +38,7 @@ export {
   wrapTranscript,
 } from "./encoding.js";
 export { isLiroError, LiroError, LiroErrorCode } from "./errors.js";
+export { type PolicyFetchOptions, policyFetch, viemHttpOptions } from "./fetch-policy.js";
 export * from "./types.js";
 export {
   type Check,
