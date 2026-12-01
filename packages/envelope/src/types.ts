@@ -1,7 +1,8 @@
 import type { RecipientCard, SealKeyPair } from "@qorechain/qoreseal";
+import { CARD_AGE } from "./config.js";
 
 export const MANIFEST_VERSION = 1;
-export const DEFAULT_MAX_CARD_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+export const DEFAULT_MAX_CARD_AGE_MS: number = CARD_AGE.defaultMs;
 
 /** What a document is bound to. Everything here ends up in the signed manifest and the wrap KDF. */
 export interface DocContext {

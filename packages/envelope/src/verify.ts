@@ -9,7 +9,7 @@ import {
   memberKeyHash,
   memberSetDigest,
 } from "./encoding.js";
-import type { Manifest } from "./types.js";
+import { DEFAULT_MAX_CARD_AGE_MS, type Manifest } from "./types.js";
 
 export type Hex = `0x${string}`;
 
@@ -143,7 +143,6 @@ const NEEDS_RECORD = [
   ["set", "Member-set digest matches the contract"],
   ["epoch", "Epoch is the contract's current epoch"],
 ] as const;
-const DEFAULT_MAX_CARD_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 
 /**
  * The PUBLIC checks (`verifyEnvelopePublic`): everything that can be verified without a secret. No seed, no decryption.

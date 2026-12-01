@@ -1,4 +1,12 @@
 export {
+  CARD_AGE,
+  DEFAULT_DEPLOYMENT,
+  FILE_LIMITS,
+  LIRO,
+  MAX_MEMBERS,
+  NETWORK_POLICY,
+} from "./config.js";
+export {
   BODY_HASH_PLACEHOLDER,
   ML_DSA_87_SECRET_KEY_LENGTH,
   openDocument,
