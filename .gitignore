@@ -8,6 +8,7 @@ coverage/
 .env.*
 !.env.example
 contracts/out/
+contracts/out-v2/
 contracts/cache/
 contracts/broadcast/
 contracts/lib/
