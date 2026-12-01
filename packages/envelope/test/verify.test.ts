@@ -11,7 +11,7 @@ import {
 } from "../src/index.js";
 import { CHAIN_ID, NOW, type Persona, persona, sealTo } from "./fixtures.js";
 
-// verifyEnvelopePublic is the keyless check the web page and a judge's CLI both run.
+// verifyEnvelopePublic is the keyless check the web page and a reviewer's CLI both run.
 
 const owner = persona("owner", 0);
 const alice = persona("alice", 1);
