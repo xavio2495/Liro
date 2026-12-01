@@ -1,0 +1,129 @@
+/* Liro design tokens (the site shell comes from the Atmos web app; the palette and the mark are Liro's).
+   Light theme is "haze": a cool, slightly blue-grey sky with deep slate ink.
+   Dark theme is "night": the same sky after dusk.
+   One accent hue (indigo). The only sanctioned second hue is --status-error.
+   Every text and background pair used on the site meets WCAG AA (4.5:1): ink and accent on all three
+   surfaces, light text on the accent buttons, and the error red; the numbers are in web/test/contrast.test.ts. */
+
+@import '@fontsource-variable/montserrat';
+
+/* Dune Rise (Fontswan, SIL Open Font License 1.1; the licence text is embedded in the font) */
+@font-face {
+	font-family: 'Dune Rise';
+	src: url('../fonts/DuneRise.ttf') format('truetype');
+	font-weight: 400;
+	font-style: normal;
+	font-display: block;
+}
+
+:root {
+	/* surfaces */
+	--paper: #e9eef0; /* frame and page ground */
+	--surface-0: #f6f8f9; /* tile ground, cards */
+	--surface-1: #dfe6e9; /* inset panels, code */
+	--surface-2: #ffffff;
+	--hairline: rgba(16, 32, 40, 0.1);
+
+	/* ink */
+	--ink-0: #102028;
+	--ink-1: #4d5f68;
+	--ink-2: #566770;
+
+	/* accent: indigo */
+	--accent: #4046c8;
+	--accent-tint: #e3e4f8;
+	--accent-soft: #b5b8ee;
+	--accent-deep: #2b2f9a;
+
+	/* the lander's sky */
+	--sky: #dde6ea;
+
+	--status-ok: var(--accent);
+	--status-pending: var(--ink-2);
+	--status-error: #b3361f;
+
+	--font-title: 'Dune Rise', 'Montserrat Variable', system-ui, sans-serif; /* the wordmark only */
+	--font-body: 'Montserrat Variable', system-ui, sans-serif;
+	--font-mono: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace; /* code only */
+
+	--radius-sm: 8px;
+	--radius-md: 14px;
+	--radius-lg: 24px;
+
+	color-scheme: light;
+}
+
+:root[data-theme='dark'] {
+	--paper: #0d161b;
+	--surface-0: #121e24;
+	--surface-1: #18272e;
+	--surface-2: #1b2b33;
+	--hairline: rgba(200, 230, 235, 0.1);
+
+	--ink-0: #e6eef0;
+	--ink-1: #9db0b7;
+	--ink-2: #8196a0;
+
+	--accent: #8f93ff;
+	--accent-tint: #1c1e45;
+	--accent-soft: #3b3f93;
+	--accent-deep: #bdbfff;
+
+	--sky: #0b151b;
+
+	--status-error: #ff8c75;
+
+	color-scheme: dark;
+}
+
+*,
+*::before,
+*::after {
+	box-sizing: border-box;
+}
+
+html {
+	-webkit-text-size-adjust: 100%;
+	/* Fixed, single-viewport UI: only a tile's own body scrolls. */
+	height: 100%;
+	overflow: hidden;
+	overscroll-behavior: none;
+}
+
+body {
+	margin: 0;
+	height: 100%;
+	overflow: hidden;
+	background: var(--paper);
+	color: var(--ink-0);
+	font: 400 1rem/1.65 var(--font-body);
+	-webkit-font-smoothing: antialiased;
+	text-rendering: optimizeLegibility;
+	transition: background 400ms ease;
+}
+
+a {
+	color: inherit;
+	text-decoration: none;
+}
+
+:where(button, input, textarea) {
+	font: inherit;
+	color: inherit;
+}
+
+::selection {
+	background: var(--accent-soft);
+	color: var(--ink-0);
+}
+
+* {
+	scrollbar-width: thin;
+	scrollbar-color: var(--accent-soft) transparent;
+}
+
+:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: 2px;
+	border-radius: var(--radius-sm);
+}

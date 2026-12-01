@@ -1,0 +1,36 @@
+<svelte:head>
+	<title>Overview · Liro docs</title>
+</svelte:head>
+
+<script>
+	import CopyLine from '#lib/components/CopyLine.svelte';
+</script>
+
+# Overview
+
+<p class="lede">Liro seals a file to a set of members and lets anyone check, with no secret, who signed it, for which members and at which epoch. The member set, the uploader and the current epoch are anchored by a small smart contract on QoreChain.</p>
+
+## What it is
+
+Liro is a hardened layer on top of [QoreSeal](https://qorechain.io) (ML-KEM-1024 + X25519 hybrid encryption) and the chain's ML-DSA-87 key registry. It invents no primitive. A raw QoreSeal envelope encrypts one data key to every recipient and then encrypts the body under it, so anyone who can open the envelope holds that key. Liro adds what a room needs on top: an ML-DSA-87 signature over a canonical manifest, a transcript bound into every key wrap, a key commitment, and an on-chain anchor that readers trust instead of the file.
+
+<p class="note">Status: a prototype on the QoreChain testnet <code>qorechain-diana</code> (EVM chain id 9800). Nothing here has been audited for production and nothing runs on mainnet. <a href="/limits/">What it does not do</a>.</p>
+
+## Where to start
+
+- **See the attacks and the fixes.** One command, offline, a couple of seconds:
+
+<CopyLine text="pnpm run demo" />
+
+- **Check a published document without any key.** [Keyless verification](/docs/keyless-verify/) runs the same public checks the explorer runs, against the live contract and the on-chain key registry.
+- **Seal and open a document yourself.** [Seal and open](/docs/seal-open/) walks the CLI flow from key registration to a member opening the file.
+- **Understand the design.** [How it works](/how-it-works/) and the [security model](/security/).
+
+## The pieces
+
+| Piece | What it does |
+|---|---|
+| `@liro/envelope` | The hardened envelope library: seal and open, the signed manifest, canonical encoding, typed errors, and the public verifier. |
+| `liro-signer` | The local command line. The only place a mnemonic, a signing key or a seal key ever lives. Anything that sends a transaction is a dry run unless you add `--broadcast`. |
+| `LiroDataRoom` | The contract: per document, the uploader, manifest hash, body hash, member-set digest and epoch, plus epoch-bound grants and an audit log. |
+| This site | A static page that reads the contract and the key registry directly from your browser. It never holds a key. |

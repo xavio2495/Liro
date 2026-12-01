@@ -1,0 +1,53 @@
+<svelte:head>
+	<title>CLI quickstart · Liro docs</title>
+</svelte:head>
+
+<script>
+	import CopyLine from '#lib/components/CopyLine.svelte';
+</script>
+
+# CLI quickstart
+
+<p class="lede">Clone the repository, run the demo, then check the live testnet room without any key. Everything on this page needs no mnemonic and no funded account.</p>
+
+Needs Node 20.19 or newer and pnpm 11. [Foundry](https://getfoundry.sh) is needed only for the contract tests.
+
+## Run the demo
+
+<CopyLine text="pnpm install" />
+<CopyLine text="pnpm run demo" />
+
+The demo runs five real attacks, most of them by a legitimate member ("bob"), against a raw QoreSeal envelope and against Liro. It needs no network and no keys, takes a couple of seconds, and exits with code 1 if any defence fails.
+
+## Build the signer
+
+<CopyLine text="pnpm --filter @liro/signer build" />
+
+Every command below is `node packages/signer/dist/cli.js <command>`.
+
+## What you can check without any key
+
+The shipped contract is the built-in default, so no configuration is needed.
+
+```bash
+# which keys has alice registered on chain?
+node packages/signer/dist/cli.js status --address qor1lgwn74jvwlqymec04gk2myzqmyl989fz84zx94
+
+# does the contract list a live grant for alice on the demo document?
+node packages/signer/dist/cli.js check-access \
+  --doc 0x83321acf2317eb48c0277a1bfa38537ccf629c37a2007ba34ad400c127429e16 \
+  --who qor1lgwn74jvwlqymec04gk2myzqmyl989fz84zx94
+
+# is a recipient card genuine? (see the note on card age below)
+node packages/signer/dist/cli.js verify-card cards/alice.card.json --max-age-days 365
+```
+
+<p class="note">Recipient cards carry only an issue date, and Liro's default maximum age is 30 days. The committed demo cards were issued on 2026-12-01, so the default check rejects them from 2026-12-31. That is why the examples pass <code>--max-age-days 365</code>, the largest value the CLI accepts.</p>
+
+## Every command has `--help`
+
+`--help` or `-h` on any command prints its usage and exits 0, and never runs the command. Commands that send a transaction are a dry run unless you pass `--broadcast`.
+
+## Next
+
+[Keyless verification](/docs/keyless-verify/) checks a whole published document. [Seal and open](/docs/seal-open/) is the flow for your own accounts.

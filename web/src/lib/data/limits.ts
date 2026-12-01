@@ -1,0 +1,39 @@
+// What Liro does not do. Shown verbatim on the Limits page; the README lists the same nine items.
+export const LIMITS: ReadonlyArray<{ title: string; body: string }> = [
+	{
+		title: 'Someone who can read a document can leak it',
+		body: 'A member can copy what they decrypted, or the key they hold.'
+	},
+	{
+		title: 'Revocation does not reach copies already downloaded',
+		body: "Removing a member moves the room to a new epoch and later documents are sealed without them. What they already hold stays readable to them. The checks only stop a replay being passed off as the room's current document."
+	},
+	{
+		title: 'Membership and activity are visible',
+		body: 'Member addresses, key hashes, the body size and its location (uri) are in the manifest in the clear. The contract log shows who was granted access and who reported fetching a document, and when; a fetch is only logged if the member chooses to report it. There is no hidden-participation mode.'
+	},
+	{
+		title: 'Authenticity depends on the on-chain record',
+		body: "Uploader, manifest hash and epoch come from the room contract, never from the file. If the owner's key or the contract is compromised, so is the room. A caller that takes those values from the envelope loses every guarantee above."
+	},
+	{
+		title: 'The body cipher is still AES-256-GCM',
+		body: "Liro commits to the key (a hash of it in the signed manifest) and pins the ciphertext hash. It does not replace GCM with a fully committing AEAD, and it relies on QoreSeal's KEM construction rather than its own HPKE transcript. Defence against key-equivocation is built in and unit-tested; the attack itself is not demonstrated in the demo."
+	},
+	{
+		title: 'The page can verify, not decrypt',
+		body: 'It proves who signed what for which members. It cannot show that an entry unwraps; only a member using the local signer can.'
+	},
+	{
+		title: 'Recipient cards have no expiry',
+		body: 'Only an issue date. Liro enforces a 30-day maximum age, but a card cannot be revoked inside that window.'
+	},
+	{
+		title: 'One gateway, no light client',
+		body: "Every on-chain fact (the contract record, the key registry, the contract's code hash) comes from one HTTPS gateway, with no light client and no second source. A compromised gateway could serve a matching forged key and record. Pinning the contract's code hash and the owner's key fingerprint stops a different contract or a different owner key being substituted; it does not make the gateway's answers independent."
+	},
+	{
+		title: 'Testnet only',
+		body: 'Nothing has been reviewed for mainnet, where custom precompiles and the qor_ RPC namespace do not exist.'
+	}
+];
