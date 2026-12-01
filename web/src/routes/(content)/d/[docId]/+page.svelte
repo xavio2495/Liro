@@ -4,7 +4,7 @@
 	import DemoBanner from '#lib/components/DemoBanner.svelte';
 	import ScrollRegion from '#lib/components/ScrollRegion.svelte';
 	import { downloadCopy, proofCopy } from '#lib/copy/strings.ts';
-	import { DownloadFlow } from '#lib/download/model.ts';
+	import { DownloadFlow, verdictOf } from '#lib/download/model.ts';
 	import { fmtDate, fmtDateTime, fmtSize, shortAddress } from '#lib/format.ts';
 	import { getDocSource } from '#lib/services.ts';
 
@@ -83,7 +83,11 @@
 	<div class="skeleton" aria-busy="true"><span></span><span></span><span></span></div>
 {:else if ok}
 	<section class="badge-card" aria-labelledby="verdict-h">
-		<h2 id="verdict-h"><span class="badge pass">{downloadCopy.authentic.toUpperCase()}</span></h2>
+		<h2 id="verdict-h">
+			{#if verdictOf(ok) === 'authentic'}<span class="badge pass">
+					{downloadCopy.authentic.toUpperCase()}
+				</span>{:else}<span class="badge skip">{downloadCopy.partialBadge.toUpperCase()}</span>{/if}
+		</h2>
 		<p class="who">
 			{#if ok.sender?.address}
 				{ok.sender.name

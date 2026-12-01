@@ -1,7 +1,7 @@
 import { mockGateway } from '@liro/gateway-client';
 import { describe, expect, it } from 'vitest';
 import { downloadCopy } from '../src/lib/copy/strings.ts';
-import { DownloadFlow, secretFromFragment } from '../src/lib/download/model.ts';
+import { DownloadFlow, secretFromFragment, verdictOf } from '../src/lib/download/model.ts';
 import { DEMO_FRAGMENT, DEMO_PASSPHRASE, mockDocSource } from '../src/lib/download/mockSource.ts';
 import { MockLibrary } from '../src/lib/mock/library.ts';
 import { mockEngine } from '../src/lib/send/engine.ts';
@@ -252,5 +252,22 @@ describe('secretFromFragment', () => {
 		]) {
 			expect(secretFromFragment(bad), bad).toBeNull();
 		}
+	});
+});
+
+describe('the verdict value (checked on the enum, not only on strings)', () => {
+	it('only a fully checked document is authentic; unchecked rights, an unreachable check, a mismatch and an unavailable link never are', async () => {
+		const { source } = setup();
+		const kind = async (id: string) => verdictOf((await open(source, id)).state.view!);
+		expect(await kind('demo-ok')).toBe('authentic');
+		expect(await kind('demo-room')).toBe('authentic');
+		expect(await kind('demo-rights')).toBe('authentic'); // 'removed' is a note: it was authorised when recorded
+		expect(await kind('demo-offline')).toBe('partial');
+		expect(await kind('demo-mismatch')).toBe('not-verified');
+		expect(await kind('demo-expired')).toBe('unavailable');
+		expect(await kind('demo-incomplete')).toBe('unavailable');
+		// a view whose upload rights could not be read is partial, whatever else it says
+		const ok = (await open(source, 'demo-ok')).state.view!;
+		expect(verdictOf({ ...(ok as object), rightsNote: 'unchecked' } as typeof ok)).toBe('partial');
 	});
 });

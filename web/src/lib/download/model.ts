@@ -229,3 +229,21 @@ export function secretFromFragment(fragment: string): Uint8Array | null {
 }
 
 export type { GatewayClient };
+
+/** The verdict the page shows, as a value a test can check: never 'authentic' for anything that could not be fully checked. */
+export type VerdictKind = 'authentic' | 'partial' | 'not-verified' | 'unavailable';
+
+export function verdictOf(view: DocView): VerdictKind {
+	switch (view.kind) {
+		case 'ok':
+			// the signer's upload rights could not be checked: nothing failed, but it is not authentic either
+			return view.rightsNote === 'unchecked' ? 'partial' : 'authentic';
+		case 'unreachable':
+			return 'partial';
+		case 'mismatch':
+			return 'not-verified';
+		case 'expired':
+		case 'incomplete':
+			return 'unavailable';
+	}
+}

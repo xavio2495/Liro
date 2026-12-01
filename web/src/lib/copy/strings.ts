@@ -90,6 +90,8 @@ export const downloadCopy = {
 	fromSender: (name: string) => `A file from ${name}`,
 	fileFromAnonymous: 'A file',
 	authentic: 'Authentic',
+	partialBadge: 'Could not finish checking',
+	notVerifiedBadge: 'Not verified',
 	sentBy: (name: string, shortId: string) => `Sent by ${name} · ${shortId}`,
 	sentByAddress: (shortId: string) => `Sent by ${shortId}`,
 	senderUnknown: 'Sender not identified',
