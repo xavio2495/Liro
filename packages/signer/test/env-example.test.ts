@@ -32,6 +32,7 @@ describe(".env.example matches what the CLI reads", () => {
     const listed = new Set(exampleVars());
     for (const v of varsReadBySource()) {
       if (v === "QORE_MNEMONIC") continue;
+      if (v === "XDG_CACHE_HOME") continue; // the standard cache-directory variable, not a Liro setting
       expect(listed.has(v), `${v} is read by the CLI but missing from .env.example`).toBe(true);
     }
   });
