@@ -1,4 +1,4 @@
-import { closeSync, fstatSync, openSync, readSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 import { FILE_LIMITS } from "@liro/envelope";
 import { SignerError } from "./config.js";
 
@@ -22,7 +22,9 @@ export const READ_LIMITS = {
 } as const;
 
 export function readBounded(path: string, limit: number, what = "file"): Buffer {
-  const fd = openSync(path, "r");
+  // O_NONBLOCK: open(2) on a FIFO with no writer blocks for ever; this way it opens at once and fstat says "not a file".
+  // (It has no effect on a regular file.) O_NOFOLLOW is not used: a symlink to a real file is a normal thing to pass.
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
   try {
     const st = fstatSync(fd);
     if (!st.isFile()) {

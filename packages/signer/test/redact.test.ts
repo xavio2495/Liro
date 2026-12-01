@@ -55,7 +55,8 @@ describe("redact: credentials and mnemonics", () => {
 
   it("any run of 12 or more lowercase words, even a mnemonic we were never given", () => {
     const other = "zoo wrong wrap wish wise wire wing wine win wild whip wheel";
-    expect(redact(`Seed: ${other}.`, {})).toBe("Seed: [mnemonic redacted].");
+    // (the word before it must not itself be a BIP-39 word, or it joins the run: "seed", "input" and "error" all are)
+    expect(redact(`[1] ${other}.`, {})).toBe("[1] [mnemonic redacted].");
     // an ordinary sentence of fewer than 12 words is untouched
     const prose = "the node refused this tx when simulating it";
     expect(redact(prose, {})).toBe(prose);
@@ -106,5 +107,29 @@ describe("it is applied wherever an error becomes text", () => {
     // the printer is the same function for every error; a LiroError carries its text in message and details
     const e = new LiroError("INVALID_ARGUMENT", `bad https://x.example/${KEY}`);
     expect(redact(`${e.code}: ${e.message}`, {})).not.toContain(KEY);
+  });
+});
+
+describe("the vendored BIP-39 wordlist", () => {
+  it("is the real English list: 2048 words, and the published sha256 of its text", async () => {
+    const { createHash } = await import("node:crypto");
+    const { BIP39_ENGLISH } = await import("../src/bip39-words.js");
+    expect(BIP39_ENGLISH.size).toBe(2048);
+    const text = `${[...BIP39_ENGLISH].join("\n")}\n`;
+    expect(createHash("sha256").update(text).digest("hex")).toBe(
+      "2f5eed53a4727b4bf8880d8f3f199efc90e58503646d9ff8eff3a2ed3b24dbda",
+    );
+  });
+
+  it("ordinary error prose is left alone, however many words long (no false positive from 'any 12 short words')", () => {
+    const prose =
+      "the contract's runtime code must hash to what the reader expects, or a look-alike contract could hand back any record";
+    expect(redact(prose, {})).toBe(prose);
+  });
+
+  it("a run shorter than 12 wordlist words is not a mnemonic", () => {
+    const eleven =
+      "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon";
+    expect(redact(eleven, {})).toBe(eleven);
   });
 });
