@@ -30,7 +30,7 @@ interface MockBlob {
 	partSize: number;
 	partCount: number;
 	parts: Map<number, { bytes: Uint8Array; etag: string }>;
-	state: 'pending' | 'ready' | 'withdrawn' | 'deleted' | 'expired';
+	state: 'pending' | 'verifying' | 'ready' | 'withdrawn' | 'deleted' | 'expired';
 	ttlDays: number;
 	expiresAt: number | null;
 	downloadLimit: number | null;
@@ -51,6 +51,8 @@ export interface MockOptions {
 	/** Unix seconds; tests move it to expire things. */
 	now?: () => number;
 	config?: Partial<ConfigResponse>;
+	/** Blobs above this many bytes are `verifying` after complete until `settle()` (the service does that above 256 MiB). */
+	verifyAbove?: number;
 	/** Called before every API call and storage call: add latency, record the order, or throw. */
 	hook?: (op: string) => Promise<void> | void;
 }
@@ -71,9 +73,12 @@ const rand = (n: number) => hex(crypto.getRandomValues(new Uint8Array(n)));
 const err = (code: string, status: number, message = code) =>
 	new GatewayError(code, message, status);
 
-export function mockGateway(
-	opts: MockOptions = {}
-): GatewayClient & { state: { blobs: Map<string, MockBlob> } } {
+export type MockGateway = GatewayClient & {
+	state: { blobs: Map<string, MockBlob> };
+	settle(): void;
+};
+
+export function mockGateway(opts: MockOptions = {}): MockGateway {
 	const now = opts.now ?? (() => Math.floor(Date.now() / 1000));
 	const cfg: ConfigResponse = {
 		maxBlobBytes: 5 * 1024 ** 3,
@@ -85,6 +90,7 @@ export function mockGateway(
 		powRequired: false,
 		...opts.config
 	};
+	const verifyAbove = opts.verifyAbove ?? 256 * 1024 * 1024;
 	const uploads = new Map<string, MockUpload>();
 	const blobs = new Map<string, MockBlob>();
 	const hook = async (op: string) => void (await opts.hook?.(op));
@@ -123,8 +129,9 @@ export function mockGateway(
 	const expectedPartLen = (b: MockBlob, n: number) =>
 		n < b.partCount ? b.partSize : b.size - b.partSize * (b.partCount - 1);
 
-	const api: GatewayClient & { state: { blobs: Map<string, MockBlob> } } = {
+	const api: MockGateway = {
 		state: { blobs },
+		settle: () => {},
 		async config() {
 			await hook('config');
 			return { ...cfg };
@@ -170,7 +177,8 @@ export function mockGateway(
 					partSize: blob.partSize,
 					partCount,
 					partUrls: Array.from({ length: Math.min(16, partCount) }, (_, i) =>
-						urlFor('put', blob.blobId, i + 1, 3600)
+						// a single-request PUT lives 10 minutes (re-sign through /parts with [1]); parts live an hour
+						urlFor('put', blob.blobId, i + 1, blob.mode === 'single' ? 600 : 3600)
 					)
 				});
 			}
@@ -189,6 +197,8 @@ export function mockGateway(
 			const b = blobs.get(blobId);
 			if (!b || b.state !== 'pending') throw err('STORAGE_NOT_FOUND', 404);
 			if (part < 1 || part > b.partCount) throw err('STORAGE_BAD_PART', 400);
+			// the single-request PUT is write-once: a repeat is 'already uploaded', not an error to retry
+			if (b.mode === 'single' && b.parts.has(1)) throw err('ALREADY_UPLOADED', 409);
 			if (bytes.length !== expectedPartLen(b, part))
 				throw err('STORAGE_BAD_SIZE', 400, 'part has the wrong size');
 			const etag = (await sha256Hex(bytes)).slice(0, 32);
@@ -254,12 +264,12 @@ export function mockGateway(
 						blobs.delete(b.blobId);
 						throw err('HASH_MISMATCH', 422);
 					}
-					b.state = 'ready';
 					b.expiresAt = now() + b.ttlDays * 86_400;
+					b.state = b.size > verifyAbove ? 'verifying' : 'ready';
 				}
 				result.push({
 					blobId: b.blobId,
-					state: 'ready',
+					state: b.state === 'verifying' ? 'verifying' : 'ready',
 					size: b.size,
 					expiresAt: b.expiresAt as number
 				});
@@ -284,7 +294,7 @@ export function mockGateway(
 			alive(b);
 			if (b.state === 'withdrawn' || b.state === 'deleted' || b.state === 'expired')
 				throw err('GONE', 410);
-			if (b.state !== 'ready') throw err('NOT_FOUND', 404);
+			if (b.state !== 'ready') throw err('CONFLICT', 409, 'the blob is not ready yet');
 			const t = now();
 			let session = req.session ? b.sessions.get(req.session) : undefined;
 			if (session && (session.verifier !== h || session.expiresAt <= t)) session = undefined;
@@ -320,6 +330,7 @@ export function mockGateway(
 		async patchBlob(blobId, deleteToken, req: PatchRequest) {
 			await hook('patchBlob');
 			const b = await ownedBlob(blobId, deleteToken);
+			if (alive(b).state === 'expired') throw err('CONFLICT', 409, 'the blob has expired');
 			if (req.withdraw) b.state = 'withdrawn';
 			if (req.ttlDays !== undefined) {
 				if (!cfg.ttlDays.includes(req.ttlDays)) throw err('BAD_REQUEST', 400);
@@ -349,6 +360,16 @@ export function mockGateway(
 				off += p.length;
 			}
 			return range ? data.slice(range.start, range.end + 1) : data;
+		}
+	};
+	api.settle = () => {
+		for (const b of blobs.values()) if (b.state === 'verifying') b.state = 'ready';
+		for (const u of uploads.values()) {
+			if (
+				u.state === 'open' &&
+				u.blobs.every((bid) => (blobs.get(bid) as MockBlob).state === 'ready')
+			)
+				u.state = 'completed';
 		}
 	};
 	async function ownedBlob(blobId: string, deleteToken: string): Promise<MockBlob> {

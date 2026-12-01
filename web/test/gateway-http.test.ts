@@ -60,6 +60,12 @@ describe('httpGateway', () => {
 			await expect(gw.putPart(req, new Uint8Array(3))).rejects.toMatchObject({
 				code: 'ETAG_NOT_EXPOSED'
 			});
+			for (const status of [409, 412]) {
+				globalThis.fetch = (async () => new Response(null, { status })) as typeof fetch;
+				await expect(gw.putPart(req, new Uint8Array(3))).rejects.toMatchObject({
+					code: 'ALREADY_UPLOADED'
+				});
+			}
 			globalThis.fetch = (async () => new Response(null, { status: 403 })) as typeof fetch;
 			await expect(gw.putPart(req, new Uint8Array(3))).rejects.toMatchObject({
 				code: 'STORAGE_PUT_FAILED'

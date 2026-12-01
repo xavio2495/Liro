@@ -254,3 +254,59 @@ describe('init validation and failure injection', () => {
 		expect(e).toMatchObject({ code: 'UNAVAILABLE', status: 503, retryAfter: 30 });
 	});
 });
+
+describe('behaviours confirmed against the real service', () => {
+	it('a token for a blob that is not ready yet is a 409 CONFLICT, not a 404', async () => {
+		const gw = mockGateway({ config: { partSize: 1000 } });
+		const s = await send(gw, rnd(50));
+		expect(await code(gw.mintToken(s.b.blobId, { kind: 'link', token: s.link }))).toBe('CONFLICT');
+	});
+
+	it('the single-request PUT is write-once: a repeat is ALREADY_UPLOADED and the upload still completes', async () => {
+		const gw = mockGateway({ config: { partSize: 1000 } });
+		const s = await send(gw, rnd(50));
+		expect(await code(gw.putPart(s.b.partUrls[0]!, rnd(50)))).toBe('ALREADY_UPLOADED');
+		const done = await gw.completeUpload(s.init.uploadId, s.init.uploadCap, {
+			blobs: [{ blobId: s.b.blobId }]
+		});
+		expect(done.blobs[0]!.state).toBe('ready');
+	});
+
+	it('a single-request URL lives 10 minutes and can be re-signed through the parts call', async () => {
+		const t = { v: 1_800_000_000 };
+		const gw = mockGateway({ config: { partSize: 1000 }, now: () => t.v });
+		const init = await gw.initUpload({ blobs: [{ role: 'body', size: 20, deleteVerifier: 'x' }] });
+		const b = init.blobs[0]!;
+		expect(b.partUrls[0]!.expiresAt - t.v).toBe(600);
+		t.v += 601;
+		expect(await code(gw.putPart(b.partUrls[0]!, rnd(20)))).toBe('STORAGE_EXPIRED');
+		const [fresh] = (await gw.partUrls(init.uploadId, init.uploadCap, b.blobId, [1])).partUrls;
+		await gw.putPart(fresh!, rnd(20));
+	});
+
+	it('a large blob is verifying after complete (202 in HTTP), a 409 for downloads until it settles', async () => {
+		const gw = mockGateway({ config: { partSize: 1000 }, verifyAbove: 2000 });
+		const s = await send(gw, rnd(3000));
+		const done = await gw.completeUpload(s.init.uploadId, s.init.uploadCap, {
+			blobs: [{ blobId: s.b.blobId, parts: s.etags }]
+		});
+		expect(done.blobs[0]!.state).toBe('verifying');
+		expect((await gw.uploadStatus(s.init.uploadId, s.init.uploadCap)).blobs[0]!.state).toBe(
+			'verifying'
+		);
+		expect(await code(gw.mintToken(s.b.blobId, { kind: 'link', token: s.link }))).toBe('CONFLICT');
+		gw.settle();
+		expect((await gw.mintToken(s.b.blobId, { kind: 'link', token: s.link })).session).toBeTruthy();
+	});
+
+	it('changing a blob that expired while you were editing it is a 409 CONFLICT; delete stays idempotent', async () => {
+		const t = { v: 1_800_000_000 };
+		const gw = mockGateway({ config: { partSize: 1000 }, now: () => t.v });
+		const s = await send(gw, rnd(50), { ttlDays: 1 });
+		await gw.completeUpload(s.init.uploadId, s.init.uploadCap, { blobs: [{ blobId: s.b.blobId }] });
+		t.v += 2 * 86_400;
+		expect(await code(gw.patchBlob(s.b.blobId, s.del, { ttlDays: 30 }))).toBe('CONFLICT');
+		await gw.deleteBlob(s.b.blobId, s.del);
+		await gw.deleteBlob(s.b.blobId, s.del);
+	});
+});

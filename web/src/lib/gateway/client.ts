@@ -127,6 +127,10 @@ export function httpGateway(base: string, fetchImpl: typeof fetch = policyFetch(
 				body: bytes as unknown as BodyInit,
 				redirect: 'error'
 			});
+			// a single-request PUT is write-once: 409 (local storage) or 412 (S3) on a repeat means it is already there
+			if (res.status === 409 || res.status === 412) {
+				throw new GatewayError('ALREADY_UPLOADED', 'this part was already uploaded', res.status);
+			}
 			if (!res.ok)
 				throw new GatewayError(
 					'STORAGE_PUT_FAILED',
