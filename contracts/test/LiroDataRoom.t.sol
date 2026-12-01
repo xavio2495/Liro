@@ -6,7 +6,13 @@ import {LiroDataRoom} from "../src/LiroDataRoom.sol";
 
 contract LiroDataRoomTest is Test {
     event DocumentRegistered(
-        bytes32 indexed docId, bytes32 bodyHash, string uri, bytes32 memberSetDigest, uint64 epoch
+        bytes32 indexed docId,
+        address indexed uploader,
+        bytes32 manifestHash,
+        bytes32 bodyHash,
+        string uri,
+        bytes32 memberSetDigest,
+        uint64 epoch
     );
     event GrantIssued(
         bytes32 indexed docId, address indexed recipient, bytes32 bodyHash, string uri, uint64 epoch, uint64 expiry
@@ -21,6 +27,8 @@ contract LiroDataRoomTest is Test {
     address mallory = address(0xBAD);
 
     bytes32 constant DOC = keccak256("doc-1");
+    bytes32 constant MANIFEST = keccak256("manifest");
+    bytes32 constant MANIFEST2 = keccak256("manifest-2");
     bytes32 constant BODY = keccak256("body_ct");
     bytes32 constant SET1 = keccak256("set-1");
     bytes32 constant SET2 = keccak256("set-2");
@@ -31,7 +39,7 @@ contract LiroDataRoomTest is Test {
     }
 
     function _register() internal {
-        room.registerDocument(DOC, BODY, URI, SET1, 1);
+        room.registerDocument(DOC, MANIFEST, BODY, URI, SET1, 1);
     }
 
     function _one(address a) internal pure returns (address[] memory r) {
@@ -45,10 +53,12 @@ contract LiroDataRoomTest is Test {
     }
 
     function test_registerEmitsAndStores() public {
-        vm.expectEmit(true, false, false, true);
-        emit DocumentRegistered(DOC, BODY, URI, SET1, 1);
+        vm.expectEmit(true, true, false, true);
+        emit DocumentRegistered(DOC, owner, MANIFEST, BODY, URI, SET1, 1);
         _register();
-        (bytes32 b, string memory u, bytes32 s, uint64 e) = room.getDocument(DOC);
+        (address up, bytes32 m, bytes32 b, string memory u, bytes32 s, uint64 e) = room.getDocument(DOC);
+        assertEq(up, owner);
+        assertEq(m, MANIFEST);
         assertEq(b, BODY);
         assertEq(u, URI);
         assertEq(s, SET1);
@@ -58,26 +68,42 @@ contract LiroDataRoomTest is Test {
     function test_registerOnlyOwner() public {
         vm.prank(mallory);
         vm.expectRevert(LiroDataRoom.NotOwner.selector);
-        room.registerDocument(DOC, BODY, URI, SET1, 1);
+        room.registerDocument(DOC, MANIFEST, BODY, URI, SET1, 1);
+    }
+
+    function test_coRecipientCannotRegisterForgedManifest() public {
+        _register();
+        room.grant(DOC, _one(alice), 0);
+        // alice is a recipient but not the owner: she cannot replace the record
+        vm.prank(alice);
+        vm.expectRevert(LiroDataRoom.NotOwner.selector);
+        room.registerDocument(DOC, MANIFEST2, BODY, URI, SET1, 2);
+        (address up, bytes32 m,,,,) = room.getDocument(DOC);
+        assertEq(up, owner);
+        assertEq(m, MANIFEST);
     }
 
     function test_registerRejectsEmptyFields() public {
         vm.expectRevert(LiroDataRoom.EmptyField.selector);
-        room.registerDocument(DOC, 0, URI, SET1, 1);
+        room.registerDocument(DOC, MANIFEST, 0, URI, SET1, 1);
         vm.expectRevert(LiroDataRoom.EmptyField.selector);
-        room.registerDocument(DOC, BODY, "", SET1, 1);
+        room.registerDocument(DOC, 0, BODY, URI, SET1, 1);
         vm.expectRevert(LiroDataRoom.EmptyField.selector);
-        room.registerDocument(DOC, BODY, URI, 0, 1);
+        room.registerDocument(DOC, MANIFEST, BODY, "", SET1, 1);
         vm.expectRevert(LiroDataRoom.EmptyField.selector);
-        room.registerDocument(0, BODY, URI, SET1, 1);
+        room.registerDocument(DOC, MANIFEST, BODY, URI, 0, 1);
+        vm.expectRevert(LiroDataRoom.EmptyField.selector);
+        room.registerDocument(0, MANIFEST, BODY, URI, SET1, 1);
     }
 
     function test_reregisterNeedsHigherEpoch() public {
         _register();
         vm.expectRevert(LiroDataRoom.StaleEpoch.selector);
-        room.registerDocument(DOC, BODY, URI, SET2, 1);
-        room.registerDocument(DOC, BODY, URI, SET2, 2);
-        (,, bytes32 s, uint64 e) = room.getDocument(DOC);
+        room.registerDocument(DOC, MANIFEST, BODY, URI, SET2, 1);
+        room.registerDocument(DOC, MANIFEST2, BODY, URI, SET2, 2);
+        (address up, bytes32 m,,, bytes32 s, uint64 e) = room.getDocument(DOC);
+        assertEq(up, owner);
+        assertEq(m, MANIFEST2);
         assertEq(s, SET2);
         assertEq(e, 2);
     }
@@ -184,7 +210,7 @@ contract LiroDataRoomTest is Test {
         rs[1] = bob;
         room.grant(DOC, rs, 0);
         // bob is removed: new epoch, only alice is re-granted
-        room.registerDocument(DOC, BODY, URI, SET2, 2);
+        room.registerDocument(DOC, MANIFEST2, BODY, URI, SET2, 2);
         assertFalse(room.hasAccess(DOC, alice));
         assertFalse(room.hasAccess(DOC, bob));
         room.grant(DOC, _one(alice), 0);

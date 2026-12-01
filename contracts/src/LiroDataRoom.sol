@@ -10,6 +10,8 @@ pragma solidity ^0.8.24;
 ///      downloading a ciphertext blob, and they cannot take back a key already unwrapped.
 contract LiroDataRoom {
     struct Document {
+        address uploader; // msg.sender of the latest registerDocument
+        bytes32 manifestHash; // hash of the canonical signed manifest
         bytes32 bodyHash; // H(body_ct)
         bytes32 memberSetDigest; // H(sorted member set) for the current epoch
         uint64 epoch;
@@ -29,7 +31,13 @@ contract LiroDataRoom {
     mapping(bytes32 docId => mapping(address recipient => Grant)) private _grants;
 
     event DocumentRegistered(
-        bytes32 indexed docId, bytes32 bodyHash, string uri, bytes32 memberSetDigest, uint64 epoch
+        bytes32 indexed docId,
+        address indexed uploader,
+        bytes32 manifestHash,
+        bytes32 bodyHash,
+        string uri,
+        bytes32 memberSetDigest,
+        uint64 epoch
     );
     event GrantIssued(
         bytes32 indexed docId, address indexed recipient, bytes32 bodyHash, string uri, uint64 epoch, uint64 expiry
@@ -55,24 +63,30 @@ contract LiroDataRoom {
     }
 
     /// @notice Register a document, or move it to a newer epoch after a membership change.
+    /// @dev The record keeps msg.sender as the uploader and the signed manifest's hash. Only the
+    ///      owner can call this, so a co-recipient cannot register a manifest they re-signed.
+    ///      Readers check the envelope against `getDocument`, not against what the envelope claims.
     function registerDocument(
         bytes32 docId,
+        bytes32 manifestHash,
         bytes32 bodyHash,
         string calldata uri,
         bytes32 memberSetDigest,
         uint64 epoch
     ) external onlyOwner {
-        if (docId == 0 || bodyHash == 0 || memberSetDigest == 0 || bytes(uri).length == 0) {
+        if (docId == 0 || manifestHash == 0 || bodyHash == 0 || memberSetDigest == 0 || bytes(uri).length == 0) {
             revert EmptyField();
         }
         Document storage d = _documents[docId];
         if (d.exists && epoch <= d.epoch) revert StaleEpoch();
+        d.uploader = msg.sender;
+        d.manifestHash = manifestHash;
         d.bodyHash = bodyHash;
         d.memberSetDigest = memberSetDigest;
         d.epoch = epoch;
         d.exists = true;
         d.uri = uri;
-        emit DocumentRegistered(docId, bodyHash, uri, memberSetDigest, epoch);
+        emit DocumentRegistered(docId, msg.sender, manifestHash, bodyHash, uri, memberSetDigest, epoch);
     }
 
     /// @notice Grant access to `recipients` for the document's current epoch.
@@ -112,11 +126,18 @@ contract LiroDataRoom {
     function getDocument(bytes32 docId)
         external
         view
-        returns (bytes32 bodyHash, string memory uri, bytes32 memberSetDigest, uint64 epoch)
+        returns (
+            address uploader,
+            bytes32 manifestHash,
+            bytes32 bodyHash,
+            string memory uri,
+            bytes32 memberSetDigest,
+            uint64 epoch
+        )
     {
         Document storage d = _documents[docId];
         if (!d.exists) revert UnknownDocument();
-        return (d.bodyHash, d.uri, d.memberSetDigest, d.epoch);
+        return (d.uploader, d.manifestHash, d.bodyHash, d.uri, d.memberSetDigest, d.epoch);
     }
 
     function getGrant(bytes32 docId, address who) external view returns (Grant memory) {
