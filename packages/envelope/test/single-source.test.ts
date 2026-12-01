@@ -16,8 +16,8 @@ const PROFILES_HOME = "packages/envelope/src/profiles.ts";
 const HOMES: Record<string, string> = { gateways: PROFILES_HOME };
 
 const STRAGGLERS: Record<string, string[]> = {
-  // the web app still builds its CSP and defaults from its own copies; it moves to PROFILES (dev-2)
-  gateways: ["apps/web/src/config.ts", "web/src/lib/room/config.ts", "web/vite.config.ts"],
+  // the legacy explorer still has its own copy; web/ reads PROFILES (CSP in vite.config.ts, defaults in room/config.ts)
+  gateways: ["apps/web/src/config.ts"],
   contract: ["apps/web/src/config.ts"],
   codeHash: ["apps/web/src/config.ts"],
   chainId: ["apps/web/src/config.ts", "apps/web/src/rest.ts"],

@@ -1,22 +1,27 @@
 import { execSync } from 'node:child_process';
+import { profileFromEnv } from '@liro/envelope';
 import { mdsvex } from 'mdsvex';
 import adapter from '@sveltejs/adapter-static';
 import { sveltekit } from '@sveltejs/kit/vite';
 import { defineConfig } from 'vite';
 
-// The page may read the chain only through the two gateways it is built for; a build for another network
-// names its own gateways with the same variables the page reads (see src/lib/room/config.ts).
-const origin = (url: string | undefined, fallback: string): `${string}://${string}` => {
+// The page may read the chain only through the gateways of the network it is built for (the network profile), or the
+// ones a build names with the same variables the page reads (see src/lib/room/config.ts).
+const profile = profileFromEnv({
+	LIRO_NETWORK: process.env.VITE_LIRO_NETWORK,
+	LIRO_I_UNDERSTAND_MAINNET: process.env.VITE_LIRO_I_UNDERSTAND_MAINNET
+});
+const origin = (url: string | undefined): `${string}://${string}` | undefined => {
 	try {
-		return new URL(url ?? fallback).origin as `${string}://${string}`;
+		return url ? (new URL(url).origin as `${string}://${string}`) : undefined;
 	} catch {
-		return new URL(fallback).origin as `${string}://${string}`;
+		return undefined;
 	}
 };
-const gateways: `${string}://${string}`[] = [
-	origin(process.env.VITE_EVM_RPC, 'https://evm-testnet.qore.host'),
-	origin(process.env.VITE_REST, 'https://api-testnet.qore.host')
-];
+const gateways = [
+	origin(process.env.VITE_EVM_RPC ?? profile.endpoints.evmRpc),
+	origin(process.env.VITE_REST ?? profile.endpoints.rest)
+].filter((o): o is `${string}://${string}` => o !== undefined);
 
 // The framework stamps every build with the time, which makes two builds of one commit differ in every page. The
 // commit is the stamp instead, so a build can be compared with a published hash.
