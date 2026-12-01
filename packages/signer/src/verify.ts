@@ -2,6 +2,7 @@ import { readFileSync, statSync } from "node:fs";
 import {
   type Hex,
   type KeyReader,
+  pinnedContractInfo,
   type RoomReader,
   type VerifyReport,
   verifyEnvelopePublic,
@@ -66,7 +67,7 @@ export function requireFile(path: string, what: string): void {
 }
 
 export async function verifyEnvelopeFile(a: VerifyArgs): Promise<VerifyOutcome> {
-  const { pinned, isDefault } = resolvePin(a.contract, a.expectCodeHash);
+  const { pinned } = resolvePin(a.contract, a.expectCodeHash);
   assertMaxAge(a.maxAgeMs);
 
   let codeHash: string | null = null;
@@ -96,12 +97,11 @@ export async function verifyEnvelopeFile(a: VerifyArgs): Promise<VerifyOutcome> 
     ...(a.cards ? { cards: [...a.cards.values()] } : {}),
     reader,
     keys,
+    // The envelope builds the contract identity: the default deployment carries the owner pin, so a gateway that
+    // lies about the owner's ML-DSA key is caught; any other contract has only the caller's --expect-codehash.
     contract: {
-      address: a.contract,
-      codeHash,
-      ...(codeHashError ? { codeHashError } : {}),
+      ...pinnedContractInfo(a.contract, codeHash, codeHashError),
       pinnedCodeHash: pinned,
-      isDefault,
     },
     expected: { chainId: a.net.chainId, appId: APP_ID, purpose: PURPOSE },
     nowMs: a.nowMs ?? Date.now(),
@@ -125,8 +125,12 @@ export async function verifyEnvelopeFile(a: VerifyArgs): Promise<VerifyOutcome> 
   const failed = docMismatch || report.checks.some((c) => c.status === "fail");
   const ok = report.ok && !docMismatch;
   const exitCode = ok ? 0 : failed ? 1 : 3;
+  // An AUTHENTIC verdict says what it did not look at: no body file, or no cards, means those checks were skipped.
+  const notChecked = report.unchecked.length
+    ? ` (${report.unchecked.map((u) => `${u} not checked`).join(", ")})`
+    : "";
   const verdict = ok
-    ? "AUTHENTIC: signed by the uploader on chain, anchored by the pinned contract (nobody decrypted anything)"
+    ? `AUTHENTIC${notChecked}: signed by the uploader on chain, anchored by the pinned contract (nobody decrypted anything)`
     : failed
       ? "NOT VERIFIED: at least one check failed"
       : "PARTIALLY VERIFIED, not authentic: no check failed, but a required check could not be completed";

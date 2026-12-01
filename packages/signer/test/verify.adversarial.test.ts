@@ -7,9 +7,9 @@ import {
   evmToQorAddress,
   type Manifest,
   manifestHash,
-  manifestSignBytes,
   memberSetDigest,
 } from "@liro/envelope";
+import { manifestSignBytes } from "@liro/envelope/internals";
 import { mldsa87 } from "@qorechain/pqc";
 import { seal as qoreSeal } from "@qorechain/qoreseal";
 import { generateMnemonic } from "@qorechain/sdk";
@@ -90,11 +90,16 @@ function build(n: number, name: string) {
   return { file, record, m };
 }
 
+// These fixtures are signed by synthetic owners, so they use a self-chosen contract with its own --expect-codehash
+// pin: the default contract carries the REAL owner's key pin (ownerpin), which a synthetic owner rightly fails.
+const FIXTURE_CONTRACT = `0x${"11".repeat(20)}`;
+const FIXTURE_PIN = `0x${"22".repeat(32)}`;
 const common = (file: string) => ({
   net: NET,
   envelopeFile: file,
-  contract: DEFAULT_CONTRACT,
-  codeHash: async () => DEFAULT_CODE_HASH,
+  contract: FIXTURE_CONTRACT,
+  expectCodeHash: FIXTURE_PIN,
+  codeHash: async () => FIXTURE_PIN,
   nowMs: NOW,
 });
 /** The uploader is registered; every other account has no keys on chain (a clean, honest "not registered"). */
@@ -157,6 +162,48 @@ describe("exit codes: 0 authentic, 1 a check failed, 3 partial; a partial can ne
     expect(out.report.checks.find((c) => c.id === "members")?.status).toBe("pass");
     expect(out.exitCode).toBe(0);
     expect(out.report.ok).toBe(true);
+  });
+
+  it("an AUTHENTIC verdict says what it did not look at: no body file and no cards are named in the verdict", async () => {
+    const { file, record, m } = build(3, "unchecked");
+    const out = await verifyEnvelopeFile({
+      ...common(file),
+      reader: { getDocument: async () => record },
+      keys: fullKeys(up),
+      docId: m.docId,
+    });
+    expect(out.exitCode).toBe(0);
+    expect(out.report.unchecked).toEqual(["body", "cards"]);
+    expect(out.verdict).toMatch(/^AUTHENTIC \(body not checked, cards not checked\):/);
+  });
+
+  it("the default contract carries the real owner's key pin: a synthetic owner signing under it is NOT VERIFIED", async () => {
+    const { file, record, m } = build(3, "ownerpin");
+    const out = await verifyEnvelopeFile({
+      net: NET,
+      envelopeFile: file,
+      contract: DEFAULT_CONTRACT,
+      codeHash: async () => DEFAULT_CODE_HASH,
+      nowMs: NOW,
+      reader: { getDocument: async () => record },
+      keys: fullKeys(up),
+      docId: m.docId,
+    });
+    expect(out.report.checks.find((c) => c.id === "ownerpin")?.status).toBe("fail");
+    expect(out.exitCode).toBe(1);
+    expect(out.report.ok).toBe(false);
+    expect(out.verdict).toMatch(/^NOT VERIFIED/);
+  });
+
+  it("a contract of the caller's own choosing has no owner pin: the check is listed as skipped, not passed", async () => {
+    const { file, record, m } = build(3, "noownerpin");
+    const out = await verifyEnvelopeFile({
+      ...common(file),
+      reader: { getDocument: async () => record },
+      keys: fullKeys(up),
+      docId: m.docId,
+    });
+    expect(out.report.checks.find((c) => c.id === "ownerpin")?.status).toBe("skip");
   });
 
   it("a member with no keys on chain is a FAIL (exit 1), not a skip, at any room size", async () => {
