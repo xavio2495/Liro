@@ -1,4 +1,5 @@
 export {
+  BODY_HASH_PLACEHOLDER,
   ML_DSA_87_SECRET_KEY_LENGTH,
   openDocument,
   sealDocument,

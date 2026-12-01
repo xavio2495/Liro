@@ -47,6 +47,9 @@ import {
   type SealedDocument,
 } from "./types.js";
 
+/** In `bodyUri`, replaced by the lowercase hex (no 0x) of H(body ciphertext) before the manifest is built. */
+export const BODY_HASH_PLACEHOLDER = "{bodyHash}";
+
 /** FIPS 204 ML-DSA-87 sizes. Pinned here so the manifest layer needs no qoresign runtime dependency (a test checks them). */
 export const ML_DSA_87_SECRET_KEY_LENGTH = 4896;
 
@@ -295,6 +298,13 @@ export async function sealDocument(params: SealDocumentParams): Promise<SealedDo
   const dek = entropy.take(DEK_LENGTH);
   const nonce = entropy.take(BODY_NONCE_LENGTH);
   const bodyCiphertext = gcm(dek, nonce, ctxHash).encrypt(plaintext);
+  // A content-addressed uri: the ciphertext does not depend on the uri, so its hash is known before the manifest is built.
+  const ciphertextHash = bodyHash(bodyCiphertext);
+  const bodyUri = (params.bodyUri ?? "")
+    .split(BODY_HASH_PLACEHOLDER)
+    .join(Array.from(ciphertextHash, (b) => b.toString(16).padStart(2, "0")).join(""));
+  if (!URI_RE.test(bodyUri))
+    throw invalid("bodyUri is too long once {bodyHash} is filled in (max 2048)");
 
   // 3. one QoreSeal entry per recipient, KDF info bound to the transcript
   const members: ManifestMember[] = resolved.map((r) => {
@@ -323,9 +333,9 @@ export async function sealDocument(params: SealDocumentParams): Promise<SealedDo
     members,
     body: {
       nonce,
-      hash: bodyHash(bodyCiphertext),
+      hash: ciphertextHash,
       size: bodyCiphertext.length,
-      uri: params.bodyUri ?? "",
+      uri: bodyUri,
     },
     keyCommitment: keyCommitment(dek),
     createdAt: BigInt(Math.floor(nowMs / 1000)),

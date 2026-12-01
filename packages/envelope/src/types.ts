@@ -93,7 +93,7 @@ export interface SealDocumentParams {
   recipients: string[];
   uploader: UploaderKey;
   resolver: KeyResolver;
-  /** Where the body ciphertext will be stored. Default "". */
+  /** Where the body ciphertext will be stored. Default "". The literal `{bodyHash}` is replaced by the lowercase hex (no 0x) of H(body ciphertext), e.g. `liro:body/{bodyHash}`. */
   bodyUri?: string;
   /** Max recipient-card age. Default 30 days (`DEFAULT_MAX_CARD_AGE_MS`). */
   maxCardAgeMs?: number;

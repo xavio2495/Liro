@@ -503,4 +503,24 @@ describe("hardening", () => {
       expect(d?.sdkCode).toBe("CARD_INVALID");
     }
   });
+
+  test("bodyUri: {bodyHash} becomes the hex of the signed body hash; a uri without it is unchanged", async () => {
+    const hexOf = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+    const a = await sealTo(alice, [alice, bob], { bodyUri: "liro:body/{bodyHash}" });
+    expect(a.envelope.manifest.body.uri).toBe(`liro:body/${hexOf(a.envelope.manifest.body.hash)}`);
+    expect(a.envelope.manifest.body.uri).toMatch(/^liro:body\/[0-9a-f]{64}$/);
+    await openDocument(openArgs(a, bob, alice, all)); // the signed uri is part of what opens
+    const twice = await sealTo(alice, [alice, bob], { bodyUri: "x/{bodyHash}/{bodyHash}" });
+    const h = hexOf(twice.envelope.manifest.body.hash);
+    expect(twice.envelope.manifest.body.uri).toBe(`x/${h}/${h}`);
+    const plain = await sealTo(alice, [alice, bob], { bodyUri: "ipfs://bafy-example" });
+    expect(plain.envelope.manifest.body.uri).toBe("ipfs://bafy-example");
+    // same plaintext + entropy => same ciphertext regardless of the uri (the body does not depend on it)
+    expect(plain.bodyCiphertext).toEqual(a.bodyCiphertext);
+    // a uri that would exceed the limit only after expansion is refused
+    await expectCode(
+      sealTo(alice, [alice, bob], { bodyUri: "{bodyHash}".repeat(40) }),
+      "INVALID_ARGUMENT",
+    );
+  });
 });
