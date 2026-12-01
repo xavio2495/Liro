@@ -12,6 +12,7 @@ import type { Clock } from "./clock.js";
 import type { Config } from "./config.js";
 import { hashToken, safeEqual } from "./crypto.js";
 import { ApiError, notFound } from "./errors.js";
+import { type Metrics, nullMetrics } from "./metrics.js";
 import type { BlobStorage } from "./storage/types.js";
 import type { BlobRow, DocRow, GatewayStore } from "./store.js";
 
@@ -28,6 +29,7 @@ export interface DocDeps {
   /** `manifestHashOf(envelopeBytes)` from @liro/envelope, once it exists. Without it the gateway cannot tell a real envelope from junk and never marks a response immutable. */
   manifestHashOf?: ((envelope: Uint8Array) => string) | undefined;
   log?: ((event: string, fields?: Record<string, string | number>) => void) | undefined;
+  metrics?: Metrics | undefined;
 }
 
 export class DocService {
@@ -149,6 +151,7 @@ export class DocService {
       }
     }
     await store.anchorDoc(row);
+    (this.d.metrics ?? nullMetrics).inc("liro_gateway_docs_anchored_total");
     return "anchored";
   }
 

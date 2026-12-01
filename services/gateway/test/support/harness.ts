@@ -57,6 +57,8 @@ export function makeHarness(
     ALLOWED_ORIGINS: APP_ORIGIN,
     MAX_BLOB_BYTES: String(64 * 1024 * 1024),
     // generous by default: tests that exercise a limit set their own
+    RELAY_WEBHOOK_URL: "http://relay.test/v1/internal/events",
+    RELAY_WEBHOOK_SECRET: "s".repeat(40),
     ANON_UPLOADS_PER_HOUR: "100000",
     ANON_OPEN_UPLOADS: "1000",
     ANON_BYTES_PER_DAY: String(1024 ** 4),

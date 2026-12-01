@@ -9,6 +9,7 @@ import { type ClientId, resolveClient } from "./clientip.js";
 import type { Config } from "./config.js";
 import type { DocService } from "./docs.js";
 import { ApiError, notFound } from "./errors.js";
+import { type Metrics, nullMetrics } from "./metrics.js";
 import type { GatewayService } from "./service.js";
 import type { BlobStorage } from "./storage/types.js";
 import {
@@ -78,6 +79,7 @@ export interface AppDeps {
   service: GatewayService;
   docs: DocService;
   guard: AbuseGuard;
+  metrics?: Metrics;
   /** The socket address of the caller. Defaults to the Node socket; tests inject one. */
   peerAddress?: (c: Context) => string | undefined;
   storage: BlobStorage;
@@ -102,6 +104,7 @@ export function createApp(d: AppDeps): Hono {
   /** Throttle for the cheap public endpoints. */
   const throttle = (c: Context): void => guard.rate(clientOf(c));
   const origins = new Set(config.allowedOrigins);
+  const metrics = d.metrics ?? nullMetrics;
   const log = d.log ?? (() => {});
 
   app.use("*", async (c, next) => {
@@ -119,6 +122,12 @@ export function createApp(d: AppDeps): Hono {
       return new Response(null, { status: 204, headers: h });
     }
     await next();
+    // route TEMPLATE only (never the concrete path: it holds blob and doc ids)
+    metrics.inc("liro_gateway_http_requests_total", {
+      route: c.req.routePath === "/*" ? "unmatched" : c.req.routePath,
+      method: c.req.method,
+      status: `${Math.floor(c.res.status / 100)}xx`,
+    });
     const r = c.res;
     r.headers.set("x-liro-request-id", reqId);
     r.headers.set("x-content-type-options", "nosniff");
@@ -136,6 +145,7 @@ export function createApp(d: AppDeps): Hono {
 
   app.onError((err, c) => {
     if (err instanceof ApiError) {
+      metrics.inc("liro_gateway_errors_total", { code: err.code });
       const headers: Record<string, string> = {};
       if (err.retryAfter !== undefined) headers["retry-after"] = String(err.retryAfter);
       return c.json(

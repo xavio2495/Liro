@@ -69,8 +69,16 @@ function parseV6(input: string): number[] | null {
   return words.flatMap((w) => [w >> 8, w & 255]);
 }
 
+/** Proxies sometimes append a port: "1.2.3.4:5555" or "[2001:db8::1]:443". */
+function stripPort(raw: string): string {
+  const v4 = /^(\d{1,3}(?:\.\d{1,3}){3}):\d{1,5}$/.exec(raw);
+  if (v4) return v4[1] as string;
+  const v6 = /^\[([^\]]+)\]:\d{1,5}$/.exec(raw);
+  return v6 ? (v6[1] as string) : raw;
+}
+
 export function parseIp(raw: string): Parsed | null {
-  const s = raw.trim().replace(/^\[|\]$/g, "");
+  const s = stripPort(raw.trim()).replace(/^\[|\]$/g, "");
   const kind = isIP(s.split("%")[0] as string);
   if (kind === 4) {
     const b = parseV4(s);

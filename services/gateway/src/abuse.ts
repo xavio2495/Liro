@@ -66,6 +66,9 @@ export class AbuseGuard {
   private readonly pow: Pow;
   private readonly secret: Buffer;
   private lastPoolWarn = 0;
+  private chain: Promise<void> = Promise.resolve();
+  /** Admitted but not yet committed to the store, per client tag. */
+  private readonly inflight = new Map<string, { n: number; bytes: number }>();
 
   constructor(
     private readonly cfg: AbuseConfig,
@@ -96,62 +99,101 @@ export class AbuseGuard {
     return this.pow.issue(requiredBits(this.cfg.powBits, totalBytes), this.clock.now());
   }
 
-  /** Throws when this anonymous upload must not start now. Nothing is counted unless every check passes. */
+  /**
+   * Admission is serialised: check, reserve and count happen under one lock, so parallel requests cannot all pass the
+   * same check. The reservation stands in for the upload row until `createUpload` has committed it (release it in a
+   * `finally`). Throws when this anonymous upload must not start now; nothing is counted or spent unless every check passes.
+   */
   async admitUpload(
     client: ClientId,
     totalBytes: number,
     pow: { challenge: string; x: string } | undefined,
-  ): Promise<void> {
-    const now = this.clock.now();
-    const c = this.cfg;
-    const bits = requiredBits(c.powBits, totalBytes);
-    if (bits > 0) this.pow.verify(pow, bits, now);
+  ): Promise<{ release(): void }> {
+    return this.locked(async () => {
+      const now = this.clock.now();
+      const c = this.cfg;
+      const tag = this.tag(client);
+      const bits = requiredBits(c.powBits, totalBytes);
+      const spent = bits > 0 ? this.pow.check(pow, bits, now) : null;
 
-    const k = c.aggregateMultiplier;
-    const checks: { key: string; amount: number; window: number; limit: number; what: string }[] = [
-      { key: "g:up", amount: 1, window: 60, limit: c.globalUploadsPerMinute, what: "uploads" },
-      {
-        key: `b:${client.key}`,
-        amount: totalBytes,
-        window: DAY,
-        limit: c.bytesPerDay,
-        what: "daily volume",
-      },
-      {
-        key: `b:${client.aggregate}`,
-        amount: totalBytes,
-        window: DAY,
-        limit: c.bytesPerDay * k,
-        what: "daily volume",
-      },
-      {
-        key: `u:${client.key}`,
-        amount: 1,
-        window: HOUR,
-        limit: c.uploadsPerHour,
-        what: "hourly uploads",
-      },
-      {
-        key: `u:${client.aggregate}`,
-        amount: 1,
-        window: HOUR,
-        limit: c.uploadsPerHour * k,
-        what: "hourly uploads",
-      },
-    ];
-    for (const ch of checks) {
-      const wait = this.w.wait(ch.key, ch.amount, ch.window, ch.limit, now);
-      if (wait > 0) throw new ApiError("QUOTA_EXCEEDED", `${ch.what} limit reached`, wait);
+      const k = c.aggregateMultiplier;
+      const checks: { key: string; amount: number; window: number; limit: number; what: string }[] =
+        [
+          { key: "g:up", amount: 1, window: 60, limit: c.globalUploadsPerMinute, what: "uploads" },
+          {
+            key: `b:${client.key}`,
+            amount: totalBytes,
+            window: DAY,
+            limit: c.bytesPerDay,
+            what: "daily volume",
+          },
+          {
+            key: `b:${client.aggregate}`,
+            amount: totalBytes,
+            window: DAY,
+            limit: c.bytesPerDay * k,
+            what: "daily volume",
+          },
+          {
+            key: `u:${client.key}`,
+            amount: 1,
+            window: HOUR,
+            limit: c.uploadsPerHour,
+            what: "hourly uploads",
+          },
+          {
+            key: `u:${client.aggregate}`,
+            amount: 1,
+            window: HOUR,
+            limit: c.uploadsPerHour * k,
+            what: "hourly uploads",
+          },
+        ];
+      for (const ch of checks) {
+        const wait = this.w.wait(ch.key, ch.amount, ch.window, ch.limit, now);
+        if (wait > 0) throw new ApiError("QUOTA_EXCEEDED", `${ch.what} limit reached`, wait);
+      }
+      // Reservations first, then the store: an upload that commits between the two is counted twice (safe), never zero times.
+      const held = this.inflight.get(tag) ?? { n: 0, bytes: 0 };
+      const heldTotal = [...this.inflight.values()].reduce((a, r) => a + r.bytes, 0);
+      if ((await this.store.countOpenUploads(tag)) + held.n >= c.openUploads) {
+        throw new ApiError("QUOTA_EXCEEDED", "too many unfinished uploads", 60);
+      }
+      if ((await this.store.pendingBytes(tag)) + held.bytes + totalBytes > c.pendingBytes) {
+        throw new ApiError("QUOTA_EXCEEDED", "too many unfinished bytes", 60);
+      }
+      await this.checkPool(totalBytes + heldTotal, now);
+
+      for (const ch of checks) this.w.add(ch.key, ch.amount, ch.window, now);
+      if (spent) this.pow.consume(spent);
+      this.inflight.set(tag, { n: held.n + 1, bytes: held.bytes + totalBytes });
+      let released = false;
+      return {
+        release: () => {
+          if (released) return;
+          released = true;
+          const cur = this.inflight.get(tag);
+          if (!cur) return;
+          const next = { n: cur.n - 1, bytes: cur.bytes - totalBytes };
+          if (next.n <= 0) this.inflight.delete(tag);
+          else this.inflight.set(tag, next);
+        },
+      };
+    });
+  }
+
+  private async locked<T>(fn: () => Promise<T>): Promise<T> {
+    const prev = this.chain;
+    let done!: () => void;
+    this.chain = new Promise<void>((r) => {
+      done = r;
+    });
+    await prev;
+    try {
+      return await fn();
+    } finally {
+      done();
     }
-    const tag = this.tag(client);
-    if ((await this.store.countOpenUploads(tag)) >= c.openUploads) {
-      throw new ApiError("QUOTA_EXCEEDED", "too many unfinished uploads", 60);
-    }
-    if ((await this.store.pendingBytes(tag)) + totalBytes > c.pendingBytes) {
-      throw new ApiError("QUOTA_EXCEEDED", "too many unfinished bytes", 60);
-    }
-    await this.checkPool(totalBytes, now);
-    for (const ch of checks) this.w.add(ch.key, ch.amount, ch.window, now);
   }
 
   /** The anonymous pool: warns at 70%, refuses new anonymous drops at 90%. Room capacity is never touched. */

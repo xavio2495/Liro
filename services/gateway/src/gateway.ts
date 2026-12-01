@@ -6,6 +6,8 @@ import { type ChainReader, StubChainReader } from "./chain.js";
 import { type Clock, systemClock } from "./clock.js";
 import type { Config } from "./config.js";
 import { DocService } from "./docs.js";
+import { describeGatewayMetrics, Metrics } from "./metrics.js";
+import { deliverOutbox } from "./outbox.js";
 import type { AccessPolicy, RoomPolicy } from "./policy.js";
 import { GatewayService, type Log } from "./service.js";
 import { FsStorage, loadOrCreateFsKey } from "./storage/fs.js";
@@ -23,6 +25,8 @@ export interface GatewayOverrides {
   sizePolicy?: (role: BlobRole, size: number) => boolean;
   log?: Log;
   fetch?: typeof fetch;
+  /** Test hook: the fetch used to reach the relay webhook. */
+  relayFetch?: typeof fetch;
   chain?: ChainReader;
   /** Test hook: the caller's socket address. */
   peerAddress?: (c: import("hono").Context) => string | undefined;
@@ -43,6 +47,8 @@ export function createGateway(config: Config, o: GatewayOverrides = {}) {
           clock,
         })
       : new S3Storage({ ...config.storage, clock, fetch: o.fetch }));
+  const metrics = new Metrics();
+  describeGatewayMetrics(metrics);
   const guard = new AbuseGuard(config.abuse, store, clock, o.log);
   const service = new GatewayService({
     store,
@@ -52,6 +58,7 @@ export function createGateway(config: Config, o: GatewayOverrides = {}) {
     policy: o.policy,
     roomPolicy: o.roomPolicy,
     guard,
+    metrics,
     sizePolicy: o.sizePolicy,
     log: o.log,
   });
@@ -64,11 +71,13 @@ export function createGateway(config: Config, o: GatewayOverrides = {}) {
     config,
     manifestHashOf: o.manifestHashOf,
     log: o.log,
+    metrics,
   });
   const app = createApp({
     service,
     docs,
     guard,
+    metrics,
     storage,
     config,
     log: o.log,
@@ -76,10 +85,19 @@ export function createGateway(config: Config, o: GatewayOverrides = {}) {
   });
   /** One background pass: blob expiry and reminders, then document anchoring. */
   const sweepAll = async () => {
+    const started = Date.now();
     const blobs = await service.sweep();
     const documents = await docs.reconcile();
     guard.gc();
+    metrics.set("liro_gateway_sweep_seconds", (Date.now() - started) / 1000);
+    metrics.set("liro_gateway_stored_bytes", await store.totalBytes("drop"), { class: "drop" });
+    metrics.set("liro_gateway_stored_bytes", await store.totalBytes("room"), { class: "room" });
     return { blobs, documents };
   };
-  return { app, service, docs, store, storage, clock, chain, sweepAll };
+  /** Pushes pending events to the relay (no-op when no relay is configured). */
+  const deliver = async () =>
+    config.relayWebhook
+      ? deliverOutbox({ ...config.relayWebhook, store, clock, fetch: o.relayFetch, metrics })
+      : { delivered: 0, failed: false };
+  return { app, service, docs, store, storage, clock, chain, sweepAll, deliver, metrics };
 }

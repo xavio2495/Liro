@@ -38,6 +38,8 @@ export interface Config {
   /** Parsed form of `trustedProxies`. */
   trustedCidrs: Cidr[];
   abuse: AbuseConfig;
+  /** Where download/expiry events go (the relay). Without it no events are recorded. */
+  relayWebhook: { url: string; secret: string } | null;
   /** Network label returned by the resolve endpoint. */
   networkId: string;
   dataDir: string;
@@ -203,6 +205,21 @@ export function parseConfig(env: Env): Config {
     return c;
   });
 
+  const webhookUrl = read(env, "RELAY_WEBHOOK_URL");
+  const webhookSecret = read(env, "RELAY_WEBHOOK_SECRET");
+  if (Boolean(webhookUrl) !== Boolean(webhookSecret)) {
+    throw new ConfigError("RELAY_WEBHOOK_URL and RELAY_WEBHOOK_SECRET must be set together");
+  }
+  if (webhookSecret && webhookSecret.length < 32)
+    throw new ConfigError("RELAY_WEBHOOK_SECRET must be at least 32 characters");
+  if (webhookUrl) {
+    const u = new URL(webhookUrl);
+    if (profile === "production" && u.protocol !== "https:")
+      throw new ConfigError("RELAY_WEBHOOK_URL must be https in production");
+  }
+  const relayWebhook =
+    webhookUrl && webhookSecret ? { url: webhookUrl, secret: webhookSecret } : null;
+
   const ttlDays = { drop: [1, 3, 7, 15, 30], room: [90, 180, 365] };
   const defaultTtlDays = int(env, "DEFAULT_TTL_DAYS", 7, 1, 30);
   if (!ttlDays.drop.includes(defaultTtlDays))
@@ -230,6 +247,7 @@ export function parseConfig(env: Env): Config {
       anonymousShare: int(env, "ANON_POOL_PERCENT", 50, 1, 100) / 100,
     },
     networkId: read(env, "NETWORK_ID") ?? "qorechain-diana",
+    relayWebhook,
     dataDir: read(env, "DATA_DIR") ?? "./data",
     storage,
     limits: {

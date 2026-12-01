@@ -21,6 +21,7 @@ import type { Clock } from "./clock.js";
 import type { Config } from "./config.js";
 import { BLOB_ID_RE, hashToken, randomBytesB64u, randomId, safeEqual } from "./crypto.js";
 import { ApiError, notFound } from "./errors.js";
+import { type Metrics, nullMetrics } from "./metrics.js";
 import { type AccessPolicy, type RoomPolicy, verifierOnly } from "./policy.js";
 import { type BlobStorage, keyFor, normEtag } from "./storage/types.js";
 import type { BlobRole, BlobRow, GatewayStore, UploadRow, VerifierRow } from "./store.js";
@@ -44,6 +45,7 @@ export interface ServiceDeps {
   roomPolicy?: RoomPolicy;
   /** Admission control for anonymous uploads (PoW, quotas, pools). Absent in unit tests that do not need it. */
   guard?: AbuseGuard;
+  metrics?: Metrics;
   /** `isPaddedSize(role, size)` from the envelope package once it exists. Required when ENFORCE_PADDED_SIZES=true. */
   sizePolicy?: (role: BlobRole, size: number) => boolean;
   log?: Log;
@@ -62,6 +64,7 @@ export class GatewayService {
   private readonly sizePolicy: ((role: BlobRole, size: number) => boolean) | undefined;
   private readonly log: Log;
   private readonly guard: AbuseGuard | undefined;
+  private readonly metrics: Metrics;
   private verifyRunning = false;
   private verifyActive = 0;
   private readonly verifyWaiters: (() => void)[] = [];
@@ -76,6 +79,7 @@ export class GatewayService {
     this.sizePolicy = d.sizePolicy;
     this.log = d.log ?? (() => {});
     this.guard = d.guard;
+    this.metrics = d.metrics ?? nullMetrics;
     if (d.config.limits.enforcePaddedSizes && !d.sizePolicy) {
       throw new Error(
         "ENFORCE_PADDED_SIZES=true needs a sizePolicy (isPaddedSize from the envelope package)",
@@ -148,10 +152,23 @@ export class GatewayService {
         throw new ApiError("BAD_REQUEST", "duplicate verifier");
     }
 
-    // Admission control (proof of work, quotas, capacity) before anything is created.
+    // Admission control (proof of work, quotas, capacity) before anything is created. The reservation covers the gap
+    // until the upload row is committed, so parallel requests cannot all slip under a limit.
     const total = req.blobs.reduce((a, b) => a + b.size, 0);
-    if (this.guard && ctx.client) await this.guard.admitUpload(ctx.client, total, req.pow);
+    const reservation =
+      this.guard && ctx.client ? await this.guard.admitUpload(ctx.client, total, req.pow) : null;
+    try {
+      return await this.createUpload(req, ctx);
+    } finally {
+      reservation?.release();
+    }
+  }
 
+  private async createUpload(
+    req: InitUploadRequest,
+    ctx: { client?: ClientId },
+  ): Promise<InitUploadResponse> {
+    const l = this.cfg.limits;
     const now = this.clock.now();
     const uploadId = randomId();
     const uploadCap = randomBytesB64u(32);
@@ -237,6 +254,7 @@ export class GatewayService {
       for (const c of created) await this.storage.abortMultipart(c.key, c.uid).catch(() => {});
       throw e instanceof ApiError ? e : new ApiError("UNAVAILABLE", "storage is unavailable");
     }
+    this.metrics.inc("liro_gateway_uploads_started_total");
     this.log("upload_init", {
       blobs: rows.length,
       sizeClass: sizeClass(rows.reduce((a, r) => a + r.size, 0)),
@@ -396,6 +414,7 @@ export class GatewayService {
           await this.verifySha256(b);
         }
         await this.store.updateBlob(b.blobId, { state: "ready", expiresAt: now + b.ttlDays * DAY });
+        this.metrics.inc("liro_gateway_blobs_completed_total");
       }
     } catch (e) {
       if (e instanceof ApiError && e.code === "HASH_MISMATCH")
@@ -520,7 +539,10 @@ export class GatewayService {
     });
     if (!mint.ok)
       throw new ApiError("DOWNLOAD_LIMIT_REACHED", "the download limit has been reached");
-    if (mint.counted) await this.store.addEvent("download", blobId, now);
+    if (mint.counted) {
+      this.metrics.inc("liro_gateway_downloads_total");
+      await this.emit("download", blobId, now);
+    }
     const url = await this.storage.presignGet(blob.storageKey, {
       ttlSeconds: this.cfg.limits.getUrlTtl,
     });
@@ -556,7 +578,7 @@ export class GatewayService {
       state: "deleted",
       purgeAt: now + this.cfg.limits.tombstoneRetention,
     });
-    await this.store.addEvent("deleted", blobId, now);
+    await this.emit("deleted", blobId, now);
   }
 
   async patchBlob(blobId: string, deleteToken: string, patch: PatchRequest): Promise<void> {
@@ -627,12 +649,13 @@ export class GatewayService {
         state: "expired",
         purgeAt: now + l.tombstoneRetention,
       });
-      await this.store.addEvent("expired", b.blobId, now);
+      await this.emit("expired", b.blobId, now);
+      this.metrics.inc("liro_gateway_blobs_expired_total");
       expired++;
     }
     let reminders = 0;
     for (const b of await this.store.dueReminders(now, l.reminderLead, 500)) {
-      await this.store.addEvent("expiring", b.blobId, now);
+      await this.emit("expiring", b.blobId, now);
       await this.store.updateBlob(b.blobId, { reminded: true });
       reminders++;
     }
@@ -644,6 +667,15 @@ export class GatewayService {
     const purged = await this.store.purge(now);
     void this.runVerifier();
     return { expired, reminders, abortedUploads, purged };
+  }
+
+  /** Events exist only to be delivered to the relay; with no relay configured nothing is recorded. */
+  private async emit(
+    kind: "download" | "expiring" | "expired" | "deleted",
+    blobId: string,
+    at: number,
+  ): Promise<void> {
+    if (this.cfg.relayWebhook) await this.store.addEvent(kind, blobId, at);
   }
 
   async readiness(): Promise<void> {

@@ -41,8 +41,16 @@ export class Pow {
     return { challenge: `${body}.${MAC(this.secret, body)}`, difficulty: bits, expiresAt };
   }
 
-  /** Throws POW_REQUIRED unless `x` solves an unexpired, unused challenge of at least `minBits` bits. */
-  verify(sol: { challenge: string; x: string } | undefined, minBits: number, now: number): void {
+  /**
+   * Throws POW_REQUIRED unless `x` solves an unexpired, unused challenge of at least `minBits` bits. It does NOT spend
+   * the challenge: the caller spends it with `consume` once every other check has passed, so a quota refusal never
+   * throws the client's work away.
+   */
+  check(
+    sol: { challenge: string; x: string } | undefined,
+    minBits: number,
+    now: number,
+  ): { challenge: string; expiresAt: number } {
     const need = (msg: string): never => {
       throw new ApiError("POW_REQUIRED", msg);
     };
@@ -60,7 +68,11 @@ export class Pow {
     if (this.used.has(sol.challenge)) return need("proof of work was already used");
     const digest = createHash("sha256").update(`${sol.challenge}:${sol.x}`).digest();
     if (leadingZeroBits(digest) < bits) return need("proof of work does not solve the challenge");
-    this.used.set(sol.challenge, expiresAt);
+    return { challenge: sol.challenge, expiresAt };
+  }
+
+  consume(spent: { challenge: string; expiresAt: number }): void {
+    this.used.set(spent.challenge, spent.expiresAt);
   }
 
   gc(now: number): void {
