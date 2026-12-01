@@ -17,6 +17,14 @@ export const DEFAULT_DEPLOYMENT = {
   contract: "0x201182cf11d32f379ad340202b4130b1cd12dea0",
   /** keccak256 of the deployed runtime code. The owner is an immutable, so this pins THIS deployment, not just the source. */
   codeHash: "0x6deea3c07a31766623ca578b9a0a10a614b5ecdecf37e337e126dfa7d9e8619c",
+  /** The account that owns the room and signs every manifest (qor1 form of the owner of the contract above). */
+  owner: "qor15n3jjkmpc86q79cc6xwwxl5xuh9xmqswzvwvwt",
+  /**
+   * Fingerprint of the owner's ML-DSA-87 public key as registered on chain (`mldsaKeyFingerprint`). A verifier that
+   * pins it does not have to trust the gateway's answer for the owner's key. If the owner rotates that key, every
+   * existing document stops verifying until this pin is updated: that is the point of a pin.
+   */
+  ownerKeyFingerprint: "0xaf65e5af4b0ae88986fc2b65a5489b76aa2ccceb1354650fe2ed5ddf612d66f7",
   /** First block that can hold a room event: where an explorer starts scanning. */
   startBlock: 11_102_467,
 } as const;

@@ -25,6 +25,7 @@ export const DOMAIN_MEMBER_KEY = "liro/v1/member-key";
 export const DOMAIN_MEMBER_SET = "liro/v1/member-set";
 export const DOMAIN_CONTEXT = "liro/v1/context";
 export const DOMAIN_WRAP = "liro/v1/wrap";
+export const DOMAIN_KEY_FINGERPRINT = "liro/v1/mldsa-key-fingerprint";
 export const DOMAIN_BODY_HASH = "liro/v1/body-hash";
 export const DOMAIN_KEY_COMMIT = "liro/v1/key-commit";
 /** Prefix of the QoreSeal `purpose` for each wrap: `liro/v1:` + 64 hex chars (QoreSeal's charset has no `_`). */
@@ -247,6 +248,13 @@ export function wrapPurpose(transcript: Uint8Array): string {
 /** H("liro/v1/key-commit" ‖ DEK): key commitment. */
 export function keyCommitment(dek: Uint8Array): Uint8Array {
   return hash(DOMAIN_KEY_COMMIT, dek);
+}
+
+/** 0x-hex fingerprint of an ML-DSA-87 public key: what a pin ("this room's owner signs with THIS key") compares. */
+export function mldsaKeyFingerprint(publicKey: Uint8Array): string {
+  let hex = "0x";
+  for (const b of hash(DOMAIN_KEY_FINGERPRINT, publicKey)) hex += b.toString(16).padStart(2, "0");
+  return hex;
 }
 
 /** H(body ciphertext incl. tag). */

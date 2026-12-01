@@ -1,5 +1,6 @@
 import { mldsa87 } from "@qorechain/pqc";
 import { type RecipientCard, verifyRecipientCard } from "@qorechain/qoreseal";
+import { DEFAULT_DEPLOYMENT } from "./config.js";
 import {
   bodyHash,
   decodeEnvelope,
@@ -8,6 +9,7 @@ import {
   manifestSignBytes,
   memberKeyHash,
   memberSetDigest,
+  mldsaKeyFingerprint,
 } from "./encoding.js";
 import { DEFAULT_MAX_CARD_AGE_MS, type Manifest } from "./types.js";
 
@@ -68,6 +70,35 @@ export interface ContractInfo {
   pinnedCodeHash: string;
   /** Is `address` the page's default contract? */
   isDefault: boolean;
+  /**
+   * Optional pin of the room owner: the account that must have uploaded the document and the fingerprint of the
+   * ML-DSA key the registry must return for it. With it, a gateway that lies about the owner's key is caught.
+   */
+  pinnedOwner?: { address: string; keyFingerprint: string };
+}
+
+/** The contract identity for `address`: the default deployment carries the owner pin; any other contract needs its own pin from the caller. */
+export function pinnedContractInfo(
+  address: string,
+  codeHash: string | null,
+  codeHashError?: string,
+): ContractInfo {
+  const isDefault = address.toLowerCase() === DEFAULT_DEPLOYMENT.contract;
+  return {
+    address,
+    codeHash,
+    ...(codeHashError ? { codeHashError } : {}),
+    pinnedCodeHash: DEFAULT_DEPLOYMENT.codeHash,
+    isDefault,
+    ...(isDefault
+      ? {
+          pinnedOwner: {
+            address: DEFAULT_DEPLOYMENT.owner,
+            keyFingerprint: DEFAULT_DEPLOYMENT.ownerKeyFingerprint,
+          },
+        }
+      : {}),
+  };
 }
 
 export interface VerifyInput {
@@ -135,6 +166,7 @@ async function lookupMembers(
 }
 
 /** Checks that cannot run without the contract's record (reported as SKIP when it cannot be read). */
+const OWNER_PIN_TITLE = "The uploader is the pinned owner and its on-chain key is the pinned one";
 const NEEDS_RECORD = [
   ["uploader", "Uploader is the account the contract recorded"],
   ["signature", "ML-DSA-87 signature verifies under the uploader's on-chain key"],
@@ -156,6 +188,7 @@ export async function verifyEnvelopePublic(input: VerifyInput): Promise<VerifyRe
   };
   const finish = (docId?: Hex): VerifyReport => {
     const must = [
+      ...(input.contract?.pinnedOwner ? ["ownerpin"] : []),
       "parse",
       "contract",
       "record",
@@ -249,6 +282,19 @@ export async function verifyEnvelopePublic(input: VerifyInput): Promise<VerifyRe
     );
   }
 
+  // The pin comes first. Nothing else is read from a contract whose code is not the pinned LiroDataRoom: its
+  // answers (record, keys) would be a look-alike's, and asking would also leak the docId to whatever it is.
+  if (checks.find((c) => c.id === "contract")?.status !== "pass") {
+    const why = "not read: the contract is not the pinned LiroDataRoom";
+    add("record", "The room contract has a record for this document", "skip", why);
+    for (const [id, t] of NEEDS_RECORD) add(id, t, "skip", why);
+    add("ownerpin", OWNER_PIN_TITLE, "skip", why);
+    add("body", "Body ciphertext matches the signed hash and the contract", "skip", why);
+    add("members", "Every member has keys registered on chain", "skip", why);
+    add("cards", "Member cards bind each X25519 key to the manifest", "skip", why);
+    return finish(docId);
+  }
+
   // 3. the contract's record: the only source of uploader, anchor and epoch
   let record: DocRecord | null;
   try {
@@ -297,8 +343,10 @@ export async function verifyEnvelopePublic(input: VerifyInput): Promise<VerifyRe
   );
 
   // 5. signature under the uploader's ON-CHAIN ML-DSA-87 key (never a key carried in the envelope)
+  let uploaderKey: Uint8Array | undefined;
   try {
     const k = await input.keys.get(uploaderQor);
+    uploaderKey = k.mldsa;
     if (!k.mldsa) {
       add(
         "signature",
@@ -328,6 +376,33 @@ export async function verifyEnvelopePublic(input: VerifyInput): Promise<VerifyRe
       "ML-DSA-87 signature verifies under the uploader's on-chain key",
       "fail",
       `registry unreachable: ${e instanceof Error ? e.message : String(e)}`,
+    );
+  }
+
+  // 5b. the owner pin: the registry's answer for the owner's key is checked against a key fingerprint we already hold,
+  // so a gateway that serves a matching forged key and record is caught (the signature alone cannot catch it).
+  const pin = input.contract?.pinnedOwner;
+  if (!pin) {
+    add("ownerpin", OWNER_PIN_TITLE, "skip", "no owner pin was supplied for this contract");
+  } else if (!uploaderKey) {
+    add("ownerpin", OWNER_PIN_TITLE, "skip", "needs the uploader's on-chain key");
+  } else if (uploaderQor !== pin.address) {
+    add(
+      "ownerpin",
+      OWNER_PIN_TITLE,
+      "fail",
+      `the uploader is ${short(uploaderQor)}, not the pinned owner ${short(pin.address)}`,
+    );
+  } else {
+    const got = mldsaKeyFingerprint(uploaderKey);
+    const same = got.toLowerCase() === pin.keyFingerprint.toLowerCase();
+    add(
+      "ownerpin",
+      OWNER_PIN_TITLE,
+      same ? "pass" : "fail",
+      same
+        ? `the owner's key fingerprint is the pinned one (${short(got)})`
+        : `the registry returned an ML-DSA key with fingerprint ${short(got)}, not the pinned ${short(pin.keyFingerprint)}: a lying gateway, or the owner rotated the key (then the pin must be updated)`,
     );
   }
 
