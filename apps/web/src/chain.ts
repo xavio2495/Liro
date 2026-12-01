@@ -1,3 +1,4 @@
+import { NETWORK_POLICY } from "@liro/envelope";
 import {
   BaseError,
   ContractFunctionRevertedError,
@@ -20,11 +21,15 @@ export type Client = PublicClient;
 
 export function makeClient(evmRpc: string): Client {
   return createPublicClient({
+    // CCIP-Read (EIP-3668) would let a contract the user typed make this page fetch URLs of the contract's choosing
+    ccipRead: false,
     transport: http(evmRpc, {
       fetchOptions: { redirect: "error" },
-      // the public gateway answers 503 "too many concurrent requests" under load: back off and retry
-      retryCount: 6,
-      retryDelay: 400,
+      // the one shared policy (@liro/envelope NETWORK_POLICY): the public gateway answers 503 "too many concurrent
+      // requests" under load, so reads retry twice with backoff; nothing here sends a transaction
+      timeout: NETWORK_POLICY.requestTimeoutMs,
+      retryCount: NETWORK_POLICY.attempts - 1,
+      retryDelay: NETWORK_POLICY.baseDelayMs,
     }),
   });
 }

@@ -77,6 +77,7 @@ describe("forged verification inputs never read as AUTHENTIC", () => {
     };
     const { encodeEnvelope } = await import("@liro/envelope");
     const report = await verifyEnvelope({
+      contract: pinnedContract,
       envelopeBytes: encodeEnvelope(forged),
       reader: readerOf(recordFor(s, qorToEvmAddress(alice.address))),
       keys: keyReader(everyone),
@@ -91,6 +92,7 @@ describe("forged verification inputs never read as AUTHENTIC", () => {
   it("the contract records a different uploader than the manifest names -> uploader fails and ok is false even though the file is self-consistent", async () => {
     const s = await sealed(bob, [alice, bob, carol]); // bob signs naming bob
     const report = await verifyEnvelope({
+      contract: pinnedContract,
       envelopeBytes: s.bytes,
       reader: readerOf(recordFor(s, qorToEvmAddress(alice.address))),
       keys: keyReader(everyone),
@@ -105,6 +107,7 @@ describe("forged verification inputs never read as AUTHENTIC", () => {
   it("a future-epoch manifest (the room is only at a lower epoch) fails the epoch check", async () => {
     const s = await sealed(alice, [alice, bob, carol], { epoch: 5n });
     const report = await verifyEnvelope({
+      contract: pinnedContract,
       envelopeBytes: s.bytes,
       reader: readerOf(recordFor(s, qorToEvmAddress(alice.address), 2n)),
       keys: keyReader(everyone),
@@ -169,6 +172,7 @@ describe("forged verification inputs never read as AUTHENTIC", () => {
     t.set(s.bytes);
     for (const bytes of [t, s.bytes.slice(0, -3), new Uint8Array(0)]) {
       const r = await verifyEnvelope({
+        contract: pinnedContract,
         envelopeBytes: bytes,
         reader: readerOf(recordFor(s, qorToEvmAddress(alice.address))),
         keys: keyReader(everyone),

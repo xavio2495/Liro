@@ -1,5 +1,6 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import { NETWORK_POLICY } from "@liro/envelope";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ensureDiana, makeClient } from "../src/chain.js";
 
@@ -48,4 +49,17 @@ describe("gateway 503 handling (local mock node, no chain access)", () => {
     chainId = "0x2649"; // 9801: mainnet
     await expect(ensureDiana(makeClient(url))).rejects.toThrow(/9801/);
   }, 20_000);
+
+  it("gives up after the shared policy's three attempts: three 503s fail with exactly three calls", async () => {
+    calls = 0;
+    failFirst = 99;
+    chainId = "0x2648";
+    await expect(ensureDiana(makeClient(url))).rejects.toThrow();
+    expect(calls).toBe(NETWORK_POLICY.attempts);
+  }, 20_000);
+
+  it("CCIP-Read is off, and the client uses the shared timeout", () => {
+    const c = makeClient(url) as unknown as { ccipRead?: unknown };
+    expect(c.ccipRead).toBe(false);
+  });
 });

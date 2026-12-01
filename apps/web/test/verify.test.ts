@@ -41,7 +41,10 @@ describe("public checks on a genuine envelope", () => {
     const s = await sealed(owner, [alice, bob]);
     const r = await run(s, { bodyBytes: s.bodyCiphertext, cards: [alice.card, bob.card] });
     expect(r.ok).toBe(true);
-    for (const c of r.checks) expect(c.status, `${c.id}: ${c.detail}`).toBe("pass");
+    // every check passes; the owner pin is the one exception: this fixture supplies no pin (it is exercised in the envelope package)
+    for (const c of r.checks) {
+      expect(c.status, `${c.id}: ${c.detail}`).toBe(c.id === "ownerpin" ? "skip" : "pass");
+    }
     expect(r.docId).toMatch(/^0x[0-9a-f]{64}$/);
   });
 
