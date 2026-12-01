@@ -2,6 +2,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { LiroError } from "@liro/envelope";
 import type { RecipientCard } from "@qorechain/qoreseal";
 import { fetchEvmWindow, generateMnemonic } from "@qorechain/sdk";
 import { bytesToHex } from "viem";
@@ -9,7 +10,14 @@ import { type ArgSpec, type Parsed, parseArgs, parseWindow, positiveNumber } fro
 import { issueCard, MAX_CARD_AGE_MS, verifyCardAgainstChain } from "./card.js";
 import { assertQorAddress, readChainState, readKeyState } from "./chain.js";
 import { networkFromEnv, readMnemonic, SignerError } from "./config.js";
-import { assertDeployWindow, deployContract, hasCode, planDeploy, readBytecode } from "./evm.js";
+import {
+  assertCodeHash,
+  assertDeployWindow,
+  deployContract,
+  hasCode,
+  planDeploy,
+  readBytecode,
+} from "./evm.js";
 import {
   assertStepAllowed,
   broadcast,
@@ -73,7 +81,7 @@ Contract calls (LIRO_DATAROOM_ADDRESS; dry-run by default, --broadcast sends; ne
                         bodyHash, memberSetDigest, epoch and uri: exactly registerDocument's arguments.
                         --doc is 0x + 64 hex (bytes32) or a label [a-z0-9._-]; --cards holds each
                         member's card (default ./cards); --out defaults to ./liro-out.
-  open <envelope> --doc <id> [--contract <0x>] [--body <file>] [--out <file>]
+  open <envelope> --doc <id> [--contract <0x>] [--body <file>] [--out <file>] [--expect-codehash <0x..>]
                         open a document you are a member of. Uploader, manifest hash and epoch come from
                         LiroDataRoom.getDocument (--contract or LIRO_DATAROOM_ADDRESS), never from the
                         envelope. Writes the plaintext (mode 600) and prints a summary. Sends NO transaction.
@@ -431,7 +439,7 @@ async function main(argv: string[]) {
     case "open": {
       const p = parseArgs(args, {
         flags: [],
-        options: ["--doc", "--contract", "--body", "--out"],
+        options: ["--doc", "--contract", "--body", "--out", "--expect-codehash"],
         positionals: 1,
       });
       const doc = p.options.get("--doc");
@@ -446,8 +454,11 @@ async function main(argv: string[]) {
       const net = networkFromEnv();
       await assertDianaEndpoints(net);
       const id = await deriveIdentity(readMnemonic());
-      json(
-        await openFile({
+      // Trust root: the contract's runtime code must be the one we expect before any record from it is believed.
+      const pinned = await assertCodeHash(net, contract, p.options.get("--expect-codehash"));
+      json({
+        ...pinned,
+        ...(await openFile({
           id,
           net,
           envelopeFile: resolve(p.positionals[0] as string),
@@ -458,8 +469,8 @@ async function main(argv: string[]) {
             ? { bodyFile: resolve(p.options.get("--body") as string) }
             : {}),
           ...(p.options.get("--out") ? { outFile: p.options.get("--out") as string } : {}),
-        }),
-      );
+        })),
+      });
       return;
     }
     default:
@@ -469,7 +480,11 @@ async function main(argv: string[]) {
 }
 
 main(process.argv.slice(2)).catch((err: unknown) => {
-  if (err instanceof SignerError) {
+  if (err instanceof LiroError) {
+    // The envelope's explicit failure (UPLOADER_MISMATCH, COMMITMENT_FAILED, ...) is the product: show it.
+    const details = err.details ? ` ${JSON.stringify(err.details)}` : "";
+    console.error(`liro-signer: ${err.code}: ${err.message}${details}`);
+  } else if (err instanceof SignerError) {
     console.error(`liro-signer: ${err.code}: ${err.message}`);
   } else {
     console.error(`liro-signer: ${err instanceof Error ? err.message : String(err)}`);

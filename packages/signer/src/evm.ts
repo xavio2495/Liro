@@ -10,6 +10,7 @@ import {
   type Hex,
   http,
   isAddress,
+  keccak256,
   parseAbi,
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
@@ -165,4 +166,59 @@ export async function hasCode(net: Network, address: string): Promise<boolean> {
   });
   const code = await pub.getCode({ address: address as Hex });
   return code !== undefined && code !== "0x";
+}
+
+/** The deployed LiroDataRoom on diana (deploy tx 0xbcdefa32…, block 11102467). */
+export const DEFAULT_CONTRACT = "0x201182cf11d32f379ad340202b4130b1cd12dea0";
+/** keccak256 of that contract's runtime code (owner is an immutable, so this pins THIS deployment). */
+export const DEFAULT_CODE_HASH =
+  "0x6deea3c07a31766623ca578b9a0a10a614b5ecdecf37e337e126dfa7d9e8619c";
+
+/** keccak256 of the runtime code at `address`; throws if there is no code. */
+export async function contractCodeHash(net: Network, address: string): Promise<string> {
+  if (!isAddress(address, { strict: true })) {
+    throw new SignerError("INVALID_ARGUMENT", "contract is not a valid 0x address");
+  }
+  const pub = createPublicClient({
+    chain: chainFor(net),
+    transport: http(net.evmRpc, { fetchOptions: { redirect: "error" } }),
+  });
+  const code = await pub.getCode({ address: address as Hex });
+  if (!code || code === "0x") {
+    throw new SignerError("NO_CONTRACT", `no contract code at ${address}`);
+  }
+  return keccak256(code);
+}
+
+/**
+ * The trust root of `open`: the contract it reads uploader, anchor and epoch from. Its runtime code
+ * must hash to what the reader expects, or a look-alike contract could hand back any record.
+ * The default contract has a built-in pin; any other address needs --expect-codehash.
+ */
+export async function assertCodeHash(
+  net: Network,
+  address: string,
+  expect: string | undefined,
+): Promise<{ contract: string; codeHash: string }> {
+  const lower = address.toLowerCase();
+  const wanted = (
+    expect ?? (lower === DEFAULT_CONTRACT ? DEFAULT_CODE_HASH : undefined)
+  )?.toLowerCase();
+  if (!wanted) {
+    throw new SignerError(
+      "INVALID_ARGUMENT",
+      `${address} is not the default contract; pass --expect-codehash <keccak256 of its runtime code>`,
+    );
+  }
+  if (!/^0x[0-9a-f]{64}$/.test(wanted)) {
+    throw new SignerError("INVALID_ARGUMENT", "--expect-codehash must be 0x + 64 hex characters");
+  }
+  const actual = await contractCodeHash(net, address);
+  if (actual !== wanted) {
+    throw new SignerError(
+      "CODEHASH_MISMATCH",
+      `the code at ${address} hashes to ${actual}, not the expected ${wanted}. Refusing to trust its records.`,
+    );
+  }
+  return { contract: lower, codeHash: actual };
 }

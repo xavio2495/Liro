@@ -292,7 +292,7 @@ export interface OpenSummary {
   plaintextBytes: number;
   outFile: string;
   /** Does the contract currently list a live grant for this account? (Logging only: it does not gate decryption.) */
-  grantLive: boolean;
+  grantLive: boolean | null;
   warnings: string[];
 }
 
@@ -350,11 +350,21 @@ export async function openFile(a: OpenFileArgs): Promise<OpenSummary> {
       "the signed body hash differs from the contract's bodyHash",
     );
   }
-  const grantLive = await a.chain.hasAccess(a.docId, qorToEvmAddress(a.id.address));
-  if (!grantLive)
+  // Informational only: the document is already decrypted and verified, so a failed read here is
+  // a warning, not a reason to throw the plaintext away.
+  let grantLive: boolean | null = null;
+  try {
+    grantLive = await a.chain.hasAccess(a.docId, qorToEvmAddress(a.id.address));
+    if (!grantLive) {
+      warnings.push(
+        "the contract lists no live grant for this account (decryption does not depend on it, the audit log does)",
+      );
+    }
+  } catch (err) {
     warnings.push(
-      "the contract lists no live grant for this account (decryption does not depend on it, the audit log does)",
+      `could not read this account's grant status from the contract: ${String(err).slice(0, 200)}`,
     );
+  }
   mkdirSync(dirname(outFile), { recursive: true });
   writeNew(outFile, opened.plaintext, 0o600);
   return {
