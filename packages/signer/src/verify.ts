@@ -46,18 +46,42 @@ function readCapped(file: string): Uint8Array {
 }
 
 /** Everything that can be checked without a secret: signature, contract anchor, member set, epoch. No decryption. */
-export async function verifyEnvelopeFile(a: VerifyArgs): Promise<VerifyOutcome> {
-  const isDefault = a.contract.toLowerCase() === DEFAULT_CONTRACT;
-  const pinned = (a.expectCodeHash ?? (isDefault ? DEFAULT_CODE_HASH : undefined))?.toLowerCase();
+/** The code-hash pin to check against, or a usage error. Needs no network. */
+export function resolvePin(contract: string, expectCodeHash?: string) {
+  const isDefault = contract.toLowerCase() === DEFAULT_CONTRACT;
+  const pinned = (expectCodeHash ?? (isDefault ? DEFAULT_CODE_HASH : undefined))?.toLowerCase();
   if (!pinned) {
     throw new SignerError(
       "INVALID_ARGUMENT",
-      `${a.contract} is not the default contract; pass --expect-codehash <keccak256 of its runtime code>`,
+      `${contract} is not the default contract; pass --expect-codehash <keccak256 of its runtime code>`,
     );
   }
   if (!/^0x[0-9a-f]{64}$/.test(pinned)) {
     throw new SignerError("INVALID_ARGUMENT", "--expect-codehash must be 0x + 64 hex characters");
   }
+  return { pinned, isDefault };
+}
+
+export function assertMaxAge(maxAgeMs: number | undefined): void {
+  if (maxAgeMs !== undefined && (!(maxAgeMs > 0) || maxAgeMs > MAX_CARD_AGE_MS)) {
+    throw new SignerError("INVALID_ARGUMENT", "max card age must be above 0 and at most 365 days");
+  }
+}
+
+/** A path that must be an existing regular file; anything else is a usage error, before any network. */
+export function requireFile(path: string, what: string): void {
+  let ok = false;
+  try {
+    ok = statSync(path).isFile();
+  } catch {
+    // falls through
+  }
+  if (!ok) throw new SignerError("FILE_NOT_FOUND", `${what} ${path} is not an existing file`);
+}
+
+export async function verifyEnvelopeFile(a: VerifyArgs): Promise<VerifyOutcome> {
+  const { pinned, isDefault } = resolvePin(a.contract, a.expectCodeHash);
+  assertMaxAge(a.maxAgeMs);
 
   let codeHash: string | null = null;
   let codeHashError: string | undefined;
@@ -79,9 +103,6 @@ export async function verifyEnvelopeFile(a: VerifyArgs): Promise<VerifyOutcome> 
       return { mldsa: r?.mldsaPublicKey, kem: r?.mlkemPublicKey };
     },
   };
-  if (a.maxAgeMs !== undefined && (!(a.maxAgeMs > 0) || a.maxAgeMs > MAX_CARD_AGE_MS)) {
-    throw new SignerError("INVALID_ARGUMENT", "max card age must be above 0 and at most 365 days");
-  }
 
   const report = await verifyEnvelopePublic({
     envelopeBytes: readCapped(a.envelopeFile),

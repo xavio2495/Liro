@@ -18,6 +18,7 @@ import {
   planDeploy,
   readBytecode,
 } from "./evm.js";
+import { exitCodeForError } from "./exit.js";
 import {
   assertStepAllowed,
   broadcast,
@@ -47,7 +48,13 @@ import {
   roomAddress,
   sendCall,
 } from "./txs.js";
-import { formatReport, verifyEnvelopeFile } from "./verify.js";
+import {
+  assertMaxAge,
+  formatReport,
+  requireFile,
+  resolvePin,
+  verifyEnvelopeFile,
+} from "./verify.js";
 
 const PACKAGE_DIR = fileURLToPath(new URL("../", import.meta.url));
 
@@ -266,16 +273,24 @@ async function main(argv: string[]) {
       const days = p.options.get("--max-age-days");
       const maxAgeMs = days ? positiveNumber("--max-age-days", days) * 86_400_000 : undefined;
       const cardsDir = p.options.get("--cards");
+      const contract = p.options.get("--contract") ?? readRoomAddress();
+      // Usage errors are all found before the network is touched (and exit 2, not 1).
+      assertMaxAge(maxAgeMs);
+      resolvePin(contract, p.options.get("--expect-codehash"));
+      requireFile(resolve(p.positionals[0] as string), "envelope");
+      if (p.options.get("--body")) requireFile(resolve(p.options.get("--body") as string), "body");
+      if (p.options.get("--doc")) parseDocId(p.options.get("--doc") as string);
+      const cards = cardsDir ? loadCards(resolve(cardsDir)) : undefined;
       const net = networkFromEnv();
       await assertDianaEndpoints(net);
       const out = await verifyEnvelopeFile({
         net,
         envelopeFile: resolve(p.positionals[0] as string),
-        contract: p.options.get("--contract") ?? readRoomAddress(),
+        contract,
         ...(p.options.get("--body")
           ? { bodyFile: resolve(p.options.get("--body") as string) }
           : {}),
-        ...(cardsDir ? { cards: loadCards(resolve(cardsDir)) } : {}),
+        ...(cards ? { cards } : {}),
         ...(p.options.get("--expect-codehash")
           ? { expectCodeHash: p.options.get("--expect-codehash") as string }
           : {}),
@@ -526,5 +541,5 @@ main(process.argv.slice(2)).catch((err: unknown) => {
   } else {
     console.error(`liro-signer: ${err instanceof Error ? err.message : String(err)}`);
   }
-  process.exitCode = 1;
+  process.exitCode = exitCodeForError(process.argv[2], err);
 });
