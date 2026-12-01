@@ -179,10 +179,16 @@ export function compareAddresses(a: string, b: string): number {
   return cmp(te.encode(a), te.encode(b));
 }
 
-/** Human label (`[a-z0-9._-]{1,64}`) → 32-byte docId: H("liro/v1/doc-id", utf8(label)). The contract stores the bytes32. */
+/** A document label starts with a letter or digit, so a flag such as `--broadcast` can never be read as one. */
+export const DOC_LABEL_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+
+/** Human label (`[a-z0-9][a-z0-9._-]{0,63}`) → 32-byte docId: H("liro/v1/doc-id", utf8(label)). The contract stores the bytes32. */
 export function docIdFromLabel(label: string): Uint8Array {
-  if (!APP_ID_RE.test(label)) {
-    throw new LiroError("INVALID_ARGUMENT", "document label must match [a-z0-9._-]{1,64}");
+  if (typeof label !== "string" || !DOC_LABEL_RE.test(label)) {
+    throw new LiroError(
+      "INVALID_ARGUMENT",
+      "document label must match [a-z0-9][a-z0-9._-]{0,63} (it cannot start with - or .)",
+    );
   }
   return hash(DOMAIN_DOC_ID, te.encode(label));
 }

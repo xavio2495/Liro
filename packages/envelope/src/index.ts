@@ -10,6 +10,7 @@ export {
   bodyHash,
   compareAddresses,
   contextHash,
+  DOC_LABEL_RE,
   decodeEnvelope,
   decodeManifest,
   docIdFromLabel,
@@ -29,3 +30,16 @@ export {
 } from "./encoding.js";
 export { isLiroError, LiroError, LiroErrorCode } from "./errors.js";
 export * from "./types.js";
+export {
+  type Check,
+  type CheckStatus,
+  type ContractInfo,
+  type DocRecord,
+  type Hex,
+  type KeyReader,
+  type OnChainKeys,
+  type RoomReader,
+  type VerifyInput,
+  type VerifyReport,
+  verifyEnvelopePublic,
+} from "./verify.js";

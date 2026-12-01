@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 import {
   decodeEnvelope,
   decodeManifest,
+  docIdFromLabel,
   encodeEnvelope,
   encodeManifest,
   evmToQorAddress,
@@ -161,5 +162,25 @@ describe("canonical encoding", () => {
     const uri = sample();
     uri.body.uri = "ipfs://has space";
     expect(() => encodeManifest(uri)).toThrow();
+  });
+
+  test("document labels: letters/digits first, so a flag can never be read as a docId", () => {
+    expect(docIdFromLabel("term-sheet.q3_1")).toHaveLength(32);
+    expect(docIdFromLabel("a")).toEqual(docIdFromLabel("a"));
+    expect(docIdFromLabel("a")).not.toEqual(docIdFromLabel("b"));
+    expect(docIdFromLabel("x".repeat(64))).toHaveLength(32);
+    for (const bad of [
+      "--broadcast",
+      "-x",
+      ".hidden",
+      "_x",
+      "",
+      "x".repeat(65),
+      "Upper",
+      "has space",
+      "a/b",
+    ]) {
+      expect(() => docIdFromLabel(bad), bad).toThrow(/label/);
+    }
   });
 });
