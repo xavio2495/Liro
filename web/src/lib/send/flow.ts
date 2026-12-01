@@ -286,7 +286,9 @@ export class SendFlow {
 			this.set({ phase: 'recording' });
 			let recorded: Awaited<ReturnType<SendEngine['record']>>;
 			try {
-				recorded = await this.deps.engine.record(sealed, ctl.signal);
+				recorded = await this.deps.engine.record(sealed, ctl.signal, {
+					blobIds: Object.fromEntries(up.blobs.map((b) => [b.role, b.blobId]))
+				});
 			} catch (e) {
 				if (ctl.signal.aborted) throw e;
 				throw Object.assign(new Error('not recorded'), { notRecorded: true });

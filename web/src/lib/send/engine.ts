@@ -3,6 +3,8 @@
 // `mockEngine` stands in: it produces blobs of the right shape and size from random bytes, NEVER from the file
 // contents, so nothing a person chose is uploaded even to the test double.
 import type { InitBlob as GatewayInitBlob } from '@liro/gateway/api';
+import { toB64url } from '../gateway/tokens.ts';
+import type { MockLibrary } from '../mock/library.ts';
 
 export interface PickedFile {
 	name: string;
@@ -43,10 +45,15 @@ export interface Recorded {
 	block: number;
 }
 
+export interface RecordContext {
+	/** The gateway's id for each uploaded blob, by role. */
+	blobIds: Record<string, string>;
+}
+
 export interface SendEngine {
 	seal(req: SendRequest, signal?: AbortSignal): Promise<SealedTransfer>;
 	/** Anchor the document on chain (through the sponsor) and wait until the page can read it back. */
-	record(sealed: SealedTransfer, signal?: AbortSignal): Promise<Recorded>;
+	record(sealed: SealedTransfer, signal?: AbortSignal, ctx?: RecordContext): Promise<Recorded>;
 }
 
 /** Padme padding (the spec's size classes), copied here only for the mock's sizes. */
@@ -84,33 +91,61 @@ export interface MockEngineOptions {
 	/** Make `record` fail or take long, for the error screens. */
 	recordBehaviour?: 'ok' | 'fail';
 	recordDelayMs?: number;
+	/** Where finished sends are remembered so the download screen can open them. */
+	library?: MockLibrary;
 }
 
 export function mockEngine(opts: MockEngineOptions = {}): SendEngine {
 	const cap = opts.maxMockBytes ?? 8 * 1024 * 1024;
 	const now = opts.now ?? (() => Math.floor(Date.now() / 1000));
+	const pending = new Map<string, SendRequest>();
 	return {
 		async seal(req, signal) {
 			if (signal?.aborted) throw signal.reason ?? new Error('cancelled');
 			const total = req.files.reduce((n, f) => n + f.size, 0);
 			const body = Math.min(sizePaddedFor(total), cap);
 			const docId = hex(randomBytes(32)); // 64 lower-case hex, no 0x: the form the gateway and the URL use
+			const fetchToken = randomBytes(32);
+			pending.set(docId, req);
 			return {
 				blobs: [
 					{ role: 'body', bytes: randomBytes(body) },
 					{ role: 'envelope', bytes: randomBytes(4_096) }
 				],
-				fetchToken: randomBytes(32),
+				fetchToken,
 				deleteToken: randomBytes(32),
 				docId,
-				fragment: `#k=${b64url(randomBytes(32))}`
+				// the demo's link secret is the fetch token itself; the real one derives it from a separate secret
+				fragment: `#k=${toB64url(fetchToken)}`
 			};
 		},
-		async record(_sealed, signal) {
+		async record(sealed, signal, ctx) {
 			if (opts.recordDelayMs) await new Promise((r) => setTimeout(r, opts.recordDelayMs));
 			if (signal?.aborted) throw signal.reason ?? new Error('cancelled');
 			if (opts.recordBehaviour === 'fail') throw new Error('anchor not confirmed');
-			return { recordedAt: now(), block: 11_200_000 };
+			const req = pending.get(sealed.docId);
+			const recordedAt = now();
+			if (req && opts.library && ctx?.blobIds.body) {
+				opts.library.add({
+					docId: sealed.docId,
+					sender:
+						req.mode === 'people'
+							? { name: 'Alice', address: 'qor1demoalice0000000000000000000000000000' }
+							: null,
+					recordedAt,
+					availableUntil: recordedAt + req.ttlDays * 86_400,
+					files: req.files.map((f) => ({ name: f.name, size: f.size })),
+					...(req.message ? { message: req.message } : {}),
+					...(req.passphrase ? { passphrase: req.passphrase } : {}),
+					bodyBlobId: ctx.blobIds.body,
+					fetchToken: toB64url(sealed.fetchToken),
+					sharedWith:
+						req.mode === 'people'
+							? Math.max(4, 2 ** Math.ceil(Math.log2(req.people.length || 1)))
+							: null
+				});
+			}
+			return { recordedAt, block: 11_200_000 };
 		}
 	};
 }

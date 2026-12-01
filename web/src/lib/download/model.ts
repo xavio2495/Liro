@@ -1,0 +1,226 @@
+// The /d/<docId> page's state machine, with no framework in it. Opening a link does everything: look the document up,
+// check it against the chain, show the plain verdict, ask for a password when there is one, and offer one Download
+// button. The check is fail-closed: anything that could not be checked is shown as such, never as verified.
+import type { GatewayClient } from '../gateway/client.ts';
+import { fromB64url } from '../gateway/tokens.ts';
+import { downloadCopy } from '../copy/strings.ts';
+
+export interface ProofRow {
+	title: string;
+	status: 'pass' | 'fail' | 'skip';
+	detail: string;
+}
+
+export interface FileEntry {
+	name: string;
+	size: number;
+}
+
+export interface Sender {
+	/** Self-chosen name, unverified on its own. Absent for an anonymous sender. */
+	name?: string;
+	address?: string;
+}
+
+/** What the public checks found. Present for every outcome except "expired", so Show proof always has something. */
+export interface Verdict {
+	proof: ProofRow[];
+}
+
+export type DocView =
+	| ({
+			kind: 'ok';
+			sender: Sender | null;
+			recordedAt: number;
+			/** Unix seconds; null when the document has no end date. */
+			availableUntil: number | null;
+			requiresPassword: boolean;
+			/** The bucketed member count for a room document; null for a link-only document. */
+			sharedWith: number | null;
+			/** Set when a newer version is on chain but not validly signed: the version shown instead. */
+			olderVersion?: number;
+			/** Visible before unlocking: how many files (names stay inside until unlocked). */
+			fileCount: number;
+	  } & Verdict)
+	| { kind: 'expired' }
+	/** The link has no usable secret (cut off when copied): nothing can be opened, and nothing is wrong with the file. */
+	| { kind: 'incomplete' }
+	| ({ kind: 'mismatch' } & Verdict)
+	| ({ kind: 'unreachable' } & Verdict);
+
+export interface Contents {
+	files: FileEntry[];
+	message?: string;
+}
+
+/** Where the page gets its facts. The real one reads the gateway and the chain; tests and the demo use a double. */
+export interface DocSource {
+	lookup(docId: string, fragment: string): Promise<DocView>;
+	/** Opens the contents (file names, message). Throws WrongPassword when the password is not right. */
+	unlock(docId: string, fragment: string, password?: string): Promise<Contents>;
+	/** Mint access and fetch the body; returns the files ready to save. Reports bytes as it goes. */
+	fetchFiles(
+		docId: string,
+		fragment: string,
+		opts: {
+			password?: string;
+			onProgress?: (done: number, total: number) => void;
+			signal?: AbortSignal;
+		}
+	): Promise<Array<{ name: string; blob: Blob }>>;
+}
+
+export class WrongPassword extends Error {
+	constructor() {
+		super('wrong password');
+		this.name = 'WrongPassword';
+	}
+}
+
+export type Phase =
+	| 'checking'
+	| 'locked'
+	| 'ready'
+	| 'downloading'
+	| 'finishing'
+	| 'saved'
+	| 'expired'
+	| 'incomplete'
+	| 'mismatch'
+	| 'unreachable'
+	| 'failed';
+
+export interface DownloadState {
+	phase: Phase;
+	view: DocView | null;
+	contents: Contents | null;
+	passwordError: string | null;
+	pct: number;
+	files: Array<{ name: string; blob: Blob }>;
+	error: string | null;
+}
+
+export class DownloadFlow {
+	private s: DownloadState = {
+		phase: 'checking',
+		view: null,
+		contents: null,
+		passwordError: null,
+		pct: 0,
+		files: [],
+		error: null
+	};
+	private listeners = new Set<() => void>();
+	private password: string | undefined;
+	private ctl: AbortController | null = null;
+
+	constructor(
+		private readonly source: DocSource,
+		private readonly docId: string,
+		private readonly fragment: string
+	) {}
+
+	get state(): Readonly<DownloadState> {
+		return this.s;
+	}
+	subscribe(fn: () => void) {
+		this.listeners.add(fn);
+		return () => void this.listeners.delete(fn);
+	}
+	private set(p: Partial<DownloadState>) {
+		this.s = { ...this.s, ...p };
+		for (const l of this.listeners) l();
+	}
+
+	async open() {
+		this.set({ phase: 'checking', error: null, passwordError: null });
+		let view: DocView;
+		try {
+			view = await this.source.lookup(this.docId, this.fragment);
+		} catch {
+			// a lookup that threw is a check that could not run
+			this.set({
+				phase: 'unreachable',
+				view: {
+					kind: 'unreachable',
+					proof: [{ title: 'Reach the record', status: 'fail', detail: 'the lookup failed' }]
+				}
+			});
+			return;
+		}
+		if (view.kind === 'expired') return this.set({ phase: 'expired', view });
+		if (view.kind === 'incomplete') return this.set({ phase: 'incomplete', view });
+		if (view.kind === 'mismatch') return this.set({ phase: 'mismatch', view });
+		if (view.kind === 'unreachable') return this.set({ phase: 'unreachable', view });
+		if (view.requiresPassword) return this.set({ phase: 'locked', view });
+		try {
+			const contents = await this.source.unlock(this.docId, this.fragment);
+			this.set({ phase: 'ready', view, contents });
+		} catch {
+			this.set({
+				phase: 'unreachable',
+				view: {
+					kind: 'unreachable',
+					proof: [
+						{ title: 'Open the file list', status: 'fail', detail: 'could not read the contents' }
+					]
+				}
+			});
+		}
+	}
+
+	async submitPassword(text: string) {
+		if (this.s.phase !== 'locked' || this.s.view?.kind !== 'ok') return;
+		try {
+			const contents = await this.source.unlock(this.docId, this.fragment, text);
+			this.password = text;
+			this.set({ phase: 'ready', contents, passwordError: null });
+		} catch (e) {
+			// the same sentence for a wrong password and for anything else that stops the unlock: no oracle
+			this.set({ passwordError: downloadCopy.passwordWrong });
+			void e;
+		}
+	}
+
+	async download() {
+		if (this.s.phase !== 'ready') return;
+		const ctl = new AbortController();
+		this.ctl = ctl;
+		this.set({ phase: 'downloading', pct: 0, error: null });
+		try {
+			const files = await this.source.fetchFiles(this.docId, this.fragment, {
+				...(this.password !== undefined ? { password: this.password } : {}),
+				signal: ctl.signal,
+				onProgress: (done, total) => {
+					const pct = total ? Math.min(99, Math.floor((done / total) * 100)) : 0;
+					this.set({ pct, phase: done >= total ? 'finishing' : 'downloading' });
+				}
+			});
+			// the files are released only here, after the last check passed
+			this.set({ phase: 'saved', files, pct: 100 });
+		} catch (e) {
+			if (ctl.signal.aborted) return this.set({ phase: 'ready' });
+			// nothing partial is kept
+			this.set({ phase: 'failed', files: [], error: downloadCopy.downloadFailed });
+			void e;
+		}
+	}
+
+	cancel() {
+		this.ctl?.abort(new Error('cancelled'));
+	}
+}
+
+/** The fragment of a link (`#k=<secret>`) as the raw secret bytes, or null if it is not one. */
+export function secretFromFragment(fragment: string): Uint8Array | null {
+	const m = /^#?k=([A-Za-z0-9_-]{43})$/.exec(fragment);
+	if (!m) return null;
+	try {
+		const b = fromB64url(m[1] as string);
+		return b.length === 32 ? b : null;
+	} catch {
+		return null;
+	}
+}
+
+export type { GatewayClient };

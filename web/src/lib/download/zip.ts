@@ -1,0 +1,105 @@
+// A minimal ZIP writer (no compression, "stored" entries) for handing several files to the person as one download.
+// It builds the archive in memory, so it suits the demo and small transfers; the real download streams. File names
+// are written as UTF-8 (general purpose flag bit 11); a name that tries to climb out of the folder is refused.
+const te = new TextEncoder();
+
+const CRC_TABLE = (() => {
+	const t = new Uint32Array(256);
+	for (let n = 0; n < 256; n++) {
+		let c = n;
+		for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+		t[n] = c >>> 0;
+	}
+	return t;
+})();
+
+export function crc32(data: Uint8Array): number {
+	let c = 0xffffffff;
+	for (const b of data) c = (CRC_TABLE[(c ^ b) & 0xff] as number) ^ (c >>> 8);
+	return (c ^ 0xffffffff) >>> 0;
+}
+
+export function safeName(name: string): string {
+	const n = name.normalize('NFC');
+	if (
+		!n ||
+		n.length > 255 ||
+		/[\\/\0]/.test(n) ||
+		/[\x00-\x1f]/.test(n) ||
+		n === '.' ||
+		n === '..'
+	) {
+		throw new Error(`unsafe file name: ${JSON.stringify(name.slice(0, 40))}`);
+	}
+	return n;
+}
+
+export function makeZip(
+	files: ReadonlyArray<{ name: string; data: Uint8Array; mtime?: Date }>
+): Uint8Array {
+	const seen = new Set<string>();
+	const local: Uint8Array[] = [];
+	const central: Uint8Array[] = [];
+	let offset = 0;
+	for (const f of files) {
+		const name = safeName(f.name);
+		if (seen.has(name)) throw new Error(`duplicate file name: ${name}`);
+		seen.add(name);
+		const nameBytes = te.encode(name);
+		const crc = crc32(f.data);
+		const d = f.mtime ?? new Date(Date.UTC(2026, 0, 1));
+		const dosTime = (d.getUTCHours() << 11) | (d.getUTCMinutes() << 5) | (d.getUTCSeconds() >> 1);
+		const dosDate =
+			(Math.max(0, d.getUTCFullYear() - 1980) << 9) | ((d.getUTCMonth() + 1) << 5) | d.getUTCDate();
+		const lh = new DataView(new ArrayBuffer(30));
+		lh.setUint32(0, 0x04034b50, true);
+		lh.setUint16(4, 20, true);
+		lh.setUint16(6, 0x0800, true); // UTF-8 names
+		lh.setUint16(8, 0, true); // stored
+		lh.setUint16(10, dosTime, true);
+		lh.setUint16(12, dosDate, true);
+		lh.setUint32(14, crc, true);
+		lh.setUint32(18, f.data.length, true);
+		lh.setUint32(22, f.data.length, true);
+		lh.setUint16(26, nameBytes.length, true);
+		lh.setUint16(28, 0, true);
+		const header = new Uint8Array(30 + nameBytes.length);
+		header.set(new Uint8Array(lh.buffer), 0);
+		header.set(nameBytes, 30);
+		local.push(header, f.data);
+		const ch = new DataView(new ArrayBuffer(46));
+		ch.setUint32(0, 0x02014b50, true);
+		ch.setUint16(4, 20, true);
+		ch.setUint16(6, 20, true);
+		ch.setUint16(8, 0x0800, true);
+		ch.setUint16(10, 0, true);
+		ch.setUint16(12, dosTime, true);
+		ch.setUint16(14, dosDate, true);
+		ch.setUint32(16, crc, true);
+		ch.setUint32(20, f.data.length, true);
+		ch.setUint32(24, f.data.length, true);
+		ch.setUint16(28, nameBytes.length, true);
+		ch.setUint32(42, offset, true);
+		const cd = new Uint8Array(46 + nameBytes.length);
+		cd.set(new Uint8Array(ch.buffer), 0);
+		cd.set(nameBytes, 46);
+		central.push(cd);
+		offset += header.length + f.data.length;
+	}
+	if (files.length > 0xffff || offset > 0xfffffffe) throw new Error('too large for a simple ZIP');
+	const cdSize = central.reduce((n, c) => n + c.length, 0);
+	const end = new DataView(new ArrayBuffer(22));
+	end.setUint32(0, 0x06054b50, true);
+	end.setUint16(8, files.length, true);
+	end.setUint16(10, files.length, true);
+	end.setUint32(12, cdSize, true);
+	end.setUint32(16, offset, true);
+	const parts = [...local, ...central, new Uint8Array(end.buffer)];
+	const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+	let o = 0;
+	for (const p of parts) {
+		out.set(p, o);
+		o += p.length;
+	}
+	return out;
+}

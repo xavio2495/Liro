@@ -3,6 +3,9 @@
 // ones is this file only: `USING_MOCK` becomes false and the three factories below return the real implementations.
 import { type GatewayClient, httpGateway } from './gateway/client.ts';
 import { mockGateway } from './gateway/mock.ts';
+import { mockDocSource } from './download/mockSource.ts';
+import type { DocSource } from './download/model.ts';
+import { MockLibrary } from './mock/library.ts';
 import { mockEngine, type SendEngine } from './send/engine.ts';
 
 const env = import.meta.env as Record<string, string | undefined>;
@@ -11,6 +14,8 @@ const env = import.meta.env as Record<string, string | undefined>;
 export const USING_MOCK = !env.VITE_LIRO_GATEWAY;
 
 let gateway: GatewayClient | undefined;
+const library = new MockLibrary();
+let docSource: DocSource | undefined;
 let engine: SendEngine | undefined;
 
 export function getGateway(): GatewayClient {
@@ -22,6 +27,12 @@ export function getGateway(): GatewayClient {
 
 export function getEngine(): SendEngine {
 	// The real sealing engine arrives after gate G1; until then even a "real" gateway gets only the mock's random bytes.
-	engine ??= mockEngine({ recordDelayMs: 900 });
+	engine ??= mockEngine({ recordDelayMs: 900, library });
 	return engine;
+}
+
+export function getDocSource(): DocSource {
+	// The real source (gateway resolve + the page's own chain read + verifyEnvelopePublic v2) arrives after gate G1.
+	docSource ??= mockDocSource({ gateway: getGateway(), library });
+	return docSource;
 }

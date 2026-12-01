@@ -1,0 +1,2 @@
+# Hosts that read this file (Netlify, Cloudflare Pages): every /d/<docId> is the same single-page app.
+/d/*  /app.html  200

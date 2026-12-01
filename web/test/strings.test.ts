@@ -21,6 +21,7 @@ const SAMPLE: Record<string, unknown[]> = {
 	paused: [58],
 	fromSender: ['Alice'],
 	sentBy: ['Alice', 'qor1abcd…wxyz'],
+	sentByAddress: ['qor1abcd…wxyz'],
 	downloading: [40],
 	sharedWith: [8],
 	olderVersion: [2],
