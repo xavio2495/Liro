@@ -11,7 +11,7 @@ import {
   type RoomReader,
   verifyEnvelopePublic,
 } from "../src/index.js";
-import { CHAIN_ID, NOW, type Persona, persona, sealTo } from "./fixtures.js";
+import { CHAIN_ID, NOW, type Persona, persona, realEntry, sealTo } from "./fixtures.js";
 
 // verifyEnvelopePublic is the keyless check the web page and a reviewer's CLI both run.
 
@@ -289,7 +289,7 @@ describe("the member cap", () => {
         return {
           address: addressFromBytes(b).bech32,
           keyHash: new Uint8Array(32).fill(1),
-          entry: new Uint8Array(8).fill(1),
+          entry: realEntry(1),
         };
       }).sort((x, y) => compareAddresses(x.address, y.address));
       return { ...base, members };

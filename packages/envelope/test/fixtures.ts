@@ -1,5 +1,6 @@
 import {
   deriveSealKeys,
+  seal as qoreSeal,
   type RecipientCard,
   type SealKeyPair,
   signRecipientCard,
@@ -110,6 +111,33 @@ export const sealTo = (
  * envelope being opened, as if the contract had anchored exactly that manifest; a test of the anchor itself
  * overrides `expected` explicitly.
  */
+const entryCache = new Map<number, Uint8Array>();
+/** A genuine hybrid QoreSeal entry (one recipient, a 32-byte key), distinct per `n`: what a real manifest member carries. */
+export function realEntry(n: number): Uint8Array {
+  let e = entryCache.get(n);
+  if (!e) {
+    const p = persona(`entry${n}`, 30 + n);
+    e = qoreSeal({
+      chainId: CHAIN_ID,
+      purpose: `liro-test-entry-${n}`,
+      recipients: [
+        { mlkemPublicKey: p.seal.mlkemPublicKey, x25519PublicKey: p.seal.x25519PublicKey },
+      ],
+      plaintext: new Uint8Array(32).fill(n + 1),
+      mode: "hybrid",
+    });
+    entryCache.set(n, e);
+  }
+  return e.slice();
+}
+
+/** The same entry with one bit flipped inside the wrapped key: still a valid hybrid envelope, but it will not unwrap. */
+export function corruptedEntry(entry: Uint8Array): Uint8Array {
+  const c = entry.slice();
+  c[c.length - 5] = (c[c.length - 5] as number) ^ 1;
+  return c;
+}
+
 /** Flip one bit of `a[i]` in place (a typed-array `^=` does not type-check under noUncheckedIndexedAccess). */
 export function flip(a: Uint8Array, i: number): void {
   a[i] = (a[i] as number) ^ 1;

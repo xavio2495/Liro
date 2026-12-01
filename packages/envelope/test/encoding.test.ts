@@ -14,14 +14,16 @@ import {
   wrapPurpose,
 } from "../src/index.js";
 
+import { realEntry } from "./fixtures.js";
+
 const fill = (n: number, v: number) => new Uint8Array(n).fill(v);
 const ALICE = "qor178nscfyp0cq2ac5x7un4u98xrj4ayp6pt0kw08";
 const BOB = evmToQorAddress(`0x${"11".repeat(20)}`);
 
 function sample(): Manifest {
   const members = [
-    { address: ALICE, keyHash: fill(32, 1), entry: fill(40, 9) },
-    { address: BOB, keyHash: fill(32, 2), entry: fill(40, 8) },
+    { address: ALICE, keyHash: fill(32, 1), entry: realEntry(1) },
+    { address: BOB, keyHash: fill(32, 2), entry: realEntry(2) },
   ];
   return {
     version: 1,
@@ -93,7 +95,7 @@ describe("canonical encoding", () => {
         m.keyCommitment = fill(32, 0);
       },
       (m) => {
-        (m.members[0] as Manifest["members"][number]).entry = fill(40, 0);
+        (m.members[0] as Manifest["members"][number]).entry = realEntry(3);
       },
     ];
     for (const mutate of variants) {

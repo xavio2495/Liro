@@ -1,5 +1,5 @@
 import { shake256 } from "@qorechain/pqc";
-import { MAX_RECIPIENTS } from "@qorechain/qoreseal";
+import { ENVELOPE_VERSION, MAX_RECIPIENTS, parseEnvelope } from "@qorechain/qoreseal";
 import { addressFromBytes, parseAddress } from "@qorechain/qoresign";
 import { LiroError } from "./errors.js";
 import { type DocContext, MANIFEST_VERSION, type Manifest, type ManifestMember } from "./types.js";
@@ -259,6 +259,35 @@ function fixed(b: unknown, len: number, what: string): void {
   if (!(b instanceof Uint8Array) || b.length !== len) throw bad(`${what} must be ${len} bytes`);
 }
 
+/** AES-256-GCM tag bytes: a wrapped 32-byte DEK is DEK_LENGTH + this. */
+const GCM_TAG_LENGTH = 16;
+
+/**
+ * Every member entry must be a QoreSeal envelope in HYBRID mode (ML-KEM-1024 + X25519), one named recipient, wrapping
+ * exactly one DEK. An ML-KEM-only entry would drop the classical hedge and must never pass as authentic, so it is
+ * refused here, where every encode, decode, seal, open and public check goes through.
+ */
+function assertHybridEntry(entry: Uint8Array): void {
+  let p: ReturnType<typeof parseEnvelope>;
+  try {
+    p = parseEnvelope(entry);
+  } catch {
+    throw bad("member entry is not a QoreSeal envelope");
+  }
+  if (p.version !== ENVELOPE_VERSION) throw bad("member entry has an unsupported QoreSeal version");
+  if (p.mode !== "hybrid")
+    throw bad("member entry is not hybrid (ML-KEM + X25519): refusing a downgrade");
+  if (p.anonymous) throw bad("member entry is anonymous");
+  if (p.entries.length !== 1) throw bad("member entry must wrap to exactly one recipient");
+  const e = p.entries[0];
+  if (!e?.x25519Ciphertext || e.x25519Ciphertext.length !== 32) {
+    throw bad("member entry has no X25519 part");
+  }
+  if (p.ciphertext.length !== DEK_LENGTH + GCM_TAG_LENGTH) {
+    throw bad("member entry does not wrap exactly one 32-byte key");
+  }
+}
+
 /** Field-level validity (charsets, lengths, ranges, canonical addresses). `encodeManifest` runs it, so nothing invalid is ever signed or hashed. */
 export function validateManifest(m: Manifest): void {
   if (m.version !== MANIFEST_VERSION) throw bad("unsupported manifest version");
@@ -275,6 +304,7 @@ export function validateManifest(m: Manifest): void {
     fixed(mem.keyHash, HASH_LENGTH, "keyHash");
     if (!(mem.entry instanceof Uint8Array) || mem.entry.length === 0)
       throw bad("member entry is empty");
+    assertHybridEntry(mem.entry);
   }
   fixed(m.body.nonce, BODY_NONCE_LENGTH, "body nonce");
   fixed(m.body.hash, HASH_LENGTH, "body hash");

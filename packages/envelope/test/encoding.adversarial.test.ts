@@ -16,6 +16,8 @@ import {
 // Tests marked assert the behaviours product-head accepted after the interface review
 // (strict decode, range checks, charset checks) and fail on 5325497.
 
+import { realEntry } from "./fixtures.js";
+
 const fill = (n: number, v: number) => new Uint8Array(n).fill(v);
 // Valid canonical addresses, sorted ascending (bytewise) so they are legal member order.
 const [A1, A2, A3] = [0x11, 0x22, 0x33]
@@ -24,8 +26,8 @@ const [A1, A2, A3] = [0x11, 0x22, 0x33]
 
 function sample(): Manifest {
   const members = [
-    { address: A1, keyHash: fill(32, 1), entry: fill(40, 9) },
-    { address: A2, keyHash: fill(32, 2), entry: fill(40, 8) },
+    { address: A1, keyHash: fill(32, 1), entry: realEntry(1) },
+    { address: A2, keyHash: fill(32, 2), entry: realEntry(2) },
   ];
   return {
     version: 1,

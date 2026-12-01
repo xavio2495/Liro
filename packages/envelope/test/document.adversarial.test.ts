@@ -15,6 +15,7 @@ import {
 import {
   baseParams,
   CHAIN_ID,
+  corruptedEntry,
   NOW,
   openArgs,
   type Persona,
@@ -169,7 +170,7 @@ describe("earliest fault wins, and nothing before 'unwrap' reaches QoreSeal", ()
   test("BODY_HASH_MISMATCH beats ENTRY_UNWRAP_FAILED and never reaches QoreSeal", async () => {
     const e = forged((m) => {
       const mem = m.manifest.members.find((x) => x.address === alice.address);
-      (mem as { entry: Uint8Array }).entry = new Uint8Array(mem?.entry.length ?? 1).fill(7);
+      (mem as { entry: Uint8Array }).entry = corruptedEntry((mem as { entry: Uint8Array }).entry);
     });
     const body = sealed.bodyCiphertext.slice();
     body[0] = (body[0] as number) ^ 1;
@@ -184,7 +185,7 @@ describe("earliest fault wins, and nothing before 'unwrap' reaches QoreSeal", ()
     const e = forged((m) => {
       m.manifest.keyCommitment = new Uint8Array(32).fill(9);
       const mem = m.manifest.members.find((x) => x.address === alice.address);
-      (mem as { entry: Uint8Array }).entry = new Uint8Array(mem?.entry.length ?? 1).fill(7);
+      (mem as { entry: Uint8Array }).entry = corruptedEntry((mem as { entry: Uint8Array }).entry);
     });
     await expectCode(openDocument(args(alice, { envelope: e })), "ENTRY_UNWRAP_FAILED");
   });
