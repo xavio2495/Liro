@@ -80,12 +80,30 @@ export function describeDeviceCard(c: v2.DeviceCard): string[] {
   return lines;
 }
 
+/**
+ * What a confirmation shows and what is then signed are the SAME object: `summary` is derived from the exact body that
+ * `sign()` signs, and nothing the page sends afterwards can change either.
+ */
+export interface PreparedDevice {
+  summary: string[];
+  sign(): CertifiedDevice;
+}
+
 export function certifyDevice(
   id: Identity,
   req: CertifyDeviceRequest,
   seq: bigint,
   now: Date = new Date(),
 ): CertifiedDevice {
+  return prepareDevice(id, req, seq, now).sign();
+}
+
+export function prepareDevice(
+  id: Identity,
+  req: CertifyDeviceRequest,
+  seq: bigint,
+  now: Date = new Date(),
+): PreparedDevice {
   if (req.deviceId.length !== 16) {
     throw new SignerError("INVALID_ARGUMENT", "a device id is 16 bytes");
   }
@@ -107,33 +125,42 @@ export function certifyDevice(
   }
   // the envelope enforces: key lengths per algorithm, a dedicated ML-DSA manifest key that differs from the other keys,
   // and the 30-day / 24-hour lifetimes; its errors are surfaced as they are
-  let card: v2.DeviceCard;
-  try {
-    card = v2.signDeviceCard(id.pqc.secretKey, {
-      account: id.address,
-      deviceId: req.deviceId,
-      sigAlg: req.sigAlg,
-      mlsSigKey: req.mlsSigKey,
-      receiptKey: req.receiptKey,
-      manifestKey: signs ? (req.manifestKey ?? new Uint8Array(0)) : new Uint8Array(0),
-      caps,
-      issuedAt,
-      expiresAt,
-      seq,
-      displayName: req.displayName ?? "",
-    });
-  } catch (err) {
-    throw new SignerError(
-      "CARD_INVALID",
-      err instanceof Error ? err.message : "the device card is not valid",
-    );
-  }
-  const bytes = v2.encodeDeviceCard(card);
+  const body = {
+    account: id.address,
+    deviceId: new Uint8Array(req.deviceId),
+    sigAlg: req.sigAlg,
+    mlsSigKey: new Uint8Array(req.mlsSigKey),
+    receiptKey: new Uint8Array(req.receiptKey),
+    manifestKey: signs ? new Uint8Array(req.manifestKey ?? new Uint8Array(0)) : new Uint8Array(0),
+    caps,
+    issuedAt,
+    expiresAt,
+    seq,
+    displayName: req.displayName ?? "",
+  };
+  const doSign = (): v2.DeviceCard => {
+    try {
+      return v2.signDeviceCard(id.pqc.secretKey, body);
+    } catch (err) {
+      throw new SignerError(
+        "CARD_INVALID",
+        err instanceof Error ? err.message : "the device card is not valid",
+      );
+    }
+  };
+  doSign(); // every structural rule is checked NOW, before anyone is asked; the signature of this trial is discarded
   return {
-    card,
-    bytes,
-    hash: hex(v2.deviceCardHash(bytes)),
-    summary: describeDeviceCard(card),
+    summary: describeDeviceCard({ ...body, signature: new Uint8Array(0) }),
+    sign: () => {
+      const card = doSign();
+      const bytes = v2.encodeDeviceCard(card);
+      return {
+        card,
+        bytes,
+        hash: hex(v2.deviceCardHash(bytes)),
+        summary: describeDeviceCard(card),
+      };
+    },
   };
 }
 
@@ -154,11 +181,24 @@ export interface DeviceListRequest {
   validForSeconds?: bigint;
 }
 
+export interface PreparedDeviceList {
+  summary: string[];
+  sign(): SignedDeviceList;
+}
+
 export function signDeviceListFor(
   id: Identity,
   req: DeviceListRequest,
   now: Date = new Date(),
 ): SignedDeviceList {
+  return prepareDeviceList(id, req, now).sign();
+}
+
+export function prepareDeviceList(
+  id: Identity,
+  req: DeviceListRequest,
+  now: Date = new Date(),
+): PreparedDeviceList {
   if (req.seq <= req.lastSeq) {
     throw new SignerError(
       "INVALID_ARGUMENT",
@@ -223,25 +263,28 @@ export function signDeviceListFor(
     );
   }
   const hashes = [...seen.keys()].sort(); // lowercase hex sorts like the bytes
-  let list: v2.DeviceList;
-  try {
-    list = v2.signDeviceList(id.pqc.secretKey, {
-      account: id.address,
-      seq: req.seq,
-      issuedAt: t,
-      validUntil: t + life,
-      cards: hashes.map((h) => Uint8Array.from(Buffer.from(h, "hex"))),
-    });
-  } catch (err) {
-    throw new SignerError(
-      "CARD_INVALID",
-      err instanceof Error ? err.message : "the device list is not valid",
-    );
-  }
+  const body = {
+    account: id.address,
+    seq: req.seq,
+    issuedAt: t,
+    validUntil: t + life,
+    cards: hashes.map((h) => Uint8Array.from(Buffer.from(h, "hex"))),
+  };
+  const doSign = (): v2.DeviceList => {
+    try {
+      return v2.signDeviceList(id.pqc.secretKey, body);
+    } catch (err) {
+      throw new SignerError(
+        "CARD_INVALID",
+        err instanceof Error ? err.message : "the device list is not valid",
+      );
+    }
+  };
+  doSign(); // validated now, before anyone is asked
   const summary = [
     `account       ${id.address}`,
     `list number   ${req.seq}`,
-    `valid until   ${new Date(Number(list.validUntil) * 1000).toISOString()}`,
+    `valid until   ${new Date(Number(body.validUntil) * 1000).toISOString()}`,
     `devices       ${hashes.length}`,
     ...[...seen.values()].flatMap((c) =>
       describeDeviceCard(c)
@@ -254,5 +297,11 @@ export function signDeviceListFor(
       "!! at least one listed device can SIGN DOCUMENTS AS YOU: this list lasts at most 24 hours",
     );
   }
-  return { list, bytes: v2.encodeDeviceList(list), summary };
+  return {
+    summary,
+    sign: () => {
+      const list = doSign();
+      return { list, bytes: v2.encodeDeviceList(list), summary };
+    },
+  };
 }

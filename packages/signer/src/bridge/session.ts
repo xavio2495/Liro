@@ -8,6 +8,8 @@ import { equalCt, type RequestFacts, requestMac, responseMac } from "./crypto.js
  */
 export const MAX_SESSIONS = 4;
 export const AUTH_FAILURES_PER_MINUTE = 5;
+/** one key operation at a time per session, at most this many waiting (a page that floods prompts is refused, not queued) */
+export const MAX_QUEUED_OPS = 8;
 
 export interface BridgeSession {
   readonly id: string;
@@ -17,6 +19,9 @@ export interface BridgeSession {
   key: Uint8Array;
   lastSeq: bigint;
   failures: number[];
+  /** key operations waiting or running for this session (at most MAX_QUEUED_OPS) */
+  queued: number;
+  chain: Promise<unknown>;
   /** the request MAC of the request being answered, for the response MAC and sealed-field AAD */
 }
 
@@ -54,6 +59,8 @@ export class SessionTable {
       expiresAt: expiresAtMs,
       lastSeq: 0n,
       failures: [],
+      queued: 0,
+      chain: Promise.resolve(),
     };
     this.sessions.set(id, s);
     return s;
@@ -131,6 +138,22 @@ export class SessionTable {
       throw new SignerError("BAD_TOKEN", "a request was replayed or out of order");
     s.lastSeq = seq;
     return { session: s, seq, reqMac: expected };
+  }
+
+  /** Run a key operation after the session\'s earlier ones; more than MAX_QUEUED_OPS waiting is refused. */
+  runOp<T>(s: BridgeSession, fn: () => Promise<T>): Promise<T> {
+    if (s.queued >= MAX_QUEUED_OPS) {
+      throw new SignerError(
+        "RATE_LIMITED",
+        "too many operations are waiting for confirmation on this session",
+      );
+    }
+    s.queued += 1;
+    const next = s.chain.then(fn, fn);
+    s.chain = next.catch(() => undefined);
+    return next.finally(() => {
+      s.queued -= 1;
+    });
   }
 
   respondMac(s: BridgeSession, reqMac: Uint8Array, status: number, body: Uint8Array): Uint8Array {

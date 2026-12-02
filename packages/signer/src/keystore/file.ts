@@ -14,6 +14,7 @@ import { basename, dirname, join } from "node:path";
 import { SignerError } from "../config.js";
 import { readBounded } from "../files.js";
 import { type KeystoreFile, parseKeystoreFile } from "./crypto.js";
+import { assertNoBridge } from "./lock.js";
 
 /** A keystore holds a mnemonic, seeds and the DEK cache: far above a card, far below a body. */
 export const KEYSTORE_MAX_BYTES = 16 * 1024 * 1024;
@@ -94,8 +95,13 @@ function ensurePrivateDir(dir: string): void {
 export function writeKeystoreFile(
   path: string,
   file: KeystoreFile,
-  opts: { overwrite?: boolean } = {},
+  opts: {
+    overwrite?: boolean /** the bridge itself, which holds the keystore */;
+    viaBridge?: boolean;
+  } = {},
 ): void {
+  // a CLI rewrite while the bridge runs could roll one of its counters back
+  if (opts.overwrite && !opts.viaBridge) assertNoBridge(path);
   const dir = dirname(path);
   ensurePrivateDir(dir);
   if (!opts.overwrite) {

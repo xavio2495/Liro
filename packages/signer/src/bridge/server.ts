@@ -9,10 +9,14 @@ import {
 import type { AddressInfo } from "node:net";
 import { SignerError } from "../config.js";
 import type { KeyHandle } from "../keystore/handle.js";
+import type { KeystoreSession } from "../keystore/session.js";
 import { escapeControl, redact } from "../redact.js";
 import { b64u, unb64u } from "./crypto.js";
 import { Pairings, type PairingUi } from "./pairing.js";
+import type { KeyRoute, RouteCtx } from "./routes.js";
+import { DEVICE_ROUTES } from "./routes-device.js";
 import { type BridgeSession, SessionTable } from "./session.js";
+import type { Operation } from "./terminal.js";
 
 /**
  * The localhost bridge's HTTP surface (SPEC-BRIDGE §3-§6). Every transport rule is enforced before routing and in the
@@ -28,6 +32,8 @@ export const GLOBAL_RPS = 20;
 const VERSION = "2.0";
 
 export interface BridgeUi extends PairingUi {
+  /** the confirmation of one key operation; false = refused or no answer */
+  confirmOperation(op: Operation): Promise<boolean>;
   /** one line per request: method, path, origin, outcome. Never bodies, tokens or keys. */
   log(line: string): void;
 }
@@ -43,6 +49,10 @@ export interface BridgeOptions {
   ui: BridgeUi;
   /** the unlocked key handle, or undefined while locked */
   handle: () => KeyHandle | undefined;
+  /** the unlocked keystore session (counters, key operations), or undefined while locked */
+  keystore?: () => KeystoreSession | undefined;
+  /** the key-using endpoints this bridge serves (default: the device routes) */
+  routes?: Record<string, KeyRoute>;
   now?: () => number;
   /** read timeout for headers and body (default 10 s); tests shorten it */
   bodyTimeoutMs?: number;
@@ -62,6 +72,8 @@ const STATUS: Record<string, number> = {
   BAD_REQUEST: 400,
   UNKNOWN_FIELD: 400,
   BAD_PARAMS: 400,
+  INVALID_ARGUMENT: 400,
+  CARD_INVALID: 400,
   BAD_TOKEN: 401,
   TOKEN_ORIGIN: 401,
   TOKEN_EXPIRED: 401,
@@ -172,6 +184,7 @@ export async function startBridge(o: BridgeOptions): Promise<RunningBridge> {
     now,
   });
   const recent: number[] = [];
+  const routes = o.routes ?? DEVICE_ROUTES;
   let activity = now();
 
   const server: Server = createServer(
@@ -390,7 +403,6 @@ export async function startBridge(o: BridgeOptions): Promise<RunningBridge> {
       });
       const { session, reqMac } = auth;
       authed = auth;
-      activity = now();
       const mac = (status: number) => (bytes: Uint8Array) =>
         sessions.respondMac(session, reqMac, status, bytes);
       const handleNow = o.handle();
@@ -418,6 +430,38 @@ export async function startBridge(o: BridgeOptions): Promise<RunningBridge> {
           }),
           mac(200),
         );
+      }
+      const route = method === "POST" ? routes[path] : undefined;
+      if (route) {
+        const body = parseObject(bodyBytes, route.fields);
+        const ks = o.keystore?.();
+        if (!ks || ks.isLocked()) throw new SignerError("LOCKED", "the bridge is locked");
+        const ctx: RouteCtx = {
+          path,
+          origin,
+          now: () => new Date(now()),
+          ks,
+          id: ks.handle.identity(),
+          ui: o.ui,
+          confirm: async (op) => {
+            const yes = await o.ui.confirmOperation({ ...op, origin });
+            if (!yes)
+              throw new SignerError(
+                "CONFIRM_REFUSED",
+                "the operation was not confirmed in the terminal",
+              );
+            // the bridge may have locked, or the session ended, while the user was thinking: nothing is signed then
+            if (!sessions.list().includes(session) || ks.isLocked() || o.keystore?.() !== ks) {
+              throw new SignerError(
+                "LOCKED",
+                "the bridge was locked or the session ended while the operation was waiting",
+              );
+            }
+            activity = now(); // only a CONFIRMED key operation counts as use for the idle lock
+          },
+        };
+        const result = await sessions.runOp(session, () => route.run(ctx, body));
+        return answer(200, ok(result), mac(200));
       }
       throw new SignerError("NOT_FOUND", "no such endpoint");
     } catch (err) {

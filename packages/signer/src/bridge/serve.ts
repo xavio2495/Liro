@@ -1,7 +1,8 @@
 import { type Network, SignerError } from "../config.js";
 import { defaultKeystorePath } from "../keystore/file.js";
-import type { KeyHandle } from "../keystore/handle.js";
-import { keystoreSource, type PassphraseReader } from "../keystore/sources.js";
+import { acquireBridgeLock } from "../keystore/lock.js";
+import { type KeystoreSession, openKeystoreSession } from "../keystore/session.js";
+import type { PassphraseReader } from "../keystore/sources.js";
 import { type RunningBridge, startBridge } from "./server.js";
 import { Terminal } from "./terminal.js";
 
@@ -48,50 +49,68 @@ export interface Serving {
 export async function runServe(o: ServeOptions, d: ServeDeps): Promise<Serving> {
   const now = d.now ?? Date.now;
   const idleMs = o.idleLockMs ?? DEFAULT_IDLE_LOCK_MS;
-  let handle: KeyHandle | undefined;
+  let ks: KeystoreSession | undefined;
   let stopped = false;
   let finish: () => void = () => {};
   const done = new Promise<void>((r) => (finish = r));
+  const keystorePath = o.keystorePath ?? defaultKeystorePath();
+  // one bridge per keystore, and no CLI write while it runs (its counters must not be rolled back)
+  const release = acquireBridgeLock(keystorePath);
 
-  const open = async (): Promise<KeyHandle> => {
-    const h = await keystoreSource({
-      ...(o.keystorePath ? { path: o.keystorePath } : { path: defaultKeystorePath() }),
+  const open = async (): Promise<KeystoreSession> => {
+    const s = await openKeystoreSession({
+      path: keystorePath,
       passphrase: () => d.passphrase("Keystore passphrase: "),
       ...(o.allowWeakKdf ? { allowWeakKdf: true } : {}),
-    }).unlock();
+    });
     // the bridge serves ONE network: a keystore made for another is refused, not used
-    if (h.network !== o.net.profile) {
-      h.lock();
+    if (s.handle.network !== o.net.profile) {
+      s.lock();
       throw new SignerError(
         "NETWORK_MISMATCH",
-        `this keystore is for ${h.network}, the bridge serves ${o.net.profile}`,
+        `this keystore is for ${s.handle.network}, the bridge serves ${o.net.profile}`,
       );
     }
-    return h;
+    return s;
   };
 
-  handle = await open(); // starts locked: nothing is served until the passphrase was right
-  const bridge = await startBridge({
-    port: o.port ?? DEFAULT_PORT,
-    origins: o.origins,
-    dev: o.dev ?? false,
-    network: o.net.profile ?? "diana",
-    profile: o.net.profile ?? "diana",
-    ui: d.terminal,
-    handle: () => handle,
-    now,
-  });
+  try {
+    ks = await open(); // starts locked: nothing is served until the passphrase was right
+  } catch (err) {
+    release();
+    throw err;
+  }
+  let bridge: Awaited<ReturnType<typeof startBridge>>;
+  try {
+    bridge = await startBridge({
+      port: o.port ?? DEFAULT_PORT,
+      origins: o.origins,
+      dev: o.dev ?? false,
+      network: o.net.profile ?? "diana",
+      profile: o.net.profile ?? "diana",
+      ui: d.terminal,
+      handle: () => ks?.handle,
+      keystore: () => ks,
+      now,
+    });
+  } catch (err) {
+    // a taken port, bad origins: nothing stays unlocked and the keystore is free again
+    ks?.lock();
+    ks = undefined;
+    release();
+    throw err;
+  }
 
   const lock = (): void => {
-    handle?.lock();
-    handle = undefined;
+    ks?.lock();
+    ks = undefined;
     bridge.sessions.endAll();
   };
   const unlock = async (): Promise<void> => {
-    if (handle) return;
+    if (ks) return;
     d.terminal.suspend();
     try {
-      handle = await open();
+      ks = await open();
     } finally {
       d.terminal.resume();
     }
@@ -102,13 +121,14 @@ export async function runServe(o: ServeOptions, d: ServeDeps): Promise<Serving> 
     clearInterval(timer);
     lock();
     await bridge.close();
+    release();
     d.terminal.close();
     finish();
   };
 
   // 15 minutes without a request locks it; the passphrase is needed again
   const timer = setInterval(() => {
-    if (handle && now() - bridge.lastActivityAt() > idleMs) {
+    if (ks && now() - bridge.lastActivityAt() > idleMs) {
       lock();
       d.terminal.note(
         "idle: locked. Every key was wiped and every session ended; type u to unlock",
@@ -137,8 +157,8 @@ export async function runServe(o: ServeOptions, d: ServeDeps): Promise<Serving> 
   d.terminal.note(
     `liro bridge ${bridge.bridgeId} serving ${o.net.profile} on 127.0.0.1:${bridge.port}`,
   );
-  d.terminal.note(`account ${handle.address}`);
+  d.terminal.note(`account ${ks.handle.address}`);
   d.terminal.note(`allowed origins: ${o.origins.join(", ")}`);
   d.terminal.note("commands: s (sessions)  k <n> (end session n)  l (lock)  u (unlock)  q (quit)");
-  return { bridge, isLocked: () => handle === undefined, lock, unlock, stop, done };
+  return { bridge, isLocked: () => ks === undefined, lock, unlock, stop, done };
 }

@@ -177,26 +177,45 @@ export function encryptKeystore(
   const kdf = opts.kdf ?? KDF_DEFAULT;
   checkKdf(kdf, opts.allowWeakKdf);
   const salt = opts.salt ?? randomBytes(SALT_LEN);
-  const nonce = opts.nonce ?? randomBytes(NONCE_LEN);
-  if (salt.length !== SALT_LEN || nonce.length !== NONCE_LEN) {
+  if (salt.length !== SALT_LEN) {
     throw new SignerError("INVALID_ARGUMENT", "keystore salt or nonce has the wrong length");
   }
   const key = deriveKek(passphrase, kdf, salt);
   try {
-    const cipher = createCipheriv("aes-256-gcm", key, nonce, { authTagLength: TAG_LEN });
-    cipher.setAAD(keystoreAad(network, address, kdf, salt));
-    const ct = Buffer.concat([cipher.update(plaintext), cipher.final(), cipher.getAuthTag()]);
-    return {
-      v: 1,
-      network,
-      address,
-      kdf: { alg: "argon2id", m: kdf.m, t: kdf.t, p: kdf.p, salt: b64(salt) },
-      cipher: { alg: "AES-256-GCM", nonce: b64(nonce) },
-      ct: b64(ct),
-    };
+    return encryptWithKek(plaintext, key, network, address, kdf, salt, opts.nonce);
   } finally {
     key.fill(0);
   }
+}
+
+/**
+ * Encrypt under an ALREADY DERIVED key (the Argon2id output) with the file's own salt and a FRESH random nonce. A running
+ * bridge keeps only this key, not the passphrase, to save counters: the key opens this one file and can be wiped.
+ */
+export function encryptWithKek(
+  plaintext: Uint8Array,
+  key: Uint8Array,
+  network: string,
+  address: string,
+  kdf: KdfParams,
+  salt: Uint8Array,
+  fixedNonce?: Uint8Array,
+): KeystoreFile {
+  const nonce = fixedNonce ?? randomBytes(NONCE_LEN);
+  if (salt.length !== SALT_LEN || nonce.length !== NONCE_LEN) {
+    throw new SignerError("INVALID_ARGUMENT", "keystore salt or nonce has the wrong length");
+  }
+  const cipher = createCipheriv("aes-256-gcm", key, nonce, { authTagLength: TAG_LEN });
+  cipher.setAAD(keystoreAad(network, address, kdf, salt));
+  const ct = Buffer.concat([cipher.update(plaintext), cipher.final(), cipher.getAuthTag()]);
+  return {
+    v: 1,
+    network,
+    address,
+    kdf: { alg: "argon2id", m: kdf.m, t: kdf.t, p: kdf.p, salt: b64(salt) },
+    cipher: { alg: "AES-256-GCM", nonce: b64(nonce) },
+    ct: b64(ct),
+  };
 }
 
 function decodeB64(label: string, value: unknown, len?: number): Buffer {
@@ -245,9 +264,29 @@ export function decryptKeystore(
 ): Buffer {
   const f = parseKeystoreFile(file, opts.allowWeakKdf);
   const salt = decodeB64("kdf.salt", f.kdf.salt, SALT_LEN);
-  const nonce = decodeB64("cipher.nonce", f.cipher.nonce, NONCE_LEN);
-  const ct = decodeB64("ct", f.ct);
   const key = deriveKek(passphrase, f.kdf, salt);
+  try {
+    return decryptWithKek(f, key);
+  } finally {
+    key.fill(0);
+  }
+}
+
+/** The key of a keystore file, derived once (Argon2id) so that a running bridge can reopen and save it without the passphrase. */
+export function kekOf(
+  file: KeystoreFile,
+  passphrase: string,
+  opts: { allowWeakKdf?: boolean } = {},
+): Buffer {
+  const f = parseKeystoreFile(file, opts.allowWeakKdf);
+  return deriveKek(passphrase, f.kdf, decodeB64("kdf.salt", f.kdf.salt, SALT_LEN));
+}
+
+/** Decrypt with an already derived key. The same failure for a wrong key and a damaged file. */
+export function decryptWithKek(f: KeystoreFile, key: Uint8Array): Buffer {
+  const nonce = decodeB64("cipher.nonce", f.cipher.nonce, NONCE_LEN);
+  const salt = decodeB64("kdf.salt", f.kdf.salt, SALT_LEN);
+  const ct = decodeB64("ct", f.ct);
   try {
     const decipher = createDecipheriv("aes-256-gcm", key, nonce, { authTagLength: TAG_LEN });
     decipher.setAAD(keystoreAad(f.network, f.address, f.kdf, salt));
@@ -258,7 +297,5 @@ export function decryptKeystore(
       "KEYSTORE_DECRYPT_FAILED",
       "could not open the keystore: wrong passphrase, or the file is damaged or was changed",
     );
-  } finally {
-    key.fill(0);
   }
 }

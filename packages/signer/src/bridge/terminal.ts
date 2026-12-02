@@ -20,8 +20,17 @@ export interface TerminalCommands {
 }
 
 interface Waiting {
-  resolve: (answer: boolean) => void;
+  resolve: (answer: string | undefined) => void;
   timer: ReturnType<typeof setTimeout>;
+}
+
+/** One confirmation for a key operation (SPEC-BRIDGE §4.3): every line is derived by the bridge from what it will sign. */
+export interface Operation {
+  title: string;
+  origin: string;
+  lines: string[];
+  /** when set (many recipients), "y" is not enough: the user must TYPE this number */
+  typeCount?: number;
 }
 
 export class Terminal implements BridgeUi {
@@ -48,7 +57,7 @@ export class Terminal implements BridgeUi {
       const w = this.waiting;
       this.waiting = undefined;
       clearTimeout(w.timer);
-      w.resolve(/^(y|yes)$/i.test(line)); // anything but an explicit yes is a no
+      w.resolve(line);
       return;
     }
     void this.command(line);
@@ -88,21 +97,39 @@ export class Terminal implements BridgeUi {
     }
   }
 
-  /** y/N with a timeout; the timeout is a refusal. Prompts queue: only one is open at a time. */
-  ask(question: string): Promise<boolean> {
+  /** One line of input with a timeout (undefined). Prompts queue: only one is open at a time. */
+  private read(question: string): Promise<string | undefined> {
     const run = () =>
-      new Promise<boolean>((resolve) => {
+      new Promise<string | undefined>((resolve) => {
         this.print(question);
         const timer = setTimeout(() => {
           this.waiting = undefined;
           this.print("no answer: refused");
-          resolve(false);
+          resolve(undefined);
         }, this.promptTimeoutMs);
         this.waiting = { resolve, timer };
       });
     const next = this.queue.then(run, run);
     this.queue = next.catch(() => undefined);
     return next;
+  }
+
+  /** y/N; only an explicit yes counts and the timeout is a refusal. */
+  async ask(question: string): Promise<boolean> {
+    const a = await this.read(question);
+    return a !== undefined && /^(y|yes)$/i.test(a);
+  }
+
+  /** A key operation's confirmation. Control characters are escaped; a count to type guards a big recipient list. */
+  async confirmOperation(op: Operation): Promise<boolean> {
+    this.print("");
+    this.print(`== ${escapeControl(op.title)}  (asked by ${escapeControl(op.origin)}) ==`);
+    for (const l of op.lines) this.print(`  ${escapeControl(l)}`);
+    if (op.typeCount !== undefined) {
+      const a = await this.read(`type ${op.typeCount} to confirm, anything else refuses:`);
+      return a !== undefined && a.trim() === String(op.typeCount);
+    }
+    return this.ask("allow this? [y/N]");
   }
 
   confirmShowCode(origin: string): Promise<boolean> {
@@ -140,7 +167,7 @@ export class Terminal implements BridgeUi {
   close(): void {
     if (this.waiting) {
       clearTimeout(this.waiting.timer);
-      this.waiting.resolve(false);
+      this.waiting.resolve(undefined);
       this.waiting = undefined;
     }
     this.rl.close();

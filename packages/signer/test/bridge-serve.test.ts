@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -234,8 +234,9 @@ describe("serve: starts after the passphrase, locks on idle, on command and on e
     expect(s.isLocked()).toBe(true);
   });
 
-  it("a taken port refuses to start and keeps no key in memory (the handle is wiped)", async () => {
+  it("a taken port refuses to start, keeps no key in memory and leaves the keystore free", async () => {
     const k = await keystore("taken");
+    const other = await keystore("taken2");
     const a = term();
     const first = await runServe(
       { net: NET, origins: [ORIGIN], port: 0, keystorePath: k.path, allowWeakKdf: true },
@@ -248,13 +249,34 @@ describe("serve: starts after the passphrase, locks on idle, on command and on e
           net: NET,
           origins: [ORIGIN],
           port: first.bridge.port,
-          keystorePath: k.path,
+          keystorePath: other.path,
           allowWeakKdf: true,
         },
         { terminal: b.t, passphrase: async () => PASS },
       ),
     ).rejects.toMatchObject({ code: "PORT_TAKEN" });
+    expect(existsSync(`${other.path}.bridge`)).toBe(false); // the failed start did not keep the keystore
     b.t.close();
     await first.stop();
+  });
+
+  it("one bridge per keystore: a second one on the same keystore is refused, and stopping frees it", async () => {
+    const k = await keystore("same");
+    const a = term();
+    const first = await runServe(
+      { net: NET, origins: [ORIGIN], port: 0, keystorePath: k.path, allowWeakKdf: true },
+      { terminal: a.t, passphrase: async () => PASS },
+    );
+    expect(existsSync(`${k.path}.bridge`)).toBe(true);
+    const b = term();
+    await expect(
+      runServe(
+        { net: NET, origins: [ORIGIN], port: 0, keystorePath: k.path, allowWeakKdf: true },
+        { terminal: b.t, passphrase: async () => PASS },
+      ),
+    ).rejects.toMatchObject({ code: "KEYSTORE_IN_USE" });
+    await first.stop();
+    expect(existsSync(`${k.path}.bridge`)).toBe(false);
+    b.t.close();
   });
 });
