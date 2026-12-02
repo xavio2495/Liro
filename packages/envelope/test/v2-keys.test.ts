@@ -826,11 +826,11 @@ describe("verifyV2: the member-side check of the roster cards", () => {
     expect(r.ok).toBe(true);
   });
 
-  it("a card signed by someone else's key fails", async () => {
+  it("a card whose signature does not verify under the member's current key is 'not checked', never a red verdict", async () => {
     const r = await run([makeMember({ forgeWith: mldsa87.keygen().secretKey })]);
-    expect(st(r, "cards")?.status).toBe("fail");
-    expect(st(r, "cards")?.detail).toMatch(/not signed by this account/);
-    expect(r.ok).toBe(false);
+    expect(st(r, "cards")?.status).toBe("skip");
+    expect(st(r, "cards")?.detail).toMatch(/replaced/);
+    expect(r.ok).toBe(true);
   });
 
   it("a card whose hash is not the one the sender committed to fails", async () => {

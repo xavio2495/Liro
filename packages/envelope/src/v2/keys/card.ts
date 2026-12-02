@@ -178,11 +178,18 @@ export type CardJudgement =
  * Steps 1 to 5 of SPEC-KEYS §6 at the anchor time. The account signature must verify under one of `accountKeys`; the embedded
  * v1 card text carries the keys the chain registers; the KEM key must be the registered one. A KEM key registered LATER than the
  * card says means the member rotated afterwards: the card cannot be checked against the chain any more (`unverifiable`, shown
- * as "not checked", never as a forgery); one registered EARLIER, or a different key at the same height, is a failure.
+ * as "not checked", never as a forgery). A signature that does not verify under the account's CURRENT key is likewise "not
+ * checked": a member can rotate their key at will and must not turn everyone else's verdict red, and without that member's
+ * rotation chain a forgery cannot be told from a rotation (the leaf binding below still holds). One registered EARLIER, or a different key at the same height, is a failure.
  */
 export function judgeCardV2(c: CardV2, f: CardChainFacts): CardJudgement {
   if (!f.accountKeys.some((k) => verifyCardV2Signature(k, c)))
-    return { ok: false, reason: "the card was not signed by this account's key" };
+    return {
+      ok: false,
+      unverifiable: true,
+      reason:
+        "this member's signing key was replaced after the card was issued, or the card is not theirs",
+    };
   if (c.kemRegisteredHeight > f.kem.registeredHeight)
     return { ok: false, reason: "the card claims a newer key registration than the chain has" };
   if (c.kemRegisteredHeight < f.kem.registeredHeight)
