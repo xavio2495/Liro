@@ -174,7 +174,33 @@ project_number() { if [[ $DRY_RUN == 1 ]]; then echo 000000000000; else gcloud p
 sa_email() { echo "$1@${PROJECT}.iam.gserviceaccount.com"; }
 service_url() { echo "https://$1-$(project_number).${REGION}.run.app"; }   # the deterministic *.run.app name
 rand() { openssl rand -hex "$(( ${1:-40} / 2 ))"; }   # hex is URL-safe in a database URL; no pipe, so no SIGPIPE under pipefail
-secret_exists() { g secrets describe "$1" >/dev/null 2>&1; }
+# "Is it there?" has three answers: yes, no, and "cannot tell". Only a plain not-found from gcloud counts as "no". Anything
+# else (a timeout, a 429, a 503, a login or permission problem) stops the run: guessing "not there" on a live project would
+# create things twice, or reset a database password whose new value is then not stored.
+NOT_FOUND_RE='^ERROR: \(gcloud\.[a-z.-]+\.describe\) (NOT_FOUND: |HTTPError 404: |gs://[^ ]+ not found: 404|Cannot find (service|job) \[)'
+cannot_tell() { # what, gcloud's error text
+  say "  stopped: could not tell whether this exists: gcloud $1" >&2
+  printf '%s\n' "$2" | head -5 | sed 's/^/    /' >&2
+  say "  nothing was created or changed for it. Run the same command again when gcloud answers normally." >&2
+  exit 1
+}
+found() { # the arguments of a gcloud describe: 0 = it exists, 1 = it does not; otherwise the run stops
+  if [[ $DRY_RUN == 1 ]]; then g "$@" >/dev/null; return; fi
+  local err="" rc=0
+  err="$(g "$@" 2>&1 >/dev/null)" || rc=$?
+  [[ $rc == 0 ]] && return 0
+  if grep -Eq "$NOT_FOUND_RE" <<<"$err"; then return 1; fi
+  cannot_tell "$*" "$err"
+}
+# a gcloud list that must answer: it prints what there is (nothing = none). Use as  x="$(listed ...)" || exit 1
+listed() {
+  if [[ $DRY_RUN == 1 ]]; then g "$@" || true; return 0; fi
+  local out="" rc=0
+  out="$(g "$@")" || rc=$?
+  [[ $rc == 0 ]] || cannot_tell "$*" "(see the error above)"
+  printf '%s' "$out"
+}
+secret_exists() { found secrets describe "$1"; }
 # creates a secret holding $2 if it does not exist yet (never rotates one that does)
 ensure_secret() {
   if secret_exists "$1"; then say "  secret $1: exists"; return 0; fi
@@ -299,7 +325,7 @@ do_apis() {
 
 do_registry() {
   say "[registry]"
-  g artifacts repositories describe "$REPO" --location="$REGION" >/dev/null 2>&1 \
+  found artifacts repositories describe "$REPO" --location="$REGION" \
     || g artifacts repositories create "$REPO" --repository-format=docker --location="$REGION" --description="Liro image"
 }
 
@@ -309,7 +335,7 @@ do_accounts() {
   step_on indexer && sas+=("$SA_INDEXER")
   step_on exports && sas+=("$SA_EXPORT")
   for sa in "${sas[@]}"; do
-    g iam service-accounts describe "$(sa_email "$sa")" >/dev/null 2>&1 \
+    found iam service-accounts describe "$(sa_email "$sa")" \
       || g iam service-accounts create "$sa" --display-name="Liro $sa"
   done
   if [[ "$DATABASE" == cloudsql ]]; then
@@ -322,7 +348,7 @@ do_accounts() {
 
 do_bucket() {
   say "[bucket]"
-  if ! g storage buckets describe "gs://$BUCKET" >/dev/null 2>&1; then
+  if ! found storage buckets describe "gs://$BUCKET"; then
     g storage buckets create "gs://$BUCKET" --location="$REGION" --uniform-bucket-level-access --public-access-prevention --default-storage-class=STANDARD
   fi
   g storage buckets update "gs://$BUCKET" --no-versioning --lifecycle-file="$ROOT/deploy/gcp/lifecycle.json"
@@ -352,7 +378,7 @@ do_hmac() {
 
 do_sql() {
   say "[sql]"
-  if ! g sql instances describe "$SQL_INSTANCE" >/dev/null 2>&1; then
+  if ! found sql instances describe "$SQL_INSTANCE"; then
     g sql instances create "$SQL_INSTANCE" --database-version=POSTGRES_15 --edition=ENTERPRISE --tier=db-f1-micro \
       --region="$REGION" --availability-type=zonal --storage-type=SSD --storage-size=10 --storage-auto-increase \
       --backup --backup-start-time=03:00 --retained-backups-count=7 --enable-point-in-time-recovery \
@@ -363,7 +389,7 @@ do_sql() {
   fi
   local dbs=(liro_gateway); step_on indexer && dbs+=(liro_indexer)
   for db in "${dbs[@]}"; do
-    g sql databases describe "$db" --instance="$SQL_INSTANCE" >/dev/null 2>&1 || g sql databases create "$db" --instance="$SQL_INSTANCE"
+    found sql databases describe "$db" --instance="$SQL_INSTANCE" || g sql databases create "$db" --instance="$SQL_INSTANCE"
   done
 }
 
@@ -377,7 +403,9 @@ sql_user_set() { # user password
   printf 'Authorization: Bearer %s\nContent-Type: application/json\n' "$(gcloud auth print-access-token)" >"$hdr"
   printf '%s' "$pw" | python3 -c 'import json,sys; print(json.dumps({"name": sys.argv[1], "password": sys.stdin.read()}))' "$user" >"$body"
   url="https://sqladmin.googleapis.com/v1/projects/$PROJECT/instances/$SQL_INSTANCE/users"
-  if g sql users describe "$user" --instance="$SQL_INSTANCE" >/dev/null 2>&1; then method=PUT; url="$url?name=$user"; fi
+  local have=""
+  have="$(listed sql users list --instance="$SQL_INSTANCE" --filter="name=$user" --format='value(name)')" || exit 1
+  if [[ -n "$have" ]]; then method=PUT; url="$url?name=$user"; fi
   curl -fsS -X "$method" -H @"$hdr" --data-binary @"$body" "$url" >/dev/null
 }
 
@@ -537,7 +565,7 @@ do_indexer() {
     --set-env-vars="^@^$env@HOST=0.0.0.0@INDEXER_MODE=api" \
     --set-secrets="DATABASE_URL=$(db_secret indexer):latest"
   local action=create
-  g run jobs describe "$JOB_INDEXER" --region="$REGION" >/dev/null 2>&1 && action=update
+  if found run jobs describe "$JOB_INDEXER" --region="$REGION"; then action=update; fi
   # shellcheck disable=SC2046
   g run jobs "$action" "$JOB_INDEXER" --region="$REGION" --image="$(image)" --service-account="$(sa_email "$SA_INDEXER")" \
     --command=node --args=../indexer/dist/main.js \
@@ -550,7 +578,7 @@ do_indexer() {
 upsert_scheduler() { # name schedule url [flags]
   local name="$1" sched="$2" url="$3"; shift 3
   local action=create
-  g scheduler jobs describe "$name" --location="$REGION" >/dev/null 2>&1 && action=update
+  if found scheduler jobs describe "$name" --location="$REGION"; then action=update; fi
   g scheduler jobs "$action" http "$name" --location="$REGION" --schedule="$sched" --time-zone=UTC --uri="$url" --http-method=POST "$@"
 }
 
@@ -579,7 +607,7 @@ do_doctor() {
   say "[doctor] the gateway's doctor against the REAL bucket (a one-off Cloud Run job, same image, same service account)"
   local img; img="$(image)"
   local action=create
-  g run jobs describe "$JOB_DOCTOR" --region="$REGION" >/dev/null 2>&1 && action=update
+  if found run jobs describe "$JOB_DOCTOR" --region="$REGION"; then action=update; fi
   g run jobs "$action" "$JOB_DOCTOR" --region="$REGION" --image="$img" --service-account="$(sa_email "$SA_GATEWAY")" \
     --command=node --args=dist/main.js,doctor --max-retries=0 --task-timeout=300 --cpu=1 --memory=512Mi \
     --set-env-vars="^@^$(common_env)@PUBLIC_BASE_URL=$(service_url "$SVC_GATEWAY")@ALLOWED_ORIGINS=$(web_origin)@$(storage_env)" \
@@ -667,7 +695,7 @@ do_publish() {
 
 do_exports() {
   say "[exports] a monthly copy of the indexer's tables to a private bucket"
-  if ! g storage buckets describe "gs://$EXPORT_BUCKET" >/dev/null 2>&1; then
+  if ! found storage buckets describe "gs://$EXPORT_BUCKET"; then
     g storage buckets create "gs://$EXPORT_BUCKET" --location="$REGION" --uniform-bucket-level-access --public-access-prevention --no-versioning
   fi
   local lc; lc="$(mktemp)"
@@ -678,7 +706,7 @@ do_exports() {
   local sqlsa; sqlsa="$(g sql instances describe "$SQL_INSTANCE" --format='value(serviceAccountEmailAddress)')"
   g storage buckets add-iam-policy-binding "gs://$EXPORT_BUCKET" --member="serviceAccount:$sqlsa" --role=roles/storage.objectCreator >/dev/null
   # least privilege: a role with the one permission an export needs
-  g iam roles describe "$EXPORT_ROLE" >/dev/null 2>&1 \
+  found iam roles describe "$EXPORT_ROLE" \
     || g iam roles create "$EXPORT_ROLE" --title="Liro database export" --permissions=cloudsql.instances.export --stage=GA
   g projects add-iam-policy-binding "$PROJECT" --member="serviceAccount:$(sa_email "$SA_EXPORT")" --role="projects/$PROJECT/roles/$EXPORT_ROLE" --condition=None >/dev/null
   local body; body="{\"exportContext\":{\"fileType\":\"SQL\",\"uri\":\"gs://$EXPORT_BUCKET/indexer-monthly.sql.gz\",\"databases\":[\"liro_indexer\"]}}"
@@ -731,7 +759,7 @@ up() {
 }
 
 # ---- down -----------------------------------------------------------------------------------------------------------------------
-exists() { g "$@" >/dev/null 2>&1; }
+exists() { found "$@"; }
 down() {
   prereqs
   say "down will DELETE these, if they exist, in project $PROJECT ($REGION, prefix $PREFIX):"
@@ -743,23 +771,25 @@ down() {
   say "  the Artifact Registry repo $REPO with its image"
   say "It does not disable APIs and does not touch the project, your other resources or billing."
   confirm down
-  local j s b sec sa k
+  local j s b sec sa k keys="" secs=""
   for j in $SCH_TICK $SCH_INDEXER $SCH_EXPORT; do if exists scheduler jobs describe "$j" --location="$REGION"; then g scheduler jobs delete "$j" --location="$REGION" --quiet; fi; done
   for s in $SVC_GATEWAY $SVC_OPS $SVC_INDEXER $SVC_WEB; do if exists run services describe "$s" --region="$REGION"; then g run services delete "$s" --region="$REGION" --quiet; fi; done
   for j in $JOB_INDEXER $JOB_DOCTOR; do if exists run jobs describe "$j" --region="$REGION"; then g run jobs delete "$j" --region="$REGION" --quiet; fi; done
-  if exists sql instances describe "$SQL_INSTANCE"; then
+  if step_on sql && exists sql instances describe "$SQL_INSTANCE"; then
     g sql instances patch "$SQL_INSTANCE" --no-deletion-protection --quiet
     g sql instances delete "$SQL_INSTANCE" --quiet
   fi
   # HMAC keys must be deactivated before they can be deleted
   if exists iam service-accounts describe "$(sa_email "$SA_GATEWAY")"; then
-    for k in $(g storage hmac list --service-account="$(sa_email "$SA_GATEWAY")" --format='value(metadata.accessId)' 2>/dev/null || true); do
+    keys="$(listed storage hmac list --service-account="$(sa_email "$SA_GATEWAY")" --format='value(metadata.accessId)')" || exit 1
+    for k in $keys; do
       g storage hmac update "$k" --deactivate >/dev/null 2>&1 || true
       g storage hmac delete "$k" >/dev/null 2>&1 || true
     done
   fi
   for b in "$BUCKET" "$EXPORT_BUCKET"; do if exists storage buckets describe "gs://$b"; then g storage rm --recursive "gs://$b"; fi; done
-  for sec in $(g secrets list --filter="name~/$PREFIX-" --format='value(name)' 2>/dev/null || true); do g secrets delete "${sec##*/}" --quiet; done
+  secs="$(listed secrets list --filter="name~/$PREFIX-" --format='value(name)')" || exit 1
+  for sec in $secs; do g secrets delete "${sec##*/}" --quiet; done
   for sa in $SA_GATEWAY $SA_OPS $SA_INDEXER $SA_SCHEDULER $SA_EXPORT; do if exists iam service-accounts describe "$(sa_email "$sa")"; then g iam service-accounts delete "$(sa_email "$sa")" --quiet; fi; done
   if exists iam roles describe "$EXPORT_ROLE"; then g iam roles delete "$EXPORT_ROLE" --quiet; fi
   if exists artifacts repositories describe "$REPO" --location="$REGION"; then g artifacts repositories delete "$REPO" --location="$REGION" --quiet; fi

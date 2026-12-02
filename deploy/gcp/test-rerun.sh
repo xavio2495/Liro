@@ -1,0 +1,112 @@
+#!/usr/bin/env bash
+# Re-run safety of `liro-gcp.sh up`, against a FAKE gcloud and curl: nothing reaches any cloud (the fakes are first on PATH,
+# gcloud gets an empty config directory, and the project id is made up). Exits 0 if every check passes.
+# It works in a throwaway git worktree of HEAD, so the repo's working tree is never touched.
+set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/liro-rerun-test.XXXXXX")"
+WT="$TMP/wt"
+trap 'git -C "$ROOT" worktree remove --force "$WT" >/dev/null 2>&1 || true; rm -rf "$TMP"' EXIT
+git -C "$ROOT" worktree add --detach "$WT" HEAD >/dev/null 2>&1
+cp "$ROOT/deploy/gcp/liro-gcp.sh" "$WT/deploy/gcp/liro-gcp.sh"
+mkdir -p "$TMP/bin" "$TMP/gcloud-config"
+
+# ---- the fakes ----------------------------------------------------------------------------------------------------------
+cat >"$TMP/bin/gcloud" <<'FAKE'
+#!/usr/bin/env bash
+# FAKE_503 / FAKE_ABSENT: extended regexes matched against the arguments. FAKE_SQL: the instance's current protections.
+args="$*"
+echo "gcloud $args" >>"$FAKE_LOG"
+case "$args" in
+  "auth list"*) echo someone@example.com; exit 0 ;;
+  "auth print-access-token"*) echo fake-token; exit 0 ;;
+  "billing projects describe"*) echo True; exit 0 ;;
+  "projects describe"*) echo 123456789012; exit 0 ;;
+  "builds submit"*) echo "fake: stop the run here" >&2; exit 1 ;;
+esac
+verb=""; case " $args " in *" describe "*) verb=describe ;; *" list "*) verb=list ;; esac
+if [[ -n "${FAKE_503:-}" && -n "$verb" ]] && grep -Eq "$FAKE_503" <<<"$args"; then
+  echo "ERROR: (gcloud.secrets.$verb) HTTPError 503: The service is currently unavailable. UNAVAILABLE" >&2; exit 1
+fi
+if [[ -n "${FAKE_ABSENT:-}" && "$verb" == describe ]] && grep -Eq "$FAKE_ABSENT" <<<"$args"; then
+  # the shape gcloud really uses for a missing secret
+  echo "ERROR: (gcloud.secrets.describe) NOT_FOUND: Secret [projects/1/secrets/x] not found." >&2; exit 1
+fi
+case "$args" in
+  "sql instances describe"*"--format=value(settings."*) printf '%b\n' "${FAKE_SQL:-True\tTrue\t03:00}"; exit 0 ;;
+  "sql instances patch"*)
+    # how gcloud's confirmation behaves (core/console/console_io.py, PromptContinue, default yes): --quiet or disabled
+    # prompts accept; an empty line or end of input accepts; only a typed "n" refuses
+    if [[ "${FAKE_RESTART_PROMPT:-0}" == 1 ]]; then
+      if [[ " $args " == *" --quiet "* || "${CLOUDSDK_CORE_DISABLE_PROMPTS:-0}" =~ ^(1|true|True)$ ]]; then echo RESTARTED >>"$FAKE_LOG"; exit 0; fi
+      echo "WARNING: this patch will restart your instance. Do you want to continue (Y/n)?" >&2
+      answer=""; read -r answer || true
+      if [[ "$answer" =~ ^(n|no|N)$ ]]; then echo "ERROR: (gcloud.sql.instances.patch) canceled by the user." >&2; exit 1; fi
+      echo RESTARTED >>"$FAKE_LOG"
+    fi
+    exit 0 ;;
+esac
+exit 0
+FAKE
+cat >"$TMP/bin/curl" <<'FAKE'
+#!/usr/bin/env bash
+echo "curl $*" >>"$FAKE_LOG"
+exit 0
+FAKE
+chmod +x "$TMP/bin/gcloud" "$TMP/bin/curl"
+
+cat >"$TMP/test.env" <<'ENV'
+PROJECT=liro-fake-test1
+REGION=europe-west1
+DATABASE=cloudsql
+INDEXER=on
+EXPORTS=off
+ENV
+
+run() { # extra environment as VAR=value arguments
+  : >"$TMP/log"
+  RC=0
+  OUT="$(cd "$WT" && env "$@" PATH="$TMP/bin:$PATH" CLOUDSDK_CONFIG="$TMP/gcloud-config" FAKE_LOG="$TMP/log" \
+    LIRO_GCP_STATE="$TMP/state" timeout 120 deploy/gcp/liro-gcp.sh up --config "$TMP/test.env" --confirm liro-fake-test1 2>&1)" || RC=$?
+  LOG="$(cat "$TMP/log")"
+}
+fail=0
+check() { if [[ "$2" == ok ]]; then echo "ok    $1"; else echo "FAIL  $1"; fail=1; fi; }
+has() { grep -Eq -- "$1" <<<"$2" && echo ok || echo no; }
+hasnt() { grep -Eq -- "$1" <<<"$2" && echo no || echo ok; }
+failed() { [[ $RC != 0 ]] && echo ok || echo no; }
+WRITES='^gcloud (.* )?(create|add-iam-policy-binding services|patch|delete|deploy)( |$)|^curl .*sqladmin'
+
+# 1. a 503 on every describe: the run stops at the first one and changes nothing
+run FAKE_503=' describe '
+check "503 on describe: the run fails" "$(failed)"
+check "503 on describe: says it could not tell" "$(has 'could not tell whether this exists' "$OUT")"
+check "503 on describe: nothing created, patched, deployed or reset" "$(hasnt "$WRITES| create " "$LOG")"
+
+# 2. a 503 on the database-URL secret only (everything else exists): the password must NOT be reset
+run FAKE_503='secrets describe liro-db-url-gateway'
+check "503 on the db-url secret: the run fails" "$(failed)"
+check "503 on the db-url secret: no password call to the SQL API" "$(hasnt '^curl .*sqladmin' "$LOG")"
+check "503 on the db-url secret: no secret written" "$(hasnt 'secrets (create|versions add)' "$LOG")"
+
+# 3. a 503 on the HMAC secret: no second HMAC key
+run FAKE_503='secrets describe liro-hmac'
+check "503 on the HMAC secret: no new HMAC key" "$(hasnt 'storage hmac create' "$LOG")"
+check "503 on the HMAC secret: the run fails" "$(failed)"
+
+# 4. a 503 on the user list inside the password step: stop before the API call
+run FAKE_ABSENT='secrets describe liro-db-url-gateway' FAKE_503='sql users list'
+check "503 on the user list: no password call to the SQL API" "$(hasnt '^curl .*sqladmin' "$LOG")"
+check "503 on the user list: the run fails" "$(failed)"
+
+# 5. control: a real not-found still creates (user password set, secret stored)
+run FAKE_ABSENT='secrets describe liro-db-url-gateway'
+check "not found: the password is set through the SQL API" "$(has '^curl .*-X (POST|PUT) .*sqladmin' "$LOG")"
+check "not found: the secret is stored" "$(has 'secrets create liro-db-url-gateway' "$LOG")"
+
+# 6. everything exists: nothing is created and no password is set before the build
+run
+check "all present: the run reaches the build" "$(has '^gcloud builds submit' "$LOG")"
+check "all present: no create, no password call" "$(hasnt '(secrets|instances|accounts|buckets|repositories|databases) create|^curl .*sqladmin' "$LOG")"
+
+[[ $fail == 0 ]] && echo "all checks passed" || { echo "some checks FAILED"; exit 1; }
