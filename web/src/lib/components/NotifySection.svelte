@@ -14,9 +14,29 @@
 	let watch = $state(true);
 
 	onMount(() => model.subscribe(() => (s = model.state)));
+
+	// when the step changes, move focus to what is asked next, so a keyboard or screen-reader user is not left behind
+	let root: HTMLElement | undefined = $state();
+	let first = true;
+	$effect(() => {
+		const step = s.step;
+		if (first) {
+			first = false;
+			return;
+		}
+		const target =
+			step === 'code'
+				? '#n-code'
+				: step === 'recipients'
+					? '#n-to'
+					: step === 'sent'
+						? '[role=status]'
+						: null;
+		if (target) (root?.querySelector(target) as HTMLElement | null)?.focus();
+	});
 </script>
 
-<details class="notify">
+<details class="notify" bind:this={root}>
 	<summary>{sendCopy.notifyByEmail}</summary>
 	<p class="note">{sendCopy.notifyNote}</p>
 	{#if USING_MOCK}<p class="note">{sendCopy.notifyDemo}</p>{/if}
@@ -29,7 +49,14 @@
 			}}
 		>
 			<label for="n-email">{sendCopy.notifyEmailLabel}</label>
-			<input id="n-email" type="email" autocomplete="email" bind:value={email} required />
+			<input
+				id="n-email"
+				aria-describedby={s.error ? 'n-err' : undefined}
+				type="email"
+				autocomplete="email"
+				bind:value={email}
+				required
+			/>
 			<p class="note">{sendCopy.notifyEmailNote}</p>
 			<button type="submit" class="btn" disabled={s.busy}>{sendCopy.notifySendCode}</button>
 		</form>
@@ -43,6 +70,7 @@
 			<label for="n-code">{sendCopy.notifyCodeLabel}</label>
 			<input
 				id="n-code"
+				aria-describedby={s.error ? 'n-err' : undefined}
 				inputmode="numeric"
 				autocomplete="one-time-code"
 				pattern="[0-9]{6}"
@@ -69,10 +97,10 @@
 			<button type="submit" class="btn primary" disabled={s.busy}>{sendCopy.notifySend}</button>
 		</form>
 	{:else}
-		<p role="status">{sendCopy.notifyDone(s.accepted)}</p>
+		<p role="status" tabindex="-1">{sendCopy.notifyDone(s.accepted)}</p>
 		{#if s.watching}<p class="note">{sendCopy.notifyWatching}</p>{/if}
 	{/if}
-	{#if s.error}<p class="err" role="alert">{s.error}</p>{/if}
+	{#if s.error}<p id="n-err" class="err" role="alert">{s.error}</p>{/if}
 </details>
 
 <style>
