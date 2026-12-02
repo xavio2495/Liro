@@ -20,6 +20,7 @@ import {
   parseAlert,
   parseConfirm,
   parseEmailBinding,
+  parseEmailWithdraw,
   parseEvents,
   parseNotify,
   parseVerify,
@@ -157,6 +158,13 @@ export function createRelayApp(d: RelayAppDeps): Hono {
       // the mailbox first (a wrong code spends an attempt), then the account's consent
       service.consumeCode(email, code as string);
       return c.json({ emailHash, ...(await dir.bindEmail(address, emailHash, consent)) });
+    });
+    // Opting out: the mailbox code alone is enough (it is the mailbox the listing is about). Answers the same whether or not it was listed.
+    app.post("/v1/directory/email/withdraw", async (c) => {
+      const { email, code } = parseEmailWithdraw(await readJsonBody(c.req.raw, 4096));
+      service.consumeCode(email, code);
+      dir.unbindEmail(dir.emailHashOf(email));
+      return c.json({ withdrawn: true });
     });
     app.get("/v1/directory/by-email/:hash", (c) =>
       c.json(dir.byEmail(c.req.param("hash"), clientOf(c))),

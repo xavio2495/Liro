@@ -198,3 +198,9 @@ export function parseEmailBinding(
   }
   return out;
 }
+
+export function parseEmailWithdraw(b: unknown): { email: string; code: string } {
+  const o = rec(b, "request", ["email", "code"]);
+  if (typeof o.code !== "string" || !/^\d{6}$/.test(o.code)) return bad("code is invalid");
+  return { email: normaliseEmail(o.email), code: o.code };
+}

@@ -324,6 +324,13 @@ export class Directory {
     return { expiresAt };
   }
 
+  /** Removes a binding. The caller has proven the mailbox, which is what the binding was about, so no account signature is needed. */
+  unbindEmail(emailHash: string): boolean {
+    if (!/^[0-9a-f]{64}$/.test(emailHash))
+      throw bad("emailHash must be 64 lowercase hex characters");
+    return this.o.store.emailIndexDelete(emailHash);
+  }
+
   /** The card published under the address an email hash points to; the same 404 for a hash nobody opted in. */
   byEmail(emailHash: string, client: ClientId): DirectoryEntry & { address: string } {
     if (!/^[0-9a-f]{64}$/.test(emailHash))

@@ -128,6 +128,15 @@ export function parseRelayConfig(env: Env): RelayConfig {
       throw new ConfigError("GATEWAY_ADMIN_URL must not carry credentials");
     gatewayAdmin = { url: adminUrl.replace(/\/+$/, ""), secret: adminSecret };
   }
+  // The index salt is public (clients compute the same hash), so it only keeps one stolen table from fitting every deployment:
+  // production sets its own.
+  const emailSaltEnv = read(env, "DIRECTORY_EMAIL_SALT");
+  if (prod && !emailSaltEnv)
+    throw new ConfigError(
+      "DIRECTORY_EMAIL_SALT is required in production (any random string; it is public)",
+    );
+  const emailSalt =
+    emailSaltEnv ?? `liro-directory-email/v1/${read(env, "NETWORK_ID") ?? "qorechain-diana"}`;
   const gatewayUrl = read(env, "GATEWAY_URL");
   if (gatewayUrl) origin(gatewayUrl, "GATEWAY_URL");
   const requireAnchoredLinks = bool(env, "REQUIRE_ANCHORED_LINKS", prod);
@@ -190,9 +199,7 @@ export function parseRelayConfig(env: Env): RelayConfig {
       putsPerHour: int(env, "DIRECTORY_PUTS_PER_HOUR", 6, 1, 1000),
       getsPerHour: int(env, "DIRECTORY_GETS_PER_HOUR", 600, 1, 100_000),
       newEntriesPerHour: int(env, "DIRECTORY_NEW_PER_HOUR", 3, 1, 1000),
-      emailSalt:
-        read(env, "DIRECTORY_EMAIL_SALT") ??
-        `liro-directory-email/v1/${read(env, "NETWORK_ID") ?? "qorechain-diana"}`,
+      emailSalt,
       emailLookupsPerHour: int(env, "DIRECTORY_EMAIL_LOOKUPS_PER_HOUR", 10, 1, 100_000),
     },
     limits: {

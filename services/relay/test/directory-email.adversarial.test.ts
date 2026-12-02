@@ -63,7 +63,7 @@ describe("email addresses that reach the same mailbox", () => {
   // `+tag` is delivered to the same mailbox, so victim+1@, victim+2@ ... are each a fresh budget: the per-address limit that
   // is meant to stop many clients mailing codes to one person does not hold against plus-addressing, and a victim gets as many
   // "your Liro code" mails as there are tags.
-  it.fails("codes mailed to one mailbox are limited together across its +tags", async () => {
+  it("codes mailed to one mailbox are limited together across its +tags", async () => {
     const h = mk();
     let sent = 0;
     for (let i = 0; i < 20; i++) {

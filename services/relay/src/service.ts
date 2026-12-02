@@ -120,7 +120,9 @@ export class RelayService {
   async requestCode(email: string, client: ClientId): Promise<void> {
     const c = this.d.config.limits;
     const t = this.emailHash(email);
-    const day = this.limit(`code:td:${t}`, 1, DAY, c.codesPerTargetPerDay);
+    // the per-mailbox limits are keyed by the mailbox, not the spelling: victim+1@ and victim+2@ reach the same person
+    const box = this.emailHash(canonicalMailbox(email));
+    const day = this.limit(`code:td:${box}`, 1, DAY, c.codesPerTargetPerDay);
     if (day > 0)
       throw new ApiError(
         "RATE_LIMITED",
@@ -128,16 +130,16 @@ export class RelayService {
         day,
       );
     for (const [key, max] of [
-      [`code:t:${t}`, c.codesPerTargetPerHour],
+      [`code:t:${box}`, c.codesPerTargetPerHour],
       [`code:c:${client.key}`, c.codesPerClientPerHour],
       [`code:a:${client.aggregate}`, c.codesPerClientPerHour * c.aggregateMultiplier],
     ] as const) {
       const wait = this.limit(key, 1, HOUR, max);
       if (wait > 0) throw new ApiError("RATE_LIMITED", "too many verification requests", wait);
     }
-    for (const key of [`code:t:${t}`, `code:c:${client.key}`, `code:a:${client.aggregate}`])
+    for (const key of [`code:t:${box}`, `code:c:${client.key}`, `code:a:${client.aggregate}`])
       this.take(key, 1, HOUR);
-    this.take(`code:td:${t}`, 1, DAY);
+    this.take(`code:td:${box}`, 1, DAY);
     const now = this.d.clock.now();
     const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
     this.d.store.putCode(t, this.mac(`code:${code}:${email}`), now + c.codeTtl);

@@ -430,9 +430,13 @@ describe("configuration", () => {
     RELAY_SECRET: "s".repeat(40),
     GATEWAY_URL: "https://gw.example.eu",
     ALLOW_FILE_MAILER: "true",
+    DIRECTORY_EMAIL_SALT: "salt-for-this-deployment",
   };
   it("fails closed in production", () => {
     expect(() => parseRelayConfig({ ...prod, RELAY_SECRET: "" })).toThrow(/RELAY_SECRET/);
+    expect(() => parseRelayConfig({ ...prod, DIRECTORY_EMAIL_SALT: "" })).toThrow(
+      /DIRECTORY_EMAIL_SALT/,
+    );
     expect(() => parseRelayConfig({ ...prod, ALLOW_FILE_MAILER: "" })).toThrow(/ALLOW_FILE_MAILER/);
     expect(() => parseRelayConfig({ ...prod, ALLOWED_ORIGINS: "http://app.example.eu" })).toThrow(
       /https/,

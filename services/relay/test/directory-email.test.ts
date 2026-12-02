@@ -263,4 +263,56 @@ describe("being found by email", () => {
       ).status,
     ).toBe(400);
   });
+
+  it("can be withdrawn with the mailbox code alone, and says the same whether or not it was listed", async () => {
+    const h = mk();
+    const alice = person();
+    putCard(h, alice.address);
+    const done = await bind(h, alice, "alice@example.org");
+    const hash = done.json.emailHash as string;
+    expect((await h.call("GET", `/v1/directory/by-email/${hash}`)).status).toBe(200);
+    // a wrong code withdraws nothing
+    await h.call("POST", "/v1/directory/email/verify", {
+      email: "alice@example.org",
+      address: alice.address,
+    });
+    expect(
+      (
+        await h.call("POST", "/v1/directory/email/withdraw", {
+          email: "alice@example.org",
+          code: "000000",
+        })
+      ).status,
+    ).toBe(400);
+    expect((await h.call("GET", `/v1/directory/by-email/${hash}`)).status).toBe(200);
+    const code = /(\d{6})/.exec(h.mailer.sent.at(-1)?.text ?? "")?.[1];
+    expect(
+      (await h.call("POST", "/v1/directory/email/withdraw", { email: "alice@example.org", code }))
+        .status,
+    ).toBe(200);
+    expect((await h.call("GET", `/v1/directory/by-email/${hash}`)).status).toBe(404);
+    // an address nobody listed: the same answer
+    await h.call("POST", "/v1/directory/email/verify", {
+      email: "carol@example.org",
+      address: alice.address,
+    });
+    const c2 = /(\d{6})/.exec(h.mailer.sent.at(-1)?.text ?? "")?.[1];
+    expect(
+      (
+        await h.call("POST", "/v1/directory/email/withdraw", {
+          email: "carol@example.org",
+          code: c2,
+        })
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await h.call("POST", "/v1/directory/email/withdraw", {
+          email: "carol@example.org",
+          code: "12",
+          extra: 1,
+        })
+      ).status,
+    ).toBe(400);
+  });
 });

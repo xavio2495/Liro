@@ -359,6 +359,13 @@ export class RelayStore {
       .get(emailHash) as Row | undefined;
     return r ? { addr: r.addr as string, expiresAt: r.expires_at as number } : undefined;
   }
+  emailIndexDelete(emailHash: string): boolean {
+    return (
+      Number(
+        this.db.prepare("DELETE FROM email_index WHERE email_hash = ?").run(emailHash).changes,
+      ) > 0
+    );
+  }
   emailIndexCount(): number {
     return (this.db.prepare("SELECT COUNT(*) AS n FROM email_index").get() as { n: number }).n;
   }
