@@ -111,6 +111,22 @@ for (const database of ["cloudsql", "external"]) {
   for (const name of ["liro-gateway", "liro-gateway-ops", "liro-doctor"])
     say(found.get(name)?.env.ALLOWED_ORIGINS === "https://app.example.test", `${database}: ${name} accepts the configured web origin and nothing else`);
   say(origin === "https://app.example.test", `${database}: the bucket CORS names the configured web origin`);
+  // what a browser must be allowed to send to the bucket: every header of the links the gateway signs
+  {
+    const doctor = found.get("liro-doctor")?.env ?? {};
+    const code = `const [{ parseConfig }, { S3Storage }] = await Promise.all([import(${JSON.stringify(`${root}/services/gateway/dist/config.js`)}), import(${JSON.stringify(`${root}/services/gateway/dist/storage/s3.js`)})]);
+      const c = parseConfig(process.env); const s = new S3Storage({ ...c.storage, clock: { now: () => 1800000000 } });
+      const k = "blobs/ab/" + "a".repeat(26);
+      const links = [await s.presignPut(k, { size: 10, ttlSeconds: 60, blobClass: "drop" }), await s.presignPut(k, { size: 10, ttlSeconds: 60, blobClass: "room" }),
+        await s.presignPart(k, "u", 1, { size: 10, ttlSeconds: 60 }), await s.presignGet(k, { ttlSeconds: 60 })];
+      console.log(JSON.stringify(links.flatMap((l) => Object.keys(l.headers))));`;
+    const r = spawnSync(process.execPath, ["--input-type=module", "-e", code], { env: { PORT: "8080", ...doctor }, encoding: "utf8", timeout: 30_000 });
+    const script = readFileSync(`${root}/deploy/gcp/liro-gcp.sh`, "utf8");
+    const allowed = new Set(JSON.parse(`[${/"responseHeader":\[([^\]]*)\]/.exec(script)?.[1] ?? ""}]`).map((h) => h.toLowerCase()));
+    const sent = r.status === 0 ? [...new Set(JSON.parse(r.stdout).map((h) => h.toLowerCase()))].filter((h) => h !== "host") : null;
+    const missing = sent === null ? [(r.stderr || "could not sign").split("\n")[0]] : [...sent, "range"].filter((h) => !allowed.has(h));
+    say(missing.length === 0, `${database}: the bucket rule lets a browser send every header of the signed links${missing.length ? `: missing ${missing.join(", ")}` : ` (${sent.join(", ")})`}`);
+  }
   // the front-end range the proxies step adds later must load too, and the check must notice a missing variable
   for (const [name, t] of found) {
     if (t.program !== "gateway") continue;

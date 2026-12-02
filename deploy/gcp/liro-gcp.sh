@@ -708,8 +708,10 @@ do_cors() {
   say "[cors] the bucket allows only $(web_origin)"
   local f; f="$(mktemp)"
   trap 'rm -f "${f:-}"; trap - RETURN' RETURN
+  # responseHeader is also what a browser's preflight may SEND: every header the gateway signs into an upload or download
+  # link has to be listed, or the browser refuses the request (the doctor sends no preflight, so it cannot tell).
   cat >"$f" <<EOF
-[{"origin":["$(web_origin)"],"method":["GET","PUT","HEAD"],"responseHeader":["ETag","Content-Length","Content-Range","Accept-Ranges","Content-Type"],"maxAgeSeconds":3600}]
+[{"origin":["$(web_origin)"],"method":["GET","PUT","HEAD"],"responseHeader":["ETag","Content-Length","Content-Range","Accept-Ranges","Content-Type","Range","x-goog-if-generation-match","x-goog-custom-time"],"maxAgeSeconds":3600}]
 EOF
   g storage buckets update "gs://$BUCKET" --cors-file="$f"
 }
