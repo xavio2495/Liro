@@ -145,18 +145,31 @@ export function createAnchorRoute(deps: AnchorDeps = REAL): KeyRoute {
       // the person may have taken a while: the facts are judged again, now
       await check();
       let windowOpened: string | undefined;
-      if (windowPlan) {
-        const w = await deps.openWindow({ net, handle }, windowPlan.plan);
-        windowOpened = w.txHash;
-        plan = await deps.planCall(req); // the window changed what the call can do: plan it again
-        if (plan.wouldRevert) {
-          throw new SignerError(
-            "WOULD_REVERT",
-            `the contract would refuse this anchor: ${plan.wouldRevert}. Nothing was sent.`,
-          );
+      // once the window transaction is sent, any later failure must say so: a window was opened (or replaced) and its fee
+      // is spent, whatever happens to the anchor itself
+      const afterWindow = (err: unknown): never => {
+        if (windowOpened === undefined || !(err instanceof SignerError)) throw err;
+        throw new SignerError(
+          err.code,
+          `${err.message} Your EVM window WAS opened first by transaction ${windowOpened} (fee about ${windowPlan?.openFeeUqor} uqor, already spent); the anchor was not sent.`,
+        );
+      };
+      try {
+        if (windowPlan) {
+          const w = await deps.openWindow({ net, handle }, windowPlan.plan);
+          windowOpened = w.txHash;
+          plan = await deps.planCall(req); // the window changed what the call can do: plan it again
+          if (plan.wouldRevert) {
+            throw new SignerError(
+              "WOULD_REVERT",
+              `the contract would refuse this anchor: ${plan.wouldRevert}. Nothing was sent.`,
+            );
+          }
         }
+        var sent = await deps.sendCall(req, plan, liroRoomsAbi);
+      } catch (err) {
+        return afterWindow(err);
       }
-      const sent = await deps.sendCall(req, plan, liroRoomsAbi);
       // read it back: the chain must now hold exactly the manifest that was signed
       const doc = await chain.reader.getDocument(rec.room, rec.docId);
       const anchoredMatches = doc

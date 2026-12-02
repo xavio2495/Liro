@@ -286,10 +286,7 @@ describe("the signed record", () => {
 });
 
 describe("a window that was opened for a send that then failed", () => {
-  // KNOWN GAP (reported to dev-1): the window is opened and paid for before the send. If the send then fails, the error
-  // is the send's alone: it does not say that a window was opened (its transaction hash) or what it cost, so the person
-  // is left with a changed window and a spent fee and no mention of either.
-  it.fails("the error names the window transaction that was already sent", async () => {
+  it("the error names the window transaction that was already sent", async () => {
     const s = setup(may, {
       window: false,
       live: true,
