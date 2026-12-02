@@ -1,0 +1,199 @@
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.28;
+
+import {RoomsBase} from "../helpers/RoomsBase.sol";
+import {ILiroRooms} from "../../../src/v2/ILiroRooms.sol";
+
+/// Transaction-level gas of every operation. Run with: forge test --isolate --match-path 'test/gas/*' -vv
+/// (isolate mode makes each top-level call a real transaction: cold slots, real SSTORE pricing, 21k and calldata).
+contract RoomsGasTest is RoomsBase {
+    bytes32 room;
+    bytes32 policyRoom;
+    bytes32 doc; // a document with one version already
+    uint256 clk = 1_000_000;
+
+    function setUp() public override {
+        super.setUp();
+        room = _newRoom(1, 0, 0);
+        policyRoom = _newRoom(2, 16, 0);
+        // committed state: a room that already has a document, a second room
+        _anchorAs(uploader, _first(room, bytes32(uint256(1))));
+        doc = _docId(room, bytes32(uint256(1)));
+    }
+
+    function _g(string memory name) internal returns (uint256 g) {
+        g = vm.snapshotGasLastCall("rooms", name);
+        emit log_named_uint(name, g);
+    }
+
+    /// the measured value must stay at or under the agreed gate (SPEC-CONTRACT-V2 section 7.1)
+    function _gate(string memory name, uint256 max) internal {
+        uint256 g = _g(name);
+        assertLe(g, max, string.concat("over its gate: ", name));
+    }
+
+    function test_gas_createRoom() public {
+        vm.prank(admin);
+        rooms.createRoom(bytes32(uint256(50)), admin, 0, 0, _one(uploader), _none(), _none(), _one(relayer));
+        _gate("createRoom delay 0, uploader + relayer", 125_000);
+        vm.prank(admin);
+        rooms.createRoom(bytes32(uint256(51)), admin, 0, 0, _one(uploader), _none(), _none(), _none());
+        _g("createRoom delay 0, uploader only");
+        vm.prank(admin);
+        rooms.createRoom(bytes32(uint256(52)), admin, 2 days, 0, _one(uploader), _none(), _none(), _one(relayer));
+        _gate("createRoom delay 48h, uploader + relayer", 149_000);
+        vm.prank(admin);
+        rooms.createRoom(
+            bytes32(uint256(53)), admin, 2 days, 0, _one(uploader), _one(grantor), _one(guardian), _one(relayer)
+        );
+        _g("createRoom delay 48h, all four roles");
+    }
+
+    function test_gas_anchorNew() public {
+        ILiroRooms.AnchorOp memory op = _first(room, bytes32(uint256(7)));
+        vm.prank(uploader);
+        rooms.anchor(op);
+        _gate("anchor new doc (UPLOADER)", 110_000);
+        ILiroRooms.AnchorOp memory op2 = _first(room, bytes32(uint256(8)));
+        vm.prank(relayer);
+        rooms.anchor(op2);
+        _gate("anchor new doc (RELAYER)", 110_000);
+        ILiroRooms.AnchorOp memory op3 = _first(policyRoom, bytes32(uint256(9)));
+        vm.prank(relayer);
+        rooms.anchor(op3);
+        _g("anchor new doc (RELAYER, policy room, RELAYED bit)");
+        bytes32 attRoom = _newRoom(60, 2, 0);
+        ILiroRooms.AnchorOp memory op4 = _first(attRoom, bytes32(uint256(10)));
+        op4.memberRoot = bytes32(uint256(5));
+        vm.prank(uploader);
+        rooms.anchor(op4);
+        _g("anchor new doc (PUBLIC_ATTESTATION room, stores memberRoot)");
+    }
+
+    function test_gas_edits() public {
+        bytes32 prev = bytes32(uint256(1));
+        for (uint64 e = 1; e <= 6; ++e) {
+            bytes32 mh = bytes32(uint256(100 + e));
+            vm.prank(uploader);
+            rooms.anchor(_next(room, doc, e, prev, mh));
+            _gate(string.concat("anchor edit to epoch ", vm.toString(e)), e % 2 == 1 ? 97_000 : 79_000);
+            prev = mh;
+        }
+    }
+
+    function test_gas_supersede() public {
+        vm.warp(clk);
+        ILiroRooms.AnchorOp memory op = _first(policyRoom, bytes32(uint256(30)));
+        _anchorAs(uploader, op);
+        _anchorAs(relayer, _next(policyRoom, op.docId, 1, op.manifestHash, bytes32(uint256(31))));
+        clk += 10;
+        vm.warp(clk);
+        vm.prank(admin);
+        rooms.anchor(_next(policyRoom, op.docId, 1, bytes32(0), bytes32(uint256(32))));
+        _g("supersede by the admin (policy room)");
+    }
+
+    function test_gas_batch() public {
+        uint256 n = 64;
+        ILiroRooms.AnchorOp[] memory ops = new ILiroRooms.AnchorOp[](n);
+        for (uint256 i; i < n; ++i) {
+            ops[i] = _first(room, bytes32(1000 + i));
+        }
+        vm.prank(uploader);
+        rooms.anchorBatch(ops);
+        _gate("anchorBatch 64 new docs", 64 * 78_000);
+        for (uint64 e = 1; e <= 4; ++e) {
+            for (uint256 i; i < n; ++i) {
+                ops[i] = _next(
+                    room,
+                    ops[i].docId,
+                    e,
+                    e == 1 ? bytes32(1000 + i) : bytes32(uint256(e * 10_000 + i - 10_000)),
+                    bytes32(uint256(e * 10_000 + i))
+                );
+            }
+            vm.prank(uploader);
+            rooms.anchorBatch(ops);
+            _g(string.concat("anchorBatch 64 edits to epoch ", vm.toString(e)));
+        }
+        ILiroRooms.AnchorOp[] memory one = new ILiroRooms.AnchorOp[](1);
+        one[0] = _first(room, bytes32(uint256(99_999)));
+        vm.prank(uploader);
+        rooms.anchorBatch(one);
+        _g("anchorBatch 1 new doc");
+    }
+
+    function test_gas_revoke() public {
+        uint256[4] memory ns = [uint256(1), 10, 64, 256];
+        for (uint256 k; k < 4; ++k) {
+            bytes32[] memory l = new bytes32[](ns[k]);
+            for (uint256 i; i < ns[k]; ++i) {
+                l[i] = keccak256(abi.encode(k, i));
+            }
+            vm.prank(grantor);
+            rooms.revokeLeaves(room, doc, l);
+            uint256 g = _g(string.concat("revokeLeaves n=", vm.toString(ns[k])));
+            if (ns[k] == 1) assertLe(g, 64_000, "revokeLeaves first leaf");
+        }
+    }
+
+    function test_gas_other() public {
+        vm.prank(grantor);
+        rooms.retireDocument(room, doc);
+        _g("retireDocument");
+        vm.prank(guardian);
+        rooms.pause(room);
+        _g("pause");
+        vm.prank(admin);
+        rooms.unpause(room);
+        _g("unpause");
+        vm.prank(admin);
+        bytes32 id = rooms.proposeRoles(room, stranger, 1);
+        _g("proposeRoles");
+        rooms.executeRoles(id);
+        _g("executeRoles");
+        vm.prank(guardian);
+        rooms.removeRoles(room, stranger, 1);
+        _g("removeRoles");
+        vm.warp(1_000_000);
+        vm.prank(uploader);
+        rooms.anchorReceipts(room, bytes32(uint256(1)), 5, 100, 200);
+        _gate("anchorReceipts", 40_000);
+        vm.prank(admin);
+        rooms.proposeAdmin(room, stranger);
+        _g("proposeAdmin");
+        vm.prank(stranger);
+        rooms.acceptAdmin(room);
+        _g("acceptAdmin");
+        bytes32 chat = _newRoom(70, 4, 0);
+        vm.prank(uploader);
+        rooms.openChannel(chat, bytes32(uint256(1)), bytes32(uint256(2)));
+        _g("openChannel");
+        vm.prank(uploader);
+        rooms.anchorTranscript(chat, bytes32(uint256(1)), bytes32(uint256(2)), 3);
+        _g("anchorTranscript");
+    }
+
+    function test_gas_attest() public {
+        bytes32 r = _newRoom(80, 2, 0);
+        bytes32[] memory leaves = new bytes32[](16);
+        for (uint256 i; i < 16; ++i) {
+            leaves[i] = keccak256(abi.encode("l", i));
+        }
+        (bytes32 root, bytes32[] memory proof) = _tree(leaves, 5);
+        ILiroRooms.AnchorOp memory op = _first(r, bytes32(uint256(1)));
+        op.memberRoot = root;
+        _anchorAs(uploader, op);
+        vm.prank(stranger);
+        rooms.attestAccess(r, op.docId, 0, leaves[5], 5, proof);
+        _gate("attestAccess depth 4", 74_000);
+    }
+
+    function test_gas_views() public {
+        // a view run as its own call: the cost of an eth_call on a cold node
+        rooms.getDocument(room, doc);
+        _g("getDocument (call)");
+        rooms.anchorAt(room, doc, 0);
+        _g("anchorAt (call)");
+    }
+}

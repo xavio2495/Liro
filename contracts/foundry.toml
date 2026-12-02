@@ -45,3 +45,7 @@ show_metrics = true
 
 [profile.v2.fmt]
 line_length = 120
+
+[profile.v2.lint]
+# the packed words are cut apart with deliberate, masked casts; every cast is bounded by the layout in the NatSpec
+exclude_lints = ["unsafe-typecast", "incorrect-shift"]
