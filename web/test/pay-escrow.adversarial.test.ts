@@ -11,8 +11,8 @@ import {
 } from '@liro/abi';
 import { PROFILES } from '@liro/envelope';
 import { keccak256 } from 'viem';
-import { describe, expect, it } from 'vitest';
-import { liveEscrow } from '../src/lib/pay/escrowChain.ts';
+import { describe, expect, it, vi } from 'vitest';
+import { liveEscrow, maskedCodeHash } from '../src/lib/pay/escrowChain.ts';
 import {
 	type EscrowOffer,
 	type EscrowOrder,
@@ -50,26 +50,20 @@ const clientWith = (code: string) =>
 	({ getChainId: async () => 9800, getCode: async () => code }) as never;
 
 describe('the escrow identity check', () => {
-	it.fails(
-		'accepts a real deployment (its immutables filled in) against the package pin',
-		async () => {
-			const e = liveEscrow({
-				profile: profileWith([RUNTIME_CODE_HASHES.LiroEscrow]),
-				client: clientWith(deployedCode(0x11))
-			});
-			await expect(e?.verifyIdentity()).resolves.toBeUndefined();
-		}
-	);
-	it.fails(
-		'accepts a second deployment with other constructor arguments against the same pin',
-		async () => {
-			const e = liveEscrow({
-				profile: profileWith([RUNTIME_CODE_HASHES.LiroEscrow]),
-				client: clientWith(deployedCode(0x7e))
-			});
-			await expect(e?.verifyIdentity()).resolves.toBeUndefined();
-		}
-	);
+	it('accepts a real deployment (its immutables filled in) against the package pin', async () => {
+		const e = liveEscrow({
+			profile: profileWith([RUNTIME_CODE_HASHES.LiroEscrow]),
+			client: clientWith(deployedCode(0x11))
+		});
+		await expect(e?.verifyIdentity()).resolves.toBeUndefined();
+	});
+	it('accepts a second deployment with other constructor arguments against the same pin', async () => {
+		const e = liveEscrow({
+			profile: profileWith([RUNTIME_CODE_HASHES.LiroEscrow]),
+			client: clientWith(deployedCode(0x7e))
+		});
+		await expect(e?.verifyIdentity()).resolves.toBeUndefined();
+	});
 	it('refuses code with one byte changed outside the immutable slots', async () => {
 		const bytes = Buffer.from(deployedCode(0x11).slice(2), 'hex');
 		const [start] = IMMUTABLE_RANGES.LiroEscrow[0] as readonly number[];
@@ -120,43 +114,37 @@ const ord = (over: Partial<EscrowOrder> = {}): EscrowOrder => ({
 });
 
 describe('a mistyped offer id', () => {
-	it.fails(
-		'is "no such offer", not "the chain could not be read": the contract REVERTS for an unknown offer',
-		async () => {
-			const revert = Object.assign(
-				new Error(
-					'The contract function "offer" reverted with the following signature: UnknownOffer()'
-				),
-				{
-					name: 'ContractFunctionExecutionError'
-				}
-			);
-			const deps = {
-				views: {
-					offer: async () => {
-						throw revert;
-					},
-					order: async () => {
-						throw revert;
-					},
-					creditOf: async () => 0n
+	it('is "no such offer", not "the chain could not be read": the contract REVERTS for an unknown offer', async () => {
+		const revert = Object.assign(
+			new Error(
+				'The contract function "offer" reverted with the following signature: UnknownOffer()'
+			),
+			{
+				name: 'ContractFunctionExecutionError'
+			}
+		);
+		const deps = {
+			views: {
+				offer: async () => {
+					throw revert;
 				},
-				logs: { offersBy: async () => [], paidBy: async () => [], paidForOffers: async () => [] },
-				now: () => 0
-			};
-			await expect(loadOffer(deps, `0x${'ab'.repeat(32)}`)).resolves.toBeNull();
-		}
-	);
+				order: async () => {
+					throw revert;
+				},
+				creditOf: async () => 0n
+			},
+			logs: { offersBy: async () => [], paidBy: async () => [], paidForOffers: async () => [] },
+			now: () => 0
+		};
+		await expect(loadOffer(deps, `0x${'ab'.repeat(32)}`)).resolves.toBeNull();
+	});
 });
 
 describe('the deadline second', () => {
-	it.fails(
-		'at exactly deliverBy the seller may still deliver and refund() still reverts: the page must not offer the refund yet',
-		() => {
-			const s = orderStatus(ord({ deliverBy: 1_000_000n }), terms(), 'buyer', 1_000_000);
-			expect(s.label).not.toBe('Not delivered in time');
-		}
-	);
+	it('at exactly deliverBy the seller may still deliver and refund() still reverts: the page must not offer the refund yet', () => {
+		const s = orderStatus(ord({ deliverBy: 1_000_000n }), terms(), 'buyer', 1_000_000);
+		expect(s.label).not.toBe('Not delivered in time');
+	});
 	it('one second later the refund is open', () => {
 		expect(orderStatus(ord({ deliverBy: 1_000_000n }), terms(), 'buyer', 1_000_001).label).toBe(
 			'Not delivered in time'
@@ -177,20 +165,30 @@ describe('the deadline second', () => {
 });
 
 describe('what reading the events costs', () => {
-	it.fails(
-		'one account lookup stays cheap a month after deployment (about 59,000 blocks a day)',
-		async () => {
-			let calls = 0;
-			const client = {
-				getBlockNumber: async () => 1_000_000n + 30n * 59_000n,
-				getContractEvents: async () => {
-					calls++;
-					return [];
-				}
-			};
-			await viemEscrowLogs(client as never, a(0xee), 1_000_000n).paidBy(a(0xcc));
-			// a month of blocks is 177 sequential node requests for ONE scan; a sales lookup runs two scans
-			expect(calls).toBeLessThan(50);
+	it('one account lookup stays cheap a month after deployment (about 59,000 blocks a day)', async () => {
+		let calls = 0;
+		const client = {
+			getBlockNumber: async () => 1_000_000n + 30n * 59_000n,
+			getContractEvents: async () => {
+				calls++;
+				return [];
+			}
+		};
+		await viemEscrowLogs(client as never, a(0xee), 1_000_000n).paidBy(a(0xcc));
+		// a month of blocks is 177 sequential node requests for ONE scan; a sales lookup runs two scans
+		expect(calls).toBeLessThan(50);
+	});
+});
+
+describe('the page runs in a browser, where there is no Buffer', () => {
+	it.fails("masks and hashes the code without Node's Buffer", () => {
+		// a browser has no Buffer; the page must not rely on one (the tests run in Node, where it always exists)
+		const code = deployedCode(0x11); // built with Node's Buffer, before it is taken away
+		vi.stubGlobal('Buffer', undefined);
+		try {
+			expect(maskedCodeHash(code)).toBe(RUNTIME_CODE_HASHES.LiroEscrow);
+		} finally {
+			vi.unstubAllGlobals();
 		}
-	);
+	});
 });
