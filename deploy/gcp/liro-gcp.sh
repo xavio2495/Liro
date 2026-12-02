@@ -11,8 +11,9 @@ set -euo pipefail
 
 usage() {
   cat <<'EOF'
-usage: liro-gcp.sh <plan|up|status|down> [options]
+usage: liro-gcp.sh <plan|up|status|down|gate-hash> [options]
 
+  gate-hash  print the hash of the source the image is built from (HEAD); exit 1 if any built file is changed or untracked
   plan     print every resource and the monthly cost; makes no call at all
   up       create what is missing (idempotent), then run the checks and publish: apis, registry, accounts, bucket, hmac,
            [sql], secrets, build, gateway, ops, [indexer], scheduler, doctor, proxies, [web], cors, publish, [exports]
@@ -49,8 +50,27 @@ PROJECT="" REGION="" DATABASE="" INDEXER="" EXPORTS="" WEB_IMAGE="" OPERATOR_EMA
 CHAIN_RPC_URLS="" CHAIN_ID="" ROOMS_ADDRESS="" ROOMS_CODE_HASHES="" START_BLOCK="" KEYSTATUS_ADDRESS="" KEYSTATUS_CODE_HASHES=""
 KEYSTATUS_START_BLOCK="" QORE_REST="" NETWORK_ID="" MAX_TOTAL_GB="" TRUSTED_OVERRIDE=""
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# every path the image build reads (deploy/Dockerfile.hosted COPYs these, nothing else): the build source is cut from these at the
+# commit, and a change or an untracked file in any of them stops the build. The lockfile and the workspace file are in the list.
+BUILD_PATHS=(package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json .gcloudignore
+  deploy/Dockerfile.hosted deploy/gcp/cloudbuild.yaml
+  packages/abi packages/envelope packages/signer
+  services/service-kit services/chain-reader services/receipt-check services/gateway services/gateway-client
+  services/indexer services/relay services/sponsor)
+# the ONE hash of what the image is built from, at a commit (default HEAD): used by the build and by `gate-hash`
+source_hash() { git -C "$ROOT" ls-tree -r "${1:-HEAD}" -- "${BUILD_PATHS[@]}" | sha256sum | cut -c1-64; }
+# files in the built paths that differ from the commit or are untracked (empty = clean)
+built_paths_dirty() { git -C "$ROOT" status --porcelain --untracked-files=all -- "${BUILD_PATHS[@]}" 2>/dev/null || true; }
 
 cmd="${1:-}"
+# `gate-hash`: print the source hash of HEAD for the built paths and exit 0 only if none of them is changed or untracked.
+# It needs no project and calls nothing in the cloud; a deploy gate compares it with the hash it cleared.
+if [[ "$cmd" == "gate-hash" ]]; then
+  dirty="$(built_paths_dirty)"
+  if [[ -n "$dirty" ]]; then echo "changed or untracked files in the built paths:" >&2; printf '%s\n' "$dirty" | head -20 | sed 's/^/  /' >&2; exit 1; fi
+  source_hash HEAD
+  exit 0
+fi
 if [[ "$cmd" == "-h" || "$cmd" == "--help" || "$cmd" == "help" || -z "$cmd" ]]; then usage; exit 0; fi
 shift
 
@@ -400,9 +420,26 @@ image_file() { echo "$STATE/image"; }
 do_build() {
   say "[build] one image, built by Cloud Build (no local docker)"
   mkdir -p "$STATE"
-  local tag; tag="git-$(git -C "$ROOT" rev-parse --short=12 HEAD 2>/dev/null || echo local)$(git -C "$ROOT" diff --quiet HEAD -- . 2>/dev/null || echo -dirty)"
+  # What is built is exactly what the commit holds: the source is cut out of git (git archive), never taken from the working
+  # tree, so an untracked or edited file cannot ride along. A changed or untracked file in a built path is refused: what is
+  # reviewed on disk must be what is deployed.
+  local commit; commit="$(git -C "$ROOT" rev-parse --verify HEAD 2>/dev/null)" || { say "  refused: this is not a git checkout with a commit; the build needs a pinned commit"; exit 1; }
+  local dirty; dirty="$(built_paths_dirty)"
+  if [[ -n "$dirty" ]]; then
+    say "  refused: files that go into the image are changed or untracked (commit or remove them, then run again):"
+    printf '%s\n' "$dirty" | head -20 | sed 's/^/    /' >&2
+    exit 1
+  fi
+  local tag; tag="git-${commit:0:12}"
   local ref="$REGION-docker.pkg.dev/$PROJECT/$REPO/liro:$tag"
-  (cd "$ROOT" && g builds submit --region="$REGION" --config=deploy/gcp/cloudbuild.yaml --substitutions="_IMAGE=$ref" .)
+  local srchash; srchash="$(source_hash "$commit")"
+  say "  commit $commit (image tag $tag)"
+  say "  source hash $srchash (git ls-tree -r of the built paths)"
+  local src; src="$(mktemp -d "${TMPDIR:-/tmp}/liro-build-src.XXXXXX")"
+  trap 'rm -rf "${src:-}"; trap - RETURN' RETURN
+  git -C "$ROOT" archive --format=tar "$commit" -- "${BUILD_PATHS[@]}" | tar -x -C "$src"
+  (cd "$src" && g builds submit --region="$REGION" --config=deploy/gcp/cloudbuild.yaml --substitutions="_IMAGE=$ref" .)
+  printf '%s %s\n' "$commit" "$srchash" >"$STATE/image.commit"
   local d
   if [[ $DRY_RUN == 1 ]]; then d="sha256:0000000000000000000000000000000000000000000000000000000000000000"
   else d="$(g artifacts docker images describe "$ref" --format='value(image_summary.digest)')"; fi
