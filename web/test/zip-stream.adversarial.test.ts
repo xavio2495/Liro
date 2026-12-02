@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ZipStream } from '../src/lib/download/zipStream.ts';
-import { safeName } from '../src/lib/download/zip.ts';
+import { archiveName, safeName } from '../src/lib/download/zip.ts';
 
 // File names come from the sender's signed list. The archive is extracted by someone else's tool, on any file system: a name
 // must not climb out of the folder, and two names must not become one file there.
@@ -25,17 +25,39 @@ describe('names that must be refused', () => {
 	});
 });
 
-describe('names that collide on a case-insensitive or Windows file system', () => {
-	// KNOWN GAP (ZIP-1): the archive is created, and extracting it on macOS or Windows silently overwrites one file with the other.
-	it.fails('two names that differ only by case are refused', async () => {
-		const z = new ZipStream(sink().write);
-		await z.begin('Report.pdf', 1);
-		await z.data(new Uint8Array(1));
-		await z.end();
-		await expect(z.begin('report.PDF', 1)).rejects.toThrow();
+describe('names that would collide or misbehave when extracted elsewhere are renamed, never overwritten', () => {
+	it('two names that differ only by case, or by Unicode form, become two entries', async () => {
+		const s = sink();
+		const z = new ZipStream(s.write);
+		for (const n of ['Report.pdf', 'report.PDF', 'REPORT.pdf', 'e\u0301.txt', '\u00e9.txt']) {
+			await z.begin(n, 1);
+			await z.data(new Uint8Array(1));
+			await z.end();
+		}
+		await z.finish();
+		const all = Buffer.concat(s.parts);
+		for (const n of ['Report.pdf', 'report (2).PDF', 'REPORT (3).pdf']) {
+			expect(all.indexOf(Buffer.from(n)), n).toBeGreaterThanOrEqual(0);
+		}
+		// the two spellings of e-acute are one name after NFC: the second gets a suffix
+		expect(all.indexOf(Buffer.from('\u00e9 (2).txt'))).toBeGreaterThanOrEqual(0);
 	});
-	it.fails('a Windows reserved name or a name ending in a dot or a space is refused or renamed', () => {
-		for (const n of ['CON', 'nul.txt', 'a.', 'a ', 'AUX.log']) expect(() => safeName(n)).toThrow();
+
+	it('Windows reserved names, trailing dots and spaces and forbidden characters are adjusted', () => {
+		const taken = new Set<string>();
+		expect(archiveName('CON', taken)).toBe('_CON');
+		expect(archiveName('nul.txt', taken)).toBe('_nul.txt');
+		expect(archiveName('AUX.log', taken)).toBe('_AUX.log');
+		expect(archiveName('a.', taken)).toBe('a_');
+		expect(archiveName('b ', taken)).toBe('b_');
+		expect(archiveName('c<d>:e"f|g?h*.txt', taken)).toBe('c_d__e_f_g_h_.txt');
+	});
+
+	it('a rename never lands on a name that is already taken', () => {
+		const taken = new Set<string>();
+		expect(archiveName('a_', taken)).toBe('a_');
+		expect(archiveName('a.', taken)).toBe('a_ (2)'); // "a." becomes "a_", which is taken
+		expect(archiveName('A_', taken)).toBe('A_ (3)');
 	});
 });
 
