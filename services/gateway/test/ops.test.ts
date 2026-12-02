@@ -6,6 +6,7 @@ import { type Harness, makeHarness } from "./support/harness.js";
 const ADMIN = "o".repeat(40);
 const live: Harness[] = [];
 afterEach(() => {
+  vi.useRealTimers(); // a test that timed out never reaches its own restore, and fake timers must not leak into the next
   for (const h of live.splice(0)) h.cleanup();
 });
 const mk = (env: Record<string, string> = {}) => {
@@ -59,7 +60,8 @@ describe("the tick", () => {
 
 describe("the tick's heartbeat", () => {
   it("a tick that runs for minutes keeps its lock, so the next scheduled tick does not start a second one", async () => {
-    vi.useFakeTimers();
+    // only the heartbeat's interval is faked: a real database driver needs setTimeout and setImmediate to connect
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     try {
       const h = mk();
       let release!: () => void;

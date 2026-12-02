@@ -15,18 +15,33 @@ export async function pgStore() {
  */
 export function lazyPgStore(): GatewayStore {
   let opened: Promise<{ store: GatewayStore; close: () => Promise<void> }> | undefined;
+  let busy = 0;
   const open = () => {
     opened ??= pgStore();
     return opened;
   };
+  // A test may leave background work behind (the verifier, the outbox). On a real server its queries are still on the wire
+  // when the test ends, so the engine is closed only once the store has been quiet for a moment (bounded: a few seconds).
+  const closeWhenQuiet = async () => {
+    for (let i = 0, quiet = 0; i < 300 && quiet < 5; i++) {
+      await new Promise((r) => setTimeout(r, 10));
+      quiet = busy === 0 ? quiet + 1 : 0;
+    }
+    await (await opened)?.close();
+  };
   return new Proxy({} as GatewayStore, {
     get(_t, name) {
-      if (name === "close") return () => void opened?.then((o) => o.close());
+      if (name === "close") return () => void closeWhenQuiet();
       return async (...args: unknown[]) => {
-        const o = await open();
-        return (o.store as unknown as Record<string, (...a: unknown[]) => unknown>)[
-          name as string
-        ]?.(...args);
+        busy++;
+        try {
+          const o = await open();
+          return await (o.store as unknown as Record<string, (...a: unknown[]) => unknown>)[
+            name as string
+          ]?.(...args);
+        } finally {
+          busy--;
+        }
       };
     },
   });
