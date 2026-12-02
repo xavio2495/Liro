@@ -1159,30 +1159,83 @@ describe("when a rotation happened, according to the chain", () => {
 });
 
 describe("the chain's rotation time over REST", () => {
-  const cert = { account: "qor1x", rotationTxHash: Buffer.alloc(32, 0xab), rotationHeight: 100n };
+  const ACCOUNT = "qor1rotator";
+  const cert = {
+    account: ACCOUNT,
+    rotationTxHash: Buffer.alloc(32, 0xab),
+    rotationHeight: 11112971n,
+  };
   const fakeFetch = (status: number, body: unknown): typeof fetch =>
     (async () =>
       new Response(typeof body === "string" ? body : JSON.stringify(body), {
         status,
       })) as typeof fetch;
-  const tx = (o: { code?: number; height?: string; timestamp?: string } = {}) => ({
-    tx_response: { code: 0, height: "100", timestamp: "2026-12-02T10:00:00Z", ...o },
+  /** The shape diana answers for a rotation (read-only check of devtest's rotation, block 11112971): height is a STRING, code a number. */
+  const tx = (
+    o: {
+      code?: number;
+      height?: string;
+      timestamp?: string;
+      messages?: { "@type": string; sender?: string }[];
+    } = {},
+  ) => ({
+    tx: {
+      body: {
+        messages: o.messages ?? [{ "@type": "/qorechain.pqc.v1.MsgRotatePQCKey", sender: ACCOUNT }],
+      },
+    },
+    tx_response: {
+      height: "11112971",
+      txhash: "9E9A9C78D4D6C7C6667E23CA737C2BB8A0B0FF771AA8FD4DE469B9569B539249",
+      code: 0,
+      timestamp: "2026-12-01T22:53:06Z",
+      ...(o.code !== undefined ? { code: o.code } : {}),
+      ...(o.height !== undefined ? { height: o.height } : {}),
+      ...(o.timestamp !== undefined ? { timestamp: o.timestamp } : {}),
+    },
   });
 
-  it("returns the block time of a successful transaction at the claimed height", async () => {
+  it("returns the block time of a successful rotation of this account at the claimed height", async () => {
     const t = restRotationTime("https://rest.example", fakeFetch(200, tx()));
-    expect(await t(cert)).toBe(BigInt(Date.parse("2026-12-02T10:00:00Z") / 1000));
+    expect(await t(cert)).toBe(BigInt(Date.parse("2026-12-01T22:53:06Z") / 1000));
   });
 
   it("does not confirm a failed transaction, another height, a missing one or a bad time", async () => {
     for (const f of [
       fakeFetch(200, tx({ code: 5 })),
-      fakeFetch(200, tx({ height: "101" })),
+      fakeFetch(200, tx({ height: "11112972" })),
       fakeFetch(404, { code: 5 }),
       fakeFetch(200, tx({ timestamp: "never" })),
       fakeFetch(200, {}),
     ])
       expect(await restRotationTime("https://rest.example", f)(cert)).toBeNull();
+  });
+
+  it("does not take a successful transaction that is not a rotation of this account for one", async () => {
+    for (const messages of [
+      [{ "@type": "/cosmos.bank.v1beta1.MsgSend", sender: ACCOUNT }],
+      [{ "@type": "/qorechain.pqc.v1.MsgRotatePQCKey", sender: "qor1someoneelse" }],
+      [{ "@type": "/qorechain.pqc.v1.MsgRegisterPQCKeyV2", sender: ACCOUNT }],
+      [],
+    ])
+      expect(
+        await restRotationTime("https://rest.example", fakeFetch(200, tx({ messages })))(cert),
+      ).toBeNull();
+    // the rotation among several messages counts
+    expect(
+      await restRotationTime(
+        "https://rest.example",
+        fakeFetch(
+          200,
+          tx({
+            messages: [
+              { "@type": "/cosmos.bank.v1beta1.MsgSend", sender: "qor1x" },
+              { "@type": "/qorechain.pqc.v1.MsgRotatePQCKey", sender: ACCOUNT },
+            ],
+          }),
+        ),
+      )(cert),
+    ).not.toBeNull();
   });
 
   it("cannot be asked when the node errors or answers nonsense", async () => {
