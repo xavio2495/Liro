@@ -87,9 +87,15 @@ export class Pow {
 
 /** Reference solver (the browser worker does the same loop). */
 export function solve(challenge: string, bits: number): string {
-  for (let i = 0; ; i++) {
+  // a refusal passed in by mistake (no challenge, no difficulty) would otherwise loop for ever, and block the thread
+  if (typeof challenge !== "string" || !Number.isInteger(bits) || bits < 0 || bits > 32)
+    throw new Error("there is no proof-of-work challenge to solve");
+  // bounded: 64 times the expected work; going past it by chance has a probability of about e^-64
+  const most = 2 ** (bits + 6);
+  for (let i = 0; i < most; i++) {
     const x = i.toString(36);
     if (leadingZeroBits(createHash("sha256").update(`${challenge}:${x}`).digest()) >= bits)
       return x;
   }
+  throw new Error("no solution found for the proof-of-work challenge");
 }
