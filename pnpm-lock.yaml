@@ -190,12 +190,21 @@ importers:
 
   services/relay:
     dependencies:
+      '@cosmjs/encoding':
+        specifier: 0.39.0
+        version: 0.39.0
       '@hono/node-server':
         specifier: 2.1.11
         version: 2.1.11(hono@4.13.23)
+      '@liro/envelope':
+        specifier: workspace:*
+        version: link:../../packages/envelope
       '@liro/service-kit':
         specifier: workspace:*
         version: link:../service-kit
+      '@qorechain/sdk':
+        specifier: 0.14.0
+        version: 0.14.0(viem@2.58.8(typescript@6.0.3))
       hono:
         specifier: 4.13.23
         version: 4.13.23
@@ -2353,6 +2362,10 @@ snapshots:
     dependencies:
       viem: 2.58.8(typescript@5.9.3)
 
+  '@qorechain/evm@0.14.0(viem@2.58.8(typescript@6.0.3))':
+    dependencies:
+      viem: 2.58.8(typescript@6.0.3)
+
   '@qorechain/pqc@0.2.3':
     dependencies:
       '@noble/hashes': 2.4.0
@@ -2398,6 +2411,30 @@ snapshots:
       micro-key-producer: 0.9.0
     optionalDependencies:
       viem: 2.58.8(typescript@5.9.3)
+    transitivePeerDependencies:
+      - bufferutil
+      - utf-8-validate
+
+  '@qorechain/sdk@0.14.0(viem@2.58.8(typescript@6.0.3))':
+    dependencies:
+      '@bufbuild/protobuf': 2.17.0
+      '@cosmjs/amino': 0.39.0
+      '@cosmjs/cosmwasm-stargate': 0.39.0
+      '@cosmjs/proto-signing': 0.39.0
+      '@cosmjs/stargate': 0.39.0
+      '@cosmjs/tendermint-rpc': 0.39.0
+      '@noble/curves': 1.9.7
+      '@noble/hashes': 1.8.0
+      '@qorechain/evm': 0.14.0(viem@2.58.8(typescript@6.0.3))
+      '@qorechain/pqc': 0.2.3
+      '@scure/base': 1.2.6
+      '@scure/bip32': 1.7.0
+      '@scure/bip39': 1.6.0
+      bech32: 2.0.0
+      cosmjs-types: 0.11.0
+      micro-key-producer: 0.9.0
+    optionalDependencies:
+      viem: 2.58.8(typescript@6.0.3)
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate

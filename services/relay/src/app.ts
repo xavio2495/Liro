@@ -12,11 +12,13 @@ import {
 import type { Context } from "hono";
 import { Hono } from "hono";
 import type { RelayConfig } from "./config.js";
+import type { Directory } from "./directory.js";
 import type { RelayService } from "./service.js";
 import { parseConfirm, parseEvents, parseNotify, parseVerify, parseWatch } from "./validate.js";
 
 export interface RelayAppDeps {
   service: RelayService;
+  directory?: Directory;
   config: RelayConfig;
   metrics?: Metrics;
   /** Test hook: the caller's socket address. */
@@ -51,7 +53,7 @@ export function createRelayApp(d: RelayAppDeps): Hono {
       const h = new Headers({ "x-liro-request-id": reqId, vary: "Origin" });
       if (allowed && origin) {
         h.set("access-control-allow-origin", origin);
-        h.set("access-control-allow-methods", "GET, POST, OPTIONS");
+        h.set("access-control-allow-methods", "GET, POST, PUT, OPTIONS");
         h.set("access-control-allow-headers", "authorization, content-type");
         h.set("access-control-max-age", "600");
       }
@@ -113,6 +115,16 @@ export function createRelayApp(d: RelayAppDeps): Hono {
     service.watch(bearerOf(c.req.raw.headers), parseWatch(await readJsonBody(c.req.raw)));
     return c.body(null, 204);
   });
+
+  // The opt-in card directory. Publishing a card is the opt-in; reading is open and never says more than "not found".
+  if (d.directory) {
+    const dir = d.directory;
+    app.get("/v1/directory/:addr", (c) => c.json(dir.get(c.req.param("addr"), clientOf(c))));
+    app.put("/v1/directory/:addr", async (c) => {
+      const body = await readJsonBody(c.req.raw, 96 * 1024);
+      return c.json(await dir.put(c.req.param("addr"), body, clientOf(c)));
+    });
+  }
 
   // From the gateway only: signed with the shared secret over "<timestamp>.<raw body>".
   app.post("/v1/internal/events", async (c) => {

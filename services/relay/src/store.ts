@@ -31,7 +31,23 @@ const MIGRATIONS = [
   CREATE INDEX notices_pending ON notices(sent_at, email, kind);
   CREATE TABLE last_mail(email TEXT NOT NULL, kind TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY(email, kind));
   `,
+  `
+  CREATE TABLE directory(
+    addr TEXT PRIMARY KEY, card TEXT NOT NULL, device_list TEXT, rotation_certs TEXT NOT NULL,
+    seq INTEGER NOT NULL, updated_at INTEGER NOT NULL, expires_at INTEGER NOT NULL);
+  CREATE INDEX directory_expiry ON directory(expires_at);
+  `,
 ];
+
+export interface DirectoryRow {
+  addr: string;
+  card: string;
+  deviceList: string | null;
+  rotationCerts: string[];
+  seq: number;
+  updatedAt: number;
+  expiresAt: number;
+}
 
 type Row = Record<string, unknown>;
 
@@ -182,6 +198,47 @@ export class RelayStore {
       .run(now - 7 * 86_400);
     this.db.prepare("DELETE FROM notices WHERE sent_at IS NULL AND at <= ?").run(now - 30 * 86_400);
     this.db.prepare("DELETE FROM watches WHERE created_at <= ?").run(now - 400 * 86_400);
+  }
+
+  directoryGet(addr: string): DirectoryRow | undefined {
+    const r = this.db.prepare("SELECT * FROM directory WHERE addr = ?").get(addr) as
+      | Row
+      | undefined;
+    return r
+      ? {
+          addr: r.addr as string,
+          card: r.card as string,
+          deviceList: (r.device_list as string | null) ?? null,
+          rotationCerts: JSON.parse(r.rotation_certs as string) as string[],
+          seq: r.seq as number,
+          updatedAt: r.updated_at as number,
+          expiresAt: r.expires_at as number,
+        }
+      : undefined;
+  }
+  directoryPut(e: DirectoryRow): void {
+    this.db
+      .prepare(
+        `INSERT INTO directory(addr, card, device_list, rotation_certs, seq, updated_at, expires_at) VALUES(?,?,?,?,?,?,?)
+         ON CONFLICT(addr) DO UPDATE SET card = excluded.card, device_list = excluded.device_list,
+           rotation_certs = excluded.rotation_certs, seq = excluded.seq, updated_at = excluded.updated_at,
+           expires_at = excluded.expires_at`,
+      )
+      .run(
+        e.addr,
+        e.card,
+        e.deviceList,
+        JSON.stringify(e.rotationCerts),
+        e.seq,
+        e.updatedAt,
+        e.expiresAt,
+      );
+  }
+  directoryCount(): number {
+    return (this.db.prepare("SELECT COUNT(*) AS n FROM directory").get() as { n: number }).n;
+  }
+  directoryPurge(now: number): number {
+    return Number(this.db.prepare("DELETE FROM directory WHERE expires_at <= ?").run(now).changes);
   }
 
   close(): void {

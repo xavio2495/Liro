@@ -30,6 +30,15 @@ export interface RelayConfig {
   /** Gateway base URL, used to ask whether a docId is anchored. */
   gatewayUrl: string | null;
   requireAnchoredLinks: boolean;
+  directory: {
+    /** The chain id a published card must be for. */
+    chainId: string;
+    /** The chain's REST endpoint, for the registered ML-DSA key of an account; without it the directory is read-only. */
+    rest: string | null;
+    maxEntries: number;
+    putsPerHour: number;
+    getsPerHour: number;
+  };
   limits: {
     maxRecipients: number;
     recipientsPerSenderPerDay: number;
@@ -84,6 +93,21 @@ export function parseRelayConfig(env: Env): RelayConfig {
     );
   }
 
+  const restRaw = read(env, "QORE_REST");
+  let rest: string | null = null;
+  if (restRaw) {
+    let u: URL;
+    try {
+      u = new URL(restRaw);
+    } catch {
+      throw new ConfigError("QORE_REST is not a URL");
+    }
+    if (u.protocol !== "https:" && !(prod === false && u.protocol === "http:"))
+      throw new ConfigError("QORE_REST must be https (http only in the dev profile)");
+    if (u.username || u.password) throw new ConfigError("QORE_REST must not carry credentials");
+    rest = restRaw.replace(/\/+$/, "");
+  }
+
   const transport = read(env, "MAIL_TRANSPORT") ?? "file";
   if (transport !== "file") {
     throw new ConfigError(
@@ -113,6 +137,13 @@ export function parseRelayConfig(env: Env): RelayConfig {
     gatewayWebhookSecret: webhook,
     gatewayUrl: gatewayUrl ? origin(gatewayUrl, "GATEWAY_URL") : null,
     requireAnchoredLinks,
+    directory: {
+      chainId: read(env, "NETWORK_ID") ?? "qorechain-diana",
+      rest,
+      maxEntries: int(env, "DIRECTORY_MAX_ENTRIES", 20_000, 1, 10_000_000),
+      putsPerHour: int(env, "DIRECTORY_PUTS_PER_HOUR", 6, 1, 1000),
+      getsPerHour: int(env, "DIRECTORY_GETS_PER_HOUR", 600, 1, 100_000),
+    },
     limits: {
       maxRecipients: int(env, "MAX_RECIPIENTS", 20, 1, 100),
       recipientsPerSenderPerDay: int(env, "RECIPIENTS_PER_SENDER_PER_DAY", 20, 1, 10_000),

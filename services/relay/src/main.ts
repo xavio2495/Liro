@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { serve } from "@hono/node-server";
 import { ConfigError } from "@liro/service-kit";
+import { restAccountKeys } from "./account-keys.js";
 import { parseRelayConfig } from "./config.js";
 import { createRelay } from "./relay.js";
 
@@ -16,7 +17,11 @@ try {
   process.exit(1);
 }
 
-const relay = createRelay(config, { log });
+const relay = createRelay(config, {
+  log,
+  // without a chain endpoint the directory can be read but not published to
+  ...(config.directory.rest ? { accountKeys: restAccountKeys(config.directory.rest) } : {}),
+});
 const server = serve(
   { fetch: relay.app.fetch, port: config.port, hostname: config.host },
   (info) => {
