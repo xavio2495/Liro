@@ -40,6 +40,8 @@ export interface Config {
   abuse: AbuseConfig;
   /** Where download/expiry events go (the relay). Without it no events are recorded. */
   relayWebhook: { url: string; secret: string } | null;
+  /** The V2 contract the gateway reads (anchors, roles, revocations). Without it registrations never anchor. */
+  chain: { rpcUrls: string[]; roomsAddress: string } | null;
   /** Network label returned by the resolve endpoint. */
   networkId: string;
   dataDir: string;
@@ -150,6 +152,29 @@ export function parseConfig(env: Env): Config {
     return c;
   });
 
+  const rpcUrls = list(env, "CHAIN_RPC_URLS");
+  const roomsAddress = read(env, "ROOMS_ADDRESS");
+  if (rpcUrls.length > 0 !== Boolean(roomsAddress)) {
+    throw new ConfigError("CHAIN_RPC_URLS and ROOMS_ADDRESS must be set together");
+  }
+  for (const u of rpcUrls) {
+    let url: URL;
+    try {
+      url = new URL(u);
+    } catch {
+      throw new ConfigError("CHAIN_RPC_URLS has an invalid URL");
+    }
+    if (url.protocol !== "https:" && !(profile === "dev" && url.protocol === "http:")) {
+      throw new ConfigError("CHAIN_RPC_URLS must be https (http only in the dev profile)");
+    }
+    if (url.username || url.password)
+      throw new ConfigError("CHAIN_RPC_URLS must not carry credentials");
+  }
+  if (roomsAddress && !/^0x[0-9a-fA-F]{40}$/.test(roomsAddress)) {
+    throw new ConfigError("ROOMS_ADDRESS must be a 0x address");
+  }
+  const chain = rpcUrls.length > 0 && roomsAddress ? { rpcUrls, roomsAddress } : null;
+
   const webhookUrl = read(env, "RELAY_WEBHOOK_URL");
   const webhookSecret = read(env, "RELAY_WEBHOOK_SECRET");
   if (Boolean(webhookUrl) !== Boolean(webhookSecret)) {
@@ -205,6 +230,7 @@ export function parseConfig(env: Env): Config {
     },
     networkId: read(env, "NETWORK_ID") ?? "qorechain-diana",
     relayWebhook,
+    chain,
     dataDir: read(env, "DATA_DIR") ?? "./data",
     storage,
     limits: {

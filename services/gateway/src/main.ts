@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Process entry: env → config → gateway → HTTP server plus the sweeper. Exits non-zero on a bad configuration.
 import { serve } from "@hono/node-server";
+import { ViemChainReader } from "./chain-viem.js";
 import { ConfigError, parseConfig } from "./config.js";
 import { createGateway } from "./gateway.js";
 
@@ -35,7 +36,7 @@ if (process.argv[2] === "doctor") {
     return config.storage.kind === "fs" ? g.app.fetch(r) : fetch(r);
   };
   const checks = [
-    ...configWarnings(config, { chainConfigured: false, hashFunction: false }),
+    ...configWarnings(config, { chainConfigured: config.chain !== null, hashFunction: false }),
     await probeDataDir(config.dataDir),
     ...(await probeStorage(g.storage, send, origin ? { origin } : {})),
   ];
@@ -44,9 +45,18 @@ if (process.argv[2] === "doctor") {
   process.exit(worst(checks) === "fail" ? 1 : 0);
 }
 
-const gw = createGateway(config, { log });
-// No chain reader is wired yet (it needs the V2 contract ABI): registrations stay "unanchored" and expire after 24 h.
-log("chain_not_configured");
+const gw = createGateway(config, {
+  log,
+  ...(config.chain
+    ? {
+        chain: new ViemChainReader({
+          rpcUrls: config.chain.rpcUrls,
+          address: config.chain.roomsAddress as `0x${string}`,
+        }),
+      }
+    : {}),
+});
+if (!config.chain) log("chain_not_configured"); // registrations stay "unanchored" and expire after 24 h
 const server = serve({ fetch: gw.app.fetch, port: config.port, hostname: config.host }, (info) => {
   log("listening", { port: info.port, storage: config.storage.kind, profile: config.profile });
 });

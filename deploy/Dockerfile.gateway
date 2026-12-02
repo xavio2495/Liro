@@ -9,10 +9,13 @@ WORKDIR /app
 RUN corepack enable
 # manifests first, so the dependency layer is cached until a dependency changes
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY packages/abi/package.json packages/abi/
 COPY services/service-kit/package.json services/service-kit/
 COPY services/gateway/package.json services/gateway/
 RUN pnpm install --frozen-lockfile --filter @liro/gateway...
 COPY tsconfig.base.json ./
+COPY packages/abi/tsconfig.json packages/abi/
+COPY packages/abi/src packages/abi/src
 COPY services/service-kit/tsconfig.json services/service-kit/
 COPY services/service-kit/src services/service-kit/src
 COPY services/gateway/tsconfig.json services/gateway/
@@ -29,6 +32,8 @@ RUN groupadd --gid 10001 liro && useradd --uid 10001 --gid 10001 --no-create-hom
 WORKDIR /app
 COPY --from=build --chown=0:0 /app/node_modules ./node_modules
 COPY --from=build --chown=0:0 /app/services/gateway/node_modules ./services/gateway/node_modules
+COPY --from=build --chown=0:0 /app/packages/abi/dist ./packages/abi/dist
+COPY --from=build --chown=0:0 /app/packages/abi/package.json ./packages/abi/package.json
 COPY --from=build --chown=0:0 /app/services/service-kit/dist ./services/service-kit/dist
 COPY --from=build --chown=0:0 /app/services/service-kit/package.json ./services/service-kit/package.json
 COPY --from=build --chown=0:0 /app/services/gateway/dist ./services/gateway/dist

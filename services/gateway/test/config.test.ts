@@ -122,3 +122,42 @@ describe("config", () => {
     expect(parseConfig({ LIRO_PROFILE: "dev" }).abuse.maxTotalBytes).toBe(0); // dev may be unlimited
   });
 });
+
+describe("chain settings", () => {
+  const dev = { LIRO_PROFILE: "dev" };
+  it("needs the endpoints and the contract address together, https outside dev, no credentials", () => {
+    expect(parseConfig(dev).chain).toBeNull();
+    const ok = {
+      ...dev,
+      CHAIN_RPC_URLS: "https://a.example.org, https://b.example.org",
+      ROOMS_ADDRESS: `0x${"1".repeat(40)}`,
+    };
+    expect(parseConfig(ok).chain).toEqual({
+      rpcUrls: ["https://a.example.org", "https://b.example.org"],
+      roomsAddress: `0x${"1".repeat(40)}`,
+    });
+    expect(() => parseConfig({ ...dev, CHAIN_RPC_URLS: "https://a.example.org" })).toThrow(
+      /together/,
+    );
+    expect(() => parseConfig({ ...dev, ROOMS_ADDRESS: `0x${"1".repeat(40)}` })).toThrow(/together/);
+    expect(() => parseConfig({ ...ok, ROOMS_ADDRESS: "0x12" })).toThrow(/address/);
+    expect(() => parseConfig({ ...ok, CHAIN_RPC_URLS: "https://u:p@a.example.org" })).toThrow(
+      /credentials/,
+    );
+    expect(() => parseConfig({ ...ok, CHAIN_RPC_URLS: "not a url" })).toThrow(/invalid URL/);
+    expect(parseConfig({ ...ok, CHAIN_RPC_URLS: "http://127.0.0.1:8545" }).chain?.rpcUrls).toEqual([
+      "http://127.0.0.1:8545",
+    ]);
+    const prod = {
+      LIRO_PROFILE: "production",
+      PUBLIC_BASE_URL: "https://g.eu",
+      ALLOWED_ORIGINS: "https://a.eu",
+      STORAGE: "fs",
+      ALLOW_FS_IN_PRODUCTION: "true",
+      MAX_TOTAL_BYTES: "1000000000",
+    };
+    expect(() => parseConfig({ ...ok, ...prod, CHAIN_RPC_URLS: "http://rpc.example.org" })).toThrow(
+      /https/,
+    );
+  });
+});
