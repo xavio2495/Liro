@@ -1,5 +1,5 @@
 import { hmacHex } from "@liro/service-kit";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createOpsApp, runTick } from "../src/ops.js";
 import { type Harness, makeHarness } from "./support/harness.js";
 
@@ -54,6 +54,45 @@ describe("the tick", () => {
     expect("verify" in r).toBe(true);
     expect(logged).toEqual(["tick_step_error:sweep"]);
     expect(Object.keys(await runTick(h.gw, quiet))).toContain("sweep"); // not left locked
+  });
+});
+
+describe("the tick's heartbeat", () => {
+  it("a tick that runs for minutes keeps its lock, so the next scheduled tick does not start a second one", async () => {
+    vi.useFakeTimers();
+    try {
+      const h = mk();
+      let release!: () => void;
+      const gate = new Promise<void>((r) => {
+        release = r;
+      });
+      const slow = {
+        ...h.gw,
+        sweepAll: async () => (await gate, { blobs: {}, documents: {} }),
+      } as unknown as typeof h.gw;
+      const first = runTick(slow, quiet);
+      // five minutes pass in 15-second beats: far beyond the 55 s the lock would last on its own
+      for (let i = 0; i < 20; i++) {
+        h.clock.advance(15);
+        await vi.advanceTimersByTimeAsync(15_000);
+      }
+      expect(await runTick(h.gw, quiet)).toEqual({ skipped: "another tick is running" });
+      release();
+      await vi.advanceTimersByTimeAsync(1);
+      await first;
+      expect(Object.keys(await runTick(h.gw, quiet))).toContain("sweep");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a tick whose process died frees its lock by itself within a minute", async () => {
+    const h = mk();
+    const now = h.clock.now();
+    await h.gw.once.claim("tick", now + 55, now, "dead-process");
+    expect(await runTick(h.gw, quiet)).toEqual({ skipped: "another tick is running" });
+    h.clock.advance(56);
+    expect(Object.keys(await runTick(h.gw, quiet))).toContain("sweep");
   });
 });
 

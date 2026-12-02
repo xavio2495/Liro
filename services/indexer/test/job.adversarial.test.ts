@@ -1,10 +1,10 @@
-import { MemoryOnce } from "@liro/service-kit";
+import { MemoryOnce, type Once } from "@liro/service-kit";
 import { describe, expect, it } from "vitest";
 import { type JobDeps, runJob } from "../src/job.js";
 import { MirrorError } from "../src/mirror.js";
 
 // Probes of the indexer job (dev-tester): what a run does when the copy disagrees, and how often it says so.
-function deps(over: Partial<JobDeps> = {}, once = new MemoryOnce()) {
+function deps(over: Partial<JobDeps> = {}, once: Once = new MemoryOnce()) {
   const meta = new Map<string, string>();
   const alerts: string[] = [];
   let now = 1_800_000_000;
@@ -64,7 +64,7 @@ describe("the job", () => {
   // JOB-1: the run knows nothing about the runs before it (its working store is in memory, the lock is released), so a copy that
   // stays in disagreement is told again by EVERY run: once a minute, until someone repairs it. The relay's budget for the
   // services' own alerts is 60 mails an hour: this one condition would spend all of it.
-  it.fails("a copy that stays in disagreement is told once an hour, not at every run", async () => {
+  it("a copy that stays in disagreement is told once an hour, not at every run", async () => {
     const once = new MemoryOnce();
     const alerts: string[] = [];
     for (let i = 0; i < 10; i++) {

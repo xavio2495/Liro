@@ -108,6 +108,19 @@ export function createApp(d: AppDeps): Hono {
     });
   const clientOf = (c: Context): ClientId =>
     resolveClient(peerOf(c), c.req.header("x-forwarded-for"), config.trustedCidrs);
+  let peersToLog = config.logPeers;
+  app.use("*", async (c, next) => {
+    if (peersToLog > 0 && d.log) {
+      peersToLog--;
+      const peer = peerOf(c) ?? "";
+      d.log("peer", {
+        peer,
+        xff: (c.req.header("x-forwarded-for") ?? "").slice(0, 200),
+        client: clientOf(c).key,
+      });
+    }
+    await next();
+  });
   /** Throttle for the cheap public endpoints. */
   const throttle = (c: Context): Promise<void> => guard.rate(clientOf(c));
   const origins = new Set(config.allowedOrigins);

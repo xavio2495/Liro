@@ -81,6 +81,8 @@ export interface Config {
   abuseSecret: string | null;
   /** `timers`: this process runs the sweeper, outbox and verifier itself. `tick`: an external scheduler calls the ops service instead (a host that scales to zero). */
   background: "timers" | "tick";
+  /** Log the socket peer, X-Forwarded-For and the resolved client of the first N requests (to learn a host's proxy range). */
+  logPeers: number;
   storage: StorageConfig;
   limits: {
     maxBlobBytes: number;
@@ -404,6 +406,7 @@ export function parseConfig(env: Env): Config {
     dataDir: read(env, "DATA_DIR") ?? "./data",
     databaseUrl: databaseUrl(env, profile),
     abuseSecret: abuseSecret(env, databaseUrl(env, profile) !== null),
+    logPeers: int(env, "LOG_PEERS", 0, 0, 100),
     background: ((): "timers" | "tick" => {
       const b = read(env, "BACKGROUND") ?? "timers";
       if (b !== "timers" && b !== "tick")

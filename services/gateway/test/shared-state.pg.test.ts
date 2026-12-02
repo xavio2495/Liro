@@ -80,7 +80,7 @@ describe("two instances over one Postgres", () => {
     const slow = {
       ...a.gw,
       sweepAll: async () => (await gate, { blobs: {}, documents: {} }),
-    } as typeof a.gw;
+    } as unknown as typeof a.gw;
     const first = runTick(slow, () => {});
     await new Promise((r) => setTimeout(r, 50));
     expect(await runTick(b.gw, () => {})).toEqual({ skipped: "another tick is running" });
@@ -99,7 +99,7 @@ describe("two instances over one Postgres", () => {
     const slow = {
       ...a.gw,
       sweepAll: async () => (await gate, { blobs: {}, documents: {} }),
-    } as typeof a.gw;
+    } as unknown as typeof a.gw;
     const first = runTick(slow, () => {});
     await new Promise((r) => setTimeout(r, 50));
     clock.advance(60); // the first tick's lock ran out; shared test clock moves both instances
@@ -111,13 +111,13 @@ describe("two instances over one Postgres", () => {
       ...b.gw,
       clock,
       sweepAll: async () => (await gate2, { blobs: {}, documents: {} }),
-    } as typeof b.gw;
+    } as unknown as typeof b.gw;
     const second = runTick(slow2, () => {});
     await new Promise((r) => setTimeout(r, 50));
     release(); // the first finishes late
     await first;
     // the second still holds the lock: a third tick is refused
-    expect(await runTick({ ...b.gw, clock } as typeof b.gw, () => {})).toEqual({
+    expect(await runTick({ ...b.gw, clock } as unknown as typeof b.gw, () => {})).toEqual({
       skipped: "another tick is running",
     });
     release2();

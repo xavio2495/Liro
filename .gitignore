@@ -13,3 +13,4 @@ contracts/cache/
 contracts/broadcast/
 contracts/lib/
 .personas/
+deploy/gcp/.state/

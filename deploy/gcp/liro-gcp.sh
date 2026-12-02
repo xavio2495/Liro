@@ -6,7 +6,8 @@
 #   deploy/gcp/liro-gcp.sh status               read-only: which of the resources exist
 #   deploy/gcp/liro-gcp.sh apply [--only a,b]   creates what is missing; asks you to type the project name first
 #
-# Steps, in order: apis registry accounts bucket hmac sql secrets build gateway ops indexer scheduler doctor web cors exports
+# Steps, in order: apis registry accounts bucket hmac sql secrets build gateway ops indexer scheduler doctor proxies web cors publish exports
+# The public services are deployed PRIVATE; only `publish` (after the doctor passed and the proxy range is set) opens them.
 #
 # Rules this script keeps: every gcloud call carries --project liro-testnet-2026 explicitly; it never runs `gcloud config set`
 # (your default project is not touched); secrets are generated here, go straight into Secret Manager and are never printed;
@@ -22,9 +23,11 @@ SA_GATEWAY=liro-gateway
 SA_INDEXER=liro-indexer
 SA_SCHEDULER=liro-scheduler
 SA_EXPORT=liro-export
+SA_OPS=liro-ops
+EXPORT_ROLE=liroSqlExport
 EXPORT_BUCKET="${PROJECT}-exports"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-STEPS=(apis registry accounts bucket hmac sql secrets build gateway ops indexer scheduler doctor web cors exports)
+STEPS=(apis registry accounts bucket hmac sql secrets build gateway ops indexer scheduler doctor proxies web cors publish exports)
 
 # the chain the services pin (diana testnet); from deploy/.env.services.example
 CHAIN_RPC_URLS="${CHAIN_RPC_URLS:-https://evm-testnet.qore.host}"
@@ -45,7 +48,7 @@ step_wanted() { [[ -z "${ONLY:-}" ]] || [[ ",$ONLY," == *",$1,"* ]]; }
 project_number() { gcloud projects describe "$PROJECT" --format='value(projectNumber)'; }
 sa_email() { echo "$1@${PROJECT}.iam.gserviceaccount.com"; }
 service_url() { echo "https://$1-$(project_number).${REGION}.run.app"; }   # the deterministic *.run.app name
-rand() { LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c "${1:-40}"; }
+rand() { openssl rand -hex "$(( ${1:-40} / 2 ))"; }   # hex is URL-safe in a database URL; no pipe, so no SIGPIPE under pipefail
 secret_exists() { g secrets describe "$1" >/dev/null 2>&1; }
 # creates a secret holding $2 if it does not exist yet (never rotates one that does)
 ensure_secret() {
@@ -70,7 +73,8 @@ Nothing below exists yet. "apply" creates it. Figures: USD per month, LIST price
  1  APIs                                      run, artifactregistry, cloudbuild, sqladmin, secretmanager, storage,    0
                                               iam, iamcredentials, logging, cloudscheduler
  2  Artifact Registry "liro"                  docker repo; 2 images, pinned by digest                                 ~0.1 (0.5 GB free)
- 3  Service accounts (4)                      liro-gateway, liro-indexer, liro-scheduler (invoker only), liro-export  0
+ 3  Service accounts (5)                      liro-gateway (public door), liro-ops (admin secret + takedown),         0
+                                              liro-indexer, liro-scheduler (invoker only), liro-export (one permission)
  4  GCS bucket gs://$BUCKET
                                               blobs only: uniform access, public access prevention, versioning OFF,   ~0.3 per 10 GB
                                               lifecycle: delete at daysSinceCustomTime>=367 (the class is carried     ~0.12 per GB downloaded
@@ -86,13 +90,14 @@ Nothing below exists yet. "apply" creates it. Figures: USD per month, LIST price
  8  Secret Manager (7 secrets)                hmac id+secret, 2 database URLs, abuse secret, admin secret, relay      ~0.2 (6 versions free)
                                               webhook secret (unused until the relay is hosted)
  9  Cloud Build (2 images)                    gateway, indexer; base image pinned by digest                           0 (free minutes; verify)
-10  Cloud Run service "liro-gateway"          PUBLIC. 1 vCPU / 512 MiB, billed per request, min 0, max 3. Background  ~1-3 (inside the free tier at
+10  Cloud Run service "liro-gateway"          Public only after the publish step. 1 vCPU / 512 MiB, per request,      ~1-3 (inside the free tier at
+                                              min 0, max 3. Background
                                               work off (BACKGROUND=tick). Limits, spent proofs of work and used       low traffic)
                                               receipts live in Postgres. First request after idle: ~2-4 s cold start.
 11  Cloud Run service "liro-gateway-ops"      NOT public: IAM invoker required (no allUsers). Same image, ops        ~1-3 (one ~3 s run a minute
                                               command: POST /v1/ops/tick (sweeper, verifier, outbox, anchor           is ~130k vCPU-s: near the
                                               reconcile) and the takedown (also signed with the admin secret).        free tier)
-12  Cloud Run service "liro-indexer"          PUBLIC read API, public chain data only. INDEXER_MODE=api, reads        ~0-1
+12  Cloud Run service "liro-indexer"          Read API (public after publish), public chain data only. INDEXER_MODE=api, reads  ~0-1
                                               Postgres, no chain access, min 0, max 2
 13  Cloud Run JOB "liro-indexer-job"          INDEXER_MODE=job: one catch-up run (restore from Postgres, ingest      ~2-3 (~10 s a run, once a
                                               until caught up or 50 s, copy back, exit). Lock: two runs never        minute: ~430k vCPU-s, free
@@ -100,7 +105,7 @@ Nothing below exists yet. "apply" creates it. Figures: USD per month, LIST price
 14  Cloud Scheduler (3 jobs)                  every minute: gateway tick (OIDC as liro-scheduler) and the indexer     0 (3 jobs free)
                                               job; monthly: database export to the exports bucket
 15  Cloud Run job "liro-gateway-doctor"       the gateway's doctor against the REAL bucket: presigned PUT/GET,        0
-                                              multipart, Range, write-once, CORS, custom-time class (run at apply)
+                                              multipart, Range, write-once, CORS, custom-time class. Must pass BEFORE the services are made public
 16  Cloud Run service "liro-web" (optional)   only when WEB_IMAGE is given (dev-2's static image)                      ~0 (scales to 0)
 17  Bucket CORS                               the web origin only, GET/PUT/HEAD, exposes ETag                          0
                                                                                                                        ---------
@@ -113,6 +118,12 @@ URLS (deterministic, no custom domain):
   web      https://liro-web-<PROJECT_NUMBER>.$REGION.run.app      (the gateway's ALLOWED_ORIGINS, the bucket CORS and VITE_LIRO_GATEWAY follow from these)
 
 NOTES THE APPROVER SHOULD KNOW
+  - ORDER: the gateway and the indexer API are deployed private (no allUsers). Then: the doctor runs against the real bucket; the
+    proxies step makes one request, reads the front end's address from the log and sets TRUSTED_PROXIES (so per-client limits see
+    the real caller); only then does the publish step grant allUsers, and it refuses if the doctor has not passed.
+  - The public gateway's service account cannot read the admin secret or run the takedown: those belong to liro-ops.
+  - The tick keeps its lock with a heartbeat (15 s) while it works, so ticks never overlap; a dead process frees it within 55 s.
+  - Database passwords are set through the Cloud SQL API from private temporary files, never on a command line.
   - Scale to zero means a cold start (about 2-4 s) on the first request after idle, for the gateway and the indexer API.
   - The gateway does no background work on its own: the scheduler calls the ops service once a minute. Expired blobs are removed,
     large uploads verified and the outbox delivered within about a minute, not within seconds.
@@ -136,7 +147,7 @@ status() {
   chk() { if "$@" >/dev/null 2>&1; then say "  yes  $LABEL"; else say "  no   $LABEL"; fi; }
   say "project $PROJECT, region $REGION"
   LABEL="registry $REPO";               chk g artifacts repositories describe "$REPO" --location="$REGION"
-  for sa in $SA_GATEWAY $SA_INDEXER $SA_SCHEDULER $SA_EXPORT; do
+  for sa in $SA_GATEWAY $SA_OPS $SA_INDEXER $SA_SCHEDULER $SA_EXPORT; do
     LABEL="service account $sa";        chk g iam service-accounts describe "$(sa_email "$sa")"
   done
   LABEL="bucket $BUCKET";               chk g storage buckets describe "gs://$BUCKET"
@@ -168,12 +179,12 @@ do_registry() {
 
 do_accounts() {
   say "[accounts]"
-  for sa in "$SA_GATEWAY" "$SA_INDEXER" "$SA_SCHEDULER" "$SA_EXPORT"; do
+  for sa in "$SA_GATEWAY" "$SA_OPS" "$SA_INDEXER" "$SA_SCHEDULER" "$SA_EXPORT"; do
     g iam service-accounts describe "$(sa_email "$sa")" >/dev/null 2>&1 \
       || g iam service-accounts create "$sa" --display-name="Liro $sa"
   done
   # Cloud SQL client for both; the bucket and secrets are bound per service in their own steps
-  for sa in "$SA_GATEWAY" "$SA_INDEXER"; do
+  for sa in "$SA_GATEWAY" "$SA_OPS" "$SA_INDEXER"; do
     g projects add-iam-policy-binding "$PROJECT" --member="serviceAccount:$(sa_email "$sa")" --role=roles/cloudsql.client --condition=None >/dev/null
   done
 }
@@ -185,18 +196,25 @@ do_bucket() {
   fi
   g storage buckets update "gs://$BUCKET" --no-versioning --lifecycle-file="$ROOT/deploy/gcp/lifecycle.json"
   # the gateway may read, write, delete and update objects in THIS bucket only
-  g storage buckets add-iam-policy-binding "gs://$BUCKET" --member="serviceAccount:$(sa_email $SA_GATEWAY)" --role=roles/storage.objectUser >/dev/null
+  for sa in $SA_GATEWAY $SA_OPS; do
+    g storage buckets add-iam-policy-binding "gs://$BUCKET" --member="serviceAccount:$(sa_email $sa)" --role=roles/storage.objectUser >/dev/null
+  done
 }
 
 do_hmac() {
   say "[hmac]"
-  if secret_exists liro-hmac-secret && secret_exists liro-hmac-access-id; then say "  exists"; return; fi
+  local a=0 b=0
+  secret_exists liro-hmac-access-id && a=1
+  secret_exists liro-hmac-secret && b=1
+  if [[ $a == 1 && $b == 1 ]]; then say "  exists"; return; fi
+  if [[ $a != $b ]]; then
+    say "  only one of liro-hmac-access-id and liro-hmac-secret exists (an earlier run stopped half way): remove both secrets and the key, then run this step again"
+    exit 1
+  fi
   local out
   out="$(g storage hmac create "$(sa_email $SA_GATEWAY)" --format=json)"
   ensure_secret liro-hmac-access-id "$(printf '%s' "$out" | python3 -c 'import json,sys; print(json.load(sys.stdin)["metadata"]["accessId"], end="")')"
   ensure_secret liro-hmac-secret "$(printf '%s' "$out" | python3 -c 'import json,sys; print(json.load(sys.stdin)["secret"], end="")')"
-  allow_secret liro-hmac-access-id $SA_GATEWAY
-  allow_secret liro-hmac-secret $SA_GATEWAY
   say "  a new HMAC key can take up to 60 seconds to become usable"
 }
 
@@ -207,6 +225,9 @@ do_sql() {
       --region="$REGION" --availability-type=zonal --storage-type=SSD --storage-size=10 --storage-auto-increase \
       --backup --backup-start-time=03:00 --retained-backups-count=7 --enable-point-in-time-recovery \
       --deletion-protection --ssl-mode=ENCRYPTED_ONLY
+  else
+    # an instance that already exists gets the same protections
+    g sql instances patch "$SQL_INSTANCE" --deletion-protection --enable-point-in-time-recovery --backup-start-time=03:00 --quiet
   fi
   for db in liro_gateway liro_indexer; do
     g sql databases describe "$db" --instance="$SQL_INSTANCE" >/dev/null 2>&1 || g sql databases create "$db" --instance="$SQL_INSTANCE"
@@ -215,29 +236,39 @@ do_sql() {
 
 sql_conn() { g sql instances describe "$SQL_INSTANCE" --format='value(connectionName)'; }
 
+# Sets a database user's password through the Cloud SQL API with the body and the token in private temporary files, so the
+# password is never on a command line (where `ps` would show it).
+sql_user_set() { # user password
+  local user="$1" pw="$2" hdr body method="POST" url
+  hdr="$(mktemp)"; body="$(mktemp)"
+  printf 'Authorization: Bearer %s\nContent-Type: application/json\n' "$(gcloud auth print-access-token)" >"$hdr"
+  printf '%s' "$pw" | python3 -c 'import json,sys; print(json.dumps({"name": sys.argv[1], "password": sys.stdin.read()}))' "$user" >"$body"
+  url="https://sqladmin.googleapis.com/v1/projects/$PROJECT/instances/$SQL_INSTANCE/users"
+  if g sql users describe "$user" --instance="$SQL_INSTANCE" >/dev/null 2>&1; then method=PUT; url="$url?name=$user"; fi
+  curl -fsS -X "$method" -H @"$hdr" --data-binary @"$body" "$url" >/dev/null
+  rm -f "$hdr" "$body"
+}
+
 do_secrets() {
   say "[secrets]"
   local conn; conn="$(sql_conn)"
-  for pair in "gateway:liro_gateway:liro-db-url-gateway:$SA_GATEWAY" "indexer:liro_indexer:liro-db-url-indexer:$SA_INDEXER"; do
-    IFS=: read -r user db secret sa <<<"$pair"
+  for pair in "gateway:liro_gateway:liro-db-url-gateway" "indexer:liro_indexer:liro-db-url-indexer"; do
+    IFS=: read -r user db secret <<<"$pair"
     if secret_exists "$secret"; then say "  $secret: exists"; else
       local pw; pw="$(rand 40)"
-      if g sql users describe "$user" --instance="$SQL_INSTANCE" >/dev/null 2>&1; then
-        g sql users set-password "$user" --instance="$SQL_INSTANCE" --password="$pw" >/dev/null
-      else
-        g sql users create "$user" --instance="$SQL_INSTANCE" --password="$pw" >/dev/null
-      fi
+      sql_user_set "$user" "$pw"
       ensure_secret "$secret" "postgres://${user}:${pw}@/${db}?host=/cloudsql/${conn}"
     fi
-    allow_secret "$secret" "$sa"
   done
   ensure_secret liro-abuse-secret "$(rand 48)"
-  allow_secret liro-abuse-secret $SA_GATEWAY
   ensure_secret liro-admin-secret "$(rand 48)"
-  allow_secret liro-admin-secret $SA_GATEWAY
   ensure_secret liro-relay-webhook-secret "$(rand 48)"
-  allow_secret liro-hmac-access-id $SA_GATEWAY
-  allow_secret liro-hmac-secret $SA_GATEWAY
+  # who may read what: the public gateway cannot read the admin secret; only ops can; the indexer reads only its own database
+  for sa in $SA_GATEWAY $SA_OPS; do
+    for sec in liro-db-url-gateway liro-abuse-secret liro-hmac-access-id liro-hmac-secret; do allow_secret "$sec" "$sa"; done
+  done
+  allow_secret liro-admin-secret $SA_OPS
+  allow_secret liro-db-url-indexer $SA_INDEXER
 }
 
 BASE_REF=""
@@ -279,18 +310,22 @@ common_env() {
   echo "LIRO_PROFILE=production@CHAIN_RPC_URLS=$CHAIN_RPC_URLS@CHAIN_ID=$CHAIN_ID@ROOMS_ADDRESS=$ROOMS_ADDRESS@ROOMS_CODE_HASHES=$ROOMS_CODE_HASHES@NETWORK_ID=$NETWORK_ID"
 }
 
+trusted_env() { # the proxy range learned by the proxies step, if there is one
+  [[ -s "$STATE/trusted_proxies" ]] && printf '@TRUSTED_PROXIES=%s' "$(cat "$STATE/trusted_proxies")" || true
+}
+
 do_gateway() {
-  say "[gateway] public, request-based, scales to zero"
+  say "[gateway] request-based, scales to zero, deployed PRIVATE (no allUsers until the publish step)"
+  mkdir -p "$STATE"
   local img; img="$(cat "$STATE/liro-gateway.image")"
   local self; self="$(service_url liro-gateway)"
-  # TRUSTED_PROXIES: Cloud Run's front end sets X-Forwarded-For. The peer addresses it connects from are NOT documented: after the
-  # first deploy, read the real peer from the first request's log and set TRUSTED_PROXIES to exactly that range (until then the
-  # per-client limits see every caller as the proxy).
+  # TRUSTED_PROXIES: Cloud Run's front end sets X-Forwarded-For; the peer addresses it connects from are not documented. LOG_PEERS=5
+  # makes the gateway log the peer of its first five requests, and the proxies step reads them and sets the range.
   g run deploy liro-gateway --region="$REGION" --image="$img" --service-account="$(sa_email $SA_GATEWAY)" \
-    --allow-unauthenticated --ingress=all --port=8080 --cpu=1 --memory=512Mi --cpu-throttling \
+    --no-allow-unauthenticated --ingress=all --port=8080 --cpu=1 --memory=512Mi --cpu-throttling \
     --min-instances=0 --max-instances=3 --concurrency=80 --timeout=300 \
     --add-cloudsql-instances="$(sql_conn)" \
-    --set-env-vars="^@^$(common_env)@HOST=0.0.0.0@PUBLIC_BASE_URL=$self@ALLOWED_ORIGINS=$(web_origin)@$(storage_env)@BACKGROUND=tick@METRICS_ADDR=127.0.0.1:9464@MAX_TOTAL_BYTES=21474836480" \
+    --set-env-vars="^@^$(common_env)@HOST=0.0.0.0@PUBLIC_BASE_URL=$self@ALLOWED_ORIGINS=$(web_origin)@$(storage_env)@BACKGROUND=tick@METRICS_ADDR=127.0.0.1:9464@MAX_TOTAL_BYTES=21474836480@LOG_PEERS=5$(trusted_env)" \
     --set-secrets="S3_ACCESS_KEY_ID=liro-hmac-access-id:latest,S3_SECRET_ACCESS_KEY=liro-hmac-secret:latest,DATABASE_URL=liro-db-url-gateway:latest,ABUSE_SECRET=liro-abuse-secret:latest"
 }
 
@@ -302,9 +337,9 @@ storage_env() {
 do_ops() {
   say "[ops] the gateway's second door: tick and takedown, IAM only (no allUsers)"
   local img; img="$(cat "$STATE/liro-gateway.image")"
-  g run deploy liro-gateway-ops --region="$REGION" --image="$img" --service-account="$(sa_email $SA_GATEWAY)" \
+  g run deploy liro-gateway-ops --region="$REGION" --image="$img" --service-account="$(sa_email $SA_OPS)" \
     --no-allow-unauthenticated --ingress=all --port=8080 --cpu=1 --memory=512Mi --cpu-throttling \
-    --min-instances=0 --max-instances=1 --concurrency=4 --timeout=900 \
+    --min-instances=0 --max-instances=1 --concurrency=4 --timeout=3600 \
     --command=node --args=dist/main.js,ops \
     --add-cloudsql-instances="$(sql_conn)" \
     --set-env-vars="^@^$(common_env)@HOST=0.0.0.0@PUBLIC_BASE_URL=$(service_url liro-gateway)@ALLOWED_ORIGINS=$(web_origin)@$(storage_env)@BACKGROUND=tick" \
@@ -320,11 +355,11 @@ do_ops() {
 }
 
 do_indexer() {
-  say "[indexer] the read API (public, scales to zero) and the catch-up job"
+  say "[indexer] the read API (scales to zero; private until the publish step) and the catch-up job"
   local img; img="$(cat "$STATE/liro-indexer.image")"
   local env; env="$(common_env)@START_BLOCK=$START_BLOCK@KEYSTATUS_ADDRESS=$KEYSTATUS_ADDRESS@KEYSTATUS_CODE_HASHES=$KEYSTATUS_CODE_HASHES@KEYSTATUS_START_BLOCK=$KEYSTATUS_START_BLOCK@QORE_REST=$QORE_REST@DATA_DIR=/tmp"
   g run deploy liro-indexer --region="$REGION" --image="$img" --service-account="$(sa_email $SA_INDEXER)" \
-    --allow-unauthenticated --ingress=all --port=8080 --cpu=1 --memory=512Mi --cpu-throttling \
+    --no-allow-unauthenticated --ingress=all --port=8080 --cpu=1 --memory=512Mi --cpu-throttling \
     --min-instances=0 --max-instances=2 --concurrency=80 --timeout=60 \
     --add-cloudsql-instances="$(sql_conn)" \
     --set-env-vars="^@^$env@HOST=0.0.0.0@INDEXER_MODE=api" \
@@ -341,9 +376,16 @@ do_indexer() {
 do_scheduler() {
   say "[scheduler] the gateway tick and the indexer run, every minute"
   local ops; ops="$(service_url liro-gateway-ops)"
+  # the scheduler's own service agent must be able to act as the accounts it signs requests with
+  gcloud beta services identity create --service=cloudscheduler.googleapis.com --project "$PROJECT" >/dev/null 2>&1 || true
+  local agent; agent="service-$(project_number)@gcp-sa-cloudscheduler.iam.gserviceaccount.com"
+  for sa in $SA_SCHEDULER $SA_EXPORT; do
+    g iam service-accounts add-iam-policy-binding "$(sa_email $sa)" --member="serviceAccount:$agent" --role=roles/iam.serviceAccountTokenCreator >/dev/null \
+      || say "  note: could not bind the scheduler agent on $sa (it may not exist yet): re-run the scheduler step"
+  done
   g run jobs add-iam-policy-binding liro-indexer-job --region="$REGION" \
     --member="serviceAccount:$(sa_email $SA_SCHEDULER)" --role=roles/run.invoker >/dev/null
-  upsert_scheduler liro-gateway-tick "* * * * *" "$ops/v1/ops/tick" --oidc-service-account-email="$(sa_email $SA_SCHEDULER)" --oidc-token-audience="$ops" --attempt-deadline=300s
+  upsert_scheduler liro-gateway-tick "* * * * *" "$ops/v1/ops/tick" --oidc-service-account-email="$(sa_email $SA_SCHEDULER)" --oidc-token-audience="$ops" --attempt-deadline=1800s
   upsert_scheduler liro-indexer-run "* * * * *" \
     "https://run.googleapis.com/v2/projects/$PROJECT/locations/$REGION/jobs/liro-indexer-job:run" \
     --oauth-service-account-email="$(sa_email $SA_SCHEDULER)" --attempt-deadline=60s
@@ -367,7 +409,10 @@ do_exports() {
   # the database's own service account writes the export
   local sqlsa; sqlsa="$(g sql instances describe "$SQL_INSTANCE" --format='value(serviceAccountEmailAddress)')"
   g storage buckets add-iam-policy-binding "gs://$EXPORT_BUCKET" --member="serviceAccount:$sqlsa" --role=roles/storage.objectCreator >/dev/null
-  g projects add-iam-policy-binding "$PROJECT" --member="serviceAccount:$(sa_email $SA_EXPORT)" --role=roles/cloudsql.editor --condition=None >/dev/null
+  # least privilege: a role with the one permission an export needs, not roles/cloudsql.editor
+  g iam roles describe "$EXPORT_ROLE" >/dev/null 2>&1 \
+    || g iam roles create "$EXPORT_ROLE" --title="Liro database export" --permissions=cloudsql.instances.export --stage=GA
+  g projects add-iam-policy-binding "$PROJECT" --member="serviceAccount:$(sa_email $SA_EXPORT)" --role="projects/$PROJECT/roles/$EXPORT_ROLE" --condition=None >/dev/null
   # on the 1st of each month: a plain SQL export (public chain data only) of the indexer database
   local body; body="{\"exportContext\":{\"fileType\":\"SQL\",\"uri\":\"gs://$EXPORT_BUCKET/indexer-monthly.sql.gz\",\"databases\":[\"liro_indexer\"]}}"
   upsert_scheduler liro-db-export "0 3 1 * *" "https://sqladmin.googleapis.com/v1/projects/$PROJECT/instances/$SQL_INSTANCE/export" \
@@ -384,9 +429,52 @@ do_doctor() {
     --command=node --args=dist/main.js,doctor --max-retries=0 --task-timeout=300 --cpu=1 --memory=512Mi \
     --set-env-vars="^@^$(common_env)@PUBLIC_BASE_URL=$(service_url liro-gateway)@ALLOWED_ORIGINS=$(web_origin)@$(storage_env)" \
     --set-secrets="S3_ACCESS_KEY_ID=liro-hmac-access-id:latest,S3_SECRET_ACCESS_KEY=liro-hmac-secret:latest"
-  g run jobs execute liro-gateway-doctor --region="$REGION" --wait || true
+  rm -f "$STATE/doctor.ok"
+  local ok=0
+  g run jobs execute liro-gateway-doctor --region="$REGION" --wait && ok=1
   g logging read 'resource.type="cloud_run_job" AND resource.labels.job_name="liro-gateway-doctor"' --limit=60 --freshness=15m \
-    --format='value(textPayload)' | tac
+    --format='value(textPayload)' | tac || true
+  if [[ $ok == 1 ]]; then date -u +%FT%TZ >"$STATE/doctor.ok"; say "  the doctor passed"; else say "  the doctor FAILED: nothing is published (read the lines above)"; exit 1; fi
+}
+
+do_proxies() {
+  say "[proxies] learn Cloud Run's front-end address range from one request, set TRUSTED_PROXIES, redeploy"
+  mkdir -p "$STATE"
+  local url; url="$(service_url liro-gateway)"
+  curl -fsS -o /dev/null -H "Authorization: Bearer $(gcloud auth print-identity-token)" "$url/v1/config"
+  sleep 8
+  local peer
+  peer="$(g logging read 'resource.type="cloud_run_revision" AND resource.labels.service_name="liro-gateway" AND jsonPayload.event="peer"' \
+    --limit=1 --freshness=10m --format='value(jsonPayload.peer)')"
+  if [[ -z "$peer" ]]; then say "  no peer line in the log yet: run this step again in a minute"; exit 1; fi
+  local cidr
+  cidr="$(python3 - "$peer" <<'PY'
+import ipaddress, sys
+ip = ipaddress.ip_address(sys.argv[1].split('%')[0])
+net = ipaddress.ip_network(f"{ip}/{24 if ip.version == 4 else 64}", strict=False)
+print(net, end="")
+PY
+)"
+  say "  the front end connects from $peer: trusting $cidr"
+  printf '%s' "$cidr" >"$STATE/trusted_proxies"
+  do_gateway
+  curl -fsS -o /dev/null -H "Authorization: Bearer $(gcloud auth print-identity-token)" "$url/v1/config"
+  sleep 8
+  local line
+  line="$(g logging read 'resource.type="cloud_run_revision" AND resource.labels.service_name="liro-gateway" AND jsonPayload.event="peer"' \
+    --limit=1 --freshness=3m --format='value(jsonPayload.peer,jsonPayload.client)')"
+  say "  after the change: peer and resolved client: $line"
+  say "  CHECK: the client must be your own address, not the peer; if it equals the peer the range is wrong and the limits count every caller as one"
+}
+
+do_publish() {
+  say "[publish] open the public services (allUsers invoker): only after the doctor passed and the proxy range is set"
+  [[ -s "$STATE/doctor.ok" ]] || { say "  refused: the doctor has not passed (run the doctor step)"; exit 1; }
+  [[ -s "$STATE/trusted_proxies" ]] || { say "  refused: the proxy range is not set (run the proxies step)"; exit 1; }
+  for svc in liro-gateway liro-indexer; do
+    g run services add-iam-policy-binding "$svc" --region="$REGION" --member=allUsers --role=roles/run.invoker >/dev/null
+    say "  $svc is public: $(service_url "$svc")"
+  done
 }
 
 do_web() {

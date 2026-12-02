@@ -23,6 +23,8 @@ export interface Once {
    * that overran its time must not free the mark of the run that took over.
    */
   release(key: string, holder?: string): Promise<void>;
+  /** Moves the end of a mark this holder still holds (a heartbeat); false when it is no longer this holder's. */
+  extend(key: string, until: number, holder: string): Promise<boolean>;
   gc(now: number): Promise<void>;
 }
 
@@ -58,6 +60,12 @@ export class MemoryOnce implements Once {
   async release(key: string, holder?: string) {
     if (holder !== undefined && this.m.get(key)?.holder !== holder) return;
     this.m.delete(key);
+  }
+  async extend(key: string, until: number, holder: string) {
+    const cur = this.m.get(key);
+    if (!cur || cur.holder !== holder) return false;
+    cur.until = until;
+    return true;
   }
   async gc(now: number) {
     for (const [k, v] of this.m) if (v.until <= now) this.m.delete(k);
@@ -114,6 +122,16 @@ export class PgOnce implements Once {
   async release(key: string, holder?: string) {
     if (holder === undefined) await this.sql.run("DELETE FROM once_marks WHERE key = ?", [key]);
     else await this.sql.run("DELETE FROM once_marks WHERE key = ? AND holder = ?", [key, holder]);
+  }
+
+  async extend(key: string, until: number, holder: string) {
+    return (
+      (await this.sql.run("UPDATE once_marks SET until = ? WHERE key = ? AND holder = ?", [
+        until,
+        key,
+        holder,
+      ])) > 0
+    );
   }
 
   async gc(now: number) {

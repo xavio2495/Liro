@@ -12,6 +12,8 @@ const LOCK = "indexer-job";
 const LOCK_SECONDS = 300;
 /** The identity and stored-data checks call the chain's node several times: not on every run. */
 const AUDIT_EVERY_SECONDS = 600;
+/** The same alert is sent at most this often. */
+const ALERT_EVERY_SECONDS = 3600;
 
 class StaleView extends Error {}
 
@@ -60,7 +62,17 @@ export async function runJob(d: JobDeps): Promise<number> {
   } catch (e) {
     if (e instanceof MirrorError) {
       d.log("mirror_mismatch", { error: safeMessage(e, 200) });
-      await d.alert?.(e.kind, safeMessage(e, 200)).catch(() => {});
+      // a copy that stays in disagreement fails every run: the operator is told once an hour, not once a minute
+      if (
+        d.alert &&
+        (await once.claim(
+          `alert:${e.kind}`,
+          d.nowSeconds() + ALERT_EVERY_SECONDS,
+          d.nowSeconds(),
+          d.holder,
+        ))
+      )
+        await d.alert(e.kind, safeMessage(e, 200)).catch(() => {});
     } else if (e instanceof StaleView) {
       // a newer run has already stored more than this one saw: nothing was written, the next run starts from the copy
       d.log("job_stale", { why: "the copy is ahead of this run" });

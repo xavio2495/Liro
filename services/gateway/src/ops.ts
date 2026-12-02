@@ -9,8 +9,9 @@ import type { createGateway } from "./gateway.js";
 type Gateway = ReturnType<typeof createGateway>;
 type Log = (event: string, fields?: Record<string, string | number>) => void;
 
-/** How long one tick may hold the lock: a second tick that starts inside this time does nothing. */
+/** How long one tick's lock lasts without a heartbeat: a second tick that starts inside this time does nothing. */
 const TICK_LOCK_SECONDS = 55;
+const TICK_BEAT_SECONDS = 15;
 
 export async function runTick(
   gw: Pick<Gateway, "sweepAll" | "deliver" | "service" | "receiptForwarder" | "once" | "clock">,
@@ -21,6 +22,11 @@ export async function runTick(
   const me = randomId();
   if (!(await gw.once.claim("tick", now + TICK_LOCK_SECONDS, now, me)))
     return { skipped: "another tick is running" };
+  // a heartbeat: while the tick works (a large file's hash can take minutes) its lock is pushed forward; if the process dies
+  // the lock runs out on its own within TICK_LOCK_SECONDS
+  const beat = setInterval(() => {
+    gw.once.extend("tick", gw.clock.now() + TICK_LOCK_SECONDS, me).catch(() => {});
+  }, TICK_BEAT_SECONDS * 1000);
   const out: Record<string, unknown> = {};
   const attempt = async (name: string, fn: () => Promise<unknown>): Promise<void> => {
     try {
@@ -37,6 +43,7 @@ export async function runTick(
     if (gw.receiptForwarder)
       await attempt("receipts", () => gw.receiptForwarder?.flush() ?? Promise.resolve());
   } finally {
+    clearInterval(beat);
     await gw.once.release("tick", me);
   }
   return out;
