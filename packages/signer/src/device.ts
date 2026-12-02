@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { v2 } from "@liro/envelope";
 import { SignerError } from "./config.js";
 import type { Identity } from "./keys.js";
@@ -63,6 +64,16 @@ function capsMask(capabilities: readonly Capability[]): number {
   return mask;
 }
 
+/**
+ * A short, comparable name for a key or a card hash: the first 16 hex characters of SHA-256 in two groups of eight. A
+ * device shows the same string for its own keys, so the person can check that the key being certified is the one in
+ * their hand and not one a web page substituted under a name they expect.
+ */
+export function shortFingerprint(bytes: Uint8Array): string {
+  const h = createHash("sha256").update(bytes).digest("hex");
+  return `${h.slice(0, 8)} ${h.slice(8, 16)}`;
+}
+
 /** Terminal lines for a card (SPEC-BRIDGE §4.3): `sign-manifest` is highlighted because it lets the device sign as the account. */
 export function describeDeviceCard(c: v2.DeviceCard): string[] {
   const names = (Object.keys(CAP_BIT) as Capability[]).filter((k) => c.caps & CAP_BIT[k]);
@@ -71,7 +82,14 @@ export function describeDeviceCard(c: v2.DeviceCard): string[] {
     `device        ${hex(c.deviceId)}${c.displayName ? ` (${escapeControl(c.displayName)})` : ""}`,
     `can           ${names.join(", ")}`,
     `valid until   ${new Date(Number(c.expiresAt) * 1000).toISOString()}`,
+    `chat key      ${shortFingerprint(c.mlsSigKey)}`,
+    `receipt key   ${shortFingerprint(c.receiptKey)}`,
   ];
+  if (c.manifestKey.length > 0) {
+    lines.push(
+      `MANIFEST KEY  ${shortFingerprint(c.manifestKey)}  (the key that signs documents as you)`,
+    );
+  }
   if (c.caps & v2.CAPS.signManifest) {
     lines.push(
       "!! SIGN-MANIFEST: this device will be able to sign documents AS YOU until the card expires",
@@ -286,11 +304,12 @@ export function prepareDeviceList(
     `list number   ${req.seq}`,
     `valid until   ${new Date(Number(body.validUntil) * 1000).toISOString()}`,
     `devices       ${hashes.length}`,
-    ...[...seen.values()].flatMap((c) =>
-      describeDeviceCard(c)
+    ...[...seen.entries()].flatMap(([h, c]) => [
+      ...describeDeviceCard(c)
         .slice(1, 3)
         .map((l) => `  ${l}`),
-    ),
+      `  card          ${shortFingerprint(Uint8Array.from(Buffer.from(h, "hex")))}`,
+    ]),
   ];
   if (anySigns) {
     summary.push(

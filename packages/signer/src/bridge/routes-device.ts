@@ -21,6 +21,9 @@ import {
  * The terminal shows what the signer itself derived from the finished card or list (sign-manifest highlighted), and the
  * counter that makes the object unrepeatable is SAVED before the signature is returned.
  */
+/** the most a list number may rise in one signing */
+export const MAX_LIST_JUMP = 100n;
+
 const CAPS = new Set<string>(["chat", "receipts", "sign-manifest"]);
 
 export const certifyDevice: KeyRoute = {
@@ -69,8 +72,16 @@ export const signDeviceList: KeyRoute = {
     }
     // each card travels as base64url; the signer decodes and verifies every one itself
     const bytes = cards.map((c) => reqBytes({ card: c }, "card"));
-    const seq = reqBigint(b, "seq");
     const last = BigInt(await ctx.ks.counter("deviceListSeq"));
+    // the list number is the signer's to keep honest: the page may name it, but only a small step above the last. One yes
+    // to a huge number would use the counter up for ever and no list could ever be signed again.
+    const seq = b.seq === undefined ? last + 1n : reqBigint(b, "seq");
+    if (seq > last + MAX_LIST_JUMP) {
+      throw new SignerError(
+        "BAD_PARAMS",
+        `a list number is at most ${MAX_LIST_JUMP} above the last one (${last}); omit it to use ${last + 1n}`,
+      );
+    }
     const prepared = prepareDeviceList(
       ctx.id,
       {
@@ -88,7 +99,7 @@ export const signDeviceList: KeyRoute = {
       throw new SignerError("BAD_PARAMS", "seq is too large");
     await ctx.ks.advanceCounter("deviceListSeq", Number(seq)); // saved BEFORE the signature leaves; never lowered
     const out = prepared.sign();
-    return { list: b64u(out.bytes) };
+    return { list: b64u(out.bytes), seq: seq.toString() };
   },
 };
 

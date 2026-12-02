@@ -118,10 +118,7 @@ describe("certify-device", () => {
     expect(r.counters.cardSeq).toBe(0);
   });
 
-  // KNOWN GAP (reported to dev-1): the one thing a manifest-signing certificate gives away is "this key may sign as you",
-  // but the terminal shows no fingerprint of that key, so a page can put its own key under a name the user expects and the
-  // user cannot compare it with what the device shows.
-  it.fails("the prompt for a manifest-signing device shows a fingerprint of the key being certified", async () => {
+  it("the prompt for a manifest-signing device shows a fingerprint of the key being certified", async () => {
     const r = await ctxOf();
     await certifyDevice.run(
       r.ctx,
@@ -155,9 +152,7 @@ describe("sign-device-list", () => {
     expect(r.counters.deviceListSeq).toBe(5);
   });
 
-  // KNOWN GAP (reported to dev-1): the page chooses the list number. One yes to "list number 9007199254740991" uses up the
-  // counter for good: no later list can ever be signed for this account. The signer can pick last+1 or refuse a big jump.
-  it.fails("a list number that jumps far above the last one is refused", async () => {
+  it("a list number that jumps far above the last one is refused", async () => {
     const r = await ctxOf({ counters: { deviceListSeq: 4 } });
     const out = await code(listWith(r, String(Number.MAX_SAFE_INTEGER - 1)));
     expect(out).not.toBe("ok");
@@ -177,9 +172,7 @@ describe("sign-device-list", () => {
 });
 
 describe("the terminal: back-to-back prompts", () => {
-  // KNOWN GAP (reported to dev-1): prompts are queued and the next one opens the instant the previous one ends. A "y" the
-  // user typed for a prompt that had just timed out is read as the answer to the NEXT one, which may be another request.
-  it.fails("an answer typed right after a new prompt opens does not approve it", async () => {
+  it("an answer typed right after a new prompt opens does not approve it", async () => {
     const input = new PassThrough();
     const output = new PassThrough();
     const t = new Terminal({ input, output }, 60);

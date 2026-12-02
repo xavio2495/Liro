@@ -10,6 +10,8 @@ import type { BridgeUi } from "./server.js";
  * quit). Input and output are injected so the tests can play the user.
  */
 export const PROMPT_TIMEOUT_MS = 120_000;
+/** a "y" typed for a prompt that just timed out must not answer the next one: a quiet gap in which input is discarded */
+export const PROMPT_GAP_MS = 1_500;
 
 export interface TerminalCommands {
   sessions(): Array<{ id: string; origin: string; createdAt: number; expiresAt: number }>;
@@ -37,11 +39,15 @@ export class Terminal implements BridgeUi {
   private rl: Interface;
   private waiting: Waiting | undefined;
   private queue: Promise<unknown> = Promise.resolve();
+  private quiet = false;
+  private lastEnd = 0;
   commands: TerminalCommands | undefined;
 
   constructor(
     private readonly io: { input: Readable; output: Writable },
     private readonly promptTimeoutMs = PROMPT_TIMEOUT_MS,
+    /** quiet time between one prompt and the next: input typed in it answers neither */
+    private readonly gapMs = PROMPT_GAP_MS,
   ) {
     this.rl = createInterface({ input: io.input, output: io.output, terminal: false });
     this.rl.on("line", (line) => this.onLine(line));
@@ -52,6 +58,7 @@ export class Terminal implements BridgeUi {
   }
 
   private onLine(raw: string): void {
+    if (this.quiet) return; // typed in the gap between two prompts: it answers neither
     const line = raw.trim();
     if (this.waiting) {
       const w = this.waiting;
@@ -99,8 +106,15 @@ export class Terminal implements BridgeUi {
 
   /** One line of input with a timeout (undefined). Prompts queue: only one is open at a time. */
   private read(question: string): Promise<string | undefined> {
-    const run = () =>
-      new Promise<string | undefined>((resolve) => {
+    const run = async (): Promise<string | undefined> => {
+      // a prompt that opens right after another ended waits out a short quiet gap, discarding whatever is typed in it
+      const wait = this.lastEnd + this.gapMs - Date.now();
+      if (this.lastEnd > 0 && wait > 0) {
+        this.quiet = true;
+        await new Promise((r) => setTimeout(r, wait));
+        this.quiet = false;
+      }
+      const answer = await new Promise<string | undefined>((resolve) => {
         this.print(question);
         const timer = setTimeout(() => {
           this.waiting = undefined;
@@ -109,6 +123,9 @@ export class Terminal implements BridgeUi {
         }, this.promptTimeoutMs);
         this.waiting = { resolve, timer };
       });
+      this.lastEnd = Date.now();
+      return answer;
+    };
     const next = this.queue.then(run, run);
     this.queue = next.catch(() => undefined);
     return next;

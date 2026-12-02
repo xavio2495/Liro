@@ -25,7 +25,7 @@ function term(timeoutMs = 60) {
   const output = new PassThrough();
   let text = "";
   output.on("data", (d) => (text += d.toString()));
-  const t = new Terminal({ input, output }, timeoutMs);
+  const t = new Terminal({ input, output }, timeoutMs, 0);
   return { t, type: (s: string) => input.write(`${s}\n`), out: () => text };
 }
 

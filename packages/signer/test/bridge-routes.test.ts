@@ -354,16 +354,16 @@ describe("sign-device-list", () => {
     const s = await pair();
     const sm = await card(s, 14, { capabilities: ["sign-manifest"], manifestKey: b64u(dsa()) });
     const long = await s.send("/v2/sign-device-list", {
-      seq: "1000",
       cards: [sm],
       validForSeconds: "172800",
     });
     expect(long.res.status).toBe(400);
-    const r = await s.send("/v2/sign-device-list", { seq: "1001", cards: [sm] });
+    const r = await s.send("/v2/sign-device-list", { cards: [sm] });
     expect(r.res.status, r.res.text).toBe(200);
     expect(ui.shown.at(-1)?.lines.join("\n")).toMatch(/SIGN DOCUMENTS AS YOU/);
     const list = v2.decodeDeviceList(unb64u(r.json().result.list));
     expect(list.validUntil - list.issuedAt).toBe(86_400n);
+    expect(r.json().result.seq).toBe(list.seq.toString()); // the page learns the number the signer chose
   });
 });
 
