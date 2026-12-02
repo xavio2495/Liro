@@ -1,5 +1,13 @@
 import { liroKeyStatusAbi, liroRoomsAbi } from "@liro/abi";
-import { custom, decodeFunctionData, encodeFunctionResult, type Hex, keccak256 } from "viem";
+import {
+  custom,
+  decodeFunctionData,
+  encodeAbiParameters,
+  encodeEventTopics,
+  encodeFunctionResult,
+  type Hex,
+  keccak256,
+} from "viem";
 import { describe, expect, it } from "vitest";
 import {
   ChainIdentityError,
@@ -308,5 +316,69 @@ describe("the V2 views beyond the access checks", () => {
     await expect(reader(mk(), { codeHashes: undefined }).verifyIdentity()).rejects.toThrow(
       /pinned/,
     );
+  });
+});
+
+describe("finding a receipts anchor on chain", () => {
+  const root = `0x${"9".repeat(64)}` as Hex;
+  const log = (o: { root?: Hex; count?: number; from?: bigint } = {}) => ({
+    address: ADDR,
+    topics: encodeEventTopics({
+      abi: liroRoomsAbi,
+      eventName: "ReceiptsAnchored",
+      args: { roomId: `0x${ROOM}` },
+    }),
+    data: encodeAbiParameters(
+      [{ type: "bytes32" }, { type: "uint32" }, { type: "uint64" }, { type: "uint64" }],
+      [o.root ?? root, o.count ?? 3, o.from ?? 100n, 200n],
+    ),
+    blockNumber: "0x2a",
+    blockHash: `0x${"b".repeat(64)}`,
+    transactionHash: `0x${"c".repeat(64)}`,
+    transactionIndex: "0x0",
+    logIndex: "0x0",
+    removed: false,
+  });
+  const mk = (logs: ReturnType<typeof log>[], head = 100) =>
+    custom({
+      async request({ method }: { method: string }) {
+        if (method === "eth_blockNumber") return `0x${head.toString(16)}`;
+        if (method === "eth_getLogs") return logs;
+        throw new Error(`unexpected ${method}`);
+      },
+    });
+  const want = { root: root.slice(2), count: 3, fromTs: 100n, toTs: 200n };
+
+  it("finds the exact batch, and not one with another root, count or window", async () => {
+    const r = new ViemChainReader({ address: ADDR, transports: [mk([log()])] });
+    expect(await r.findReceiptsAnchored(ROOM, 0n, want)).toEqual({
+      txHash: `0x${"c".repeat(64)}`,
+      block: 42,
+    });
+    expect(await r.findReceiptsAnchored(ROOM, 0n, { ...want, count: 4 })).toBeNull();
+    expect(await r.findReceiptsAnchored(ROOM, 0n, { ...want, fromTs: 101n })).toBeNull();
+    expect(await r.findReceiptsAnchored(ROOM, 0n, { ...want, root: "8".repeat(64) })).toBeNull();
+  });
+
+  it("refuses an answer the endpoints do not agree on", async () => {
+    const r = new ViemChainReader({
+      address: ADDR,
+      transports: [mk([log()]), mk([])],
+    });
+    await expect(r.findReceiptsAnchored(ROOM, 0n, want)).rejects.toThrow(/disagree/);
+  });
+
+  it("reads long ranges in pieces", async () => {
+    let calls = 0;
+    const t = custom({
+      async request({ method }: { method: string }) {
+        if (method === "eth_blockNumber") return "0x7530"; // 30000
+        calls++;
+        return [];
+      },
+    });
+    const r = new ViemChainReader({ address: ADDR, transports: [t] });
+    expect(await r.findReceiptsAnchored(ROOM, 0n, want)).toBeNull();
+    expect(calls).toBe(4);
   });
 });

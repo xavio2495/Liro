@@ -11,6 +11,7 @@ import {
   type Abi,
   type Address,
   createPublicClient,
+  getAbiItem,
   type Hex,
   http,
   keccak256,
@@ -190,6 +191,56 @@ export class ViemChainReader implements ChainReader {
       BigInt(epoch),
     ])) as readonly [Hex, bigint, bigint, number];
     return r[3] === 0 ? null : bare(r[0]);
+  }
+
+  /**
+   * Looks for a `ReceiptsAnchored` event of a room that matches a batch exactly (root, count and window), in the blocks from
+   * `fromBlock` to the lowest head the endpoints have reached. Every endpoint must return the same matching events or the
+   * read fails: a node that claims a batch was anchored when it was not would lose that batch's receipts for good.
+   */
+  async findReceiptsAnchored(
+    roomId: string,
+    fromBlock: bigint,
+    want: { root: string; count: number; fromTs: bigint; toTs: bigint },
+  ): Promise<{ txHash: string; block: number } | null> {
+    const heads = await Promise.all(this.clients.map((c) => c.getBlockNumber()));
+    const to = heads.reduce((a, b) => (a < b ? a : b));
+    const event = getAbiItem({ abi: liroRoomsAbi, name: "ReceiptsAnchored" }) as never;
+    const answers: string[] = [];
+    let first: { txHash: string; block: number } | null = null;
+    for (const [i, c] of this.clients.entries()) {
+      let found: { txHash: string; block: number } | null = null;
+      for (let a = fromBlock < 0n ? 0n : fromBlock; a <= to; a += 10_000n) {
+        const b = a + 9_999n < to ? a + 9_999n : to;
+        const logs = (await c.getLogs({
+          address: this.address,
+          event,
+          args: { roomId: hex32(roomId) },
+          fromBlock: a,
+          toBlock: b,
+        } as never)) as unknown as {
+          args: { root: Hex; count: number; fromTs: bigint; toTs: bigint };
+          transactionHash: Hex;
+          blockNumber: bigint;
+        }[];
+        const hit = logs.find(
+          (l) =>
+            bare(l.args.root) === bare(want.root) &&
+            Number(l.args.count) === want.count &&
+            l.args.fromTs === want.fromTs &&
+            l.args.toTs === want.toTs,
+        );
+        if (hit) {
+          found = { txHash: hit.transactionHash, block: Number(hit.blockNumber) };
+          break;
+        }
+      }
+      answers.push(found ? `${found.txHash}:${found.block}` : "none");
+      if (i === 0) first = found;
+    }
+    if (new Set(answers).size > 1)
+      throw new ChainIdentityError("endpoints disagree about a ReceiptsAnchored event");
+    return first;
   }
 
   async isRevoked(roomId: string, docId: string, leaves: string[]): Promise<bigint[]> {
