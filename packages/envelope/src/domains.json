@@ -477,6 +477,20 @@
       "use": "structure",
       "owner": "services",
       "purpose": "Writer tag of a directory email consent"
+    },
+    {
+      "name": "PAY_INBOX",
+      "id": "liro/v2/pay-inbox",
+      "use": "signature",
+      "owner": "services",
+      "purpose": "payee signature over a fetch or ack of the relay's paid-access request mailbox"
+    },
+    {
+      "name": "TAG_PAY_INBOX",
+      "id": "LIRO-PAYINBOX/1",
+      "use": "structure",
+      "owner": "services",
+      "purpose": "Writer tag of a paid-access mailbox request message"
     }
   ]
 }

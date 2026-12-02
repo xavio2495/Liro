@@ -146,6 +146,18 @@ export {
   verifyDirectoryEmailConsentSignature,
 } from "./keys/directoryEmail.js";
 export {
+  MAX_PAY_INBOX_SKEW_SECONDS,
+  type PayInboxOp,
+  type PayInboxRefusal,
+  type PayInboxVerdict,
+  payInboxAckExtra,
+  payInboxFetchExtra,
+  payInboxItemHash,
+  payInboxMessage,
+  signPayInboxRequest,
+  verifyPayInboxRequest,
+} from "./keys/payInbox.js";
+export {
   type AnchoredReceipts,
   type AnchoredVerdict,
   buildReceiptBatch,
