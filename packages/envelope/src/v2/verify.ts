@@ -391,50 +391,44 @@ export async function verifyV2(i: VerifyInputV2): Promise<VerifyReportV2> {
       iv = null;
     }
     const at = anchored.anchoredAt;
-    if (iv === null)
-      add(
-        "authorised",
-        "The signer was allowed to publish here",
-        "skip",
-        "the signer's rights could not be read",
-      );
+    // SPEC-CONTRACT-V2 §8.5b, in this order: never held, compromised, held at the time, before a re-grant, otherwise
+    const heldThen =
+      iv !== null &&
+      iv.grantedAt !== 0n &&
+      iv.grantedAt <= at &&
+      (iv.revokedAt === 0n || at < iv.revokedAt);
+    const title = "The signer was allowed to publish here";
+    if (iv === null) add("authorised", title, "skip", "the signer's rights could not be read");
     else if (iv.grantedAt === 0n)
+      add("authorised", title, "fail", "this account never held upload rights in this room");
+    else if (iv.compromisedSince !== 0n && at >= iv.compromisedSince)
       add(
         "authorised",
-        "The signer was allowed to publish here",
+        title,
         "fail",
-        "this account never held upload rights in this room",
+        "the signer's key was marked compromised before this version was recorded",
       );
-    else if (iv.regranted)
+    else if (heldThen) {
+      add("authorised", title, "pass", "held upload rights when recorded");
+      if (iv.revokedAt !== 0n) notes.push("the signer has since lost upload rights");
+    } else if (iv.regranted && at < iv.grantedAt)
       add(
         "authorised",
-        "The signer was allowed to publish here",
+        title,
         "skip",
-        "the account's rights were changed more than once, so this version cannot be judged",
+        "the account's rights were granted again later, so an earlier version cannot be judged",
       );
-    else if (
-      at < iv.grantedAt ||
-      (iv.revokedAt !== 0n && at >= iv.revokedAt) ||
-      (iv.compromisedSince !== 0n && at >= iv.compromisedSince)
-    ) {
+    else
       add(
         "authorised",
-        "The signer was allowed to publish here",
+        title,
         "fail",
         "the signer did not hold upload rights when this version was recorded",
       );
-    } else {
-      add(
-        "authorised",
-        "The signer was allowed to publish here",
-        "pass",
-        "held upload rights when recorded",
-      );
-      if (iv.revokedAt !== 0n) notes.push("the signer has since lost upload rights");
-    }
   }
 
-  // 6c. continuity: only the owner at this epoch may sign it
+  // 6c. continuity: only the owner at this epoch may sign it. NOTE: this is meaningful only together with `docid`, which
+  // authenticates the epoch-0 file the owner is read from; a caller must never rely on `continuity` alone.
   if (manifest.epoch === 0n)
     add("continuity", "The sender is the document's owner", "pass", "the first version");
   else if (!i.epoch0Envelope)

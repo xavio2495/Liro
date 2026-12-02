@@ -447,11 +447,25 @@ describe("the signer's rights are judged when the version was recorded", () => {
     ).toBe("fail");
     expect(status(await verifyWith(null), "authorised")).toBe("fail");
   });
-  it("re-granted, or the interval unreadable: partial, never 'unsigned' and never authentic", async () => {
-    const regranted = await verifyWith({ regranted: true });
-    expect(status(regranted, "authorised")).toBe("skip");
-    expect(regranted.ok).toBe(false);
-    expect(regranted.partial).toBe(true);
+  it("re-granted: a version inside the current stint passes; one from before it is partial; compromised wins over re-granted", async () => {
+    const inStint = await verifyWith({ grantedAt: 1_700_000_000n, regranted: true });
+    expect(status(inStint, "authorised")).toBe("pass");
+    const before = await verifyWith({ grantedAt: 1_900_000_000n, regranted: true });
+    expect(status(before, "authorised")).toBe("skip");
+    expect(before.ok).toBe(false);
+    expect(before.partial).toBe(true);
+    expect(
+      status(
+        await verifyWith({
+          grantedAt: 1_700_000_000n,
+          regranted: true,
+          compromisedSince: 1_790_000_000n,
+        }),
+        "authorised",
+      ),
+    ).toBe("fail");
+  });
+  it("an unreadable interval is partial, never 'unsigned' and never authentic", async () => {
     const chain = new FakeChain();
     chain.noRoles = true;
     const d = await seal(owner);
