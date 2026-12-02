@@ -41,7 +41,12 @@ export interface Config {
   /** Where download/expiry events go (the relay). Without it no events are recorded. */
   relayWebhook: { url: string; secret: string } | null;
   /** The V2 contract the gateway reads (anchors, roles, revocations). Without it registrations never anchor. */
-  chain: { rpcUrls: string[]; roomsAddress: string } | null;
+  chain: {
+    rpcUrls: string[];
+    roomsAddress: string;
+    chainId: number | null;
+    codeHashes: string[];
+  } | null;
   /** Stable id of this instance in the events it sends (set a different one per gateway). */
   gatewayId: string;
   /** Network label returned by the resolve endpoint. */
@@ -185,7 +190,19 @@ export function parseConfig(env: Env): Config {
   if (roomsAddress && !/^0x[0-9a-fA-F]{40}$/.test(roomsAddress)) {
     throw new ConfigError("ROOMS_ADDRESS must be a 0x address");
   }
-  const chain = rpcUrls.length > 0 && roomsAddress ? { rpcUrls, roomsAddress } : null;
+  const chainId = int(env, "CHAIN_ID", 0, 0, 2 ** 31) || null;
+  const codeHashes = list(env, "ROOMS_CODE_HASHES").map((h) => {
+    if (!/^0x[0-9a-fA-F]{64}$/.test(h))
+      throw new ConfigError("ROOMS_CODE_HASHES must be 0x + 64 hex, comma separated");
+    return h.toLowerCase();
+  });
+  if (rpcUrls.length > 0 && profile === "production" && (!chainId || codeHashes.length === 0)) {
+    throw new ConfigError(
+      "CHAIN_ID and ROOMS_CODE_HASHES are required in production when a chain is configured: the gateway must know which network and which contract it is reading",
+    );
+  }
+  const chain =
+    rpcUrls.length > 0 && roomsAddress ? { rpcUrls, roomsAddress, chainId, codeHashes } : null;
 
   const webhookUrl = read(env, "RELAY_WEBHOOK_URL");
   const webhookSecret = read(env, "RELAY_WEBHOOK_SECRET");

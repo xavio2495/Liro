@@ -135,6 +135,8 @@ describe("chain settings", () => {
     expect(parseConfig(ok).chain).toEqual({
       rpcUrls: ["https://a.example.org", "https://b.example.org"],
       roomsAddress: `0x${"1".repeat(40)}`,
+      chainId: null,
+      codeHashes: [],
     });
     expect(() => parseConfig({ ...dev, CHAIN_RPC_URLS: "https://a.example.org" })).toThrow(
       /together/,
@@ -159,5 +161,39 @@ describe("chain settings", () => {
     expect(() => parseConfig({ ...ok, ...prod, CHAIN_RPC_URLS: "http://rpc.example.org" })).toThrow(
       /https/,
     );
+  });
+
+  it("pins the network and the contract in production: chain id and code hashes are required", () => {
+    const prod = {
+      LIRO_PROFILE: "production",
+      PUBLIC_BASE_URL: "https://g.eu",
+      ALLOWED_ORIGINS: "https://a.eu",
+      STORAGE: "fs",
+      ALLOW_FS_IN_PRODUCTION: "true",
+      MAX_TOTAL_BYTES: "1000000000",
+      CHAIN_RPC_URLS: "https://rpc.example.org",
+      ROOMS_ADDRESS: `0x${"1".repeat(40)}`,
+    };
+    expect(() => parseConfig(prod)).toThrow(/CHAIN_ID and ROOMS_CODE_HASHES/);
+    expect(() => parseConfig({ ...prod, CHAIN_ID: "9800" })).toThrow(
+      /CHAIN_ID and ROOMS_CODE_HASHES/,
+    );
+    expect(() => parseConfig({ ...prod, CHAIN_ID: "9800", ROOMS_CODE_HASHES: "0x12" })).toThrow(
+      /0x \+ 64 hex/,
+    );
+    const ok = parseConfig({
+      ...prod,
+      CHAIN_ID: "9800",
+      ROOMS_CODE_HASHES: `0x${"AB".repeat(32)}`,
+    });
+    expect(ok.chain?.chainId).toBe(9800);
+    expect(ok.chain?.codeHashes).toEqual([`0x${"ab".repeat(32)}`]);
+    expect(
+      parseConfig({
+        LIRO_PROFILE: "dev",
+        CHAIN_RPC_URLS: "https://r.example.org",
+        ROOMS_ADDRESS: `0x${"1".repeat(40)}`,
+      }).chain?.chainId,
+    ).toBeNull(); // dev may skip the pin
   });
 });

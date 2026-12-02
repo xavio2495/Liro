@@ -45,18 +45,23 @@ if (process.argv[2] === "doctor") {
   process.exit(worst(checks) === "fail" ? 1 : 0);
 }
 
-const gw = createGateway(config, {
-  log,
-  ...(config.chain
-    ? {
-        chain: new ViemChainReader({
-          rpcUrls: config.chain.rpcUrls,
-          address: config.chain.roomsAddress as `0x${string}`,
-        }),
-      }
-    : {}),
-});
-if (!config.chain) log("chain_not_configured"); // registrations stay "unanchored" and expire after 24 h
+let chainReader: ViemChainReader | undefined;
+if (config.chain) {
+  chainReader = new ViemChainReader({
+    rpcUrls: config.chain.rpcUrls,
+    address: config.chain.roomsAddress as `0x${string}`,
+    ...(config.chain.chainId ? { expectedChainId: config.chain.chainId } : {}),
+    codeHashes: config.chain.codeHashes,
+  });
+  try {
+    await chainReader.verifyIdentity();
+    log("chain_verified", { chainId: config.chain.chainId ?? 0 });
+  } catch (e) {
+    process.stderr.write(`${e instanceof Error ? e.message : "chain check failed"}\n`);
+    process.exit(1); // never serve against a chain or contract that is not the pinned one
+  }
+}
+const gw = createGateway(config, { log, ...(chainReader ? { chain: chainReader } : {}) });
 const server = serve({ fetch: gw.app.fetch, port: config.port, hostname: config.host }, (info) => {
   log("listening", { port: info.port, storage: config.storage.kind, profile: config.profile });
 });

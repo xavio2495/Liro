@@ -44,6 +44,8 @@ describe("deploy/.env.example", () => {
       STORAGE: "s3",
       CHAIN_RPC_URLS: "https://rpc.example.org",
       ROOMS_ADDRESS: `0x${"1".repeat(40)}`,
+      CHAIN_ID: "9800",
+      ROOMS_CODE_HASHES: `0x${"ab".repeat(32)}`,
       S3_ENDPOINT: "https://acct.eu.r2.cloudflarestorage.com",
       S3_ACCESS_KEY_ID: "a",
       S3_SECRET_ACCESS_KEY: "b",

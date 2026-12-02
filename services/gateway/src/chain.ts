@@ -15,6 +15,21 @@ export const ROOM_FLAG = {
   PAUSED: 1 << 15,
 } as const;
 
+/** What a document's `status` byte means once the flag bits (RELAYED 0x10 in policy rooms) are masked away. */
+export type DocState = "unknown" | "active" | "retired" | "other";
+export const docState = (status: number): DocState => {
+  switch (status & 0x0f) {
+    case 0:
+      return "unknown";
+    case 1:
+      return "active";
+    case 2:
+      return "retired";
+    default:
+      return "other";
+  }
+};
+
 export interface DocumentRecord {
   manifestHash: string; // bytes32 as 64 lowercase hex (no 0x); all zeros for an unknown document
   epoch: bigint;
