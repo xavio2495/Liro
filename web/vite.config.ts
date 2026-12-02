@@ -26,7 +26,9 @@ const gateways = [
 	// the email relay, when the build names one
 	origin(process.env.VITE_LIRO_RELAY ?? profile.services.relay),
 	// the storage service, when the build names one
-	origin(process.env.VITE_LIRO_GATEWAY)
+	origin(process.env.VITE_LIRO_GATEWAY),
+	// and, when that service keeps files in a bucket, where the upload and download links it signs point
+	...(process.env.VITE_LIRO_STORAGE ?? '').split(/[\s,]+/).map(origin)
 ].filter((o): o is `${string}://${string}` => o !== undefined);
 
 // The framework stamps every build with the time, which makes two builds of one commit differ in every page. The
