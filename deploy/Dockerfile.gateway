@@ -12,6 +12,7 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY packages/abi/package.json packages/abi/
 COPY packages/envelope/package.json packages/envelope/
 COPY services/service-kit/package.json services/service-kit/
+COPY services/chain-reader/package.json services/chain-reader/
 COPY services/gateway/package.json services/gateway/
 RUN pnpm install --frozen-lockfile --filter @liro/gateway...
 COPY tsconfig.base.json ./
@@ -21,9 +22,11 @@ COPY packages/abi/tsconfig.json packages/abi/
 COPY packages/abi/src packages/abi/src
 COPY services/service-kit/tsconfig.json services/service-kit/
 COPY services/service-kit/src services/service-kit/src
+COPY services/chain-reader/tsconfig.json services/chain-reader/
+COPY services/chain-reader/src services/chain-reader/src
 COPY services/gateway/tsconfig.json services/gateway/
 COPY services/gateway/src services/gateway/src
-# builds the shared kit first (gateway depends on it), then the gateway
+# builds the shared kit and the chain reader first (the gateway depends on them), then the gateway
 RUN pnpm --filter @liro/gateway... build
 # pruning dev dependencies is an optimisation: if it fails the image is only larger, so only this step may fail quietly
 RUN pnpm prune --prod --filter @liro/gateway... || true
@@ -41,6 +44,8 @@ COPY --from=build --chown=0:0 /app/packages/abi/dist ./packages/abi/dist
 COPY --from=build --chown=0:0 /app/packages/abi/package.json ./packages/abi/package.json
 COPY --from=build --chown=0:0 /app/services/service-kit/dist ./services/service-kit/dist
 COPY --from=build --chown=0:0 /app/services/service-kit/package.json ./services/service-kit/package.json
+COPY --from=build --chown=0:0 /app/services/chain-reader/dist ./services/chain-reader/dist
+COPY --from=build --chown=0:0 /app/services/chain-reader/package.json ./services/chain-reader/package.json
 COPY --from=build --chown=0:0 /app/services/gateway/dist ./services/gateway/dist
 COPY --from=build --chown=0:0 /app/services/gateway/package.json ./services/gateway/package.json
 WORKDIR /app/services/gateway

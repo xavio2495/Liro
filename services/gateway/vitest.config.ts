@@ -6,6 +6,7 @@ import { defineConfig } from "vitest/config";
 export default defineConfig({
   resolve: {
     alias: {
+      "@liro/chain-reader": fileURLToPath(new URL("../chain-reader/src/index.ts", import.meta.url)),
       "@liro/service-kit": fileURLToPath(new URL("../service-kit/src/index.ts", import.meta.url)),
       "@liro/envelope/pure": fileURLToPath(
         new URL("../../packages/envelope/src/v2/pure.ts", import.meta.url),

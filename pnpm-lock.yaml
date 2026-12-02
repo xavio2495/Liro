@@ -115,6 +115,15 @@ importers:
         specifier: ^0.25.12
         version: 0.25.12
 
+  services/chain-reader:
+    dependencies:
+      '@liro/abi':
+        specifier: workspace:*
+        version: link:../../packages/abi
+      viem:
+        specifier: 2.58.8
+        version: 2.58.8(typescript@6.0.3)
+
   services/gateway:
     dependencies:
       '@hono/node-server':
@@ -123,6 +132,9 @@ importers:
       '@liro/abi':
         specifier: workspace:*
         version: link:../../packages/abi
+      '@liro/chain-reader':
+        specifier: workspace:*
+        version: link:../chain-reader
       '@liro/envelope':
         specifier: workspace:*
         version: link:../../packages/envelope
@@ -186,6 +198,9 @@ importers:
       '@liro/abi':
         specifier: workspace:*
         version: link:../../packages/abi
+      '@liro/chain-reader':
+        specifier: workspace:*
+        version: link:../chain-reader
       '@liro/envelope':
         specifier: workspace:*
         version: link:../../packages/envelope

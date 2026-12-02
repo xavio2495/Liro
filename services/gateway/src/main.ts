@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Process entry: env → config → gateway → HTTP server plus the sweeper. Exits non-zero on a bad configuration.
 import { serve } from "@hono/node-server";
-import { ViemChainReader } from "./chain-viem.js";
+import { ViemChainReader } from "@liro/chain-reader";
 import { ConfigError, parseConfig } from "./config.js";
 import { createGateway } from "./gateway.js";
 

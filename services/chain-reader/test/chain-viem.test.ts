@@ -1,8 +1,8 @@
 import { liroRoomsAbi } from "@liro/abi";
 import { custom, decodeFunctionData, encodeFunctionResult, type Hex, keccak256 } from "viem";
 import { describe, expect, it } from "vitest";
-import { docState, UNKNOWN_DOCUMENT } from "../src/chain.js";
-import { ChainIdentityError, ViemChainReader } from "../src/chain-viem.js";
+import { docState, UNKNOWN_DOCUMENT } from "../src/index.js";
+import { ChainIdentityError, ViemChainReader } from "../src/index.js";
 
 const ADDR = "0x1111111111111111111111111111111111111111";
 const ROOM = "a".repeat(64);
