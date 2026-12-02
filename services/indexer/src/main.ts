@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 import { serve } from "@hono/node-server";
-import { ViemChainReader } from "@liro/chain-reader";
+import { ViemChainReader, ViemKeyStatusReader } from "@liro/chain-reader";
 import { ConfigError, Metrics, safeMessage } from "@liro/service-kit";
 import { createIndexerApp } from "./app.js";
 import { ViemLogSource } from "./chain-source.js";
 import { parseIndexerConfig } from "./config.js";
 import { Ingestor } from "./ingest.js";
+import { KeyStatusIngestor } from "./keystatus.js";
 import { writeSnapshots } from "./snapshots.js";
 import { IndexerStore } from "./store.js";
 import { Watcher, WebhookSink } from "./watcher.js";
@@ -36,6 +37,33 @@ async function start(): Promise<void> {
     parallel: config.parallel,
     log,
   });
+  // the key-status contract, when configured: pinned like the rooms contract, with a second view of the logs from the
+  // endpoints in the opposite order (with one endpoint there is no second view, and a rotation record is unchecked)
+  let keyStatus: KeyStatusIngestor | undefined;
+  if (config.keyStatus) {
+    const ks = new ViemKeyStatusReader({
+      rpcUrls: config.chain.rpcUrls,
+      address: config.keyStatus.address as `0x${string}`,
+      expectedChainId: config.chain.evmChainId,
+      ...(config.keyStatus.codeHashes ? { codeHashes: config.keyStatus.codeHashes } : {}),
+    });
+    await ks.verifyIdentity();
+    const addr = config.keyStatus.address as `0x${string}`;
+    keyStatus = new KeyStatusIngestor({
+      store,
+      source: new ViemLogSource(addr, { rpcUrls: config.chain.rpcUrls }),
+      state: { cardsNotBefore: (a, b) => ks.cardsNotBefore(a, b) },
+      ...(config.chain.rpcUrls.length > 1
+        ? {
+            witnesses: [new ViemLogSource(addr, { rpcUrls: [...config.chain.rpcUrls].reverse() })],
+          }
+        : {}),
+      startBlock: config.keyStatus.startBlock,
+      span: config.span,
+      log,
+    });
+    if (config.chain.rpcUrls.length < 2) log("keystatus_single_endpoint");
+  }
   const metrics = new Metrics();
   metrics.describe(
     "indexer_head_lag_blocks",
@@ -49,6 +77,16 @@ async function start(): Promise<void> {
     "Rooms whose folded log head differs from the contract's",
   );
   metrics.describe("indexer_verify_errors_total", "gauge", "Head checks that could not be made");
+  metrics.describe(
+    "indexer_keystatus_suspect_accounts",
+    "gauge",
+    "Accounts whose stored watermark differs from the key-status contract's",
+  );
+  metrics.describe(
+    "indexer_keystatus_stopped",
+    "gauge",
+    "1 while key-status ingestion is stopped by an error",
+  );
   metrics.describe("indexer_stopped", "gauge", "1 while ingestion is stopped by an error");
 
   const app = createIndexerApp({
@@ -58,6 +96,9 @@ async function start(): Promise<void> {
     trustedCidrs: config.trustedCidrs,
     perClientPerMinute: config.perClientPerMinute,
     snapshotDir: `${config.dataDir}/snapshots`,
+    ...(keyStatus
+      ? { keyStatus: { status: () => (keyStatus as KeyStatusIngestor).status() } }
+      : {}),
     metrics,
     log,
   });
@@ -83,6 +124,14 @@ async function start(): Promise<void> {
     if (running) return;
     running = true;
     try {
+      if (keyStatus) {
+        try {
+          const k = await keyStatus.step();
+          if (k.events > 0) log("keystatus_ingested", { events: k.events });
+        } catch (e) {
+          log("keystatus_error", { error: safeMessage(e, 160) });
+        }
+      }
       const r = await ingestor.step();
       if (r.events > 0) log("ingested", { events: r.events, rooms: r.rooms });
       if (watcher) await watcher.scan();
@@ -96,6 +145,11 @@ async function start(): Promise<void> {
       metrics.set("indexer_suspect_rooms", s.suspectRooms.length);
       metrics.set("indexer_verify_errors_total", s.verifyErrors);
       metrics.set("indexer_stopped", s.lastError ? 1 : 0);
+      if (keyStatus) {
+        const k = keyStatus.status();
+        metrics.set("indexer_keystatus_suspect_accounts", k.suspect.length);
+        metrics.set("indexer_keystatus_stopped", k.lastError ? 1 : 0);
+      }
       running = false;
     }
   };
@@ -103,6 +157,10 @@ async function start(): Promise<void> {
   const audit = async (): Promise<void> => {
     try {
       if (watcher) await watcher.checkIdentity(() => reader.verifyIdentity());
+      if (keyStatus) {
+        const k = await keyStatus.audit();
+        if (k.suspect.length > 0) log("keystatus_audit_suspect", { accounts: k.suspect.length });
+      }
       const r = await ingestor.audit();
       if (r.suspect.length > 0) log("audit_suspect", { rooms: r.suspect.length });
     } catch {

@@ -23,6 +23,8 @@ export interface IndexerConfig {
   perClientPerMinute: number;
   /** Alerts: a webhook URL and the rooms to watch ("all" or a list of 64-hex room ids). Absent: no watcher. */
   watch: { webhookUrl: string; rooms: "all" | string[] } | null;
+  /** The key-status contract, when it is to be followed too. */
+  keyStatus: { address: string; codeHashes: string[] | undefined; startBlock: number } | null;
   /** Health turns red when ingestion is further behind than this many blocks. */
   maxLagBlocks: number;
 }
@@ -87,9 +89,28 @@ export function parseIndexerConfig(env: Env): IndexerConfig {
       rooms: rooms.length === 0 || rooms.includes("all") ? "all" : rooms,
     };
   }
+  let keyStatus: IndexerConfig["keyStatus"] = null;
+  const ksAddr = read(env, "KEYSTATUS_ADDRESS");
+  if (ksAddr) {
+    if (!/^0x[0-9a-fA-F]{40}$/.test(ksAddr))
+      throw new ConfigError("KEYSTATUS_ADDRESS must be a 0x address");
+    const hashes = list(env, "KEYSTATUS_CODE_HASHES").map((h) => {
+      if (!/^0x[0-9a-fA-F]{64}$/.test(h))
+        throw new ConfigError("KEYSTATUS_CODE_HASHES must be 0x + 64 hex, comma separated");
+      return h.toLowerCase();
+    });
+    if (read(env, "KEYSTATUS_START_BLOCK") === undefined)
+      throw new ConfigError("KEYSTATUS_START_BLOCK is required with KEYSTATUS_ADDRESS");
+    keyStatus = {
+      address: ksAddr.toLowerCase(),
+      codeHashes: hashes.length > 0 ? hashes : undefined,
+      startBlock: int(env, "KEYSTATUS_START_BLOCK", 0, 0, 2 ** 31),
+    };
+  }
   return {
     profile,
     watch,
+    keyStatus,
     host: read(env, "HOST") ?? "127.0.0.1",
     port: int(env, "PORT", 8790, 1, 65535),
     metricsAddr: read(env, "METRICS_ADDR") ?? "127.0.0.1:9467",

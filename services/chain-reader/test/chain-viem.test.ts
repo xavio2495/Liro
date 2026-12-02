@@ -247,6 +247,9 @@ describe("the V2 views beyond the access checks", () => {
     expect(await one.cardsNotBefore(ACCT)).toBe(1234n);
     const split = new ViemKeyStatusReader({ address: ADDR, transports: [mk(1n), mk(2n)] });
     await expect(split.cardsNotBefore(ACCT)).rejects.toThrow(/disagree/);
+    // pinned to a block: every endpoint is asked for that block, and the answers still have to agree
+    expect(await one.cardsNotBefore(ACCT, 77n)).toBe(1234n);
+    await expect(split.cardsNotBefore(ACCT, 77n)).rejects.toThrow(/disagree/);
     expect(() => new ViemKeyStatusReader({ address: ADDR, transports: [] })).toThrow(
       ChainIdentityError,
     );

@@ -36,7 +36,31 @@ const MIGRATIONS = [
    CREATE TABLE proposals(id TEXT PRIMARY KEY, room TEXT NOT NULL);
    CREATE TABLE docs(doc TEXT PRIMARY KEY, room TEXT NOT NULL);
    CREATE TABLE meta(k TEXT PRIMARY KEY, v TEXT NOT NULL);`,
+  // LiroKeyStatus: its events (a raise of the cards-not-before watermark, or a recorded key rotation), one table, in chain order
+  `CREATE TABLE keystatus_events(
+    block INTEGER NOT NULL, log_index INTEGER NOT NULL, block_hash TEXT NOT NULL, tx_hash TEXT NOT NULL,
+    kind TEXT NOT NULL, account TEXT NOT NULL, t INTEGER, fingerprint TEXT, cert_hash TEXT,
+    topics TEXT NOT NULL, data TEXT NOT NULL,
+    PRIMARY KEY(block, log_index));
+   CREATE INDEX keystatus_account ON keystatus_events(account, kind, block, log_index);`,
 ];
+
+/** One LiroKeyStatus event as stored. `account` is 40 lowercase hex, no 0x; the other hashes are bare hex too. */
+export interface KeyStatusEvent {
+  block: number;
+  logIndex: number;
+  blockHash: string;
+  txHash: string;
+  kind: "raised" | "rotation";
+  account: string;
+  /** raised: the new watermark (Unix seconds). */
+  t?: number;
+  /** rotation: the fingerprint of the key rotated to, and the hash of its certificate. */
+  fingerprint?: string;
+  certHash?: string;
+  topics: string[];
+  data: string;
+}
 
 type R = Record<string, unknown>;
 
@@ -201,6 +225,79 @@ export class IndexerStore {
       .run(k, v);
   }
 
+  // ── LiroKeyStatus ──
+  ksAt(block: number, logIndex: number): KeyStatusEvent | undefined {
+    const r = this.db
+      .prepare("SELECT * FROM keystatus_events WHERE block = ? AND log_index = ?")
+      .get(block, logIndex) as R | undefined;
+    return r && toKs(r);
+  }
+  ksInsert(e: KeyStatusEvent): void {
+    this.db
+      .prepare(
+        `INSERT INTO keystatus_events(block, log_index, block_hash, tx_hash, kind, account, t, fingerprint, cert_hash, topics, data)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+      )
+      .run(
+        e.block,
+        e.logIndex,
+        e.blockHash,
+        e.txHash,
+        e.kind,
+        e.account,
+        e.t ?? null,
+        e.fingerprint ?? null,
+        e.certHash ?? null,
+        JSON.stringify(e.topics),
+        e.data,
+      );
+  }
+  /** The highest watermark stored for an account (0 when it never raised it), counting only events before a chain position when one is given. */
+  ksWatermark(
+    account: string,
+    before?: { block: number; logIndex: number },
+  ): { t: number; block: number } {
+    const r = (
+      before
+        ? this.db
+            .prepare(
+              `SELECT t, block FROM keystatus_events WHERE account = ? AND kind = 'raised'
+               AND (block < ? OR (block = ? AND log_index < ?)) ORDER BY t DESC LIMIT 1`,
+            )
+            .get(account, before.block, before.block, before.logIndex)
+        : this.db
+            .prepare(
+              "SELECT t, block FROM keystatus_events WHERE account = ? AND kind = 'raised' ORDER BY t DESC LIMIT 1",
+            )
+            .get(account)
+    ) as R | undefined;
+    return r ? { t: r.t as number, block: r.block as number } : { t: 0, block: 0 };
+  }
+  /** Every account that has raised its watermark. */
+  ksAccounts(): string[] {
+    return (
+      this.db
+        .prepare("SELECT DISTINCT account FROM keystatus_events WHERE kind = 'raised'")
+        .all() as R[]
+    ).map((r) => r.account as string);
+  }
+  /** An account's events after a chain position, oldest first. */
+  ksEvents(
+    account: string,
+    kind: "raised" | "rotation",
+    after: { block: number; logIndex: number },
+    limit: number,
+  ): KeyStatusEvent[] {
+    return (
+      this.db
+        .prepare(
+          `SELECT * FROM keystatus_events WHERE account = ? AND kind = ? AND (block > ? OR (block = ? AND log_index > ?))
+           ORDER BY block, log_index LIMIT ?`,
+        )
+        .all(account, kind, after.block, after.block, after.logIndex, limit) as R[]
+    ).map(toKs);
+  }
+
   close(): void {
     this.db.close();
   }
@@ -216,4 +313,18 @@ const toEvent = (r: R): StoredEvent => ({
   topics: JSON.parse(r.topics as string) as string[],
   data: r.data as string,
   head: r.head as string,
+});
+
+const toKs = (r: R): KeyStatusEvent => ({
+  block: r.block as number,
+  logIndex: r.log_index as number,
+  blockHash: r.block_hash as string,
+  txHash: r.tx_hash as string,
+  kind: r.kind as "raised" | "rotation",
+  account: r.account as string,
+  ...(r.t !== null ? { t: r.t as number } : {}),
+  ...(r.fingerprint !== null ? { fingerprint: r.fingerprint as string } : {}),
+  ...(r.cert_hash !== null ? { certHash: r.cert_hash as string } : {}),
+  topics: JSON.parse(r.topics as string) as string[],
+  data: r.data as string,
 });

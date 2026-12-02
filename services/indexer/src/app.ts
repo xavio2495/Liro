@@ -15,11 +15,13 @@ import {
 import type { Context } from "hono";
 import { Hono } from "hono";
 import type { IngestStatus } from "./ingest.js";
+import type { KeyStatusStatus } from "./keystatus.js";
 import { listSnapshots, readSnapshotFile } from "./snapshots.js";
 import type { IndexerStore } from "./store.js";
 
 const ZERO = "0".repeat(64);
 const HEX32 = /^[0-9a-f]{64}$/;
+const HEX20 = /^(?:0x)?[0-9a-fA-F]{40}$/;
 
 export interface IndexerAppDeps {
   store: IndexerStore;
@@ -29,6 +31,8 @@ export interface IndexerAppDeps {
   perClientPerMinute: number;
   /** Where the snapshot files are; without it the snapshot routes answer an empty list and 404. */
   snapshotDir?: string;
+  /** The key-status stream, when the indexer follows that contract; without it the key-status routes answer 404. */
+  keyStatus?: { status: () => KeyStatusStatus };
   clock?: Clock;
   metrics?: Metrics;
   peerAddress?: (c: Context) => string | undefined;
@@ -146,13 +150,19 @@ export function createIndexerApp(d: IndexerAppDeps): Hono {
 
   app.get("/health", (c) => {
     const s = d.status();
-    const ok = s.lastError === null && s.lagBlocks <= d.maxLagBlocks && s.suspectRooms.length === 0;
+    const k = d.keyStatus?.status();
+    const ok =
+      s.lastError === null &&
+      s.lagBlocks <= d.maxLagBlocks &&
+      s.suspectRooms.length === 0 &&
+      (k === undefined || (k.lastError === null && k.suspect.length === 0));
     return c.json(
       {
         ok,
         indexedBlock: s.cursor,
         lagBlocks: s.lagBlocks,
         suspectRooms: s.suspectRooms.length,
+        ...(k ? { keyStatus: { indexedBlock: k.cursor, suspectAccounts: k.suspect.length } } : {}),
         ...(s.lastError ? { error: scrubUrls(s.lastError).slice(0, 200) } : {}),
       },
       ok ? 200 : 503,
@@ -177,6 +187,52 @@ export function createIndexerApp(d: IndexerAppDeps): Hono {
       head: e.head,
     }));
     return c.json({ events, head: headOf(roomId) });
+  });
+
+  const accountParam = (v: string): string => {
+    if (!HEX20.test(v)) throw new ApiError("BAD_REQUEST", "account must be a 0x address");
+    return v.toLowerCase().replace(/^0x/, "");
+  };
+  const needKeyStatus = () => {
+    if (!d.keyStatus)
+      throw new ApiError("NOT_FOUND", "this indexer does not follow the key-status contract");
+    return d.keyStatus.status();
+  };
+
+  // The watermark is also readable from the contract (cardsNotBefore), which a client should prefer: this is a hint.
+  app.get("/v1/keystatus/:account", (c) => {
+    const k = needKeyStatus();
+    const account = accountParam(c.req.param("account"));
+    const w = d.store.ksWatermark(account);
+    return c.json({
+      account: `0x${account}`,
+      cardsNotBefore: w.t,
+      block: w.block,
+      indexedBlock: k.cursor,
+      ...(k.suspect.includes(account) ? { suspect: true } : {}),
+    });
+  });
+
+  // Rotation records, oldest first. A record is an event with no contract state behind it: check the certificate itself.
+  app.get("/v1/keystatus/:account/rotations", (c) => {
+    const k = needKeyStatus();
+    const account = accountParam(c.req.param("account"));
+    const afterBlock = intParam(c.req.query("afterBlock"), 0, 0, 2 ** 48, "afterBlock");
+    const afterIndex = intParam(c.req.query("afterIndex"), 0, 0, 2 ** 32, "afterIndex");
+    const limit = intParam(c.req.query("limit"), 100, 1, 500, "limit");
+    // with afterBlock only, start after that whole block
+    const after =
+      c.req.query("afterIndex") === undefined
+        ? { block: afterBlock, logIndex: 2 ** 32 }
+        : { block: afterBlock, logIndex: afterIndex };
+    const rotations = d.store.ksEvents(account, "rotation", after, limit).map((e) => ({
+      block: e.block,
+      logIndex: e.logIndex,
+      txHash: `0x${e.txHash}`,
+      newKeyFingerprint: `0x${e.fingerprint}`,
+      certHash: `0x${e.certHash}`,
+    }));
+    return c.json({ rotations, indexedBlock: k.cursor });
   });
 
   app.get("/v1/snapshots", (c) => c.json(d.snapshotDir ? listSnapshots(d.snapshotDir) : []));

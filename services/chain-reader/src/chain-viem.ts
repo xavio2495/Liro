@@ -335,9 +335,14 @@ export class ViemKeyStatusReader {
   }
 
   /** Cards signed before this time (Unix seconds) by the account are not accepted; 0 when it never raised it. */
-  async cardsNotBefore(account: string): Promise<bigint> {
-    return (await readAcross(this.clients, this.address, liroKeyStatusAbi, "cardsNotBefore", [
-      account as Address,
-    ])) as bigint;
+  async cardsNotBefore(account: string, blockNumber?: bigint): Promise<bigint> {
+    return (await readAcross(
+      this.clients,
+      this.address,
+      liroKeyStatusAbi,
+      "cardsNotBefore",
+      [account as Address],
+      blockNumber,
+    )) as bigint;
   }
 }
