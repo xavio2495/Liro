@@ -179,6 +179,66 @@ def topic_roster():
     return cases
 
 
+def topic_manifest():
+    S = spec.seeded
+    ACC = "qor1" + "q" * 38
+
+    def build(name, privacy, epoch, with_links):
+        n_members = 4 if privacy == 1 else 2
+        member_leaves = [spec.member_leaf(1 if i < 2 else 3, spec.member_commit(S(f"mf/{name}/s{i}", 16), f"qor1m{i}", S(f"mf/{name}/k{i}", 32), S(f"mf/{name}/c{i}", 32)), 0, S(f"mf/{name}/a{i}", 20))
+                         for i in range(n_members)]
+        links = []
+        if with_links:
+            for i, mode in enumerate((1, 2)):
+                lid = S(f"mf/{name}/lid{i}", 16)
+                links.append({"linkId": lid, "mode": mode, "expiresAt": 0, "wrap": S(f"mf/{name}/w{i}", 48),
+                              **({"argon2": {"mKiB": 65536, "t": 3, "p": 1, "salt": S(f"mf/{name}/as{i}", 16)}} if mode != 1 else {})})
+            links.sort(key=lambda l: l["linkId"])
+        link_leaves = [spec.member_leaf(2, spec.link_commit(l["linkId"], S(f"mf/{name}/ft", 32)), 0) for l in links]
+        extra = [spec.member_leaf(3, spec.dummy_commit(S(f"mf/{name}/d{i}", 32)), 0) for i in range(8)]
+        leaves = spec.pad_leaves(member_leaves + link_leaves, extra)
+        members = [{"tag": S(f"mf/{name}/t{i}", 16), "entry": S(f"mf/{name}/e{i}", 1872)} for i in range(n_members)]
+        if privacy == 0:
+            for i, mem in enumerate(members):
+                mem["open"] = {"address": f"qor1m{i}", "keyHash": S(f"mf/{name}/k{i}", 32), "salt": S(f"mf/{name}/s{i}", 16),
+                               "cardHash": S(f"mf/{name}/c{i}", 32), "expiresAt": 0}
+        return {
+            "chainId": "qorechain-diana", "evmChainId": 9800, "contract": S(f"mf/{name}/contract", 20), "roomId": S(f"mf/{name}/room", 32),
+            "docIdField": bytes(32) if epoch == 0 else S(f"mf/{name}/docid", 32), "docNonce": S(f"mf/{name}/nonce", 16),
+            "appId": "liro", "purpose": "dataroom/doc", "epoch": epoch, "prevManifestHash": bytes(32) if epoch == 0 else S(f"mf/{name}/prev", 32),
+            "privacyMode": privacy, "signer": {"kind": 1, "account": ACC}, "memberRoot": spec.committed_root(leaves), "bucket": n_members,
+            "leaves": leaves, "members": members, "links": links,
+            "body": {"contentId": S(f"mf/{name}/content", 16), "bodyAuthor": S(f"mf/{name}/author", 32), "salt": S(f"mf/{name}/bsalt", 16),
+                     "chunkSize": 1 << 20, "chunkCount": 3, "sizePadded": 2_500_000, "root": S(f"mf/{name}/root", 32),
+                     "indexHash": S(f"mf/{name}/index", 32), "uris": ["liro+https://gw.example/b/" + "a" * 26]},
+            "sidecars": [],
+            "roster": {"kind": 2 if privacy == 1 else 1, "sizePadded": 500, "root": S(f"mf/{name}/rroot", 32), "uris": []},
+            "rosterRoot": S(f"mf/{name}/rosterroot", 32), "rosterKeyCommit": S(f"mf/{name}/rk", 32) if privacy == 1 else bytes(32),
+            "bodyCommit": S(f"mf/{name}/commit", 32),
+        }
+
+    def jsonable(m):
+        def conv(v):
+            if isinstance(v, bytes):
+                return hx(v)
+            if isinstance(v, dict):
+                return {k: conv(x) for k, x in v.items()}
+            if isinstance(v, list):
+                return [conv(x) for x in v]
+            return v
+        return conv(m)
+
+    cases = []
+    for name, privacy, epoch, links in (("hidden-epoch0", 1, 0, False), ("hidden-epoch1-links", 1, 1, True), ("open-epoch0", 0, 0, True)):
+        m = build(name, privacy, epoch, links)
+        mb = spec.manifest_bytes(m)
+        cases.append(case(name, "canonical manifest bytes, the anchor hash and the bytes the signature covers",
+                          {"manifest": jsonable(m)},
+                          {"manifestBytes": hx(mb), "manifestHash": hx(spec.H("liro/v2/manifest-hash", mb)),
+                           "signedBytes": hx(spec.str_("liro/v2/manifest-sig") + mb)}))
+    return cases
+
+
 def topic_padme():
     lengths = [0, 1, 2, 3, 9, 10, 16, 100, 1000, 1025, 4096, 65535, 2**20 - 1, 2**20, 2**20 + 1, 5 * 2**20 + 5, 10**9]
     cases = [case(f"padme-{n}", "Padme(L)", {"length": n}, {"padded": spec.padme(n)}) for n in lengths]
@@ -274,7 +334,7 @@ def topic_argon2id():
 
 
 TOPICS = {
-    "kmac": topic_kmac, "ids": topic_ids, "leaves": topic_leaves, "links": topic_links, "roster": topic_roster, "padme": topic_padme, "stream": topic_stream,
+    "kmac": topic_kmac, "ids": topic_ids, "leaves": topic_leaves, "links": topic_links, "roster": topic_roster, "manifest": topic_manifest, "padme": topic_padme, "stream": topic_stream,
     "chunk-tree": topic_chunk_tree, "argon2id": topic_argon2id,
 }
 

@@ -281,3 +281,53 @@ def roster_node(left: bytes, right: bytes) -> bytes:
 
 def roster_root(records: list) -> bytes:
     return merkle_root([roster_leaf(*r) for r in records], roster_node)
+
+
+# ---- manifest v2 (spec 10.1) ------------------------------------------------------------------------------------
+def fixed(b: bytes, n: int) -> bytes:
+    assert len(b) == n, (len(b), n)
+    return b
+
+
+def uris_bytes(uris: list) -> bytes:
+    return u8(len(uris)) + b"".join(str_(u) for u in uris)
+
+
+def signer_bytes(ref: dict) -> bytes:
+    if ref["kind"] == 1:
+        return u8(1) + str_(ref["account"])
+    if ref["kind"] == 2:
+        return u8(2) + str_(ref["account"]) + fixed(ref["deviceCardHash"], 32)
+    return u8(3) + bytes_(ref["publicKey"])
+
+
+def manifest_bytes(m: dict) -> bytes:
+    out = str_("liro/v2/manifest") + u8(2)
+    out += str_(m["chainId"]) + u64(m["evmChainId"]) + fixed(m["contract"], 20) + fixed(m["roomId"], 32)
+    out += fixed(m["docIdField"], 32) + fixed(m["docNonce"], 16) + str_(m["appId"]) + str_(m["purpose"])
+    out += u64(m["epoch"]) + fixed(m["prevManifestHash"], 32) + u8(m["privacyMode"]) + signer_bytes(m["signer"])
+    out += fixed(m["memberRoot"], 32) + u32(m["bucket"]) + u32(len(m["leaves"])) + b"".join(fixed(l, 32) for l in m["leaves"])
+    out += u32(len(m["members"]))
+    for mem in m["members"]:
+        out += fixed(mem["tag"], 16)
+        if m["privacyMode"] == 0:
+            o = mem["open"]
+            out += str_(o["address"]) + fixed(o["keyHash"], 32) + fixed(o["salt"], 16) + fixed(o["cardHash"], 32) + u64(o["expiresAt"])
+        out += bytes_(mem["entry"])
+    out += u32(len(m["links"]))
+    for l in m["links"]:
+        out += fixed(l["linkId"], 16) + u8(l["mode"]) + u64(l["expiresAt"])
+        if l["mode"] != 1:
+            a = l["argon2"]
+            out += u32(a["mKiB"]) + u32(a["t"]) + u32(a["p"]) + fixed(a["salt"], 16)
+        out += bytes_(l["wrap"])
+    b = m["body"]
+    out += fixed(b["contentId"], 16) + fixed(b["bodyAuthor"], 32) + fixed(b["salt"], 16) + u32(b["chunkSize"]) + u32(b["chunkCount"])
+    out += u64(b["sizePadded"]) + fixed(b["root"], 32) + fixed(b["indexHash"], 32) + uris_bytes(b["uris"])
+    out += u32(len(m["sidecars"]))
+    for sc in m["sidecars"]:
+        out += u8(sc["kind"]) + u32(sc["index"]) + u64(sc["sizePadded"]) + fixed(sc["root"], 32) + uris_bytes(sc["uris"])
+    r = m["roster"]
+    out += u8(r["kind"]) + u64(r["sizePadded"]) + fixed(r["root"], 32) + uris_bytes(r["uris"])
+    out += fixed(m["rosterRoot"], 32) + fixed(m["rosterKeyCommit"], 32) + fixed(m["bodyCommit"], 32)
+    return out
