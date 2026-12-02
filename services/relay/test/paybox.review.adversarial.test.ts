@@ -72,7 +72,7 @@ function mk(
     op: "fetch" | "ack",
     extra: Uint8Array,
     ts = clock.now(),
-    nonce = sealed(16),
+    nonce: Uint8Array = sealed(16),
   ) => ({
     payee: A.hex,
     ts,
