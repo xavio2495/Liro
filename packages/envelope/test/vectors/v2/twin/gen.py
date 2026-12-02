@@ -477,21 +477,21 @@ def topic_chat():
     sent = 1_800_000_000
     frame = spec.str_("LIRO-CHAT/1") + spec.u8(1) + spec.u8(1) + spec.u64(sent) + spec.bytes_("hello".encode())
     framed = spec.bytes_(frame)
-    padded = framed + bytes(spec.padme(len(framed)) - len(framed))
-    cases.append(case("frame-text", "bytes(str(tag) u8 version u8 kind u64 sentAt bytes(body)) then zeros to the Padme size",
+    padded = framed + bytes(max(1024, spec.padme(len(framed))) - len(framed))
+    cases.append(case("frame-text", "bytes(str(tag) u8 version u8 kind u64 sentAt bytes(body)) then zeros to max(1024, Padme size)",
                       {"sentAt": sent, "text": "hello"}, {"padded": hx(padded)}))
     ref = spec.seeded("chat/ref-contract", 20) + room + doc + spec.u64(3) + spec.seeded("chat/manifest", 32)
     frame = spec.str_("LIRO-CHAT/1") + spec.u8(1) + spec.u8(2) + spec.u64(sent) + spec.bytes_(ref)
     framed = spec.bytes_(frame)
-    padded = framed + bytes(spec.padme(len(framed)) - len(framed))
+    padded = framed + bytes(max(1024, spec.padme(len(framed))) - len(framed))
     cases.append(case("frame-doc-ref", "a document reference: contract20 roomId32 docId32 u64 epoch manifestHash32",
                       {"sentAt": sent, "contract": hx(spec.seeded("chat/ref-contract", 20)), "roomId": hx(room), "docId": hx(doc), "epoch": 3,
                        "manifestHash": hx(spec.seeded("chat/manifest", 32))}, {"padded": hx(padded)}))
     device, nonce, body = spec.seeded("chat/device", 16), spec.seeded("chat/nonce", 16), b'{"account":"qor1x"}'
     msg = (spec.str_("liro/v2/chat-request") + spec.str_("LIRO-CHATREQ/1") + spec.u8(2) + spec.u64(9800) + spec.str_("https://relay.example")
-           + device + spec.u64(sent) + nonce + hashlib.sha256(body).digest())
-    cases.append(case("request-take-packages", "Writer{str(domain) str(tag) u8 op u64 chainId str(relay) deviceId16 u64 ts nonce16 SHA-256(body)}",
-                      {"op": "takePackages", "chainId": 9800, "relay": "https://relay.example", "deviceId": hx(device), "ts": sent,
+           + device + spec.seeded("chat/card-hash", 32) + spec.u64(sent) + nonce + hashlib.sha256(body).digest())
+    cases.append(case("request-take-packages", "Writer{str(domain) str(tag) u8 op u64 chainId str(relay) deviceId16 cardHash32 u64 ts nonce16 SHA-256(body)}",
+                      {"op": "takePackages", "chainId": 9800, "relay": "https://relay.example", "deviceId": hx(device), "cardHash": hx(spec.seeded("chat/card-hash", 32)), "ts": sent,
                        "nonce": hx(nonce), "body": hx(body)}, {"message": hx(msg)}))
     members = [("qor15n3jjkmpc86q79cc6xwwxl5xuh9xmqswzvwvwt", spec.seeded("chat/key-a", 2592)),
                ("qor1lgwn74jvwlqymec04gk2myzqmyl989fz84zx94", spec.seeded("chat/key-b", 2592))]

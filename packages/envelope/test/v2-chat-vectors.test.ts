@@ -82,6 +82,7 @@ describe("chat vectors from the Python twin", () => {
       chainId: 9800n,
       relay: "https://relay.example",
       deviceId: b(i.deviceId),
+      cardHash: b(i.cardHash),
       ts: 1_800_000_000n,
       nonce: b(i.nonce),
       body: b(i.body),

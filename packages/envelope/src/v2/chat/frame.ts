@@ -1,6 +1,7 @@
 // A chat message as it goes inside MLS protection (PLAN-CHAT §3.6): a strict, length-framed record, padded to a Padmé size.
 // It carries NO author: the author is only ever the verified credential of the MLS sender. `sentAt` is the sender's clock.
 import { domain } from "../../domains.js";
+import { equalCt } from "../bytes.js";
 import { R, W } from "../codec.js";
 import { V2Error } from "../errors.js";
 import { padme } from "../padding.js";
@@ -9,9 +10,17 @@ export const CHAT_VERSION = 1;
 export const CHAT_KIND = { text: 1, docRef: 2 } as const;
 export const MAX_CHAT_TEXT_BYTES = 16 * 1024;
 export const MAX_CHAT_PADDED_BYTES = 32 * 1024;
+/**
+ * No message is padded to less than this, so short messages all look the same size to the relay (Padmé alone is nearly exact
+ * when small). Provisional until the MLS ciphertext overhead is measured: see the chat plan.
+ */
+export const MIN_CHAT_PADDED_BYTES = 1024;
+const paddedSize = (length: number): number => Math.max(MIN_CHAT_PADDED_BYTES, padme(length));
 const bad = (m: string) => new V2Error("MALFORMED", m);
 const te = new TextEncoder();
-const td = new TextDecoder("utf-8", { fatal: true });
+// a byte-order mark is kept by the decoder and then refused: a message has one encoding
+const td = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+const BOM = "\uFEFF";
 
 export interface ChatDocRef {
   contract: Uint8Array;
@@ -26,6 +35,7 @@ export type ChatMessage =
 
 function body(m: ChatMessage): { kind: number; bytes: Uint8Array } {
   if (m.kind === "text") {
+    if (m.text.startsWith(BOM)) throw bad("a message does not start with a byte-order mark");
     const bytes = te.encode(m.text);
     if (bytes.length < 1 || bytes.length > MAX_CHAT_TEXT_BYTES)
       throw bad("a message is 1 byte to 16 KiB of text");
@@ -55,23 +65,22 @@ function frame(m: ChatMessage): Uint8Array {
     .done();
 }
 
-/** `bytes(frame)` then zeros up to the Padmé size of that. */
+/** `bytes(frame)` then zeros up to the Padmé size of that, and never less than `MIN_CHAT_PADDED_BYTES`. */
 export function encodeChatMessage(m: ChatMessage): Uint8Array {
   const framed = new W().bytes(frame(m)).done();
-  const size = padme(framed.length);
+  const size = paddedSize(framed.length);
   if (size > MAX_CHAT_PADDED_BYTES) throw bad("the message is too large");
   const out = new Uint8Array(size);
   out.set(framed);
   return out;
 }
 
-/** Strict: the exact padded size, zero padding, a known version and kind, canonical. */
-export function decodeChatMessage(padded: Uint8Array): ChatMessage {
+function parseChatMessage(padded: Uint8Array): ChatMessage {
   if (padded.length > MAX_CHAT_PADDED_BYTES) throw bad("the message is too large");
   const outer = new R(padded);
   const inner = outer.bytes(MAX_CHAT_PADDED_BYTES);
   const used = 4 + inner.length;
-  if (padded.length !== padme(used)) throw bad("the message is not padded to its size");
+  if (padded.length !== paddedSize(used)) throw bad("the message is not padded to its size");
   for (let i = used; i < padded.length; i++)
     if (padded[i] !== 0) throw bad("the padding is not zero");
   const r = new R(inner);
@@ -89,6 +98,7 @@ export function decodeChatMessage(padded: Uint8Array): ChatMessage {
     } catch {
       throw bad("the text is not valid UTF-8");
     }
+    if (text.startsWith(BOM)) throw bad("a message does not start with a byte-order mark");
     return { kind: "text", sentAt, text };
   }
   if (kind === CHAT_KIND.docRef) {
@@ -104,4 +114,12 @@ export function decodeChatMessage(padded: Uint8Array): ChatMessage {
     return { kind: "doc-ref", sentAt, ref };
   }
   throw bad("a chat message of a kind this app does not know");
+}
+
+/** Strict: the exact padded size, zero padding, a known version and kind, and the one canonical encoding of what it says. */
+export function decodeChatMessage(padded: Uint8Array): ChatMessage {
+  const m = parseChatMessage(padded);
+  if (!equalCt(encodeChatMessage(m), padded))
+    throw new V2Error("NON_CANONICAL", "the message is not in its canonical form");
+  return m;
 }

@@ -5,6 +5,8 @@ export {
   type ChatSuite,
   type ChatVerdict,
   checkChatCredential,
+  noteChatList,
+  type SeenList,
 } from "./credential.js";
 export {
   CHAT_KIND,
@@ -15,6 +17,7 @@ export {
   encodeChatMessage,
   MAX_CHAT_PADDED_BYTES,
   MAX_CHAT_TEXT_BYTES,
+  MIN_CHAT_PADDED_BYTES,
 } from "./frame.js";
 export {
   type ChatRoom,

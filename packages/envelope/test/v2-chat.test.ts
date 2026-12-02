@@ -19,6 +19,8 @@ import {
   checkChatCredential,
   decodeChatMessage,
   encodeChatMessage,
+  MIN_CHAT_PADDED_BYTES,
+  noteChatList,
   signChatRequest,
   verifyChatRequest,
 } from "../src/v2/chat/index.js";
@@ -79,9 +81,13 @@ describe("the message frame", () => {
       expect(padme(p.length)).toBe(p.length);
       expect(decodeChatMessage(p)).toEqual(m);
     }
-    // messages of nearby lengths look alike
-    expect(encodeChatMessage({ ...text, text: "a".repeat(1000) }).length).toBe(
-      encodeChatMessage({ ...text, text: "a".repeat(1001) }).length,
+    // every short message is the same size; longer ones of nearby lengths look alike
+    for (const n of [1, 40, 500, 900])
+      expect(encodeChatMessage({ ...text, text: "a".repeat(n) }).length).toBe(
+        MIN_CHAT_PADDED_BYTES,
+      );
+    expect(encodeChatMessage({ ...text, text: "a".repeat(2000) }).length).toBe(
+      encodeChatMessage({ ...text, text: "a".repeat(2001) }).length,
     );
   });
   it("refuses non-zero padding, a wrong size, trailing bytes, unknown kinds and versions, and bad text", () => {
@@ -231,6 +237,32 @@ describe("a member's credential", () => {
       "leaf_key_mismatch",
     );
   });
+  it("a refusal by the newest list still raises the number kept, so an older list cannot bring the device back", () => {
+    const old = make({ listSeq: 4n });
+    const removed = { ...old, list: make({ listSeq: 5n, listed: false }).list };
+    let seen = noteChatList(null, checkChatCredential(old, facts));
+    expect(seen?.seq).toBe(4n);
+    const v = checkChatCredential(removed, { ...facts, highestListSeq: seen!.seq });
+    expect(v.ok).toBe(false);
+    seen = noteChatList(seen, v);
+    expect(seen?.seq).toBe(5n);
+    expect(reason(old, { highestListSeq: seen!.seq, highestListHash: seen!.hash })).toBe(
+      "list_stale",
+    );
+    // a refusal for another reason still reports a list whose signature verified; an unsigned or foreign list never does
+    expect(checkChatCredential(make({ caps: CAPS.receipts }), facts).listSeq).toBe(5n);
+    expect(
+      checkChatCredential(make(), { ...facts, accountKey: mldsa87.keygen().publicKey }).listSeq,
+    ).toBeUndefined();
+    expect(noteChatList(seen, checkChatCredential(make({ listSeq: 3n }), facts))?.seq).toBe(5n);
+  });
+  it("another list with the number already seen is refused", () => {
+    const a = checkChatCredential(make({ listSeq: 7n }), facts);
+    const seen = noteChatList(null, a)!;
+    expect(reason(make({ listSeq: 7n }), { highestListSeq: 7n, highestListHash: seen.hash })).toBe(
+      "list_conflict",
+    );
+  });
   it("accepts a classical (Ed25519) device only in a chat created with the compatibility option, and says so", () => {
     const c = make({ sigAlg: 1 });
     expect(reason(c)).toBe("compat_not_allowed");
@@ -246,6 +278,7 @@ describe("a device-signed relay request", () => {
     chainId: 9800n,
     relay: "https://relay.example",
     deviceId: rnd(16),
+    cardHash: rnd(32),
     ts: NOW,
     nonce: rnd(16),
     body: new TextEncoder().encode('{"account":"qor1x"}'),
@@ -261,6 +294,7 @@ describe("a device-signed relay request", () => {
       { ...request, chainId: 9801n },
       { ...request, relay: "https://other.example" },
       { ...request, deviceId: rnd(16) },
+      { ...request, cardHash: rnd(32) },
       { ...request, nonce: rnd(16) },
       { ...request, body: new TextEncoder().encode("{}") },
     ])

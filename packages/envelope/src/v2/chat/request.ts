@@ -29,16 +29,25 @@ export interface ChatRequest {
   /** the relay's origin exactly as the client dials it, from the client's own configuration */
   relay: string;
   deviceId: Uint8Array;
+  /** `deviceCardHash` of the card the device speaks for, which names the account: a request cannot be moved to another card */
+  cardHash: Uint8Array;
   ts: bigint;
   nonce: Uint8Array;
   /** the request body; its SHA-256 is signed */
   body: Uint8Array;
 }
 
-/** `Writer{ str(domain), str(tag), u8(op), u64(chainId), str(relay), deviceId(16), u64(ts), nonce(16), SHA-256(body) }`. */
+/** `Writer{ str(domain), str(tag), u8(op), u64(chainId), str(relay), deviceId(16), cardHash(32), u64(ts), nonce(16), SHA-256(body) }`. */
 export function chatRequestMessage(r: ChatRequest): Uint8Array {
   if (!Object.hasOwn(CHAT_REQUEST_OPS, r.op)) throw bad("an unknown chat request");
-  if (typeof r.relay !== "string" || r.relay.length > 200 || !RELAY_ORIGIN.test(r.relay))
+  // the origin as a URL normalises it (no default port): the relay verifies against its own, which is normalised
+  if (
+    typeof r.relay !== "string" ||
+    r.relay.length > 200 ||
+    !RELAY_ORIGIN.test(r.relay) ||
+    !URL.canParse(r.relay) ||
+    new URL(r.relay).origin !== r.relay
+  )
     throw bad(
       "the relay is named by its origin: http(s)://host[:port], lowercase, nothing after it",
     );
@@ -49,6 +58,7 @@ export function chatRequestMessage(r: ChatRequest): Uint8Array {
     .u64(r.chainId)
     .str(r.relay)
     .fixed(r.deviceId, 16, "deviceId")
+    .fixed(r.cardHash, 32, "cardHash")
     .u64(r.ts)
     .fixed(r.nonce, 16, "nonce")
     .fixed(sha256(r.body), 32, "H(body)")

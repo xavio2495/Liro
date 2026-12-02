@@ -81,7 +81,7 @@ const facts: ChatFacts = {
 describe("a removed device and the newest list", () => {
   // The caller is to keep "the highest list number ever seen". It only learns a number from a verdict that passed, so the
   // list that REMOVES a device teaches it nothing, and the older list that still names the device is accepted afterwards.
-  it.fails("a refusal still reports the number of a list whose signature verified", () => {
+  it("a refusal still reports the number of a list whose signature verified", () => {
     const v = checkChatCredential(credential(withoutIt), facts);
     expect(v.ok).toBe(false);
     expect((v as { listSeq?: bigint }).listSeq).toBe(5n);
@@ -111,31 +111,33 @@ describe("a removed device and the newest list", () => {
 describe("the message frame is one encoding of one message", () => {
   const padded = (frame: Uint8Array) => {
     const framed = new W().bytes(frame).done();
-    const out = new Uint8Array(padme(framed.length));
+    const out = new Uint8Array(Math.max(1024, padme(framed.length)));
     out.set(framed);
     return out;
   };
   const frame = (tag: string, text: Uint8Array) =>
     padded(new W().str(tag).u8(1).u8(1).u64(NOW).bytes(text).done());
 
-  // TextDecoder drops a leading byte-order mark unless told not to.
-  it.fails("a text that starts with a byte-order mark comes back as it was sent", () => {
-    const m = decodeChatMessage(encodeChatMessage({ kind: "text", sentAt: NOW, text: "﻿hi" }));
-    expect(m.kind === "text" && m.text).toBe("﻿hi");
+  // TextDecoder drops a leading byte-order mark unless told not to. Decided (product-head): a byte-order mark is refused.
+  it("a text that starts with a byte-order mark is refused, not silently changed", () => {
+    expect(() => encodeChatMessage({ kind: "text", sentAt: NOW, text: "\uFEFFhi" })).toThrow();
+    expect(() =>
+      decodeChatMessage(frame(domain("TAG_CHAT_FRAME"), new TextEncoder().encode("\uFEFFhi"))),
+    ).toThrow();
   });
-  it.fails("a frame holding only a byte-order mark is not an empty message that got through", () => {
-    const bytes = frame(domain("TAG_CHAT_FRAME"), new Uint8Array([0xef, 0xbb, 0xbf]));
-    const m = decodeChatMessage(bytes);
-    expect(m.kind === "text" && m.text.length).toBeGreaterThan(0);
+  it("a frame holding only a byte-order mark is not an empty message that got through", () => {
+    expect(() =>
+      decodeChatMessage(frame(domain("TAG_CHAT_FRAME"), new Uint8Array([0xef, 0xbb, 0xbf]))),
+    ).toThrow();
   });
-  it.fails("a tag with a byte-order mark before it is not the tag", () => {
-    const bytes = frame(`﻿${domain("TAG_CHAT_FRAME")}`, new TextEncoder().encode("hi"));
+  it("a tag with a byte-order mark before it is not the tag", () => {
+    const bytes = frame(`\uFEFF${domain("TAG_CHAT_FRAME")}`, new TextEncoder().encode("hi"));
     expect(() => decodeChatMessage(bytes)).toThrow();
   });
-  it("short messages of different lengths have different sizes (Padmé is nearly exact when small)", () => {
+  it("short messages of different lengths all have one size (a floor above Padmé)", () => {
     const size = (n: number) =>
       encodeChatMessage({ kind: "text", sentAt: NOW, text: "a".repeat(n) }).length;
-    expect(new Set([2, 12, 22, 32, 42].map(size)).size).toBe(5);
+    expect(new Set([2, 12, 22, 32, 42].map(size))).toEqual(new Set([1024]));
   });
 });
 
@@ -145,6 +147,7 @@ describe("the relay request", () => {
     chainId: 9800n,
     relay: "https://relay.example",
     deviceId,
+    cardHash: deviceCardHash(card),
     ts: NOW,
     nonce: rnd(16),
     body: rnd(32),
@@ -152,10 +155,10 @@ describe("the relay request", () => {
   const verify = (r: ChatRequest, sig: Uint8Array, now = NOW) =>
     verifyChatRequest({ sigAlg: 2, publicKey: device.publicKey, signature: sig, request: r, now });
 
-  it("signed for an origin written with its default port, it is refused by the relay's normalised origin", async () => {
-    const dialled = { ...request, relay: "https://relay.example:443" };
-    expect(() => chatRequestMessage(dialled)).not.toThrow();
-    expect(await verify(request, signChatRequest(device.secretKey, dialled))).toBe(false);
+  it("an origin written with its default port is refused at signing, so it cannot fail silently at the relay", () => {
+    expect(() => chatRequestMessage({ ...request, relay: "https://relay.example:443" })).toThrow();
+    expect(() => chatRequestMessage({ ...request, relay: "http://relay.example:80" })).toThrow();
+    expect(() => chatRequestMessage({ ...request, relay: "http://localhost:8788" })).not.toThrow();
   });
   it("begins with a zero byte, which as an MLS length is an empty label: MLS labels begin 'MLS 1.0 '", () => {
     expect([...chatRequestMessage(request).subarray(0, 4)]).toEqual([
@@ -165,9 +168,10 @@ describe("the relay request", () => {
       domain("CHAT_REQUEST").length,
     ]);
   });
-  it("does not name the account: the same bytes are what any card holding this device id and key would sign", () => {
-    const text = Buffer.from(chatRequestMessage(request)).toString("latin1");
-    expect(text.includes(account)).toBe(false);
+  it("is bound to one card (which names the account): the same fields for another card do not verify", async () => {
+    const sig = signChatRequest(device.secretKey, request);
+    expect(await verify(request, sig)).toBe(true);
+    expect(await verify({ ...request, cardHash: rnd(32) }, sig)).toBe(false);
   });
 });
 
