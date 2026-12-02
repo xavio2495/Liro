@@ -59,6 +59,15 @@ jobs:
       # build first: some packages type-check against the built types of others, and tests that run the built CLI need dist/
       - run: pnpm build
       - run: pnpm typecheck
+      # right after the build: later steps rebuild packages, and the CLI then rightly calls its bundle stale
+      - name: signer bundle equals the unbundled build (same output, same exit codes)
+        if: matrix.node == '24'
+        run: |
+          for c in "--help" "address"; do
+            a="$(env -i PATH="$PATH" node packages/signer/dist/cli.js $c 2>&1; echo "exit=$?")"
+            b="$(env -i PATH="$PATH" LIRO_NO_BUNDLE=1 node packages/signer/dist/cli.js $c 2>&1; echo "exit=$?")"
+            [ "$a" = "$b" ] || { echo "bundle and tsc output differ for: $c"; exit 1; }
+          done
       - name: unit and integration tests (every package)
         if: matrix.node == '24'
         env:
@@ -78,14 +87,6 @@ jobs:
       - name: build size budgets
         if: matrix.node == '24'
         run: node scripts/ci/size-budget.mjs
-      - name: signer bundle equals the unbundled build (same output, same exit codes)
-        if: matrix.node == '24'
-        run: |
-          for c in "--help" "address"; do
-            a="$(env -i PATH="$PATH" node packages/signer/dist/cli.js $c 2>&1; echo "exit=$?")"
-            b="$(env -i PATH="$PATH" LIRO_NO_BUNDLE=1 node packages/signer/dist/cli.js $c 2>&1; echo "exit=$?")"
-            [ "$a" = "$b" ] || { echo "bundle and tsc output differ for: $c"; exit 1; }
-          done
       - name: upload build output for the release checks
         if: matrix.node == '24'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -144,8 +145,9 @@ jobs:
       - name: V1 gas snapshot gate
         run: forge snapshot --check --no-match-test "testFuzz|invariant_"
       - name: V1 coverage floor (lines 95%, branches 90%)
+        # coverage builds without the optimizer, so the two gas-ceiling tests cannot pass in it; they run in the tests above
         run: |
-          forge coverage --report lcov --report-file lcov.info
+          forge coverage --no-match-test "FitsUnderTheTxCap|CheaperThanTheFirstGrant" --report lcov --report-file lcov.info
           node ../scripts/ci/coverage-floor.mjs lcov.info 95 90
       # ---- V2: only once src/v2 has Solidity in it (see foundry.toml, profile v2) ----
       - name: V2 present?
@@ -175,7 +177,7 @@ jobs:
         env:
           FOUNDRY_PROFILE: v2
         run: |
-          forge coverage --report lcov --report-file lcov-v2.info
+          forge coverage --ir-minimum --no-match-path 'test/v2/gas/*' --no-match-test "MaskedRuntimeHashEqualsThePin|runtimeIsUnderTheBudget" --report lcov --report-file lcov-v2.info
           node ../scripts/ci/coverage-floor.mjs lcov-v2.info 95 90
       - name: static analysis (Slither, report only until the first triage)
         continue-on-error: true
