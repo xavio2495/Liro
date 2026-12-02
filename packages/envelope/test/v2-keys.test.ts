@@ -407,6 +407,50 @@ describe("verifyV2 with a rotated account key", () => {
     expect(comp.ok).toBe(false);
   });
 
+  it("K-3: a confirmed rotation height beats the owner's claimed time (anchored at block 450)", async () => {
+    // the owner claims the rotation happened far in the future (time) but the chain's own height 400 is before the anchor
+    const late = signRotationCert(k0.secretKey, k1.secretKey, {
+      account: acct.address,
+      oldKeyFp: fpOf(k0.publicKey),
+      oldKey: k0.publicKey,
+      newKeyFp: fpOf(k1.publicKey),
+      newKey: k1.publicKey,
+      effectiveTime: T0 + 99_999n,
+      reason: 1,
+      rotationSeq: 1n,
+      rotationTxHash: rnd(32),
+      rotationHeight: 400n,
+    });
+    const d = await sealDocumentV2({
+      ctx,
+      signer: { ref, secretKey: k0.secretKey },
+      privacy: 1,
+      bundle,
+      recipients: [],
+      links: [{ mode: 1, secret: rnd(32), expiresAt: 0n }],
+      bodyUris: [],
+      trailer: [{ type: TRAILER_TYPE.rotationCertificate, bytes: encodeRotationCert(late) }],
+    });
+    const run2 = (confirm: boolean | undefined) =>
+      verifyV2(
+        verifyInput(
+          d.envelopeBytes,
+          d.docId,
+          {
+            ...chainFor(d, acct.a20, T0),
+            ...(confirm === undefined ? {} : { rotationConfirmed: async () => confirm }),
+          },
+          k1.publicKey,
+          acct.a20,
+        ),
+      );
+    expect(st(await run2(undefined), "signature")?.status).toBe("pass"); // only a claim: accepted with a warning
+    expect(st(await run2(false), "signature")?.status).toBe("pass");
+    const confirmed = await run2(true);
+    expect(st(confirmed, "signature")?.status).toBe("fail"); // the chain says it was replaced at block 400, before the anchor at 450
+    expect(confirmed.ok).toBe(false);
+  });
+
   it("an old-key signature with no certificate does not verify; the current key needs none", async () => {
     expect(st(await run(k0, [], T0), "signature")?.status).toBe("fail");
     const r = await run(k1, [], T0);

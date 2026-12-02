@@ -76,6 +76,19 @@ export interface ChainReaderV2 {
   uploaderInterval?(roomId: Uint8Array, account20: Uint8Array): Promise<RoleIntervalV2 | null>;
   /** `LiroKeyStatus.cardsNotBefore` of an account (the card watermark): raise-only, read now. Optional. */
   cardsNotBefore?(account20: Uint8Array): Promise<bigint | null>;
+  /**
+   * Whether the chain confirms a rotation certificate's transaction at its claimed height (the caller looks the transaction
+   * up). Optional: without it the owner's claimed rotation time is used, and the verdict says it is a claim.
+   */
+  rotationConfirmed?(cert: {
+    account: string;
+    rotationTxHash: Uint8Array;
+    rotationHeight: bigint;
+  }): Promise<boolean>;
+  /** The ML-KEM-1024 key registered for an account and the height it was registered at (`/qorechain/pqc/v1/kem/{address}`). */
+  kemKeyOf?(
+    account20: Uint8Array,
+  ): Promise<{ publicKey: Uint8Array; registeredHeight: bigint } | null>;
 }
 export interface SignerKeysV2 {
   /** The ML-DSA-87 public key for a signer reference, or null when it cannot be resolved. */
@@ -393,7 +406,15 @@ export async function verifyV2(i: VerifyInputV2): Promise<VerifyReportV2> {
       if (!chain.ok) add("signature", sigTitle, "fail", chain.reason);
       else {
         // which of the account's keys signs? a manifest names no key, so try each period's key
-        const judgeAt = (p: KeyPeriod) => (sigAt ? judgeKeyPeriod(p, sigAt, false) : null);
+        const confirmed = new Set<RotationCert>();
+        if (i.reader.rotationConfirmed) {
+          for (const c of certs) {
+            if (await i.reader.rotationConfirmed(c).catch(() => false)) confirmed.add(c);
+          }
+        }
+        const judge = (p: KeyPeriod, at: { anchoredAt: bigint; anchoredBlock: bigint }) =>
+          judgeKeyPeriod(p, at, p.retiredBy !== null && confirmed.has(p.retiredBy));
+        const judgeAt = (p: KeyPeriod) => (sigAt ? judge(p, sigAt) : null);
         if (manifest.signer.kind === 1) {
           const signing = chain.periods.find((p) =>
             verifyManifestSignature(p.key, manifestBytes, env.signature),
@@ -440,9 +461,7 @@ export async function verifyV2(i: VerifyInputV2): Promise<VerifyReportV2> {
                 card.account === account
                   ? chain.periods.filter((p) => verifyDeviceCardSignature(p.key, card))
                   : [];
-              const cardJudged = sigAt
-                ? cardSigners.map((p) => judgeKeyPeriod(p, sigAt, false))
-                : [];
+              const cardJudged = sigAt ? cardSigners.map((p) => judge(p, sigAt)) : [];
               const cardKeyPass = cardJudged.find((j) => j.status === "pass");
               if (cardSigners.length === 0)
                 result = {
@@ -490,8 +509,7 @@ export async function verifyV2(i: VerifyInputV2): Promise<VerifyReportV2> {
                     deviceListCovers(l, sigAt.anchoredAt, wantHash) &&
                     chain.periods.some(
                       (p) =>
-                        verifyDeviceListSignature(p.key, l) &&
-                        judgeKeyPeriod(p, sigAt, false).status === "pass",
+                        verifyDeviceListSignature(p.key, l) && judge(p, sigAt).status === "pass",
                     ),
                 );
                 if (revoked)
