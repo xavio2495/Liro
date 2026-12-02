@@ -17,7 +17,7 @@
 
 <br>
 
-**[QoreChain integration](#qorechain-integration)** · **[Background](#the-background)** · **[What it does](#what-it-does)** · **[Use it](#use-it)** · **[Architecture](#architecture)** · **[Document flow](#document-flow)** · **[What is verified](#what-is-verified)** · **[Where it lives](#where-it-lives)** · **[Develop](#development)** · **[Limitations](https://liro.xavio.dev/limits)** · **[License](#license)**
+**[QoreChain integration](#qorechain-integration)** · **[Background](#the-background)** · **[What it does](#what-it-does)** · **[How to use](#how-to-use-liro)** · **[Run it yourself](#run-it-yourself)** · **[Architecture](#architecture)** · **[Document flow](#document-flow)** · **[What is verified](#what-is-verified)** · **[Where it lives](#where-it-lives)** · **[Develop](#development)** · **[Limitations](https://liro.xavio.dev/limits)** · **[License](#license)**
 
 **Live page:** <https://liro.xavio.dev> · **Source:** <https://github.com/xavio2495/Liro> (MIT)
 
@@ -31,18 +31,7 @@
 
 ---
 
-## Screenshots
-
-Captured from the live page, <https://liro.xavio.dev>, on 2026-12-02.
-
-| | |
-|---|---|
-| ![The landing page: the room picture behind the title](docs/screenshots/home.png) | ![Send: sealing a file (demo mode on the hosted page)](docs/screenshots/send.png) |
-| **Landing page.** The background is a picture of a room: the owner, three members who can open the document, an outsider who can't, and the chain record. | **Send.** On the hosted page this is demo mode until a storage service is hosted; real sends run with the local setup. |
-| ![Rooms: the demo room read from the chain](docs/screenshots/rooms.png) | ![Verify: check a file against the chain](docs/screenshots/verify.png) |
-| **Rooms.** The demo room's documents and members per epoch, read from the chain in the browser. | **Verify.** Drop a file to check who signed it and that the chain record matches, optionally against signed block headers. |
-| ![How it works](docs/screenshots/how-it-works.png) | <img src="docs/screenshots/phone.png" alt="The landing page on a phone" width="260"> |
-| **How it works.** | **On a phone.** |
+<p align="center"><img src="docs/screenshots/home.png" alt="The Liro landing page: the room picture behind the title" width="860"></p>
 
 ---
 
@@ -105,7 +94,29 @@ An owner offers access for a price; the payer pays into `LiroEscrow`, which hold
 
 ---
 
-## Use it
+## How to use Liro
+
+The four things a person does with Liro, in order. On the hosted page, sending is a demo until the storage service is hosted; checking a document works there today. To do every step for real, run the whole system yourself ([Run it yourself](#run-it-yourself), path 2).
+
+**1. Seal a file to named people.** Open **Send**, drop the files and choose who may open them. The page encrypts the files in your browser and asks your own signer (a small program on your computer that holds your keys) to approve. You confirm in its window; the page never sees a key or a recovery phrase. The document's record is then written to QoreChain, and the encrypted file goes to the storage service.
+
+<p align="center"><img src="docs/screenshots/send.png" alt="Send: drop files, then choose who may open them" width="760"></p>
+
+**2. Share the link.** You get a link of the form `liro.xavio.dev/d/<document id>`. Send it however you like; it is useless to anyone who is not a member.
+
+**3. A member opens it.** The member opens the link, connects their own signer and approves. Their signer unwraps their copy of the key and the page checks the document before it is saved: who signed it and that it matches the record on the chain.
+
+**4. Anyone can check it.** Under **Advanced → check a file**, drop the document. Without opening it, the page shows who signed it, for which room and version, and whether the chain's record agrees. **Check against block headers** proves those facts from the chain's own signed blocks, in your browser, without trusting our servers.
+
+<p align="center"><img src="docs/screenshots/verify.png" alt="Verify: drop a file to check who signed it" width="760"></p>
+
+**And the room's history.** **Rooms** reads the room contract straight from the chain: each document, its version, and who could open it at each version.
+
+<p align="center"><img src="docs/screenshots/rooms.png" alt="Rooms: documents and members per version, read from the chain" width="760"></p>
+
+---
+
+## Run it yourself
 
 You need **Node 24**, **pnpm 11**, and about 1.5 GB of free memory for installing. Optional: [Foundry](https://getfoundry.sh) (only to build or test the contracts), `gcloud` (only for the cloud path). Linux, macOS or WSL.
 
