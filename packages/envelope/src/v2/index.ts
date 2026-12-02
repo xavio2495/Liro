@@ -12,6 +12,7 @@ export { R, W } from "./codec.js";
 export { equalCt, fromHex, keccak256, toHex, wipe } from "./crypto.js";
 export {
   type BodySink,
+  chunksOfFile,
   type FileList,
   type LinkSpec,
   type OpenedDocument,
@@ -21,6 +22,7 @@ export {
   openDocumentViaLinkStreaming,
   openFileIndexAsMember,
   openFileIndexViaLink,
+  openFileViaLink,
   type Recipient,
   type RoomContext,
   type SealDocumentStreamingInput,

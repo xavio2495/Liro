@@ -4,7 +4,7 @@
 import { sha3_256 } from "@noble/hashes/sha3.js";
 import type { SealKeyPair, SealRecipient } from "@qorechain/qoreseal";
 import { qorToEvmAddress } from "../encoding.js";
-import { openBody, openLeadingChunks, sealBody } from "./body.js";
+import { openBody, openByteRange, openLeadingChunks, sealBody } from "./body.js";
 import {
   type BundleInput,
   decodeBundle,
@@ -806,6 +806,8 @@ export interface OpenIndexCommon {
 }
 export interface FileList {
   header: ReturnType<typeof decodeBundle>["header"];
+  /** Length of `u32 headerLen ‖ header`: files start this far into the body plaintext. */
+  prefixLength: number;
   /** True when the leading body chunks were decrypted and the index matched them. Still not "verified": the root is unchecked. */
   checkedAgainstFile: boolean;
   manifest: ManifestV2;
@@ -844,7 +846,7 @@ async function listFiles(
     checkAgainstBody(idx.prefix, start);
     checkedAgainstFile = true;
   }
-  return { header: idx.header, checkedAgainstFile, manifest: m };
+  return { header: idx.header, prefixLength: idx.prefix.length, checkedAgainstFile, manifest: m };
 }
 
 export const openFileIndexViaLink = (o: OpenIndexCommon & LinkSearch): Promise<FileList> =>
@@ -980,3 +982,82 @@ export const openDocumentAsMemberStreaming = (
   o: OpenAsMember & { sink: BodySink },
 ): Promise<{ manifest: ManifestV2; header: ReturnType<typeof decodeBundle>["header"] }> =>
   withMemberDek(o, (m, dek) => openWithDekStreaming(o, m, dek, o.sink));
+
+// ---- one file of a body, without the others (SPEC-ENVELOPE-V2 §6.1) ------------------------------------------------------------
+/** Which chunks cover file `fileIndex`, and the ciphertext byte range to fetch for them. */
+export function chunksOfFile(
+  header: ReturnType<typeof decodeBundle>["header"],
+  prefixLength: number,
+  fileIndex: number,
+  o: { chunkSize?: number; chunkCount: number; sizePadded: number },
+): {
+  start: number;
+  end: number;
+  firstChunk: number;
+  lastChunk: number;
+  wireStart: number;
+  wireEnd: number;
+} {
+  const f = header.files[fileIndex];
+  if (!f) throw new RangeError("no such file");
+  const size = o.chunkSize ?? CHUNK_SIZE;
+  const start = prefixLength + Number(f.offset);
+  const end = start + Number(f.size);
+  const firstChunk = Math.floor(start / size);
+  const lastChunk = f.size === 0n ? firstChunk : Math.floor((end - 1) / size);
+  const wire = size + 16;
+  return {
+    start,
+    end,
+    firstChunk,
+    lastChunk,
+    wireStart: firstChunk * wire,
+    wireEnd: f.size === 0n ? firstChunk * wire : Math.min(o.sizePadded, (lastChunk + 1) * wire),
+  };
+}
+
+/**
+ * Opens ONE file of the body as a link holder: only the chunks that cover it are decrypted, each authenticated under the
+ * committed key with its position, and the file's SHA3-256 (from the signed, index-checked header) is verified before this
+ * resolves. It says nothing about the other files or the Merkle root: the caller shows "this file checked", never "verified".
+ * `header` and `prefixLength` come from `openFileIndexViaLink` (which checked them against the body's first chunks).
+ */
+export function openFileViaLink(
+  o: Omit<OpenIndexCommon, "fileIndexChunks"> &
+    LinkSearch & {
+      header: ReturnType<typeof decodeBundle>["header"];
+      prefixLength: number;
+      fileIndex: number;
+      /** Ciphertext chunks starting at `chunksOfFile(...).firstChunk`. */
+      chunks: Iterable<Uint8Array> | AsyncIterable<Uint8Array>;
+      onData: (piece: Uint8Array) => void | Promise<void>;
+    },
+): Promise<void> {
+  return withLinkDek(o, async (m, dek, ctx) => {
+    const f = o.header.files[o.fileIndex];
+    if (!f) throw new V2Error("MALFORMED", "no such file");
+    const r = chunksOfFile(o.header, o.prefixLength, o.fileIndex, {
+      ...(o.chunkSize !== undefined ? { chunkSize: o.chunkSize } : {}),
+      chunkCount: m.body.chunkCount,
+      sizePadded: Number(m.body.sizePadded),
+    });
+    const h = sha3_256.create();
+    await openByteRange({
+      dek,
+      bodyCtx: ctx,
+      salt16: m.body.salt,
+      bodyCommit: m.bodyCommit,
+      chunkCount: m.body.chunkCount,
+      start: r.start,
+      end: r.end,
+      chunks: o.chunks,
+      onData: async (p) => {
+        h.update(p);
+        await o.onData(p);
+      },
+      ...(o.chunkSize !== undefined ? { chunkSize: o.chunkSize } : {}),
+    });
+    if (!equalCt(h.digest(), f.sha3))
+      throw new V2Error("CHUNK_AUTH_FAILED", "the file does not match its recorded hash");
+  });
+}

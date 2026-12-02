@@ -128,3 +128,62 @@ export async function openLeadingChunks(i: {
     wipe(s.encKey, s.noncePrefix, s.bodyCommit);
   }
 }
+
+/**
+ * Decrypts the chunks that cover the plaintext byte range `[start, end)` and hands exactly those bytes to `onData`, after the
+ * key commitment checks. `chunks` start at chunk `firstChunk(start)` and run in order for as long as the range needs them.
+ * Each chunk is authenticated under the committed key with its own position and last-flag, so every byte delivered is the
+ * sender's byte at that place; whole-body properties (the Merkle root, other files) are NOT checked: a caller that wants to
+ * say more checks a hash of what it delivered against a signed value.
+ */
+export async function openByteRange(i: {
+  dek: Uint8Array;
+  bodyCtx: Uint8Array;
+  salt16: Uint8Array;
+  bodyCommit: Uint8Array;
+  chunkCount: number;
+  start: number;
+  end: number;
+  chunks: Iterable<Uint8Array> | AsyncIterable<Uint8Array>;
+  onData: (piece: Uint8Array) => void | Promise<void>;
+  chunkSize?: number;
+}): Promise<void> {
+  if (!checkBodyCommit(i.bodyCommit, i.dek, i.bodyCtx, i.salt16)) {
+    throw new V2Error(
+      "KEY_COMMITMENT_MISMATCH",
+      "the key does not match the document's key commitment",
+    );
+  }
+  const size = i.chunkSize ?? CHUNK_SIZE;
+  if (!(i.start >= 0 && i.end >= i.start))
+    throw new V2Error("MALFORMED", "the byte range is not valid");
+  if (i.end === i.start) return;
+  const first = Math.floor(i.start / size);
+  const lastNeeded = Math.floor((i.end - 1) / size);
+  if (lastNeeded >= i.chunkCount)
+    throw new V2Error("MALFORMED", "the byte range is past the end of the body");
+  const full = size + GCM_TAG;
+  const s = bodySchedule(i.dek, i.bodyCtx, i.salt16);
+  try {
+    let k = first;
+    for await (const ct of i.chunks as AsyncIterable<Uint8Array>) {
+      if (k > lastNeeded) break;
+      const last = k === i.chunkCount - 1;
+      if (ct.length > full || ct.length <= GCM_TAG || (!last && ct.length !== full))
+        throw new V2Error("MALFORMED", "a chunk has the wrong size", { chunk: k });
+      let pt: Uint8Array;
+      try {
+        pt = await gcmDecrypt(s.encKey, streamNonce(s.noncePrefix, k, last), i.bodyCtx, ct);
+      } catch {
+        throw new V2Error("CHUNK_AUTH_FAILED", "a chunk failed authentication", { chunk: k });
+      }
+      const from = Math.max(0, i.start - k * size);
+      const to = Math.min(pt.length, i.end - k * size);
+      if (to > from) await i.onData(pt.subarray(from, to));
+      k++;
+    }
+    if (k <= lastNeeded) throw new V2Error("TRUNCATED", "the chunks ended before the range did");
+  } finally {
+    wipe(s.encKey, s.noncePrefix, s.bodyCommit);
+  }
+}
