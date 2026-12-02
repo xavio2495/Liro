@@ -89,6 +89,28 @@ jobs:
           DISTINGUISHER_N: "10000"
         run: pnpm exec vitest run packages/envelope/test/dummy-distinguisher.test.ts packages/envelope/test/v2-entries.test.ts --maxWorkers=1
 
+  shuffled:
+    name: every test in a random order (the seed is in the log)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "24"
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: unit and integration tests, shuffled (a test that only passes in file order is a defect)
+        run: |
+          seed="$(date -u +%Y%m%d)"
+          echo "shuffle seed: $seed"
+          pnpm exec vitest run --maxWorkers=2 --sequence.shuffle --sequence.seed="$seed" || {
+            echo "::error::a test failed in shuffled order. Replay with: pnpm exec vitest run --maxWorkers=2 --sequence.shuffle --sequence.seed=$seed"
+            exit 1
+          }
+
   checkpoints:
     name: pinned checkpoints are fresh
     runs-on: ubuntu-latest
