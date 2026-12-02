@@ -83,6 +83,8 @@ node packages/signer/dist/cli.js keys backup my-backup.json    # a verified encr
 node packages/signer/dist/cli.js serve --origin http://localhost:4173 --dev   # the local bridge the page pairs with
 ```
 
+**Connecting the page.** The signer keeps your keys and asks you to confirm every action in its own terminal. To connect the page you can read the 8-word code the signer shows when the page asks to pair, and type it into the page. Or type `p` in the signer's terminal: it prints a one-click link for the page. Open it, answer the one prompt in the terminal, and type the four digits the terminal shows into the page; the digits prove the link came from your own terminal. The link carries a one-time secret, works once, and lasts two minutes. (The signer side is built and tested; the web app's support for opening such a link is still being added, so use the 8-word code until it lands.)
+
 `init` writes only the encrypted keystore (default `~/.config/liro/keystore.json`). The recovery words and any generated passphrase are shown once on the screen and never saved to a file. No `.env` editing is needed.
 
 ### Path 3: on Google Cloud (about 15 minutes, about 14 to 22 USD a month; about 4 to 12 with your own Postgres)
@@ -114,7 +116,7 @@ Deploying needs an unscoped EVM window on your account, which the dry run explai
 ## Honest limitations
 
 <!-- limits:start -->
-Liro makes a room's members and documents unforgeable and attributable. It does not do the following. These are the same 16 items the web app's Limits page shows, taken from one source (`web/src/lib/data/limits.ts`; regenerate this list with `pnpm docs:limits`).
+Liro makes a room's members and documents unforgeable and attributable. It does not do the following. These are the same 17 items the web app's Limits page shows, taken from one source (`web/src/lib/data/limits.ts`; regenerate this list with `pnpm docs:limits`).
 
 1. **Someone who can read a document can copy it.** Anyone who can open a document can save it, photograph it or pass it on, and Liro cannot stop that. In rooms that require receipts, every download through Liro’s storage is signed by the person who made it, so there is a record of who fetched what. A receipt shows a device fetched it, not that anyone read it.
 2. **Removing someone is not instant, and it does not take back what they saved.** Removing someone takes effect when it is recorded on QoreChain. Until the new version is recorded, someone who still holds the old access token can fetch the old version through Liro. Anything they already downloaded stays readable to them.
@@ -140,9 +142,16 @@ Liro makes a room's members and documents unforgeable and attributable. It does 
 12. **A host can take a link down.** Whoever runs the storage can remove a link, and can be asked to by anyone who reports it. It cannot read what is in it, and it cannot remove the record of the document on QoreChain.
 13. **Previews are made from the sender’s file, in the sender’s browser.** A preview is a small image of a picture or of a PDF’s first page, sealed for the same people as the document, so anyone who may open the document sees it. A PDF is read by a bundled copy of Mozilla’s pdf.js in a worker; the extra content policy that keeps that worker off the network is a header, which only a host that serves the site’s header file applies. Encrypted PDFs and pages that use JPEG 2000 or JBIG2 images get no preview or a partial one.
 14. **If you lose or leak your keys.** Opening a document needs your seal key, held in your signer’s encrypted keystore. Your recovery phrase is only needed to restore the account and to sign as it. If a key leaks, changing it protects documents sealed afterwards. Documents sealed to the old key before it leaked stay exposed.
-15. **A second copy on a mirror.** A second copy of the encrypted files is kept by the mirror’s provider. Liro deletes it at the same time as the main copy, but the provider may keep encrypted remnants for a period it does not publish. Removing a member re-encrypts files from then on, and the older encrypted copy on a mirror can still be opened by anyone who held the old key.
+15. **The passkey vault shares your encryption key.** The vault, a separate page that keeps a key behind your passkey, can open your documents but cannot sign as you. It holds the same encryption key your signer uses, so if the vault is compromised it can read every document sealed to that key. Changing to a new key protects documents sealed afterwards, not the ones already sealed.
+   *Applies when: You open documents with the passkey vault instead of the signer.*
+   <details><summary>Details</summary>
+
+   The vault holds a decrypt-only copy of the seal seed of the account’s current KEM generation, wrapped by a key that only a WebAuthn PRF passkey assertion releases. x/pqc registers one ML-KEM key per account, so the vault cannot have its own. It holds no mnemonic and no account ML-DSA key, and cannot sign manifests; it signs only receipts, with a device key certified by the account.
+
+   </details>
+16. **A second copy on a mirror.** A second copy of the encrypted files is kept by the mirror’s provider. Liro deletes it at the same time as the main copy, but the provider may keep encrypted remnants for a period it does not publish. Removing a member re-encrypts files from then on, and the older encrypted copy on a mirror can still be opened by anyone who held the old key.
    *Applies when: A room has a mirror turned on.*
-16. **Testnet only.** Liro runs on the QoreChain test network until an outside audit is done. Nothing here has been reviewed for the main network, where some of the chain’s features do not exist.
+17. **Testnet only.** Liro runs on the QoreChain test network until an outside audit is done. Nothing here has been reviewed for the main network, where some of the chain’s features do not exist.
 <!-- limits:end -->
 
 ## License
