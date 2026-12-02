@@ -72,6 +72,20 @@ export async function runDoctor(
         ? ok("anchoring budget", `${config.anchor.maxSpendPerDayUqor} uqor per day`)
         : warn("anchoring budget", "no daily ceiling (development only)"),
     );
+    if (config.anchor.voucherIssuers) {
+      out.push(
+        ok("vouchers", `only ${config.anchor.voucherIssuers.length} named issuer(s) are honoured`),
+      );
+    } else if (config.anchor.voucherOpen) {
+      out.push(
+        warn(
+          "vouchers",
+          "OPEN: vouchers of any room admin or uploader are taken. Accounts and rooms are cheap to make, so open mode is Sybil-able; only the daily ceiling for all unnamed issuers bounds it. Name the issuers (ANCHOR_VOUCHER_ISSUERS) to avoid it",
+        ),
+      );
+    } else {
+      out.push(ok("vouchers", "off (production without named issuers or ANCHOR_VOUCHER_OPEN=1)"));
+    }
     if (deps.verifyChain) {
       try {
         await deps.verifyChain();

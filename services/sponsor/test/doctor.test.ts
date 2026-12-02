@@ -68,3 +68,26 @@ describe("sponsor doctor", () => {
     expect(bad.find((x) => x.name === "contract identity")?.status).toBe("fail");
   });
 });
+
+describe("the doctor on vouchers", () => {
+  const base = {
+    LIRO_PROFILE: "dev",
+    ALLOWED_ORIGINS: "https://app.example.eu",
+    ROOMS_ADDRESS: `0x${"11".repeat(20)}`,
+    CHAIN_RPC_URLS: "http://rpc.example",
+    ROOMS_CODE_HASHES: `0x${"ab".repeat(32)}`,
+    CHAIN_ID: "9800",
+  };
+  it("says plainly that open mode is Sybil-able, and is quiet when issuers are named or vouchers are off", async () => {
+    const open = (await runDoctor(base)).find((c) => c.name === "vouchers");
+    expect(open?.status).toBe("warn");
+    expect(open?.detail).toContain("Sybil");
+    const named = (
+      await runDoctor({
+        ...base,
+        ANCHOR_VOUCHER_ISSUERS: "qor1zqmxf2m4tfs7yayjn9le3wlwl4qrz2mq3yqdry",
+      })
+    ).find((c) => c.name === "vouchers");
+    expect(named?.status).toBe("ok");
+  });
+});

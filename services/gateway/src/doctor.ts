@@ -48,6 +48,23 @@ export function configWarnings(
   if (c.abuse.powBits === 0)
     out.push(warn("proof of work", "off: anonymous uploads are limited by quotas only"));
   else out.push(ok("proof of work", `${c.abuse.powBits} bits at 64 MiB`));
+  if (c.chainRest) {
+    if (c.voucher.issuers) {
+      out.push(
+        ok(
+          "vouchers",
+          `only ${c.voucher.issuers.length} named issuer(s) are honoured, long class allowed for them`,
+        ),
+      );
+    } else if (c.voucher.open) {
+      out.push(
+        warn(
+          "vouchers",
+          "OPEN: vouchers of any room admin or uploader are taken (short class only). Accounts and rooms are cheap to make, so open mode is Sybil-able; only the daily ceiling for all unnamed issuers bounds it. Name the issuers (VOUCHER_ISSUERS) to avoid it",
+        ),
+      );
+    } else out.push(ok("vouchers", "off (production without named issuers or VOUCHER_OPEN=1)"));
+  }
   if (c.abuse.maxTotalBytes === 0) out.push(warn("capacity", "MAX_TOTAL_BYTES is 0 (unlimited)"));
   else out.push(ok("capacity", `${c.abuse.maxTotalBytes} bytes`));
   if (!c.relayWebhook)

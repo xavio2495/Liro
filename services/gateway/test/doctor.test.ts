@@ -192,3 +192,25 @@ describe("doctor: configuration", () => {
     }
   });
 });
+
+describe("the doctor on vouchers", () => {
+  const env = {
+    LIRO_PROFILE: "dev",
+    PUBLIC_BASE_URL: "http://localhost:8787",
+    ALLOWED_ORIGINS: "https://app.example.eu",
+    QORE_REST: "https://rest.example",
+  };
+  it("says that open mode is Sybil-able, and is quiet when issuers are named", () => {
+    const open = configWarnings(parseConfig(env), {
+      chainConfigured: false,
+      hashFunction: false,
+    }).find((c) => c.name === "vouchers");
+    expect(open?.status).toBe("warn");
+    expect(open?.detail).toContain("Sybil");
+    const named = configWarnings(
+      parseConfig({ ...env, VOUCHER_ISSUERS: "qor1zqmxf2m4tfs7yayjn9le3wlwl4qrz2mq3yqdry" }),
+      { chainConfigured: false, hashFunction: false },
+    ).find((c) => c.name === "vouchers");
+    expect(named?.status).toBe("ok");
+  });
+});
