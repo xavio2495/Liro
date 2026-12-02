@@ -71,6 +71,9 @@ jobs:
         run: pnpm exec vitest run --maxWorkers=2 --exclude 'services/**'
       - name: the attack demo exits 0 on this Node version
         run: pnpm run demo
+      - name: README limits equal the web app's limits text (CON-CI-7)
+        # exit 0 = same, 1 = README differs (run `pnpm docs:limits` and commit), 2 = the marker comments are missing
+        run: node scripts/gen-readme-limits.mjs --check
       - name: build size budgets
         if: matrix.node == '24'
         run: node scripts/ci/size-budget.mjs
