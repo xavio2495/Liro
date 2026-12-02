@@ -11,6 +11,13 @@ import { createSponsorApp } from "./app.js";
 import type { SponsorConfig } from "./config.js";
 import { OnboardService } from "./onboard.js";
 import type { ChainPort, TxPort } from "./ports.js";
+import type { AnchorChain } from "./precheck.js";
+import {
+  ReceiptService,
+  type ReceiptSettings,
+  ReceiptStore,
+  type ReceiptTxPort,
+} from "./receipts.js";
 import { SponsorStore } from "./store.js";
 
 export interface SponsorParts {
@@ -26,6 +33,15 @@ export interface SponsorParts {
     settings?: Partial<AnchorSettings>;
     store?: AnchorStore;
     onIncluded?: ConstructorParameters<typeof AnchorService>[0]["onIncluded"];
+    /** Access receipts: checked on intake, anchored hourly with the same account and the same day's fee budget. */
+    receipts?: {
+      chain: AnchorChain;
+      tx: ReceiptTxPort;
+      relayer: string;
+      accountKey(account: string): Promise<Uint8Array | null>;
+      settings?: Partial<ReceiptSettings>;
+      store?: ReceiptStore;
+    };
   };
   store?: SponsorStore;
   clock?: Clock;
@@ -61,13 +77,32 @@ export function createSponsor(p: SponsorParts) {
           log: p.log,
         })
       : undefined;
+  const receiptStore =
+    p.anchor?.receipts && anchor
+      ? (p.anchor.receipts.store ?? new ReceiptStore(`${p.config.dataDir}/receipts.sqlite`))
+      : undefined;
+  const receipts =
+    p.anchor?.receipts && anchor && receiptStore
+      ? new ReceiptService({
+          store: receiptStore,
+          chain: p.anchor.receipts.chain,
+          tx: p.anchor.receipts.tx,
+          spend: { stopped: () => anchor.budget().stopped, record: (f) => anchor.bookSpend(f) },
+          clock,
+          relayer: p.anchor.receipts.relayer,
+          accountKey: p.anchor.receipts.accountKey,
+          settings: p.anchor.receipts.settings,
+          log: p.log,
+        })
+      : undefined;
   const app = createSponsorApp({
     onboard,
     anchor,
+    receipts,
     config: p.config,
     granterAddress: p.granterAddress,
     metrics,
     log: p.log,
   });
-  return { app, onboard, anchor, store, anchorStore, metrics };
+  return { app, onboard, anchor, receipts, store, anchorStore, receiptStore, metrics };
 }

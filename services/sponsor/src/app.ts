@@ -6,11 +6,14 @@ import { Hono } from "hono";
 import type { AnchorService } from "./anchor.js";
 import type { SponsorConfig } from "./config.js";
 import type { OnboardService } from "./onboard.js";
+import type { ReceiptService } from "./receipts.js";
 
 export interface SponsorAppDeps {
   onboard: OnboardService;
   /** Present when the sponsor submits anchors (it holds the RELAYER role). */
   anchor?: AnchorService;
+  /** Present when anchoring is on: access receipts are batched and anchored hourly. */
+  receipts?: ReceiptService;
   config: SponsorConfig;
   /** The sponsor's own address (the `fee.granter` a client must set); shown in /v1/config. */
   granterAddress: string;
@@ -138,6 +141,18 @@ export function createSponsorApp(d: SponsorAppDeps): Hono {
       return c.json(await anchor.enqueue(body, clientOf(c)), 202);
     });
     app.get("/v1/status/:id", (c) => c.json(anchor.status(c.req.param("id"))));
+  }
+
+  const { receipts } = d;
+  if (receipts) {
+    // up to 256 receipts (4.8 KB each) plus the cards (up to 13 KB) and device lists they name, once each
+    app.post("/v1/receipts", async (c) => {
+      const body = await readJsonBody(c.req.raw, 4 * 1024 * 1024);
+      const r = await receipts.submit(body, clientOf(c));
+      // nothing accepted and something refused: not a "202 queued"
+      return c.json(r, r.accepted + r.duplicate === 0 && r.rejected.length > 0 ? 422 : 202);
+    });
+    app.get("/v1/receipts/:leaf/proof", (c) => c.json(receipts.proof(c.req.param("leaf"))));
   }
 
   return app;

@@ -92,6 +92,22 @@ async function start(): Promise<void> {
         evmOf,
       }),
       tx,
+      receipts: a.receipts
+        ? {
+            chain: reader,
+            tx,
+            relayer: key.evmAddress,
+            accountKey: async (account) => {
+              const s = await signer.readKeyState(net, account);
+              return s.pqc.registered ? (s.pqc.publicKey ?? null) : null;
+            },
+            settings: {
+              intervalSeconds: a.receipts.intervalSeconds,
+              maxPerDay: a.receipts.maxPerDay,
+              retentionDays: a.receipts.retentionDays,
+            },
+          }
+        : undefined,
       settings: {
         maxBatch: a.maxBatch,
         maxQueued: a.maxQueued,
@@ -117,6 +133,7 @@ async function start(): Promise<void> {
     (i) => log("listening", { port: i.port, profile: config.profile }),
   );
   const timer = setInterval(() => {
+    sponsor.receipts?.sweep();
     sponsor.onboard.sweep().catch(() => log("sweep_error"));
   }, 60_000);
   const m = sponsor.metrics;
@@ -128,6 +145,12 @@ async function start(): Promise<void> {
   );
   m.describe("liro_sponsor_anchor_budget_ratio", "gauge", "Share of today's anchoring budget used");
   m.describe("liro_sponsor_anchor_budget_stopped", "gauge", "1 while the day's budget is used up");
+  m.describe(
+    "liro_sponsor_receipts_pending",
+    "gauge",
+    "Access receipts waiting for their batch to be anchored",
+  );
+  m.describe("liro_sponsor_receipts_total", "counter", "Access receipts anchored or given up on");
   m.describe("liro_sponsor_anchor_ops_total", "counter", "Anchor ops finished, by outcome");
   const anchorTimer = sponsor.anchor
     ? setInterval(() => {
@@ -140,7 +163,18 @@ async function start(): Promise<void> {
               m.inc("liro_sponsor_anchor_ops_total", { outcome: "failed" }, t.failed);
           })
           .catch(() => log("anchor_drain_error"))
+          // one writer: receipts are anchored after the queue has been drained, never at the same time
+          .then(() => sponsor.receipts?.flush())
+          .then((t) => {
+            if (t && t.anchored > 0)
+              m.inc("liro_sponsor_receipts_total", { outcome: "anchored" }, t.anchored);
+            if (t && t.failed > 0)
+              m.inc("liro_sponsor_receipts_total", { outcome: "failed" }, t.failed);
+          })
+          .catch(() => log("receipts_flush_error"))
           .finally(() => {
+            if (sponsor.receipts)
+              m.set("liro_sponsor_receipts_pending", sponsor.receipts.stats().pending);
             const b = sponsor.anchor?.budget();
             if (!b) return;
             m.set("liro_sponsor_anchor_queued", b.queued);

@@ -14,6 +14,10 @@ export const ANCHOR_BATCH_SELECTOR = toFunctionSelector(
   "anchorBatch((bytes32,bytes32,uint64,bytes32,bytes32,uint8,bytes32)[])",
 );
 
+export const ANCHOR_RECEIPTS_SELECTOR = toFunctionSelector(
+  "anchorReceipts(bytes32,bytes32,uint32,uint64,uint64)",
+);
+
 interface PlanLike {
   contract: string;
   windowCostUqor: bigint;
@@ -91,6 +95,24 @@ const tuple = (o: AnchorOp) => ({
   memberRoot: hex32(o.memberRoot),
 });
 
+/** The arguments of `anchorReceipts`: the root already commits the count (see the envelope's receipt format). */
+export interface ReceiptsAnchorCall {
+  /** 64 lowercase hex. */
+  roomId: string;
+  root: string;
+  count: number;
+  fromTs: bigint;
+  toTs: bigint;
+}
+
+export function encodeAnchorReceipts(c: ReceiptsAnchorCall): Hex {
+  return encodeFunctionData({
+    abi: liroRoomsAbi,
+    functionName: "anchorReceipts",
+    args: [hex32(c.roomId), hex32(c.root), c.count, c.fromTs, c.toTs],
+  });
+}
+
 export function encodeAnchor(ops: readonly AnchorOp[]): Hex {
   if (ops.length === 0) throw new RangeError("no ops to anchor");
   return ops.length === 1
@@ -133,15 +155,26 @@ export class SignerAnchorTx implements AnchorTxPort {
       to: this.o.contract,
       data,
       codeHashes: this.o.codeHashes,
-      allowedSelectors: [ANCHOR_SELECTOR, ANCHOR_BATCH_SELECTOR],
+      allowedSelectors: [ANCHOR_SELECTOR, ANCHOR_BATCH_SELECTOR, ANCHOR_RECEIPTS_SELECTOR],
     };
   }
 
   async submit(ops: AnchorOp[]): Promise<{ txHash: string; block: number; feeUqor: number }> {
+    return this.run(encodeAnchor(ops));
+  }
+
+  /** Anchors the root of a batch of access receipts (the sponsor holds RELAYER in the room). */
+  async anchorReceipts(
+    c: ReceiptsAnchorCall,
+  ): Promise<{ txHash: string; block: number; feeUqor: number }> {
+    return this.run(encodeAnchorReceipts(c));
+  }
+
+  private async run(data: Hex): Promise<{ txHash: string; block: number; feeUqor: number }> {
     let opened = 0; // fees spent on opening a window, counted even when the call itself then fails
     let plan: PlanLike | undefined;
     try {
-      const req = this.req(encodeAnchor(ops));
+      const req = this.req(data);
       plan = await this.o.lib.planEvmCall(req);
       if (plan.wouldRevert) throw new AnchorSubmitError("revert", plan.wouldRevert.slice(0, 200));
       // The window is re-read before every decision (a rotation or an earlier tx may have changed it); one writer, so

@@ -231,6 +231,11 @@ export class AnchorService {
     };
   }
 
+  /** Books fees another part of the sponsor spent (receipt anchoring) against the same day's budget. */
+  bookSpend(feeUqor: number | undefined): void {
+    this.recordSpend(feeUqor);
+  }
+
   private recordSpend(feeUqor: number | undefined): void {
     if (!feeUqor || feeUqor <= 0) return;
     this.d.store.addSpend(this.day(), feeUqor);
