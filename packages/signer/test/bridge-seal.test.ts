@@ -297,6 +297,31 @@ describe("seal/begin and seal/finish", () => {
     );
   });
 
+  it("the answer carries the member fetch verifier, a fresh one for every document", async () => {
+    const w = world(me);
+    const seals = new SealStore(() => T0 * 1000);
+    const seal = async () => {
+      const { ctx } = ctxFor(meKs, w.chain, seals);
+      const b = (await sealBegin.run(ctx, { room: hex(roomId), privacy: 1 })) as {
+        sealId: string;
+        bodyCtx: string;
+        sealed: string;
+      };
+      const page = await pageSide(b);
+      return (await sealFinish.run(ctx, {
+        sealId: b.sealId,
+        ...page,
+        recipients: [{ card: b64u(cardOf(me.id)) }],
+        bodyUris: [],
+      })) as { memberFetchVerifier: string };
+    };
+    const a = await seal();
+    const b = await seal();
+    expect(a.memberFetchVerifier).toMatch(/^[0-9a-f]{64}$/);
+    expect(b.memberFetchVerifier).toMatch(/^[0-9a-f]{64}$/);
+    expect(a.memberFetchVerifier).not.toBe(b.memberFetchVerifier); // a new key and content id each time
+  });
+
   it("a refusal ends the seal and returns nothing; a bad card or a failed check leaves it so the page can fix and retry", async () => {
     const w = world(me);
     const seals = new SealStore(() => T0 * 1000);

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { v2 } from "@liro/envelope";
 import { SignerError } from "../config.js";
 import { b64u } from "./crypto.js";
@@ -429,12 +430,20 @@ export const sealFinish: KeyRoute = {
     }
     const taken = ctx.seals.take(ctx.sessionId, sealId);
     let finished: v2.FinishedSeal;
+    let memberFetchVerifier = "";
+    let contentIdBefore = new Uint8Array(0);
     try {
       // the person may have taken a while: the facts are judged again, now, before the signature
       const later = BigInt(Math.floor(ctx.now().getTime() / 1000));
       await assertRoomAndUploader(chain, taken.room, me, later);
       if (taken.prior) await assertContinues(chain, taken.room, taken.prior);
       const recipients = await resolveRecipients(chain, cards, reqs, later);
+      // the gateway admits a member's download by the HASH of a fetch token only the key holders can make; the page never has
+      // the document key, so the verifier is made here, before finishSeal wipes the state
+      const token = v2.memberFetchToken(taken.state.dek, taken.state.contentId);
+      memberFetchVerifier = createHash("sha256").update(token).digest("hex");
+      token.fill(0);
+      contentIdBefore = new Uint8Array(taken.state.contentId);
       finished = await v2.finishSeal(
         taken.state,
         {
@@ -452,6 +461,14 @@ export const sealFinish: KeyRoute = {
     } catch (err) {
       v2.wipeSealState(taken.state);
       return asBadParams(err);
+    }
+    // compared with the SIGNED bytes: the manifest object finishSeal returns shares its content id with the state it wipes
+    if (hex(v2.decodeManifest(finished.manifestBytes).body.contentId) !== hex(contentIdBefore)) {
+      // never hand out a verifier for a different content than the one that was signed
+      throw new SignerError(
+        "INTERNAL_ERROR",
+        "the signed content id differs from the one the fetch verifier was made for",
+      );
     }
     ctx.signed.record({
       sessionId: ctx.sessionId,
@@ -478,6 +495,8 @@ export const sealFinish: KeyRoute = {
         docId: hex(finished.docId),
         epoch: finished.manifest.epoch.toString(),
         memberRoot: hex(finished.manifest.memberRoot),
+        // SHA-256 of the member fetch token (KMAC256(DEK, contentId)): what the page registers at upload so members can fetch
+        memberFetchVerifier,
         recipients: finished.manifest.members.length,
         ...(rb
           ? {
