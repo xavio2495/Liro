@@ -22,8 +22,11 @@ export const MAX_LIST_DEVICES = 64;
 export interface DeviceCard {
   account: string;
   deviceId: Uint8Array;
-  /** 1 = Ed25519, 2 = ML-DSA-87 (the key used for chat signing, never for manifests). */
-  sigAlg: 1 | 2;
+  /**
+   * 1 = Ed25519, 2 = ML-DSA-87 (the key used for chat signing, never for manifests), 0 = none: a device without the chat
+   * capability (a receipts-only vault device) has no chat key, and `mlsSigKey` is then empty. Chat needs a real key.
+   */
+  sigAlg: 0 | 1 | 2;
   mlsSigKey: Uint8Array;
   receiptKey: Uint8Array;
   /** Empty unless the card has the sign-manifest capability. */
@@ -67,7 +70,12 @@ function body(c: Omit<DeviceCard, "signature">): Uint8Array {
 export function validateDeviceCard(c: Omit<DeviceCard, "signature">): void {
   if (c.caps < 1 || c.caps > 7) throw bad("a device card has capabilities 1 to 7");
   if (c.receiptKey.length !== MLDSA87_PK) throw bad("the receipt key must be an ML-DSA-87 key");
-  if (c.sigAlg === 1 ? c.mlsSigKey.length !== 32 : c.mlsSigKey.length !== MLDSA87_PK)
+  if (c.sigAlg !== 0 && c.sigAlg !== 1 && c.sigAlg !== 2) throw bad("unknown signature algorithm");
+  if (c.sigAlg === 0) {
+    if (c.mlsSigKey.length !== 0) throw bad("a device with no chat key carries none");
+    if ((c.caps & CAPS.chat) !== 0)
+      throw bad("a device with the chat capability needs a chat signing key");
+  } else if (c.sigAlg === 1 ? c.mlsSigKey.length !== 32 : c.mlsSigKey.length !== MLDSA87_PK)
     throw bad("the chat signing key does not match its algorithm");
   const signs = (c.caps & CAPS.signManifest) !== 0;
   if (signs ? c.manifestKey.length !== MLDSA87_PK : c.manifestKey.length !== 0) {
@@ -115,7 +123,7 @@ export function decodeDeviceCard(bytes: Uint8Array): DeviceCard {
   const c: DeviceCard = {
     account: b.str(64),
     deviceId: b.fixed(16),
-    sigAlg: b.u8() as 1 | 2,
+    sigAlg: b.u8() as 0 | 1 | 2,
     mlsSigKey: b.bytes(MLDSA87_PK),
     receiptKey: b.bytes(MLDSA87_PK),
     manifestKey: b.bytes(MLDSA87_PK),
@@ -127,7 +135,7 @@ export function decodeDeviceCard(bytes: Uint8Array): DeviceCard {
     signature,
   };
   b.end();
-  if (c.sigAlg !== 1 && c.sigAlg !== 2) throw bad("unknown signature algorithm");
+  if (c.sigAlg !== 0 && c.sigAlg !== 1 && c.sigAlg !== 2) throw bad("unknown signature algorithm");
   validateDeviceCard(c);
   if (!equalCt(encodeDeviceCard(c), bytes))
     throw new V2Error("NON_CANONICAL", "the device card is not in its canonical form");

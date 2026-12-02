@@ -64,6 +64,46 @@ describe("device cards", () => {
     ...over,
   });
 
+  it("a receipts-only device (a vault) has no chat key: sigAlg 0 and an empty key round trip and verify", () => {
+    const c = signDeviceCard(
+      accountKp.secretKey,
+      base({
+        sigAlg: 0,
+        mlsSigKey: new Uint8Array(0),
+        manifestKey: new Uint8Array(0),
+        caps: CAPS.receipts,
+      }),
+    );
+    const back = decodeDeviceCard(encodeDeviceCard(c));
+    expect(back.sigAlg).toBe(0);
+    expect(back.mlsSigKey.length).toBe(0);
+    expect(back.caps).toBe(CAPS.receipts);
+    expect(toHex(deviceCardHash(encodeDeviceCard(back)))).toBe(
+      toHex(deviceCardHash(encodeDeviceCard(c))),
+    );
+  });
+
+  it("refuses a chat device without a key, a no-chat device with one, and a key that does not match its algorithm", () => {
+    const noKey = (over: Partial<DeviceCard>) =>
+      code(() =>
+        signDeviceCard(accountKp.secretKey, base({ manifestKey: new Uint8Array(0), ...over })),
+      );
+    expect(
+      noKey({ sigAlg: 0, mlsSigKey: new Uint8Array(0), caps: CAPS.receipts | CAPS.chat }),
+    ).toBe("CARD_INVALID");
+    expect(noKey({ sigAlg: 0, caps: CAPS.receipts })).toBe("CARD_INVALID"); // sigAlg 0 but a key present
+    expect(noKey({ sigAlg: 2, mlsSigKey: new Uint8Array(0), caps: CAPS.receipts })).toBe(
+      "CARD_INVALID",
+    );
+    expect(noKey({ sigAlg: 1, mlsSigKey: new Uint8Array(2592), caps: CAPS.receipts })).toBe(
+      "CARD_INVALID",
+    );
+    expect(noKey({ sigAlg: 3 as 2, caps: CAPS.receipts })).toBe("CARD_INVALID");
+    // the cards that always worked still do
+    expect(noKey({ sigAlg: 2, caps: CAPS.receipts | CAPS.chat })).toBe("no error");
+    expect(noKey({ sigAlg: 1, mlsSigKey: new Uint8Array(32), caps: CAPS.chat })).toBe("no error");
+  });
+
   it("round trips, hashes and verifies under the account key only", () => {
     const c = signDeviceCard(accountKp.secretKey, base());
     const bytes = encodeDeviceCard(c);
