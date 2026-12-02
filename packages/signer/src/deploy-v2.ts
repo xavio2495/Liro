@@ -367,7 +367,14 @@ export async function deployV2(o: DeployV2Options, d: DeployV2Deps = {}) {
   const plan = await (d.plan ?? planDeploy)(o.net, o.id, build.data, o.feeMode);
   const window = await (d.window ?? assertDeployWindow)(o.net, o.id, plan);
   const envName = SINGLETON_ENV[build.descriptor.name];
-  const existing = envName ? (o.env ?? process.env)[envName]?.trim() : undefined;
+  const env = o.env ?? process.env;
+  const existing = (
+    build.descriptor.name === "LiroRooms"
+      ? env.LIRO_ROOMS_ADDRESS
+      : build.descriptor.name === "LiroKeyStatus"
+        ? env.LIRO_KEY_STATUS_ADDRESS
+        : undefined
+  )?.trim();
   const alreadyDeployed = existing ? await (d.hasCode ?? hasCode)(o.net, existing) : false;
   const report = {
     dryRun: !o.live,
