@@ -98,6 +98,7 @@ contract LiroEscrowAuditTest is EscrowBase {
         bytes32 id = sd.offer(address(tok), 10_000);
         tok.arm(address(sd));
         sd.pay(id, _commit(1));
+        assertEq(tok.hookTarget(), address(0), "the hook did run (it clears itself when it does)");
         assertEq(uint8(_state(sd.order())), uint8(LiroEscrow.State.Paid), "the hook could not decline it");
         assertEq(escrow.creditOf(address(tok), address(sd)), 0);
         assertEq(tok.balanceOf(address(escrow)), 10_000, "funded");
