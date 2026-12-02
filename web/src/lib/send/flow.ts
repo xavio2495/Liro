@@ -11,7 +11,13 @@ import {
 	verifierOf
 } from '@liro/gateway-client';
 import { sendCopy, sendErrors } from '../copy/strings.ts';
-import { type PickedFile, type SealedTransfer, type SendEngine } from './engine.ts';
+import {
+	type BlobSpool,
+	memorySpool,
+	type PickedFile,
+	type SealedTransfer,
+	type SendEngine
+} from './engine.ts';
 import { generatePassphrase } from './passphrase.ts';
 import type { ResumedSend, ResumeStore } from './resumeStore.ts';
 
@@ -172,7 +178,7 @@ export class SendFlow {
 				resumable: {
 					savedAt: saved.savedAt,
 					files: saved.request.files,
-					bytes: saved.sealed.blobs.reduce((n, b) => n + b.bytes.length, 0)
+					bytes: saved.sealed.blobs.reduce((n, b) => n + b.size, 0)
 				}
 			});
 		}
@@ -323,7 +329,9 @@ export class SendFlow {
 						ttlDays: this.s.ttlDays,
 						downloadLimit: this.s.downloadLimit
 					},
-					ctl.signal
+					ctl.signal,
+					// with room to keep it, the encrypted data is written to disk as it is made, never held whole
+					keep && store ? store.spool() : memorySpool()
 				);
 				if (keep && store) {
 					// saved before the first byte is uploaded, so a closed page loses nothing already encrypted
@@ -344,7 +352,7 @@ export class SendFlow {
 				}
 			}
 			const sealed = this.sealed;
-			const total = sealed.blobs.reduce((n, b) => n + b.bytes.length, 0);
+			const total = sealed.blobs.reduce((n, b) => n + b.size, 0);
 			this.set({ totalBytes: total });
 			if (!this.upload) {
 				const fetchH = await verifierOf(sealed.fetchToken);
@@ -353,7 +361,7 @@ export class SendFlow {
 				this.upload = await this.deps.gateway.initUpload({
 					blobs: sealed.blobs.map((b) => ({
 						role: b.role,
-						size: b.bytes.length,
+						size: b.size,
 						ttlDays: this.s.ttlDays,
 						...(b.role === 'body' ? { downloadLimit: this.s.downloadLimit } : {}),
 						fetchVerifiers: [{ kind, id: kind === 'link' ? 'l' : 'm', h: fetchH }],
@@ -383,8 +391,15 @@ export class SendFlow {
 					up.uploadId,
 					up.uploadCap,
 					blob,
-					(sealed.blobs[i] as { bytes: Uint8Array }).bytes,
+					// each part is read from the blob when it is about to be sent
+					(n, size) => {
+						const start = (n - 1) * blob.partSize;
+						return (
+							sealed.blobs[i] as { read: (a: number, b: number) => Promise<Uint8Array> }
+						).read(start, start + size);
+					},
 					{
+						size: (sealed.blobs[i] as { size: number }).size,
 						signal: ctl.signal,
 						sleep: this.deps.sleep,
 						onProgress: (n) => {

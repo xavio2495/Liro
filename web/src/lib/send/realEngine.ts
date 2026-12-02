@@ -10,7 +10,30 @@ import { mldsa87 } from '@qorechain/pqc';
 import { type GatewayClient, toBase64Url } from '@liro/gateway-client';
 import type { Bytes } from '../chain/views.ts';
 import { deriveLinkSecretOffThread } from '../crypto/argon.ts';
-import type { RecordContext, Recorded, SealedTransfer, SendEngine, SendRequest } from './engine.ts';
+import {
+	type BlobSpool,
+	memoryBlob,
+	memorySpool,
+	type PickedFile,
+	type RecordContext,
+	type Recorded,
+	type SealedTransfer,
+	type SendEngine,
+	type SendRequest
+} from './engine.ts';
+
+const STEP = 4 * 1024 * 1024;
+/** A file's bytes in pieces: its own stream when it has one, else it is read once and cut up. */
+function pieces(f: PickedFile): () => AsyncIterable<Uint8Array> {
+	if (f.stream) return f.stream;
+	const read = f.read;
+	if (!read) throw new Error('a file could not be read');
+	return async function* () {
+		const all = await read();
+		for (let o = 0; o < all.length; o += STEP)
+			yield all.subarray(o, Math.min(all.length, o + STEP));
+	};
+}
 
 const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
 const rnd = (n: number) => crypto.getRandomValues(new Uint8Array(n));
@@ -66,23 +89,23 @@ export function realEngine(deps: RealEngineDeps): SendEngine {
 	const derive = deps.deriveSecret ?? deriveLinkSecretOffThread;
 	const pending = new Map<string, Pending>();
 	return {
-		async seal(req: SendRequest, signal?: AbortSignal): Promise<SealedTransfer> {
+		async seal(
+			req: SendRequest,
+			signal?: AbortSignal,
+			spool: BlobSpool = memorySpool()
+		): Promise<SealedTransfer> {
 			if (req.mode === 'people') throw new PeopleNeedSigner();
 			const aborted = () => {
 				if (signal?.aborted) throw signal.reason ?? new Error('cancelled');
 			};
 			aborted();
-			const files = [];
-			for (const f of req.files) {
-				if (!f.read) throw new Error('a file could not be read');
-				files.push({
-					name: f.name,
-					mime: f.type || 'application/octet-stream',
-					mtime: BigInt(f.modified ?? now()),
-					data: await f.read()
-				});
-				aborted();
-			}
+			const files = req.files.map((f) => ({
+				name: f.name,
+				mime: f.type || 'application/octet-stream',
+				mtime: BigInt(f.modified ?? now()),
+				size: BigInt(f.size),
+				stream: pieces(f)
+			}));
 			const bundle = {
 				title: files.length === 1 ? (files[0] as { name: string }).name : `${files.length} files`,
 				message: req.message ?? '',
@@ -107,37 +130,35 @@ export function realEngine(deps: RealEngineDeps): SendEngine {
 			aborted();
 
 			const keys = mldsa87.keygen();
-			const sealed = await v2.sealDocumentV2({
+			// the body is written to the spool one chunk at a time: a large file is never held whole
+			const bodyOut = spool.create('body');
+			const sealed = await v2.sealDocumentV2Streaming({
 				ctx: deps.room.ctx,
 				signer: { ref: { kind: 3, publicKey: keys.publicKey }, secretKey: keys.secretKey },
 				privacy: 1,
 				bundle,
 				recipients: [],
 				links: [link],
-				bodyUris: []
+				bodyUris: [],
+				onBodyChunk: async (ct) => {
+					aborted();
+					await bodyOut.append(ct);
+				}
 			});
 			aborted();
 
 			const linkRec = sealed.manifest.links[0] as { linkId: Uint8Array };
-			const body = new Uint8Array(sealed.bodyChunks.reduce((n, c) => n + c.length, 0));
-			let o = 0;
-			for (const c of sealed.bodyChunks) {
-				body.set(c, o);
-				o += c.length;
-			}
+			const body = bodyOut.finish();
 			const docId = hex(sealed.docId);
 			pending.set(docId, {
 				roomId: deps.room.ctx.roomId,
 				manifestHash: sealed.manifestHash,
 				docId: sealed.docId,
-				sizePadded: body.length,
+				sizePadded: body.size,
 				epoch: sealed.manifest.epoch
 			});
 			return {
-				blobs: [
-					{ role: 'body', bytes: body },
-					{ role: 'envelope', bytes: sealed.envelopeBytes }
-				],
+				blobs: [body, memoryBlob('envelope', sealed.envelopeBytes)],
 				fetchToken: sealed.secrets.linkFetchTokens[0] as Uint8Array,
 				deleteToken: rnd(32),
 				docId,

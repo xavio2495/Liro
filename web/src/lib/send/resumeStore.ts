@@ -5,7 +5,7 @@
 //
 // Storage is a plain key/blob store (`KV`), so the same logic runs over OPFS, IndexedDB and memory.
 import { fromBase64Url, toBase64Url } from '@liro/gateway-client';
-import type { SealedTransfer } from './engine.ts';
+import type { BlobSpool, SealedBlob, SealedTransfer } from './engine.ts';
 
 export interface KV {
 	put(key: string, bytes: Uint8Array): Promise<void>;
@@ -152,6 +152,8 @@ export interface ResumedSend {
 export interface ResumeStore {
 	/** Whether this browser can keep `bytes` until the upload ends (and, best effort, asks it not to evict them). */
 	canHold(bytes: number): Promise<boolean>;
+	/** Starts a new send: clears the earlier one and returns a spool whose blobs are written to this store as they are made. */
+	spool(): BlobSpool;
 	save(s: { sealed: SealedTransfer; request: SavedRequest }): Promise<void>;
 	setUpload(u: SavedUpload): Promise<void>;
 	load(): Promise<ResumedSend | null>;
@@ -165,12 +167,13 @@ interface Meta {
 	fragment: string;
 	fetchToken: string;
 	deleteToken: string;
-	blobs: Array<{ role: 'body' | 'envelope' | 'roster'; size: number }>;
+	blobs: Array<{ role: 'body' | 'envelope' | 'roster'; size: number; pieces: number[] }>;
 	request: SavedRequest;
 	upload: SavedUpload | null;
 }
 const META = 'send.json';
-const blobKey = (i: number) => `blob.${i}`;
+const pieceKey = (blob: number, piece: number) => `blob.${blob}.${piece}`;
+const COPY_PIECE = 1 << 20;
 const te = new TextEncoder();
 const td = new TextDecoder();
 
@@ -186,6 +189,8 @@ export interface ResumeStoreOptions {
 export function kvResumeStore(kv: KV, o: ResumeStoreOptions = {}): ResumeStore {
 	const now = o.now ?? (() => Date.now());
 	const headroom = o.headroomBytes ?? 64 * 1024 * 1024;
+	// the pieces of every blob this store's spool has written, so `save` can record them without copying
+	const written = new WeakMap<SealedBlob, number[]>();
 	const readMeta = async (): Promise<Meta | null> => {
 		const b = await kv.get(META);
 		if (!b) return null;
@@ -200,6 +205,38 @@ export function kvResumeStore(kv: KV, o: ResumeStoreOptions = {}): ResumeStore {
 	const wipe = async () => {
 		for (const k of await kv.keys()) await kv.delete(k);
 	};
+	/** A blob stored as pieces: a range read fetches only the pieces it touches. */
+	const storedBlob = (
+		role: SealedBlob['role'],
+		index: number,
+		pieces: readonly number[]
+	): SealedBlob => {
+		const size = pieces.reduce((n, p) => n + p, 0);
+		const blob: SealedBlob = {
+			role,
+			size,
+			stored: true,
+			async read(start, end) {
+				const out = new Uint8Array(Math.max(0, Math.min(end, size) - start));
+				let offset = 0;
+				for (let k = 0; k < pieces.length && offset < end; k++) {
+					const len = pieces[k] as number;
+					if (offset + len > start) {
+						const bytes = await kv.get(pieceKey(index, k));
+						if (!bytes || bytes.length !== len) throw new Error('a saved piece is missing');
+						const from = Math.max(0, start - offset);
+						const to = Math.min(len, end - offset);
+						out.set(bytes.subarray(from, to), offset + from - start);
+					}
+					offset += len;
+				}
+				return out;
+			}
+		};
+		written.set(blob, pieces.slice());
+		return blob;
+	};
+	let started: Promise<void> | null = null;
 	return {
 		async canHold(bytes) {
 			if (!o.estimate) return false;
@@ -211,11 +248,43 @@ export function kvResumeStore(kv: KV, o: ResumeStoreOptions = {}): ResumeStore {
 				return false;
 			}
 		},
+		spool() {
+			// the earlier send is cleared before the first piece of this one is written
+			started = wipe();
+			let next = 0;
+			return {
+				create(role) {
+					const index = next++;
+					const pieces: number[] = [];
+					return {
+						async append(p) {
+							await started;
+							await kv.put(pieceKey(index, pieces.length), p);
+							pieces.push(p.length);
+						},
+						finish: () => storedBlob(role, index, pieces)
+					};
+				}
+			};
+		},
 		async save({ sealed, request }) {
-			await wipe();
-			// blobs first, then the record: a record on disk always has its blobs
-			for (let i = 0; i < sealed.blobs.length; i++)
-				await kv.put(blobKey(i), (sealed.blobs[i] as { bytes: Uint8Array }).bytes);
+			await started;
+			const blobs: Meta['blobs'] = [];
+			for (let i = 0; i < sealed.blobs.length; i++) {
+				const b = sealed.blobs[i] as SealedBlob;
+				let pieces = written.get(b);
+				if (!pieces) {
+					// a blob that was made elsewhere (in memory): copy it in pieces
+					pieces = [];
+					for (let off = 0, k = 0; off < b.size; off += COPY_PIECE, k++) {
+						const part = await b.read(off, Math.min(b.size, off + COPY_PIECE));
+						await kv.put(pieceKey(i, k), part);
+						pieces.push(part.length);
+					}
+				}
+				blobs.push({ role: b.role, size: b.size, pieces });
+			}
+			// the record goes last: a record on disk always has its pieces
 			await writeMeta({
 				version: 1,
 				savedAt: now(),
@@ -223,7 +292,7 @@ export function kvResumeStore(kv: KV, o: ResumeStoreOptions = {}): ResumeStore {
 				fragment: sealed.fragment,
 				fetchToken: toBase64Url(sealed.fetchToken),
 				deleteToken: toBase64Url(sealed.deleteToken),
-				blobs: sealed.blobs.map((b) => ({ role: b.role, size: b.bytes.length })),
+				blobs,
 				request,
 				upload: null
 			});
@@ -235,16 +304,17 @@ export function kvResumeStore(kv: KV, o: ResumeStoreOptions = {}): ResumeStore {
 		async load() {
 			const m = await readMeta();
 			if (!m) return null;
-			const blobs: SealedTransfer['blobs'] = [];
+			const have = new Set(await kv.keys());
+			const blobs: SealedBlob[] = [];
 			for (let i = 0; i < m.blobs.length; i++) {
 				const spec = m.blobs[i] as Meta['blobs'][number];
-				const bytes = await kv.get(blobKey(i));
-				// a record whose blobs are not all there, or the wrong size, is not resumable: never upload a guess
-				if (!bytes || bytes.length !== spec.size) {
+				const total = spec.pieces.reduce((n, p) => n + p, 0);
+				// a record whose pieces are not all there is not resumable: never upload a guess
+				if (total !== spec.size || spec.pieces.some((_, k) => !have.has(pieceKey(i, k)))) {
 					await wipe();
 					return null;
 				}
-				blobs.push({ role: spec.role, bytes });
+				blobs.push(storedBlob(spec.role, i, spec.pieces));
 			}
 			return {
 				sealed: {
@@ -259,7 +329,10 @@ export function kvResumeStore(kv: KV, o: ResumeStoreOptions = {}): ResumeStore {
 				savedAt: m.savedAt
 			};
 		},
-		clear: wipe
+		async clear() {
+			started = null;
+			await wipe();
+		}
 	};
 }
 

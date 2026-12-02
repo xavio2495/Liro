@@ -7,6 +7,7 @@
 	import { fmtDate, fmtDateTime, fmtSize } from '#lib/format.ts';
 	import { getEngine, getGateway } from '#lib/services.ts';
 	import { canSend, disabledReason, memoryCursor, SendFlow } from '#lib/send/flow.ts';
+	import { filePieces } from '#lib/send/filePieces.ts';
 	import { browserResumeStore } from '#lib/send/resumeStore.ts';
 
 	const flow = new SendFlow({ gateway: getGateway(), engine: getEngine(), cursor: memoryCursor() });
@@ -55,8 +56,8 @@
 				size: f.size,
 				type: f.type,
 				modified: Math.floor(f.lastModified / 1000),
-				// read when sending, not when chosen: nothing is held in memory until then
-				read: async () => new Uint8Array(await f.arrayBuffer())
+				// read a slice at a time when sealing, not when chosen: the file is never held whole
+				stream: filePieces(f)
 			}))
 		);
 	}

@@ -11,14 +11,12 @@ import {
 	memoryKV,
 	opfsKV
 } from '../src/lib/send/resumeStore.ts';
+import { memoryBlob } from '../src/lib/send/engine.ts';
 import { noSleep, rnd, send, text, world } from './support/world.ts';
 
 const roomy = async () => ({ usage: 0, quota: 10 * 1024 * 1024 * 1024 });
 const sealed = () => ({
-	blobs: [
-		{ role: 'body' as const, bytes: rnd(5000) },
-		{ role: 'envelope' as const, bytes: rnd(300) }
-	],
+	blobs: [memoryBlob('body', rnd(5000)), memoryBlob('envelope', rnd(300))],
 	fetchToken: rnd(32),
 	deleteToken: rnd(32),
 	docId: 'ab'.repeat(32),
@@ -119,6 +117,7 @@ describe.each<[string, () => KV]>([
 		const kv = make();
 		const a = kvResumeStore(kv, { now: () => 1234 });
 		const s = sealed();
+		const s0 = s;
 		await a.save({ sealed: s, request });
 		await a.setUpload({
 			uploadId: 'u1',
@@ -135,9 +134,11 @@ describe.each<[string, () => KV]>([
 		expect(got?.sealed.fragment).toBe(s.fragment);
 		expect(Array.from(got?.sealed.fetchToken ?? [])).toEqual(Array.from(s.fetchToken));
 		expect(Array.from(got?.sealed.deleteToken ?? [])).toEqual(Array.from(s.deleteToken));
-		expect(got?.sealed.blobs.map((x) => [x.role, Array.from(x.bytes)])).toEqual(
-			s.blobs.map((x) => [x.role, Array.from(x.bytes)])
-		);
+		const flat = async (bs: typeof s0.blobs | undefined) =>
+			Promise.all(
+				(bs ?? []).map(async (x) => [x.role, x.size, Array.from(await x.read(0, x.size))])
+			);
+		expect(await flat(got?.sealed.blobs)).toEqual(await flat(s.blobs));
 		expect(got?.upload).toEqual({
 			uploadId: 'u1',
 			uploadCap: 'cap',
@@ -149,7 +150,7 @@ describe.each<[string, () => KV]>([
 		expect(got?.request).toEqual(request);
 	});
 
-	it('clear removes everything; a record with a missing or short blob is not resumable and is wiped', async () => {
+	it('clear removes everything; a record with a missing piece is not resumable and is wiped', async () => {
 		const kv = make();
 		const st = kvResumeStore(kv);
 		await st.save({ sealed: sealed(), request });
@@ -157,7 +158,7 @@ describe.each<[string, () => KV]>([
 		expect(await st.load()).toBeNull();
 		expect(await kv.keys()).toEqual([]);
 		await st.save({ sealed: sealed(), request });
-		await kv.put('blob.0', rnd(10)); // cut short
+		await kv.delete('blob.0.0'); // a piece lost
 		expect(await st.load()).toBeNull();
 		expect(await kv.keys()).toEqual([]);
 	});
@@ -428,3 +429,99 @@ describe('kill the page mid-upload, reopen it, finish', () => {
 });
 
 void send;
+
+describe('the encrypted body goes to storage as it is made, not into memory', () => {
+	it('a spool writes pieces, a range read across piece boundaries is exact, and save records them without copying', async () => {
+		const kv = memoryKV();
+		const st = kvResumeStore(kv, { estimate: roomy });
+		const spool = st.spool();
+		const w = spool.create('body');
+		const parts = [rnd(1000), rnd(1000), rnd(500)];
+		for (const p of parts) await w.append(p);
+		const blob = w.finish();
+		const all = new Uint8Array([...parts[0]!, ...parts[1]!, ...parts[2]!]);
+		expect(blob.size).toBe(2500);
+		expect(blob.stored).toBe(true);
+		expect(Array.from(await blob.read(0, 2500))).toEqual(Array.from(all));
+		expect(Array.from(await blob.read(900, 2100))).toEqual(Array.from(all.subarray(900, 2100)));
+		expect(Array.from(await blob.read(2400, 9999))).toEqual(Array.from(all.subarray(2400)));
+		expect((await blob.read(5, 5)).length).toBe(0);
+
+		await st.save({
+			sealed: {
+				blobs: [blob],
+				fetchToken: rnd(32),
+				deleteToken: rnd(32),
+				docId: 'a'.repeat(64),
+				fragment: '#l=x'
+			},
+			request
+		});
+		expect((await kv.keys()).sort()).toEqual(['blob.0.0', 'blob.0.1', 'blob.0.2', 'send.json']);
+		const back = await kvResumeStore(kv).load();
+		expect(Array.from((await back?.sealed.blobs[0]?.read(0, 2500)) ?? [])).toEqual(Array.from(all));
+	});
+
+	it('starting a new spool clears the earlier send; a blob made in memory is copied in on save', async () => {
+		const kv = memoryKV();
+		const st = kvResumeStore(kv);
+		await st.save({ sealed: sealed(), request });
+		expect((await kv.keys()).length).toBeGreaterThan(1);
+		const w = st.spool().create('body');
+		await w.append(rnd(10));
+		expect((await kv.keys()).filter((k) => k !== 'blob.0.0')).toEqual([]);
+		const mem = sealed();
+		await st.save({ sealed: mem, request });
+		const back = await st.load();
+		expect(back?.sealed.blobs.map((b) => b.size)).toEqual(mem.blobs.map((b) => b.size));
+	});
+
+	it('a multi-chunk file is sealed straight into the store, and survives a kill', async () => {
+		const base = mockGateway({ config: { partSize: 512 * 1024, maxBlobBytes: 100 * 1024 * 1024 } });
+		const f = flaky(base, 2);
+		const w = world(undefined, { gateway: f.gw });
+		const kv = memoryKV();
+		const store = kvResumeStore(kv, { estimate: roomy });
+		const three = 'z'.repeat(3 * 1024 * 1024 + 17);
+		const one = new SendFlow({
+			gateway: w.gateway,
+			engine: w.engine,
+			cursor: memoryCursor(),
+			resume: store,
+			sleep: noSleep
+		});
+		await one.init();
+		one.addFiles([
+			{
+				name: 'big.bin',
+				size: three.length,
+				stream: async function* () {
+					for (let o = 0; o < three.length; o += 1_000_000)
+						yield text(three.slice(o, o + 1_000_000));
+				}
+			}
+		]);
+		await one.send();
+		expect(one.state.phase).toBe('error');
+		// the body is in the store as 1 MiB pieces (plus the tag), not only in memory
+		const pieces = (await kv.keys()).filter((k) => k.startsWith('blob.0.'));
+		expect(pieces.length).toBeGreaterThanOrEqual(4);
+		f.heal();
+		const two = new SendFlow({
+			gateway: w.gateway,
+			engine: w.engine,
+			cursor: memoryCursor(),
+			resume: store,
+			sleep: noSleep
+		});
+		await two.init();
+		await two.continueSaved();
+		expect(two.state.phase).toBe('done');
+		const r = two.state.result as NonNullable<typeof two.state.result>;
+		const m = /^\/d\/([0-9a-f]{64})(#.*)$/.exec(r.path) as RegExpExecArray;
+		const dl = new DownloadFlow(w.source, m[1] as string, m[2] as string);
+		await dl.open();
+		await dl.download();
+		expect(await dl.state.files[0]?.blob.text()).toBe(three);
+	});
+});

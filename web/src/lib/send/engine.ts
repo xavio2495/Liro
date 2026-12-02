@@ -14,6 +14,8 @@ export interface PickedFile {
 	modified?: number;
 	/** The mock engine ignores this on purpose. The real engine streams it through the sealer. */
 	read?: () => Promise<Uint8Array>;
+	/** The file's bytes in pieces, read as needed: the real engine uses this so a large file is never held whole. */
+	stream?: () => AsyncIterable<Uint8Array>;
 }
 
 export interface SendRequest {
@@ -27,10 +29,53 @@ export interface SendRequest {
 	downloadLimit: number | null;
 }
 
+/**
+ * One encrypted blob to upload. It is read in ranges (an upload part at a time), so it can live on disk: nothing requires
+ * the whole blob in memory.
+ */
 export interface SealedBlob {
 	role: 'body' | 'envelope' | 'roster';
-	bytes: Uint8Array;
+	size: number;
+	/** Bytes `[start, end)`. */
+	read(start: number, end: number): Promise<Uint8Array>;
+	/** True when the blob already lives in the resume store (it need not be copied there). */
+	stored?: boolean;
 }
+
+export const memoryBlob = (role: SealedBlob['role'], bytes: Uint8Array): SealedBlob => ({
+	role,
+	size: bytes.length,
+	read: async (start, end) => bytes.slice(start, end)
+});
+
+/** Where a sealing engine writes a blob as it produces it. */
+export interface BlobWriter {
+	append(piece: Uint8Array): Promise<void>;
+	finish(): SealedBlob;
+}
+export interface BlobSpool {
+	create(role: SealedBlob['role']): BlobWriter;
+}
+/** Pieces kept in memory: the fallback for a browser with no usable storage. */
+export const memorySpool = (): BlobSpool => ({
+	create(role) {
+		const pieces: Uint8Array[] = [];
+		return {
+			async append(p) {
+				pieces.push(p.slice());
+			},
+			finish() {
+				const all = new Uint8Array(pieces.reduce((n, p) => n + p.length, 0));
+				let o = 0;
+				for (const p of pieces) {
+					all.set(p, o);
+					o += p.length;
+				}
+				return memoryBlob(role, all);
+			}
+		};
+	}
+});
 
 export interface SealedTransfer {
 	blobs: SealedBlob[];
@@ -56,7 +101,7 @@ export interface RecordContext {
 }
 
 export interface SendEngine {
-	seal(req: SendRequest, signal?: AbortSignal): Promise<SealedTransfer>;
+	seal(req: SendRequest, signal?: AbortSignal, spool?: BlobSpool): Promise<SealedTransfer>;
 	/** Anchor the document on chain (through the sponsor) and wait until the page can read it back. */
 	record(sealed: SealedTransfer, signal?: AbortSignal, ctx?: RecordContext): Promise<Recorded>;
 }
@@ -113,10 +158,7 @@ export function mockEngine(opts: MockEngineOptions = {}): SendEngine {
 			const fetchToken = randomBytes(32);
 			pending.set(docId, req);
 			return {
-				blobs: [
-					{ role: 'body', bytes: randomBytes(body) },
-					{ role: 'envelope', bytes: randomBytes(4_096) }
-				],
+				blobs: [memoryBlob('body', randomBytes(body)), memoryBlob('envelope', randomBytes(4_096))],
 				fetchToken,
 				deleteToken: randomBytes(32),
 				docId,
