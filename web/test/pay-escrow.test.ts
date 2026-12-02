@@ -337,3 +337,11 @@ describe('the pages’ data', () => {
 		);
 	});
 });
+
+describe('what a seller is told about collecting access requests', () => {
+	it('says the payee must be a person’s account with a registered key, and that a council cannot collect', async () => {
+		const { payCopy } = await import('../src/lib/copy/strings.ts');
+		expect(payCopy.sellerPayee).toMatch(/person’s account with a registered key/);
+		expect(payCopy.sellerPayee).toMatch(/A council cannot collect them: set a payout account/);
+	});
+});

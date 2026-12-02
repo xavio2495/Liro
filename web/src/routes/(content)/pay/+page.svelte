@@ -166,6 +166,7 @@
 			{#if credit}<p class="strong">{credit}</p>{/if}
 			{#each [{ title: t.purchases, rows: purchases }, { title: t.sales, rows: sales }] as group (group.title)}
 				<h3>{group.title}</h3>
+				{#if group.title === t.sales}<p class="note">{t.sellerPayee}</p>{/if}
 				{#if group.rows.length === 0}
 					<p class="note">{COPY.noOrders}</p>
 				{:else}

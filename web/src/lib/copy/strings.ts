@@ -282,6 +282,8 @@ export const payCopy = {
 	checkoutHeading: 'If you pay',
 	purchases: 'Things you bought',
 	sales: 'Things you sold',
+	sellerPayee:
+		'To receive access requests, the account you are paid to must be a person’s account with a registered key. A council cannot collect them: set a payout account.',
 	trust:
 		'These answers come from the network’s public node and the escrow contract’s own records. They are not yet checked against block headers the way a document’s record is.',
 	disclaimer:
