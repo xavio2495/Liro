@@ -1,0 +1,23 @@
+# What `gcloud builds submit` uploads to Cloud Build: the source the Dockerfiles need, nothing private.
+.git
+.gitignore
+claude-docs/
+*.md
+.env
+.env.*
+deploy/secrets/
+node_modules/
+**/node_modules/
+dist/
+**/dist/
+coverage/
+contracts/out/
+contracts/out-v2/
+contracts/cache/
+contracts/broadcast/
+contracts/lib/
+.personas/
+apps/
+web/
+demo-room/
+cards/

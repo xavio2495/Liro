@@ -39,6 +39,8 @@ COPY services/sponsor services/sponsor
 RUN pnpm --filter "@liro/${SERVICE}..." build
 # pruning dev dependencies is an optimisation: if it fails the image is only larger, so only this step may fail quietly
 RUN pnpm prune --prod --filter "@liro/${SERVICE}..." || true
+# the in-process Postgres used by tests (a dev dependency) must not ship: fail the build if pruning left it
+RUN if find /app/node_modules/.pnpm -maxdepth 1 -name '*pglite*' 2>/dev/null | grep -q .; then echo 'a test-only dependency is in the production image' >&2; exit 1; fi
 
 FROM ${BASE} AS runtime
 ARG SERVICE
