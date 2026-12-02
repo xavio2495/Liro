@@ -22,7 +22,17 @@ export interface IndexerConfig {
   /** Requests per client per minute. */
   perClientPerMinute: number;
   /** Alerts: a webhook URL and the rooms to watch ("all" or a list of 64-hex room ids). Absent: no watcher. */
-  watch: { webhookUrl: string; rooms: "all" | string[] } | null;
+  watch: {
+    /** A chat/webhook URL, and/or the relay that mails the operators (signed with a shared secret). */
+    webhookUrl: string | null;
+    relay: { url: string; secret: string } | null;
+    rooms: "all" | string[];
+    /** qor1… accounts whose registered ML-DSA key is watched (needs `rest`). */
+    accounts: string[];
+    /** The chain's REST endpoint: for the planned upgrade and the account keys. */
+    rest: string | null;
+    upgradeCriticalBlocks: number;
+  } | null;
   /** The key-status contract, when it is to be followed too. */
   keyStatus: { address: string; codeHashes: string[] | undefined; startBlock: number } | null;
   /** Health turns red when ingestion is further behind than this many blocks. */
@@ -69,24 +79,68 @@ export function parseIndexerConfig(env: Env): IndexerConfig {
   });
   let watch: IndexerConfig["watch"] = null;
   const hook = read(env, "WATCH_WEBHOOK_URL");
-  if (hook) {
-    let u: URL;
-    try {
-      u = new URL(hook);
-    } catch {
-      throw new ConfigError("WATCH_WEBHOOK_URL is not a URL");
+  const relayUrl = read(env, "WATCH_RELAY_URL");
+  if (hook || relayUrl) {
+    if (hook) {
+      let u: URL;
+      try {
+        u = new URL(hook);
+      } catch {
+        throw new ConfigError("WATCH_WEBHOOK_URL is not a URL");
+      }
+      if (u.protocol !== "https:") throw new ConfigError("WATCH_WEBHOOK_URL must be https");
+      if (u.username || u.password)
+        throw new ConfigError("WATCH_WEBHOOK_URL must not carry credentials");
     }
-    if (u.protocol !== "https:") throw new ConfigError("WATCH_WEBHOOK_URL must be https");
-    if (u.username || u.password)
-      throw new ConfigError("WATCH_WEBHOOK_URL must not carry credentials");
+    let relay: { url: string; secret: string } | null = null;
+    if (relayUrl) {
+      let u: URL;
+      try {
+        u = new URL(relayUrl);
+      } catch {
+        throw new ConfigError("WATCH_RELAY_URL is not a URL");
+      }
+      if (u.protocol !== "https:" && !(profile === "dev" && u.protocol === "http:"))
+        throw new ConfigError("WATCH_RELAY_URL must be https (http only in the dev profile)");
+      if (u.username || u.password)
+        throw new ConfigError("WATCH_RELAY_URL must not carry credentials");
+      const secret = read(env, "WATCH_RELAY_SECRET");
+      if (!secret || secret.length < 32)
+        throw new ConfigError(
+          "WATCH_RELAY_SECRET (at least 32 characters) is required with WATCH_RELAY_URL",
+        );
+      relay = { url: relayUrl, secret };
+    }
     const rooms = list(env, "WATCH_ROOMS");
     for (const r of rooms) {
       if (r !== "all" && !/^[0-9a-f]{64}$/.test(r))
         throw new ConfigError("WATCH_ROOMS is a list of 64-hex room ids, or the single word all");
     }
+    const accounts = list(env, "WATCH_ACCOUNTS");
+    for (const a of accounts)
+      if (!/^qor1[02-9ac-hj-np-z]{20,80}$/.test(a))
+        throw new ConfigError("WATCH_ACCOUNTS is a list of qor1… addresses");
+    const rest = read(env, "QORE_REST") ?? null;
+    if (rest) {
+      let u: URL;
+      try {
+        u = new URL(rest);
+      } catch {
+        throw new ConfigError("QORE_REST is not a URL");
+      }
+      if (u.protocol !== "https:" && !(profile === "dev" && u.protocol === "http:"))
+        throw new ConfigError("QORE_REST must be https (http only in the dev profile)");
+      if (u.username || u.password) throw new ConfigError("QORE_REST must not carry credentials");
+    }
+    if (accounts.length > 0 && !rest)
+      throw new ConfigError("WATCH_ACCOUNTS needs QORE_REST to read the registered keys");
     watch = {
-      webhookUrl: hook,
+      webhookUrl: hook ?? null,
+      relay,
       rooms: rooms.length === 0 || rooms.includes("all") ? "all" : rooms,
+      accounts,
+      rest,
+      upgradeCriticalBlocks: int(env, "UPGRADE_CRITICAL_BLOCKS", 1200, 1, 10_000_000),
     };
   }
   let keyStatus: IndexerConfig["keyStatus"] = null;

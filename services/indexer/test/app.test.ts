@@ -222,7 +222,11 @@ describe("watcher configuration", () => {
       parseIndexerConfig({ ...base, WATCH_WEBHOOK_URL: "https://hooks.example.eu/x" }).watch,
     ).toEqual({
       webhookUrl: "https://hooks.example.eu/x",
+      relay: null,
       rooms: "all",
+      accounts: [],
+      rest: null,
+      upgradeCriticalBlocks: 1200,
     });
     const room = "c".repeat(64);
     expect(

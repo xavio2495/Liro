@@ -252,6 +252,18 @@ export class Watcher {
     this.o.store.setMeta(`alert:${key}`, "0");
   }
 
+  /**
+   * An alert that is sent while it stays true (again only after the renotify period) and forgotten when it stops being true.
+   * Returns whether it was sent now.
+   */
+  async notifyWhile(key: string, active: boolean, alert: Alert): Promise<boolean> {
+    if (!active) {
+      this.cleared(key);
+      return false;
+    }
+    return this.operational(key, alert);
+  }
+
   /** Lag, a stopped ingestion and rooms that failed the audit. */
   async checkHealth(s: IngestStatus): Promise<number> {
     let sent = 0;
@@ -330,5 +342,21 @@ export class WebhookSink implements AlertSink {
     });
     await res.body?.cancel().catch(() => {});
     if (!res.ok) throw new Error(`the webhook answered ${res.status}`);
+  }
+}
+
+/** Sends each alert to every sink; it counts as delivered when at least one accepted it (the failures are logged). */
+export class MultiSink implements AlertSink {
+  constructor(
+    private readonly sinks: AlertSink[],
+    private readonly log?: (event: string, fields?: Record<string, string | number>) => void,
+  ) {
+    if (sinks.length === 0) throw new Error("no alert sink");
+  }
+  async send(alert: Alert): Promise<void> {
+    const results = await Promise.allSettled(this.sinks.map((s) => s.send(alert)));
+    const failed = results.filter((r) => r.status === "rejected").length;
+    if (failed > 0) this.log?.("alert_sink_failed", { failed, of: this.sinks.length });
+    if (failed === this.sinks.length) throw new Error("no alert sink accepted the alert");
   }
 }

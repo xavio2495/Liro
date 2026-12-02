@@ -1,15 +1,16 @@
 #!/usr/bin/env node
 import { serve } from "@hono/node-server";
 import { ViemChainReader, ViemKeyStatusReader } from "@liro/chain-reader";
-import { ConfigError, Metrics, safeMessage } from "@liro/service-kit";
+import { ConfigError, Metrics, RelayAlertSink, safeMessage } from "@liro/service-kit";
 import { createIndexerApp } from "./app.js";
 import { ViemLogSource } from "./chain-source.js";
+import { ChainWatch } from "./chainwatch.js";
 import { parseIndexerConfig } from "./config.js";
 import { Ingestor } from "./ingest.js";
 import { KeyStatusIngestor } from "./keystatus.js";
 import { writeSnapshots } from "./snapshots.js";
 import { IndexerStore } from "./store.js";
-import { Watcher, WebhookSink } from "./watcher.js";
+import { MultiSink, Watcher, WebhookSink } from "./watcher.js";
 
 const log = (event: string, fields: Record<string, string | number> = {}): void => {
   process.stdout.write(`${JSON.stringify({ t: new Date().toISOString(), event, ...fields })}\n`);
@@ -114,18 +115,46 @@ async function start(): Promise<void> {
     log("listening", { port: i.port, startBlock: config.chain.startBlock }),
   );
 
-  const watcher = config.watch
-    ? new Watcher({
-        store,
-        sink: new WebhookSink(config.watch.webhookUrl),
-        rooms: config.watch.rooms === "all" ? "all" : new Set(config.watch.rooms),
-        maxLagBlocks: config.maxLagBlocks,
-        log,
-      })
-    : undefined;
+  const sinks = config.watch
+    ? [
+        ...(config.watch.webhookUrl ? [new WebhookSink(config.watch.webhookUrl)] : []),
+        ...(config.watch.relay
+          ? [
+              new RelayAlertSink(config.watch.relay.url, config.watch.relay.secret, {
+                allowHttp: config.profile === "dev",
+              }),
+            ]
+          : []),
+      ]
+    : [];
+  const sink = sinks.length > 0 ? new MultiSink(sinks, log) : undefined;
+  const watcher =
+    config.watch && sink
+      ? new Watcher({
+          store,
+          sink,
+          rooms: config.watch.rooms === "all" ? "all" : new Set(config.watch.rooms),
+          maxLagBlocks: config.maxLagBlocks,
+          log,
+        })
+      : undefined;
+  const chainWatch =
+    config.watch?.rest && sink && watcher
+      ? new ChainWatch({
+          store,
+          sink,
+          rest: config.watch.rest,
+          accounts: config.watch.accounts,
+          upgradeCriticalBlocks: config.watch.upgradeCriticalBlocks,
+          notify: (k, active, a) => watcher.notifyWhile(k, active, a),
+          log,
+        })
+      : undefined;
   if (watcher)
     log("watcher_enabled", {
       rooms: config.watch?.rooms === "all" ? "all" : (config.watch?.rooms.length ?? 0),
+      accounts: config.watch?.accounts.length ?? 0,
+      upgrade: chainWatch ? 1 : 0,
     });
   let running = false;
   const pass = async (): Promise<void> => {
@@ -143,6 +172,12 @@ async function start(): Promise<void> {
       const r = await ingestor.step();
       if (r.events > 0) log("ingested", { events: r.events, rooms: r.rooms });
       if (watcher) await watcher.scan();
+      if (chainWatch) {
+        await chainWatch
+          .checkUpgrade(ingestor.status().latest)
+          .catch(() => log("upgrade_watch_error"));
+        await chainWatch.checkAccounts().catch(() => log("key_watch_error"));
+      }
     } catch (e) {
       log("ingest_error", { error: safeMessage(e, 160) });
     } finally {
