@@ -30,6 +30,17 @@ export const MIRROR_MIGRATIONS: string[] = [
 
 const BATCH = 500;
 
+/** What the copy and the local store disagree about: loud, never fixed by overwriting. */
+export class MirrorError extends Error {
+  constructor(
+    readonly kind: "mirror_mismatch",
+    message: string,
+  ) {
+    super(message);
+    this.name = "MirrorError";
+  }
+}
+
 export class PgMirror {
   private constructor(
     private readonly sql: Sql,
@@ -95,7 +106,7 @@ export class PgMirror {
   }
 
   /** Copies what is new into Postgres, in one transaction. Reads the local store first, synchronously, so ingestion cannot interleave. */
-  async sync(): Promise<{ events: number }> {
+  async sync(): Promise<{ events: number; stale?: true }> {
     const { store, sql } = this;
     const mark = await sql.get<{ block: number; log_index: number }>(
       "SELECT block, log_index FROM events ORDER BY block DESC, log_index DESC LIMIT 1",
@@ -127,11 +138,66 @@ export class PgMirror {
     const docs = store.allDocs();
     const meta = store.allMeta();
 
+    // The view above may be older than the copy (a job whose lock ran out finishing after a newer one): then nothing is written,
+    // so the stored cursor, rooms and meta never move back. And what the copy already holds must be what this store holds.
+    const localCursor = store.cursor()?.block ?? -1;
+    let stale = false;
     await sql.tx(async (t) => {
+      const stored = await t.get<{ v: string }>("SELECT v FROM meta WHERE k = 'cursor'");
+      const storedBlock = stored ? (JSON.parse(stored.v) as { block: number }).block : -1;
+      const newest = await t.get<Record<string, unknown>>(
+        "SELECT room, seq, block, log_index, block_hash, head FROM events ORDER BY block DESC, log_index DESC LIMIT 1",
+      );
+      if (newest) {
+        const mine = store.at(newest.block as number, newest.log_index as number);
+        if (
+          mine &&
+          (mine.blockHash !== newest.block_hash ||
+            mine.head !== newest.head ||
+            mine.roomId !== newest.room ||
+            mine.seq !== newest.seq)
+        )
+          throw new MirrorError(
+            "mirror_mismatch",
+            `the stored event at block ${String(newest.block)} index ${String(newest.log_index)} differs from this store's`,
+          );
+        // this store does not have the copy's newest event at all, or the copy moved since the view was taken
+        if (
+          !mine ||
+          newest.block !== (mark?.block ?? -1) ||
+          newest.log_index !== (mark?.log_index ?? -1)
+        ) {
+          stale = true;
+          return;
+        }
+      }
+      if (localCursor < storedBlock) {
+        stale = true;
+        return;
+      }
+      const knewest = await t.get<Record<string, unknown>>(
+        "SELECT block, log_index, block_hash, tx_hash FROM keystatus_events ORDER BY block DESC, log_index DESC LIMIT 1",
+      );
+      if (knewest) {
+        const mine = store.ksAt(knewest.block as number, knewest.log_index as number);
+        if (mine && (mine.blockHash !== knewest.block_hash || mine.txHash !== knewest.tx_hash))
+          throw new MirrorError(
+            "mirror_mismatch",
+            `the stored key-status event at block ${String(knewest.block)} differs from this store's`,
+          );
+        if (
+          !mine ||
+          knewest.block !== (kmark?.block ?? -1) ||
+          knewest.log_index !== (kmark?.log_index ?? -1)
+        ) {
+          stale = true;
+          return;
+        }
+      }
       for (const e of events) {
         await t.run(
           `INSERT INTO events(room, seq, block, log_index, block_hash, tx_hash, topics, data, head)
-           VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING`,
+           VALUES(?,?,?,?,?,?,?,?,?)`,
           [
             e.roomId,
             e.seq,
@@ -148,7 +214,7 @@ export class PgMirror {
       for (const e of ks) {
         await t.run(
           `INSERT INTO keystatus_events(block, log_index, block_hash, tx_hash, kind, account, t, fingerprint, cert_hash, topics, data)
-           VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING`,
+           VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
           [
             e.block,
             e.logIndex,
@@ -188,7 +254,7 @@ export class PgMirror {
         );
       }
     });
-    return { events: events.length };
+    return stale ? { events: 0, stale: true } : { events: events.length };
   }
 
   close(): Promise<void> {

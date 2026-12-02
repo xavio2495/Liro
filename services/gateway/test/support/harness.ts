@@ -9,6 +9,7 @@ import { parseConfig } from "../../src/config.js";
 import { createGateway, type GatewayOverrides } from "../../src/gateway.js";
 import { SqliteStore } from "../../src/store.js";
 import { FakeS3 } from "./fake-s3.js";
+import { lazyPgStore } from "./pg.js";
 
 export const T0 = 1_800_000_000;
 export const APP_ORIGIN = "http://app.test";
@@ -92,7 +93,7 @@ export function makeHarness(
   const gw = createGateway(config, {
     peerAddress: (c) => c.req.header("x-test-peer") ?? "198.51.100.1",
     clock,
-    store: new SqliteStore(":memory:"),
+    store: process.env.LIRO_TEST_STORE === "pg" ? lazyPgStore() : new SqliteStore(":memory:"),
     ...(s3 ? { fetch: s3.fetch as typeof fetch } : {}),
     ...o.overrides,
   });

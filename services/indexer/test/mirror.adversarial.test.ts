@@ -92,7 +92,7 @@ describe("two jobs and a copy", () => {
   // MIR-1: the job lock keeps two jobs from running together, but a job whose lock ran out (a slow pass) can still finish AFTER
   // a newer one. Its copy writes the small tables whole, so the cursor (and the rooms' sequence and head) go BACK to what the
   // older job saw, while the events of the newer job stay. The next reader restores a cursor that is behind its events.
-  it.fails("a copy made from an older view does not move the stored cursor back", async () => {
+  it("a copy made from an older view does not move the stored cursor back", async () => {
     const sql = await open();
     const newer = new IndexerStore(":memory:");
     const older = new IndexerStore(":memory:");
@@ -110,7 +110,7 @@ describe("two jobs and a copy", () => {
 
   // MIR-2: an event the copy already holds is never compared with the one the local store has at that position (ON CONFLICT
   // DO NOTHING). If the two differ (a store that was rebuilt after a rewind, another chain, a damaged copy) nothing says so.
-  it.fails("an event that differs from the copy's at the same position is refused, not ignored", async () => {
+  it("an event that differs from the copy's at the same position is refused, not ignored", async () => {
     const sql = await open();
     const first = new IndexerStore(":memory:");
     const other = new IndexerStore(":memory:");

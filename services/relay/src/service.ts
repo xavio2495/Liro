@@ -73,6 +73,7 @@ export function canonicalMailbox(raw: string): string {
 /** Alerts a service raises about itself or the chain, not about a room: they have a budget of their own. */
 const SERVICE_ALERTS = new Set([
   "indexer_lagging",
+  "mirror_mismatch",
   "indexer_stopped",
   "rooms_suspect",
   "contract_identity",

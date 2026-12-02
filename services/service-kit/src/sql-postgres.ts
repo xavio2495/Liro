@@ -14,7 +14,7 @@ function wrap(sql: Conn, end: () => Promise<void>): SqlDriver {
   return {
     async exec(text, params) {
       // biome-ignore lint/suspicious/noExplicitAny: the driver types parameters narrowly; ours are plain values
-      const rows = await sql.unsafe(text, params as any[]);
+      const rows = await sql.unsafe(text, params.length > 0 ? (params as any[]) : undefined);
       return {
         rows: rows as unknown as Record<string, unknown>[],
         count: rows.count ?? rows.length,

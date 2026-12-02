@@ -1,10 +1,9 @@
 // Counters and single-use markers that must outlive one instance: on a host that scales to zero, or runs two copies, an
 // in-memory map forgets (or splits) what a limit is counting. Both interfaces are async; the memory versions are the default
 // (one process, tests), the Postgres versions are the same behaviour in two small tables.
-import { Windows } from "./ratelimit.js";
 import type { Sql } from "./sql.js";
 
-/** A fixed-window counter per key (the semantics of `Windows`). */
+/** A fixed-window counter per key: the window opens at the first counted add. */
 export interface Limiter {
   /** Seconds until the window frees up if adding `amount` would exceed `limit`, else 0. */
   wait(key: string, amount: number, window: number, limit: number, now: number): Promise<number>;
@@ -27,16 +26,24 @@ export interface Once {
   gc(now: number): Promise<void>;
 }
 
+/**
+ * The window of a key starts at its first counted `add`, as in Postgres. (`Windows` starts it at the first look, which only
+ * differs when someone looks and counts nothing; the two limiters are kept identical so a test on one holds for the other.)
+ */
 export class MemoryLimiter implements Limiter {
-  private readonly w = new Windows();
+  private readonly m = new Map<string, { start: number; n: number }>();
   async wait(key: string, amount: number, window: number, limit: number, now: number) {
-    return this.w.wait(key, amount, window, limit, now);
+    const s = this.m.get(key);
+    if (!s || now - s.start >= window) return amount > limit ? Math.max(1, window) : 0;
+    return s.n + amount > limit ? Math.max(1, s.start + window - now) : 0;
   }
   async add(key: string, amount: number, window: number, now: number) {
-    this.w.add(key, amount, window, now);
+    const s = this.m.get(key);
+    if (!s || now - s.start >= window) this.m.set(key, { start: now, n: amount });
+    else s.n += amount;
   }
   async gc(now: number, maxWindow: number) {
-    this.w.gc(now, maxWindow);
+    for (const [k, s] of this.m) if (now - s.start >= maxWindow) this.m.delete(k);
   }
 }
 

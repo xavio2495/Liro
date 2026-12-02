@@ -29,5 +29,8 @@
   },
   "dependencies": {
     "postgres": "3.4.10"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.6.1"
   }
 }

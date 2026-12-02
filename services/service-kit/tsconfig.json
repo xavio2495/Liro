@@ -5,6 +5,5 @@
     "rootDir": "src",
     "types": ["node"]
   },
-  "include": ["src"],
-  "exclude": ["src/sql-pglite.ts"]
+  "include": ["src"]
 }

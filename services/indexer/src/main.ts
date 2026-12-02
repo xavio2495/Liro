@@ -14,6 +14,7 @@ import { ViemLogSource } from "./chain-source.js";
 import { ChainWatch } from "./chainwatch.js";
 import { type IndexerConfig, parseIndexerConfig } from "./config.js";
 import { Ingestor } from "./ingest.js";
+import { runJob } from "./job.js";
 import { KeyStatusIngestor } from "./keystatus.js";
 import { PgMirror } from "./mirror.js";
 import { writeSnapshots } from "./snapshots.js";
@@ -329,45 +330,27 @@ async function start(): Promise<void> {
     }
   };
   if (config.mode === "job") {
-    // One catch-up run (a scheduled job): take the lock, ingest until caught up or out of time, copy to Postgres, exit.
-    // A second run that starts while this one works finds the lock held and leaves at once.
     if (!sql || !mirror) throw new ConfigError("INDEXER_MODE=job needs DATABASE_URL");
-    const once = new PgOnce(sql);
-    const now = (): number => Math.floor(Date.now() / 1000);
-    const me = `${process.pid}-${Date.now()}`;
-    if (!(await once.claim("indexer-job", now() + 300, now(), me))) {
-      log("job_skipped", { why: "another run holds the lock" });
-      process.exit(0);
-    }
-    const t0 = Date.now();
-    let code = 0;
-    try {
-      for (let i = 0; i < 500 && Date.now() - t0 < config.jobSeconds * 1000; i++) {
-        await pass();
-        await mirror.sync(); // each pass is durable before the next begins
-        const s = ingestor.status();
-        if (s.lagBlocks === 0 || s.lastError) break;
-      }
-      // the identity and stored-data checks: not on every run (they call the chain's node several times)
-      if (now() - Number(store.getMeta("audit_at") ?? "0") > 600) {
-        await audit();
-        store.setMeta("audit_at", String(now()));
-      }
-      store.setMeta("job_status", JSON.stringify({ ...ingestor.status(), at: now() }));
-      await mirror.sync();
-      log("job_done", {
-        seconds: Math.round((Date.now() - t0) / 1000),
-        lag: ingestor.status().lagBlocks,
-      });
-      if (ingestor.status().lastError) code = 1;
-    } catch (e) {
-      log("job_error", { error: safeMessage(e, 160) });
-      code = 1;
-    } finally {
-      await once.release("indexer-job", me);
-      store.close();
-      await sql.close();
-    }
+    const code = await runJob({
+      once: new PgOnce(sql),
+      mirror,
+      store,
+      pass,
+      status: () => ingestor.status(),
+      audit,
+      seconds: config.jobSeconds,
+      holder: `${process.pid}-${Date.now()}`,
+      ...(sink
+        ? {
+            alert: (kind: string, message: string) =>
+              sink.send({ kind, severity: "critical", message }),
+          }
+        : {}),
+      nowSeconds: () => Math.floor(Date.now() / 1000),
+      log,
+    });
+    store.close();
+    await sql.close();
     process.exit(code);
   }
   void pass().then(snapshot);
