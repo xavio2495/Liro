@@ -8,6 +8,7 @@ export default defineConfig({
       "packages/*/test/**/*.test.ts",
       "apps/*/test/**/*.test.{ts,tsx}",
       "web/test/**/*.test.ts",
+      "web-vault/test/**/*.test.ts",
       "services/*/test/**/*.test.ts",
     ],
     pool: "forks",

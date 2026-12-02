@@ -353,6 +353,43 @@ importers:
         specifier: ^8.3.0
         version: 8.4.0(@types/node@22.20.7)
 
+  web-vault:
+    dependencies:
+      '@liro/envelope':
+        specifier: workspace:*
+        version: link:../packages/envelope
+    devDependencies:
+      '@noble/hashes':
+        specifier: 2.4.0
+        version: 2.4.0
+      '@qorechain/pqc':
+        specifier: 0.2.3
+        version: 0.2.3
+      '@qorechain/qoreseal':
+        specifier: 0.1.0
+        version: 0.1.0
+      '@sveltejs/vite-plugin-svelte':
+        specifier: ^7.2.0
+        version: 7.3.2(svelte@5.59.2)(vite@8.4.0(@types/node@22.20.7))
+      prettier:
+        specifier: ^3.8.3
+        version: 3.10.1
+      prettier-plugin-svelte:
+        specifier: ^4.1.0
+        version: 4.2.0(prettier@3.10.1)(svelte@5.59.2)
+      svelte:
+        specifier: ^5.57.2
+        version: 5.59.2
+      svelte-check:
+        specifier: ^4.6.0
+        version: 4.7.8(picomatch@4.0.7)(svelte@5.59.2)(typescript@6.0.3)
+      typescript:
+        specifier: ^6.0.3
+        version: 6.0.3
+      vite:
+        specifier: ^8.3.0
+        version: 8.4.0(@types/node@22.20.7)
+
 packages:
 
   '@adraffy/ens-normalize@1.11.1':

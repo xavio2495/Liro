@@ -3,6 +3,7 @@ packages:
   - "apps/*"
   - "services/*"
   - "web"
+  - "web-vault"
 
 allowBuilds:
   esbuild: true
