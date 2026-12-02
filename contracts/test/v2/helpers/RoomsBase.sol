@@ -135,6 +135,36 @@ abstract contract RoomsBase is Test {
         assertEq(h, ghostHead[roomId], "logHead");
     }
 
+    // ---------------------------------------------------------------- member leaves (attestAccess)
+
+    function _account(uint256 n) internal pure returns (address) {
+        return address(uint160(0x7000 + n));
+    }
+
+    function _commitOf(uint256 n) internal pure returns (bytes32) {
+        return keccak256(abi.encode("member-commit", n));
+    }
+
+    /// the leaf of member `n`, written out here independently of the contract (the test oracle)
+    function _leafOf(uint256 n) internal pure returns (bytes32) {
+        return keccak256(abi.encodePacked(uint8(0x00), "liro/v2/leaf", uint8(1), _commitOf(n), uint64(0), _account(n)));
+    }
+
+    function _leafSet(uint256 first, uint256 count) internal pure returns (bytes32[] memory l) {
+        l = new bytes32[](count);
+        for (uint256 i; i < count; ++i) {
+            l[i] = _leafOf(first + i);
+        }
+    }
+
+    /// member `n` attests: it sends its own commitment, so the contract rebuilds the leaf from its address
+    function _attest(bytes32 roomId, bytes32 docId, uint64 epoch, uint256 n, uint256 index, bytes32[] memory proof)
+        internal
+    {
+        vm.prank(_account(n));
+        rooms.attestAccess(roomId, docId, epoch, _commitOf(n), 0, index, proof);
+    }
+
     // ---------------------------------------------------------------- merkle helpers (index-bit proofs, 0x01 nodes)
 
     function _node(bytes32 l, bytes32 r) internal pure returns (bytes32) {

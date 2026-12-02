@@ -204,17 +204,14 @@ contract FixturesTest is RoomsBase {
         _capture();
 
         // room 2: an attestation room with a four-leaf member tree, an attestation and an edit
-        bytes32[] memory leaves = new bytes32[](4);
-        for (uint256 i; i < 4; ++i) {
-            leaves[i] = keccak256(abi.encode("fixture-leaf", i));
-        }
+        bytes32[] memory leaves = _leafSet(0, 4);
         (bytes32 root, bytes32[] memory proof) = _tree(leaves, 2);
         ILiroRooms.AnchorOp memory m = _first(r2, bytes32(uint256(0xf1)));
         m.memberRoot = root;
         _anchorAs(uploader, m);
         _capture();
-        vm.prank(stranger);
-        rooms.attestAccess(r2, m.docId, 0, leaves[2], 2, proof);
+        vm.prank(_account(2));
+        rooms.attestAccess(r2, m.docId, 0, _commitOf(2), 0, 2, proof);
         _capture();
         ILiroRooms.AnchorOp memory m1 = _next(r2, m.docId, 1, m.manifestHash, bytes32(uint256(0xf2)));
         m1.memberRoot = root;

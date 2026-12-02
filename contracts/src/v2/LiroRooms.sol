@@ -299,19 +299,23 @@ contract LiroRooms is ILiroRooms {
         _commit(roomId, w, uint32(w >> 176), LeavesRevoked.selector, keccak256(abi.encode(roomId, docId, fresh)));
     }
 
-    /// @notice A member proves a leaf of the CURRENT epoch's member tree and records that it opened the document.
-    ///         Public-attestation rooms only. The leaf is opaque; nothing here names a member.
-    /// @dev The anchored `memberRoot` is `keccak256(uint8 depth || treeRoot)`: the builder commits to the depth of the
-    ///      tree, and the proof is hashed up and wrapped with its own length, so only a proof of exactly that depth
-    ///      verifies. A leaf that is revoked, a document that is retired, and an epoch that is not the current one are
-    ///      all refused.
+    /// @notice A member proves its leaf in the CURRENT epoch's member tree and records that it opened the document.
+    ///         Public-attestation rooms only. The leaf is rebuilt from the caller's own account, so a proof taken
+    ///         from someone else's public leaf cannot be replayed: attesting says "this account opened it".
+    /// @dev    leaf = keccak256(0x00 || "liro/v2/leaf" || uint8(1) || commit || uint64(expiresAt) || msg.sender)
+    ///         (member leaves only; the envelope spec defines `commit`, which is salted and never published).
+    ///         The anchored `memberRoot` is `keccak256(uint8 depth || treeRoot)`: the builder commits to the depth of
+    ///         the tree, and the proof is hashed up and wrapped with its own length, so only a proof of exactly that
+    ///         depth verifies and a node inside the tree cannot pass for a leaf. A leaf whose `expiresAt` has passed,
+    ///         a leaf that was revoked, a retired document, and an epoch that is not the current one are refused.
     /// @param index position of the leaf in the sorted, perfect tree; bit i says whether the sibling at level i is
     ///        on the right. The node rule is keccak256(0x01 || left || right) (SPEC-ENVELOPE-V2).
     function attestAccess(
         bytes32 roomId,
         bytes32 docId,
         uint64 epoch,
-        bytes32 leaf,
+        bytes32 commit,
+        uint64 expiresAt,
         uint256 index,
         bytes32[] calldata proof
     ) external {
@@ -322,6 +326,9 @@ contract LiroRooms is ILiroRooms {
         if (m == 0) revert UnknownDocument();
         if ((m >> 200) & 0xf == ST_RETIRED) revert Retired();
         if (epoch != uint64(m)) revert WrongEpoch();
+        // forge-lint: disable-next-line(block-timestamp)  (a membership date in days)
+        if (expiresAt != 0 && block.timestamp > expiresAt) revert NotAuthorized();
+        bytes32 leaf = memberLeaf(commit, expiresAt, msg.sender);
         if (attested[roomId][docId][epoch][leaf]) revert AlreadyAttested();
         if (revokedAt[roomId][docId][leaf] != 0) revert NotAuthorized();
         if (proof.length > MAX_PROOF_DEPTH || index >> proof.length != 0) revert BadProof();
@@ -332,13 +339,16 @@ contract LiroRooms is ILiroRooms {
                 ? keccak256(abi.encodePacked(bytes1(0x01), h, proof[i]))
                 : keccak256(abi.encodePacked(bytes1(0x01), proof[i], h));
         }
-        // the anchored root commits to the depth: keccak256(uint8 depth || treeRoot), so a node inside the tree cannot pass
-        // for a leaf (its proof would be one level short)
         if (keccak256(abi.encodePacked(uint8(proof.length), h)) != memberRoot[roomId][docId]) revert BadProof();
 
         attested[roomId][docId][epoch][leaf] = true;
         emit AccessAttested(roomId, docId, epoch, leaf);
         _commit(roomId, w, uint32(w >> 176), AccessAttested.selector, keccak256(abi.encode(roomId, docId, epoch, leaf)));
+    }
+
+    /// @notice The leaf of a member in the member tree (SPEC-ENVELOPE-V2: kind 1, a member).
+    function memberLeaf(bytes32 commit, uint64 expiresAt, address account) public pure returns (bytes32) {
+        return keccak256(abi.encodePacked(uint8(0), "liro/v2/leaf", uint8(1), commit, expiresAt, account));
     }
 
     /// @notice Anchor the Merkle root of a batch of signed access receipts.

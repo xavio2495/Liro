@@ -123,19 +123,17 @@ contract RoomsFuzzTest is RoomsBase {
         uint256 size = 1 << depth;
         uint256 index = bound(indexRaw, 0, size - 1);
         bytes32 r = _newRoom(33, 2, 0);
-        bytes32[] memory leaves = new bytes32[](size);
-        for (uint256 i; i < size; ++i) {
-            leaves[i] = keccak256(abi.encode("m", i));
-        }
+        bytes32[] memory leaves = _leafSet(0, size);
         (bytes32 root, bytes32[] memory proof) = _tree(leaves, index);
         ILiroRooms.AnchorOp memory op = _first(r, bytes32(uint256(1)));
         op.memberRoot = root;
         _anchorAs(uploader, op);
         if (size > 1) {
             vm.expectRevert(ILiroRooms.BadProof.selector);
-            rooms.attestAccess(r, op.docId, 0, leaves[index], index ^ 1, proof);
+            vm.prank(_account(index));
+            rooms.attestAccess(r, op.docId, 0, _commitOf(index), 0, index ^ 1, proof);
         }
-        rooms.attestAccess(r, op.docId, 0, leaves[index], index, proof);
+        _attest(r, op.docId, 0, index, index, proof);
     }
 
     /// A call from anywhere with any calldata never leaves value in the contract.

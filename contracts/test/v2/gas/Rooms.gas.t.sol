@@ -201,16 +201,13 @@ contract RoomsGasTest is RoomsBase {
 
     function test_gas_attest() public {
         bytes32 r = _newRoom(80, 2, 0);
-        bytes32[] memory leaves = new bytes32[](16);
-        for (uint256 i; i < 16; ++i) {
-            leaves[i] = keccak256(abi.encode("l", i));
-        }
+        bytes32[] memory leaves = _leafSet(0, 16);
         (bytes32 root, bytes32[] memory proof) = _tree(leaves, 5);
         ILiroRooms.AnchorOp memory op = _first(r, bytes32(uint256(1)));
         op.memberRoot = root;
         _anchorAs(uploader, op);
-        vm.prank(stranger);
-        rooms.attestAccess(r, op.docId, 0, leaves[5], 5, proof);
+        vm.prank(_account(5));
+        rooms.attestAccess(r, op.docId, 0, _commitOf(5), 0, 5, proof);
         _gate("attestAccess depth 4", 74_000);
     }
 

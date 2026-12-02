@@ -94,10 +94,12 @@ interface ILiroRooms {
         bytes32 roomId,
         bytes32 docId,
         uint64 epoch,
-        bytes32 leaf,
+        bytes32 commit,
+        uint64 expiresAt,
         uint256 index,
         bytes32[] calldata proof
     ) external;
+    function memberLeaf(bytes32 commit, uint64 expiresAt, address account) external pure returns (bytes32);
     function anchorReceipts(bytes32 roomId, bytes32 root, uint32 count, uint64 fromTs, uint64 toTs) external;
 
     // ---- chat (opt-in)

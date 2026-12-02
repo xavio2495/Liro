@@ -36,7 +36,8 @@ contract LiroRoomsRegressionTest is Test {
         internal
         returns (bytes32 docId, bytes32[4] memory lf, bytes32 n0, bytes32 n1)
     {
-        lf = [keccak256("a"), keccak256("b"), keccak256("c"), keccak256("d")];
+        // leaf 0 belongs to `member` (commitment keccak256("a")); the others are other members' leaves
+        lf = [rooms.memberLeaf(keccak256("a"), 0, member), keccak256("b"), keccak256("c"), keccak256("d")];
         n0 = _node(lf[0], lf[1]);
         n1 = _node(lf[2], lf[3]);
         bytes32 treeRoot = _node(n0, n1);
@@ -55,18 +56,19 @@ contract LiroRoomsRegressionTest is Test {
         proof[0] = lf[1];
         proof[1] = n1;
         vm.prank(member);
-        rooms.attestAccess(roomId, docId, 0, lf[0], 0, proof);
+        rooms.attestAccess(roomId, docId, 0, keccak256("a"), 0, 0, proof);
     }
 
-    /// An interior node with a one-level proof is refused: the anchored root commits to the depth.
-    function test_aNodeInsideTheTreeCannotPassForALeaf() public {
+    /// A one-level proof for the member's leaf is refused: the anchored root commits to the depth.
+    /// (A node cannot be submitted as a leaf any more: the contract rebuilds the leaf from the caller's account.)
+    function test_aProofOfTheWrongDepthIsRefused() public {
         bytes32 roomId = _room(2, 0);
-        (bytes32 docId,, bytes32 n0, bytes32 n1) = _anchoredTree(roomId);
+        (bytes32 docId,,, bytes32 n1) = _anchoredTree(roomId);
         bytes32[] memory proof = new bytes32[](1);
         proof[0] = n1;
         vm.prank(member);
         vm.expectRevert(ILiroRooms.BadProof.selector);
-        rooms.attestAccess(roomId, docId, 0, n0, 0, proof);
+        rooms.attestAccess(roomId, docId, 0, keccak256("a"), 0, 0, proof);
     }
 
     function test_theTimelockedCompromiseNamesTheAdminWhoProposedIt() public {

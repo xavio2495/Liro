@@ -87,6 +87,7 @@ describe("generated ABIs", () => {
         "getRoom",
         "isRevoked",
         "logHeadOf",
+        "memberLeaf",
         "markCompromised",
         "openChannel",
         "pause",
