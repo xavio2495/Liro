@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -14,8 +14,45 @@ export const BUILT_PACKAGES = [
   { dir: "packages/envelope", marker: "dist/index.js" },
   // the V2 contract descriptors and ABIs the signer's deploy command imports (its dist is what the signer resolves)
   { dir: "packages/abi", marker: "dist/index.js" },
+  // the shared service library (and its Postgres and in-process test entries) every service and many tests import
+  {
+    dir: "services/service-kit",
+    marker: "dist/index.js",
+    dependsOnDist: ["packages/envelope/dist"],
+  },
   // the contract view readers the signer's bridge composes into its chain reader
   { dir: "services/chain-reader", marker: "dist/index.js" },
+  // libraries and services the suites import by package name: a fresh clone has none of them built
+  {
+    dir: "services/gateway-client",
+    marker: "dist/index.js",
+    dependsOnDist: ["packages/envelope/dist"],
+  },
+  {
+    dir: "services/receipt-check",
+    marker: "dist/index.js",
+    dependsOnDist: ["packages/envelope/dist"],
+  },
+  {
+    dir: "services/gateway",
+    marker: "dist/index.js",
+    dependsOnDist: ["services/service-kit/dist", "packages/envelope/dist"],
+  },
+  {
+    dir: "services/relay",
+    marker: "dist/index.js",
+    dependsOnDist: ["services/service-kit/dist", "packages/envelope/dist"],
+  },
+  {
+    dir: "services/sponsor",
+    marker: "dist/index.js",
+    dependsOnDist: ["services/service-kit/dist", "packages/envelope/dist"],
+  },
+  {
+    dir: "services/indexer",
+    marker: "dist/index.js",
+    dependsOnDist: ["services/service-kit/dist", "packages/envelope/dist"],
+  },
   // the signer's build is tsc and then scripts/bundle.mjs, which writes the marker last
   // (it also inlines the envelope, so a newer envelope build makes it stale)
   {
@@ -71,8 +108,90 @@ export function isStale(
   return dependsOnDist.some((d) => newestBuiltMtime(join(root, d)) > built);
 }
 
+/** The contracts whose Foundry artifacts the abi package, its generator and the signer's deploy tests read. */
+export const V2_CONTRACTS = ["LiroRooms", "LiroKeyStatus", "LiroCouncil"] as const;
+
+/** Newest modification time (ms) of any .sol file under `dir`; 0 when there is none. */
+export function newestSolidityMtime(dir: string): number {
+  if (!existsSync(dir)) return 0;
+  let newest = 0;
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) newest = Math.max(newest, newestSolidityMtime(path));
+    else if (entry.name.endsWith(".sol")) newest = Math.max(newest, statSync(path).mtimeMs);
+  }
+  return newest;
+}
+
+/** Why the V2 artifacts cannot be used as they are, or "" when they can: missing, stripped of code, or older than the source. */
+export function artifactProblem(root: string): "" | "missing" | "stale" | "stripped" {
+  const newestSource = newestSolidityMtime(join(root, "contracts/src/v2"));
+  for (const name of V2_CONTRACTS) {
+    const path = join(root, "contracts/out-v2", `${name}.sol`, `${name}.json`);
+    if (!existsSync(path)) return "missing";
+    let code: unknown;
+    try {
+      code = JSON.parse(readFileSync(path, "utf8")).deployedBytecode?.object;
+    } catch {
+      return "stripped";
+    }
+    // `forge coverage` rewrites the artifacts without their deployed code
+    if (typeof code !== "string" || code.length < 4) return "stripped";
+    if (statSync(path).mtimeMs < newestSource) return "stale";
+  }
+  return "";
+}
+
+/**
+ * The V2 contract artifacts are build output (not in git). Tests that read them must find current ones: build them
+ * here when Foundry is installed (only the contracts in src/v2, so forge-std is not needed), and stop with one clear
+ * sentence when it is not. Nothing is skipped.
+ */
+export function ensureContractArtifacts(root: string): void {
+  const problem = artifactProblem(root);
+  if (problem === "") return;
+  try {
+    execFileSync("forge", ["--version"], { stdio: "ignore" });
+  } catch {
+    throw new Error(
+      "These tests need the V2 contract artifacts and Foundry is not installed: install Foundry (https://getfoundry.sh), then run `pnpm build:contracts`.",
+    );
+  }
+  console.log(`[vitest] contracts/out-v2 is ${problem}: building it with forge`);
+  try {
+    execFileSync(
+      "forge",
+      [
+        "build",
+        "--skip",
+        "test/**",
+        "--skip",
+        "script/**",
+        ...(problem === "stripped" ? ["--force"] : []),
+      ],
+      {
+        cwd: join(root, "contracts"),
+        env: { ...process.env, FOUNDRY_PROFILE: "v2" },
+        stdio: "pipe",
+      },
+    );
+  } catch (e) {
+    const out = e as { stdout?: Buffer; stderr?: Buffer };
+    process.stderr.write(`${out.stdout ?? ""}${out.stderr ?? ""}`);
+    throw new Error(
+      "The V2 contract build failed (forge output above): fix it, then run `pnpm build:contracts`.",
+    );
+  }
+  const after = artifactProblem(root);
+  if (after !== "")
+    throw new Error(
+      `The V2 contract artifacts are still ${after} after the build: run \`pnpm build:contracts\`.`,
+    );
+}
+
 export default function setup(): void {
   const root = dirname(fileURLToPath(import.meta.url));
+  ensureContractArtifacts(root);
   const tsc = resolve(root, "node_modules/typescript/bin/tsc");
   for (const { dir, marker, ...rest } of BUILT_PACKAGES) {
     const pkg = resolve(root, dir);

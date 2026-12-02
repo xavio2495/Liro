@@ -13,12 +13,16 @@
     "typecheck": "pnpm -r --workspace-concurrency=1 typecheck",
     "lint": "biome check . && pnpm --filter @liro/site lint",
     "lint:fix": "biome check --write . && pnpm --filter @liro/site format",
-    "test": "vitest run",
+    "test": "vitest run packages/envelope packages/abi services/chain-reader",
+    "test:all": "vitest run",
     "test:file": "vitest run",
     "test:contracts": "scripts/forge-std.sh check && cd contracts && forge test",
-    "build:contracts": "cd contracts && forge build",
+    "build:contracts": "cd contracts && forge build && FOUNDRY_PROFILE=v2 forge build",
     "setup:contracts": "scripts/forge-std.sh install",
-    "demo": "pnpm --filter @liro/envelope demo"
+    "demo": "pnpm --filter @liro/envelope demo",
+    "liro:up": "node scripts/liro-local.mjs up",
+    "liro:status": "node scripts/liro-local.mjs status",
+    "liro:down": "node scripts/liro-local.mjs down"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.0.0",

@@ -11,7 +11,7 @@
 		"dev": "vite dev",
 		"build": "vite build && node scripts/integrity.mjs build",
 		"preview": "vite preview",
-		"prepare": "svelte-kit sync || echo ''",
+		"prepare": "svelte-kit sync >/dev/null 2>&1 || echo 'web: svelte-kit sync skipped until the packages are built (run pnpm build); this is normal on a fresh clone'",
 		"typecheck": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
 		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
 		"lint": "prettier --check .",
