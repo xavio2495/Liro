@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
 	arbiterNotices,
+	confirmWindowNotice,
 	checkoutLines,
 	COPY,
 	normalizeAccount,
@@ -105,5 +106,18 @@ describe('what checkout says about the windows', () => {
 		expect(plainDuration(90 * 60)).toBe('1 hour 30 minutes');
 		expect(plainDuration(61)).toBe('61 seconds');
 		expect(plainDuration(86_400)).toBe('24 hours');
+	});
+});
+
+describe('a confirm window shorter than the contract allows', () => {
+	it("warns the buyer, with the offer's own window in words", () => {
+		const n = confirmWindowNotice(offer({ confirmWindowSeconds: 3_600 }));
+		expect(n.map((x) => x.id)).toEqual(['short-confirm-window']);
+		expect(n[0]?.text).toMatch(/only 1 hour to dispute/);
+	});
+	it('says nothing at or above the minimum of 24 hours', () => {
+		expect(confirmWindowNotice(offer({ confirmWindowSeconds: 86_400 }))).toEqual([]);
+		expect(confirmWindowNotice(offer({ confirmWindowSeconds: 7 * 86_400 }))).toEqual([]);
+		expect(confirmWindowNotice(offer({ confirmWindowSeconds: 86_399 }))).toHaveLength(1);
 	});
 });

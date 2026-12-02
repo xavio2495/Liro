@@ -2,11 +2,15 @@
 // SPEC-PAYMENT §3). Nothing here reads a chain or a screen: the windows come from the offer, never from a constant, because
 // the contract's minimums change. Everything the person sees is in COPY.
 
+import { ESCROW_LIMITS } from '@liro/abi';
+
 export const COPY = {
 	arbiterReadsFree:
 		'The arbiter can read for free. They have also bought this offer, so if they open a dispute on their own order they can resolve it fully back to themselves. Name a different arbiter.',
 	noIndependentArbiter:
 		'There is no independent arbiter. The arbiter of this offer is the seller, so a dispute is decided by the person who was paid.',
+	shortConfirmWindow: (window: string) =>
+		`This offer gives you only ${window} to dispute after delivery. If you are away that long, the seller can take the payment without you opening anything. Do not pay it for yourself unless you will check in time.`,
 	halfPrice: (waiting: string | null) =>
 		waiting
 			? `A dispute returns half the price, but only after ${waiting}: then anyone can settle it and you withdraw your half.`
@@ -23,7 +27,7 @@ export const COPY = {
 
 export type Severity = 'warn' | 'note';
 export interface Notice {
-	id: 'arbiter-reads-free' | 'no-independent-arbiter';
+	id: 'arbiter-reads-free' | 'no-independent-arbiter' | 'short-confirm-window';
 	severity: Severity;
 	text: string;
 }
@@ -63,6 +67,21 @@ export function arbiterNotices(offer: OfferTerms, buyers: readonly string[]): No
 	if (buyers.some((b) => normalizeAccount(b) === arbiter))
 		out.push({ id: 'arbiter-reads-free', severity: 'warn', text: COPY.arbiterReadsFree });
 	return out;
+}
+
+/**
+ * A warning for the BUYER when the offer's confirm window is shorter than the contract's own minimum (a listing, an older
+ * contract or a lying page: the window the chain holds is what counts, so this reads the offer's own number).
+ */
+export function confirmWindowNotice(offer: OfferTerms): Notice[] {
+	if (offer.confirmWindowSeconds >= ESCROW_LIMITS.MIN_CONFIRM_WINDOW) return [];
+	return [
+		{
+			id: 'short-confirm-window',
+			severity: 'warn',
+			text: COPY.shortConfirmWindow(plainDuration(offer.confirmWindowSeconds))
+		}
+	];
 }
 
 /** "24 hours", "1 hour", "3 days", "45 minutes": the window in the unit a person thinks in. Never rounds a window up. */
