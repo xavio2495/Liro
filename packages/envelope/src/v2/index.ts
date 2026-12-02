@@ -142,6 +142,7 @@ export {
   type Inclusion,
   type InclusionResult,
   inclusionProof,
+  MAX_BATCH_DELAY_SECONDS,
   MAX_BATCH_RECEIPTS,
   MAX_RECEIPT_AGE_SECONDS,
   MAX_RECEIPT_FUTURE_SECONDS,

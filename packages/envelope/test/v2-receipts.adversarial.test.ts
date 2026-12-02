@@ -370,7 +370,7 @@ describe("a receipt judged at the time of its anchor", () => {
     expect(v.ok).toBe(true);
   });
 
-  it.fails("a receipt that was inside the 7 days when it was submitted is still ok when it is anchored an hour later", () => {
+  it("a receipt that was inside the 7 days when it was submitted is still ok when it is anchored an hour later", () => {
     const submitted = T0 - 1800n;
     const ts = submitted - 7n * DAY + 60n; // 60 s inside the limit at submission, 29 minutes past it at the anchor
     const { signed, proof, anchor } = setup(ts);
@@ -394,7 +394,7 @@ describe("a receipt judged at the time of its anchor", () => {
     expect(v.ok).toBe(true);
   });
 
-  it.fails("a list that was current when the receipt was submitted but ran out before the anchor is not held against it", () => {
+  it("a list that was current when the receipt was submitted but ran out before the anchor is not held against it", () => {
     const submitted = T0 - 1800n;
     const { proof, anchor } = setup(submitted - 100n);
     const v = verifyAnchoredReceipt({

@@ -33,6 +33,11 @@ export const MAX_REQUEST_RECEIPTS = 256;
 export const MAX_BATCH_RECEIPTS = 65_536;
 /** A receipt older than this at submission is refused (a batcher may be stricter): devices may hold receipts while offline. */
 export const MAX_RECEIPT_AGE_SECONDS = 7n * 86_400n;
+/**
+ * How long a receipt may wait between a batcher accepting it and the anchor landing (the batching interval plus margin). A page
+ * judges at the anchor's time, so it allows this much extra on the two time rules the batcher applied at submission.
+ */
+export const MAX_BATCH_DELAY_SECONDS = 86_400n;
 /** A receipt dated further ahead than this is refused: the same bound the contract puts on `toTs`. */
 export const MAX_RECEIPT_FUTURE_SECONDS = 300n;
 
@@ -396,6 +401,8 @@ export interface VerifyReceiptInput {
   requireList?: boolean;
   maxAgeSeconds?: bigint;
   maxFutureSeconds?: bigint;
+  /** Extra seconds a list may have run out before `now` and still count (0 for a batcher; the page's combined check allows a batch delay). */
+  listSlackSeconds?: bigint;
 }
 
 /**
@@ -435,7 +442,8 @@ export function verifyReceipt(i: VerifyReceiptInput): ReceiptVerdict {
       return { ok: false, reason: "not_listed" };
     // a list that has itself run out at the batcher's clock does not vouch for a device: otherwise a removed or stolen
     // device could hand over the last list that still named it and back-date receipts into that list's lifetime
-    if (i.list.validUntil < i.now) return { ok: false, reason: "list_expired" };
+    if (i.list.validUntil + (i.listSlackSeconds ?? 0n) < i.now)
+      return { ok: false, reason: "list_expired" };
   }
   if (!verifyDeviceCardSignature(i.accountPublicKey, card))
     return { ok: false, reason: "card_signature" };
@@ -472,6 +480,9 @@ export function verifyAnchoredReceipt(i: {
     card: i.card,
     accountPublicKey: i.accountPublicKey,
     now: i.anchoredAt,
+    // the batcher judged at submission, up to a batch delay before the anchor: do not call a receipt that passed then invalid now
+    maxAgeSeconds: MAX_RECEIPT_AGE_SECONDS + MAX_BATCH_DELAY_SECONDS,
+    listSlackSeconds: MAX_BATCH_DELAY_SECONDS,
     ...(i.list ? { list: i.list } : {}),
     ...(i.requireList !== undefined ? { requireList: i.requireList } : {}),
   });
