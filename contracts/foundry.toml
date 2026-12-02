@@ -35,6 +35,7 @@ snapshots = "snapshots-v2"
 fs_permissions = [
   { access = "read-write", path = "../packages/abi/test/fixtures" },
   { access = "read-write", path = "../packages/lightproof/test/fixtures" },
+  { access = "read", path = "./out-v2" },
 ]
 
 [profile.v2.fuzz]

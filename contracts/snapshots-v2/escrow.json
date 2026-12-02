@@ -1,0 +1,21 @@
+{
+  "activateToken": "46644",
+  "claim (credit slot already set)": "41432",
+  "claim (first credit)": "58532",
+  "claim (first credit, again)": "58532",
+  "closeOffer": "30606",
+  "confirm": "28557",
+  "createOffer (native, no arbiter)": "144937",
+  "createOffer (token, arbiter)": "148081",
+  "decline": "41285",
+  "dispute": "36195",
+  "markDelivered": "36624",
+  "pay (native)": "107811",
+  "pay (token)": "146705",
+  "proposeToken": "46798",
+  "refund": "56183",
+  "resolve": "83516",
+  "settleSplit": "63609",
+  "withdraw (native)": "34441",
+  "withdraw (token)": "54109"
+}
