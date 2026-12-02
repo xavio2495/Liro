@@ -118,6 +118,7 @@ export async function runServe(o: ServeOptions, d: ServeDeps): Promise<Serving> 
       ui: d.terminal,
       handle: () => ks?.handle,
       keystore: () => ks,
+      net: o.net,
       ...(chainFactory ? { chain: chainFactory } : {}),
       now,
     });
@@ -133,6 +134,7 @@ export async function runServe(o: ServeOptions, d: ServeDeps): Promise<Serving> 
     ks?.lock();
     ks = undefined;
     bridge.seals.wipeAll(); // documents waiting to be finished hold keys
+    bridge.signed.wipeAll();
     bridge.sessions.endAll();
   };
   const unlock = async (): Promise<void> => {
@@ -178,6 +180,7 @@ export async function runServe(o: ServeOptions, d: ServeDeps): Promise<Serving> 
       const s = bridge.sessions.list()[i];
       if (!s) return false;
       bridge.seals.wipeSession(s.id);
+      bridge.signed.wipeSession(s.id);
       return bridge.sessions.end(s.id);
     },
     lock,

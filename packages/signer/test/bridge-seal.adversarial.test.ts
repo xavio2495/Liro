@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { aadResponse, b64u, openField, sealField, unb64u } from "../src/bridge/crypto.js";
 import { type ChainContext, type RouteCtx } from "../src/bridge/routes.js";
 import { sealBegin, sealFinish } from "../src/bridge/routes-seal.js";
-import { SealStore } from "../src/bridge/seal-store.js";
+import { SealStore, SignedStore } from "../src/bridge/seal-store.js";
 import type { BridgeUi } from "../src/bridge/server.js";
 import type { Operation } from "../src/bridge/terminal.js";
 import { issueCardV2 } from "../src/card-v2.js";
@@ -153,6 +153,8 @@ function ctxFor(
     sessionId: o.sessionId ?? "s1",
     sessionAlive: () => o.alive ?? true,
     seals,
+    signed: new SignedStore(),
+    net: () => ({}) as never,
     chain: async () => chain,
     sealResult: (pt) => sealField(KEY, "s2c", 1n, aadResponse(path, 1n, REQ_MAC), pt),
     confirm: async (op) => {

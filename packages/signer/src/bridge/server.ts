@@ -7,17 +7,18 @@ import {
   type ServerResponse,
 } from "node:http";
 import type { AddressInfo } from "node:net";
-import { SignerError } from "../config.js";
+import { type Network, SignerError } from "../config.js";
 import type { KeyHandle } from "../keystore/handle.js";
 import type { KeystoreSession } from "../keystore/session.js";
 import { escapeControl, redact } from "../redact.js";
 import { aadResponse, b64u, sealField, unb64u } from "./crypto.js";
 import { Pairings, type PairingUi } from "./pairing.js";
 import type { ChainContext, KeyRoute, RouteCtx } from "./routes.js";
+import { ANCHOR_ROUTES } from "./routes-anchor.js";
 import { DEVICE_ROUTES } from "./routes-device.js";
 import { OPEN_ROUTES } from "./routes-open.js";
 import { SEAL_ROUTES } from "./routes-seal.js";
-import { SealStore } from "./seal-store.js";
+import { SealStore, SignedStore } from "./seal-store.js";
 import { type BridgeSession, SessionTable } from "./session.js";
 import type { Operation } from "./terminal.js";
 
@@ -56,6 +57,8 @@ export interface BridgeOptions {
   keystore?: () => KeystoreSession | undefined;
   /** the key-using endpoints this bridge serves (default: the device and open routes) */
   routes?: Record<string, KeyRoute>;
+  /** the network profile (endpoints) the bridge sends and reads on */
+  net?: Network;
   /** the chain context for verification, built on first use; absent = "not configured" */
   chain?: () => Promise<ChainContext>;
   now?: () => number;
@@ -70,6 +73,8 @@ export interface RunningBridge {
   pairings: Pairings;
   /** seal states waiting for `seal/finish`; the owner wipes them on lock */
   seals: SealStore;
+  /** manifests signed in this run, wiped on lock like the seals */
+  signed: SignedStore;
   /** the last time an authenticated request or a completed pairing was seen (ms, the bridge clock) */
   lastActivityAt(): number;
   close(): Promise<void>;
@@ -94,6 +99,11 @@ const STATUS: Record<string, number> = {
   TOO_MANY_SESSIONS: 409,
   NETWORK_MISMATCH: 409,
   NOT_FOUND: 404,
+  NOT_SIGNED_HERE: 409,
+  WOULD_REVERT: 409,
+  WINDOW_NOT_READY: 409,
+  SEND_NOT_ALLOWED: 403,
+  TX_WOULD_FAIL: 409,
   NOT_AN_UPLOADER: 409,
   WRONG_EPOCH: 409,
   NOT_CONFIGURED: 409,
@@ -186,6 +196,7 @@ export async function startBridge(o: BridgeOptions): Promise<RunningBridge> {
   const bridgeId = b64u(randomBytes(4));
   const sessions = new SessionTable(now);
   const seals = new SealStore(now);
+  const signed = new SignedStore(now);
   let boundPort = 0;
   const pairings = new Pairings({
     bridgeId,
@@ -199,7 +210,7 @@ export async function startBridge(o: BridgeOptions): Promise<RunningBridge> {
     now,
   });
   const recent: number[] = [];
-  const routes = o.routes ?? { ...DEVICE_ROUTES, ...OPEN_ROUTES, ...SEAL_ROUTES };
+  const routes = o.routes ?? { ...DEVICE_ROUTES, ...OPEN_ROUTES, ...SEAL_ROUTES, ...ANCHOR_ROUTES };
   let activity = now();
 
   const server: Server = createServer(
@@ -428,6 +439,7 @@ export async function startBridge(o: BridgeOptions): Promise<RunningBridge> {
         const bytes = new TextEncoder().encode(JSON.stringify(body));
         const rmac = b64u(sessions.respondMac(session, reqMac, 200, bytes)); // computed BEFORE the key is wiped
         seals.wipeSession(session.id);
+        signed.wipeSession(session.id);
         sessions.end(session.id);
         send(res, 200, body, { ...cors, "x-liro-rmac": rmac });
         o.ui.log(`${method} ${path} ${origin} -> 200`);
@@ -462,6 +474,15 @@ export async function startBridge(o: BridgeOptions): Promise<RunningBridge> {
           sessionId: session.id,
           sessionAlive: (id) => sessions.list().some((s) => s.id === id),
           seals,
+          signed,
+          net: () => {
+            if (!o.net)
+              throw new SignerError(
+                "NOT_CONFIGURED",
+                "this bridge was started without a network profile",
+              );
+            return o.net;
+          },
           chain: async () => {
             if (!o.chain) {
               throw new SignerError(
@@ -523,10 +544,12 @@ export async function startBridge(o: BridgeOptions): Promise<RunningBridge> {
     sessions,
     pairings,
     seals,
+    signed,
     lastActivityAt: () => activity,
     close: () =>
       new Promise<void>((resolve) => {
         seals.wipeAll();
+        signed.wipeAll();
         sessions.endAll();
         server.close(() => resolve());
         server.closeAllConnections();

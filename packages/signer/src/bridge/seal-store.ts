@@ -89,3 +89,61 @@ export class SealStore {
       if (t >= s.expiresAt || !alive(s.sessionId)) this.drop(id);
   }
 }
+
+/** A manifest this bridge signed: what `anchor` is allowed to put on the chain. */
+export interface SignedManifest {
+  sessionId: string;
+  room: Uint8Array;
+  docId: Uint8Array;
+  epoch: bigint;
+  manifestHash: Uint8Array;
+  prevManifestHash: Uint8Array;
+  memberRoot: Uint8Array;
+  signedAt: number;
+}
+
+/**
+ * The manifests this bridge signed, kept in memory so `anchor` can only publish what was signed here, in this run: the page
+ * names a manifest hash and nothing else, so it cannot make the account anchor an arbitrary hash. At most 64 per session,
+ * a day, wiped on lock and session end.
+ */
+export const MAX_SIGNED_PER_SESSION = 64;
+export const SIGNED_TTL_MS = 24 * 3_600_000;
+
+export class SignedStore {
+  private readonly items = new Map<string, SignedManifest>();
+
+  constructor(private readonly now: () => number = Date.now) {}
+
+  record(m: Omit<SignedManifest, "signedAt">): void {
+    const mine = [...this.items.entries()].filter(([, v]) => v.sessionId === m.sessionId);
+    if (mine.length >= MAX_SIGNED_PER_SESSION) {
+      const oldest = mine.sort((a, b) => a[1].signedAt - b[1].signedAt)[0];
+      if (oldest) this.items.delete(oldest[0]);
+    }
+    this.items.set(Buffer.from(m.manifestHash).toString("hex"), { ...m, signedAt: this.now() });
+  }
+
+  get(sessionId: string, manifestHash: Uint8Array): SignedManifest | undefined {
+    const key = Buffer.from(manifestHash).toString("hex");
+    const m = this.items.get(key);
+    if (!m || m.sessionId !== sessionId) return undefined;
+    if (this.now() - m.signedAt > SIGNED_TTL_MS) {
+      this.items.delete(key);
+      return undefined;
+    }
+    return m;
+  }
+
+  wipeSession(sessionId: string): void {
+    for (const [k, v] of [...this.items]) if (v.sessionId === sessionId) this.items.delete(k);
+  }
+
+  wipeAll(): void {
+    this.items.clear();
+  }
+
+  get size(): number {
+    return this.items.size;
+  }
+}

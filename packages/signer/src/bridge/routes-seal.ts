@@ -78,7 +78,7 @@ function roomContext(chain: ChainContext, room: Uint8Array): v2.RoomContext {
 }
 
 /** The contract this bridge talks to is the pinned one, the room exists, and the caller is an uploader of it right now. */
-async function assertRoomAndUploader(
+export async function assertRoomAndUploader(
   chain: ChainContext,
   room: Uint8Array,
   account: string,
@@ -114,7 +114,7 @@ async function assertRoomAndUploader(
 }
 
 /** A later version must continue exactly the version the chain has anchored. */
-async function assertContinues(
+export async function assertContinues(
   chain: ChainContext,
   room: Uint8Array,
   prior: NonNullable<ReturnType<typeof priorOf>>,
@@ -453,6 +453,15 @@ export const sealFinish: KeyRoute = {
       v2.wipeSealState(taken.state);
       return asBadParams(err);
     }
+    ctx.signed.record({
+      sessionId: ctx.sessionId,
+      room: taken.room,
+      docId: finished.docId,
+      epoch: finished.manifest.epoch,
+      manifestHash: finished.manifestHash,
+      prevManifestHash: finished.manifest.prevManifestHash,
+      memberRoot: finished.manifest.memberRoot,
+    });
     const secrets = {
       roomTagKeys: Object.fromEntries(
         [...finished.secrets.roomTagKeys].map(([k, v]) => [k, b64u(v)]),
