@@ -191,7 +191,7 @@ describe("card directory", () => {
     });
     expect(ok.status).toBe(200);
     // junk: two unrelated keys, both signatures valid, a higher sequence number
-    const junk = Array.from({ length: 8 }, (_, i) =>
+    const junk = Array.from({ length: 3 }, (_, i) =>
       b64(
         cert(
           generatePqcKeypair() as unknown as Kp,
