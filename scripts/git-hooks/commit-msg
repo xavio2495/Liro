@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Refuses a commit whose message CI would refuse (subject length, body shape, trailers). Opt in once per clone with:
+#   git config core.hooksPath scripts/git-hooks
+# Signatures and author identity are checked in CI, where the commit exists.
+exec "$(git rev-parse --show-toplevel)/scripts/ci/commit-lint.sh" --message "$1"
