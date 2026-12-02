@@ -44,7 +44,7 @@ export function checkFileName(name: string): void {
   }
 }
 
-function encodeHeader(h: BundleHeader): Uint8Array {
+export function encodeHeader(h: BundleHeader): Uint8Array {
   const w = new W().str(domain("TAG_BUNDLE")).str(h.title).str(h.message).u32(h.files.length);
   for (const f of h.files)
     w.str(f.name).str(f.mime).u64(f.size).u64(f.mtime).u64(f.offset).fixed(f.sha3, 32, "sha3");
@@ -137,4 +137,50 @@ export function decodeBundle(plaintext: Uint8Array): {
   if (!plaintext.subarray(used).every((b) => b === 0))
     throw new V2Error("PADDING_NOT_ZERO", "the padding is not all zero");
   return { header: { title, message, files: infos }, files };
+}
+
+/**
+ * The header and sizes of a bundle whose files are not in memory: the caller has hashed each file (SHA3-256) in a first
+ * pass and now only needs the framing. `prefix` is `u32 headerLen ‖ header`; the plaintext is `prefix ‖ file bytes… ‖ zeros`
+ * up to `paddedLength`. Names are validated exactly as in `encodeBundle`.
+ */
+export function planBundle(input: {
+  title: string;
+  message: string;
+  files: Array<{ name: string; mime: string; mtime: bigint; size: bigint; sha3: Uint8Array }>;
+}): { prefix: Uint8Array; unpaddedLength: number; paddedLength: number; header: BundleHeader } {
+  if (input.files.length < 1 || input.files.length > MAX_FILES)
+    throw new V2Error("MALFORMED", "a bundle has 1 to 10,000 files");
+  const seen = new Set<string>();
+  let offset = 0n;
+  const infos: BundleFileInfo[] = input.files.map((f) => {
+    checkFileName(f.name);
+    if (seen.has(f.name)) throw new V2Error("MALFORMED", "two files have the same name");
+    seen.add(f.name);
+    const info: BundleFileInfo = {
+      name: f.name,
+      mime: f.mime,
+      size: f.size,
+      mtime: f.mtime,
+      offset,
+      sha3: f.sha3,
+    };
+    offset += f.size;
+    return info;
+  });
+  const header: BundleHeader = { title: input.title, message: input.message, files: infos };
+  const hb = encodeHeader(header);
+  const prefix = concat(u32(hb.length), hb);
+  const unpadded = BigInt(prefix.length) + offset;
+  if (unpadded > BigInt(Number.MAX_SAFE_INTEGER))
+    throw new V2Error("TOO_LARGE", "the bundle is too large");
+  const unpaddedLength = Number(unpadded);
+  return { prefix, unpaddedLength, paddedLength: padme(unpaddedLength), header };
+}
+
+/** SHA3-256 of a file read as a stream, for the first pass of a streaming seal. */
+export async function sha3OfStream(stream: AsyncIterable<Uint8Array>): Promise<Uint8Array> {
+  const h = sha3_256.create();
+  for await (const chunk of stream) h.update(chunk);
+  return h.digest();
 }
