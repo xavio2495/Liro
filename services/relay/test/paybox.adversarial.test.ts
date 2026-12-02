@@ -49,6 +49,7 @@ function mk(
   const config = parseRelayConfig({
     LIRO_PROFILE: "dev",
     ALLOWED_ORIGINS: APP,
+    PAY_INBOX: "true",
     PAY_POW_BITS: "0",
     PAY_POSTS_PER_HOUR: "10000",
     PAY_FETCH_ATTEMPTS_PER_HOUR: "10000",

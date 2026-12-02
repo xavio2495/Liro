@@ -48,6 +48,7 @@ function mk(
   const config = parseRelayConfig({
     LIRO_PROFILE: "dev",
     ALLOWED_ORIGINS: APP,
+    PAY_INBOX: "true",
     PAY_POW_BITS: "0",
     PAY_POSTS_PER_HOUR: "10000",
     PAY_FETCH_ATTEMPTS_PER_HOUR: "10000",
@@ -159,6 +160,21 @@ describe("the mailbox: leaving a request and collecting it", () => {
       powBits: 12,
       checksChain: false,
     });
+  });
+
+  it("is off unless switched on, and cannot be switched on in production yet", () => {
+    const dev = { LIRO_PROFILE: "dev", ALLOWED_ORIGINS: APP };
+    expect(parseRelayConfig(dev).pay.enabled).toBe(false);
+    expect(parseRelayConfig({ ...dev, PAY_INBOX: "true" }).pay.enabled).toBe(true);
+    const prod = {
+      ALLOWED_ORIGINS: APP,
+      RELAY_SECRET: "r".repeat(40),
+      DIRECTORY_EMAIL_SALT: "s",
+      ALLOW_FILE_MAILER: "true",
+      REQUIRE_ANCHORED_LINKS: "false",
+    };
+    expect(parseRelayConfig(prod).pay.enabled).toBe(false);
+    expect(() => parseRelayConfig({ ...prod, PAY_INBOX: "true" })).toThrow(/PAY_INBOX/);
   });
 
   it("does not exist without a way to read account keys, or when switched off", async () => {

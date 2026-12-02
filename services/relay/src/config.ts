@@ -48,7 +48,11 @@ export interface RelayConfig {
     /** Email lookups per client (IP/64) per hour. */
     emailLookupsPerHour: number;
   };
-  /** The paid-access request mailbox (served only when account keys can be read, i.e. QORE_REST is set). */
+  /**
+   * The paid-access request mailbox. OFF unless PAY_INBOX=true (and served only when account keys can be read, i.e.
+   * QORE_REST is set). Without a check of each order on chain anyone can fill an order's places or the whole store and keep
+   * buyers' requests out, so a production (hosted) relay refuses to switch it on until that check is wired.
+   */
   pay: {
     enabled: boolean;
     chainId: number;
@@ -75,6 +79,15 @@ export interface RelayConfig {
     downloadNoticeInterval: number;
     webhookWindow: number;
   };
+}
+
+function payInbox(env: Env, prod: boolean): boolean {
+  const on = bool(env, "PAY_INBOX", false);
+  if (on && prod)
+    throw new ConfigError(
+      "PAY_INBOX stays off in production: the mailbox needs the on-chain order check, which is not wired yet",
+    );
+  return on;
 }
 
 export function parseRelayConfig(env: Env): RelayConfig {
@@ -214,7 +227,7 @@ export function parseRelayConfig(env: Env): RelayConfig {
       emailLookupsPerHour: int(env, "DIRECTORY_EMAIL_LOOKUPS_PER_HOUR", 10, 1, 100_000),
     },
     pay: {
-      enabled: bool(env, "PAY_INBOX", true),
+      enabled: payInbox(env, prod),
       chainId: int(env, "CHAIN_ID", 9800, 1, Number.MAX_SAFE_INTEGER),
       // 0 turns the proof of work off: only in the dev profile
       powBits: int(env, "PAY_POW_BITS", 16, prod ? 1 : 0, 28),
