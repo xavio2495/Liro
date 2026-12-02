@@ -1,6 +1,5 @@
+import { ManualClock, randomId } from "@liro/service-kit";
 import { describe, expect, it } from "vitest";
-import { ManualClock } from "../src/clock.js";
-import { randomId } from "../src/crypto.js";
 import { S3Storage } from "../src/storage/s3.js";
 import { keyFor } from "../src/storage/types.js";
 import { runStorageContract } from "./storage.contract.js";

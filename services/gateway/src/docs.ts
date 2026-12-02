@@ -1,6 +1,16 @@
 // docId resolve and register (DESIGN-V2 Addendum A3, SPEC-SERVICES §2.6). The gateway's index is a HINT: the page
 // re-reads the anchor from the chain. What this module guards is availability: nobody can displace the sender's
 // registration, a junk registration never reaches the anchored state, and caches never keep an unchecked envelope.
+
+import type { Clock } from "@liro/service-kit";
+import {
+  ApiError,
+  hashToken,
+  type Metrics,
+  notFound,
+  nullMetrics,
+  safeEqual,
+} from "@liro/service-kit";
 import type {
   RegisterDocRequest,
   RegisterDocResponse,
@@ -8,11 +18,7 @@ import type {
   ResolvedEpoch,
 } from "./api.js";
 import type { ChainReader } from "./chain.js";
-import type { Clock } from "./clock.js";
 import type { Config } from "./config.js";
-import { hashToken, safeEqual } from "./crypto.js";
-import { ApiError, notFound } from "./errors.js";
-import { type Metrics, nullMetrics } from "./metrics.js";
 import type { BlobStorage } from "./storage/types.js";
 import type { BlobRow, DocRow, GatewayStore } from "./store.js";
 

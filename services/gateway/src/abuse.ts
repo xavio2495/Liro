@@ -2,10 +2,8 @@
 // bucket, and a separate capacity pool so a flood of anonymous drops can never take room capacity. All counters are in
 // memory and per process; the only thing persisted is a daily-salted tag on open uploads.
 import { createHmac, randomBytes } from "node:crypto";
-import type { ClientId } from "./clientip.js";
-import type { Clock } from "./clock.js";
-import { ApiError } from "./errors.js";
-import { Pow, requiredBits } from "./pow.js";
+import type { ClientId, Clock } from "@liro/service-kit";
+import { ApiError, Pow, requiredBits } from "@liro/service-kit";
 import type { GatewayStore } from "./store.js";
 
 const DAY = 86_400;

@@ -2,8 +2,8 @@
 // with aws4fetch's signer and rejects a mismatch or an expired URL, enforces the 5 MiB minimum part size, part order and
 // ETags, write-once PUTs (If-None-Match), and records object tags so lifecycle tests can look at them.
 import { createHash } from "node:crypto";
+import type { Clock } from "@liro/service-kit";
 import { AwsV4Signer } from "aws4fetch";
-import type { Clock } from "../../src/clock.js";
 
 interface Obj {
   bytes: Uint8Array;

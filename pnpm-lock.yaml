@@ -114,6 +114,9 @@ importers:
       '@hono/node-server':
         specifier: 2.1.11
         version: 2.1.11(hono@4.13.23)
+      '@liro/service-kit':
+        specifier: workspace:*
+        version: link:../service-kit
       aws4fetch:
         specifier: 1.0.20
         version: 1.0.20
@@ -130,6 +133,11 @@ importers:
       '@liro/gateway':
         specifier: workspace:*
         version: link:../gateway
+      '@liro/service-kit':
+        specifier: workspace:*
+        version: link:../service-kit
+
+  services/service-kit: {}
 
   web:
     dependencies:

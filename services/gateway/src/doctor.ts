@@ -3,9 +3,9 @@
 // and deletes it. Warnings are things that are legal but weak.
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { randomId } from "@liro/service-kit";
 import type { PresignedRequest } from "./api.js";
 import type { Config } from "./config.js";
-import { randomId } from "./crypto.js";
 import type { BlobStorage } from "./storage/types.js";
 import { keyFor } from "./storage/types.js";
 

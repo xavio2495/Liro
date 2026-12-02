@@ -1,4 +1,6 @@
 // Hand-written request validators. Unknown fields are rejected so a client typo cannot silently drop a limit.
+
+import { ApiError } from "@liro/service-kit";
 import type {
   CompleteRequest,
   FetchVerifier,
@@ -9,7 +11,6 @@ import type {
   RegisterDocRequest,
   TokenRequest,
 } from "./api.js";
-import { ApiError } from "./errors.js";
 
 const bad = (msg: string): never => {
   throw new ApiError("BAD_REQUEST", msg);

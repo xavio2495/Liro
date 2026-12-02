@@ -1,8 +1,8 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { ManualClock } from "@liro/service-kit";
 import { expect, it } from "vitest";
-import { ManualClock } from "../src/clock.js";
 import { FsStorage, loadOrCreateFsKey, parseRange } from "../src/storage/fs.js";
 import { runStorageContract } from "./storage.contract.js";
 import { T0 } from "./support/harness.js";

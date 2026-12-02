@@ -1,6 +1,5 @@
+import { type Cidr, parseCidr, resolveClient, solve } from "@liro/service-kit";
 import { afterEach, describe, expect, it } from "vitest";
-import { type Cidr, parseCidr, resolveClient } from "../src/clientip.js";
-import { solve } from "../src/pow.js";
 import { type Harness, makeHarness } from "./support/harness.js";
 
 // Regression tests for the abuse controls (quotas under concurrency, PoW spent only on admission, proxy address forms with a port).

@@ -1,12 +1,12 @@
 // Wires config, store, storage, service and app. Used by main.ts and by tests.
 import { join } from "node:path";
+import { type Clock, Metrics, systemClock } from "@liro/service-kit";
 import { AbuseGuard } from "./abuse.js";
 import { createApp } from "./app.js";
 import { type ChainReader, StubChainReader } from "./chain.js";
-import { type Clock, systemClock } from "./clock.js";
 import type { Config } from "./config.js";
 import { DocService } from "./docs.js";
-import { describeGatewayMetrics, Metrics } from "./metrics.js";
+import { describeGatewayMetrics } from "./gateway-metrics.js";
 import { deliverOutbox } from "./outbox.js";
 import type { AccessPolicy, RoomPolicy } from "./policy.js";
 import { GatewayService, type Log } from "./service.js";

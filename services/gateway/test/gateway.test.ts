@@ -1,6 +1,6 @@
+import { ManualClock } from "@liro/service-kit";
 import { afterEach, describe, expect, it } from "vitest";
 import type { PresignedRequest } from "../src/api.js";
-import { ManualClock } from "../src/clock.js";
 import { parseConfig } from "../src/config.js";
 import { GatewayService } from "../src/service.js";
 import { FsStorage, loadOrCreateFsKey } from "../src/storage/fs.js";

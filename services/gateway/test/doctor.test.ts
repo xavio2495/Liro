@@ -1,8 +1,8 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { ManualClock } from "@liro/service-kit";
 import { describe, expect, it } from "vitest";
-import { ManualClock } from "../src/clock.js";
 import { parseConfig } from "../src/config.js";
 import {
   configWarnings,

@@ -20,6 +20,7 @@
     "@noble/hashes": "2.4.0"
   },
   "devDependencies": {
-    "@liro/gateway": "workspace:*"
+    "@liro/gateway": "workspace:*",
+    "@liro/service-kit": "workspace:*"
   }
 }

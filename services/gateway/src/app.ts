@@ -2,14 +2,19 @@
 
 import { randomBytes } from "node:crypto";
 import { getConnInfo } from "@hono/node-server/conninfo";
+import {
+  ApiError,
+  type ClientId,
+  type Metrics,
+  notFound,
+  nullMetrics,
+  resolveClient,
+} from "@liro/service-kit";
 import type { Context } from "hono";
 import { Hono } from "hono";
 import type { AbuseGuard } from "./abuse.js";
-import { type ClientId, resolveClient } from "./clientip.js";
 import type { Config } from "./config.js";
 import type { DocService } from "./docs.js";
-import { ApiError, notFound } from "./errors.js";
-import { type Metrics, nullMetrics } from "./metrics.js";
 import type { GatewayService } from "./service.js";
 import type { BlobStorage } from "./storage/types.js";
 import {

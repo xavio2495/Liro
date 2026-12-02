@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
+import { hashToken, leadingZeroBits as serverBits, solve as serverSolve } from "@liro/service-kit";
 import { describe, expect, it } from "vitest";
-import { hashToken } from "../../gateway/src/crypto.js";
-import { leadingZeroBits as serverBits, solve as serverSolve } from "../../gateway/src/pow.js";
 import {
   checkPow,
   leadingZeroBits,

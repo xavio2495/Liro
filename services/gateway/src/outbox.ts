@@ -2,9 +2,8 @@
 // a blob id, a kind and a time: no token, no address, no IP. The body is signed with HMAC-SHA-256 over
 // "<timestamp>.<body>", so the relay can check who sent it and refuse a replay outside a short window.
 
-import type { Clock } from "./clock.js";
-import { hmacHex } from "./crypto.js";
-import type { Metrics } from "./metrics.js";
+import type { Clock, Metrics } from "@liro/service-kit";
+import { hmacHex } from "@liro/service-kit";
 import type { GatewayStore } from "./store.js";
 
 export interface OutboxOptions {

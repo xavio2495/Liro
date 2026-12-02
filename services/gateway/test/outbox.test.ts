@@ -1,6 +1,6 @@
+import { hmacHex } from "@liro/service-kit";
 import { afterEach, describe, expect, it } from "vitest";
 import { ConfigError, parseConfig } from "../src/config.js";
-import { hmacHex } from "../src/crypto.js";
 import { bytes, download, type Harness, makeHarness, uploadOne } from "./support/harness.js";
 
 const DAY = 86_400;

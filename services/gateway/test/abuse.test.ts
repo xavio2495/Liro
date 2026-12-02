@@ -1,15 +1,17 @@
 import { createHash } from "node:crypto";
-import { afterEach, describe, expect, it } from "vitest";
 import {
   type Cidr,
   inCidr,
+  leadingZeroBits,
   parseCidr,
   parseIp,
+  requiredBits,
   resolveClient,
+  solve,
   toClientId,
-} from "../src/clientip.js";
+} from "@liro/service-kit";
+import { afterEach, describe, expect, it } from "vitest";
 import { ConfigError, parseConfig } from "../src/config.js";
-import { leadingZeroBits, requiredBits, solve } from "../src/pow.js";
 import { bytes, type Harness, makeHarness } from "./support/harness.js";
 
 const live: Harness[] = [];

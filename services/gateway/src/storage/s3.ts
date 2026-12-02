@@ -1,9 +1,10 @@
 // S3-compatible BlobStorage (AWS S3, Cloudflare R2, MinIO). Presigning is SigV4 through aws4fetch; the gateway's own
 // calls (multipart control, head, read, delete, tagging) are signed requests sent through an injectable fetch, so the
 // unit tests run against an in-memory fake with no network.
+
+import type { Clock } from "@liro/service-kit";
+import { ApiError } from "@liro/service-kit";
 import { AwsClient } from "aws4fetch";
-import type { Clock } from "../clock.js";
-import { ApiError } from "../errors.js";
 import type { BlobClass, BlobStorage, ByteRange, PartInfo, PresignedRequest } from "./types.js";
 import { BLOB_KEY_RE, normEtag } from "./types.js";
 
