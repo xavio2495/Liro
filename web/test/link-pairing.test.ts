@@ -92,7 +92,11 @@ describe('a pairing link, page against the signer', () => {
 // ---- the whole thing against a signer double, with the page's session model ------------------------------------------------
 // A bridge in link mode built from the signer's own transcript: it answers pair/start at once and pair/finish after the terminal
 // "accepts" (here: when told to), and shows the four digits it computed on ITS side.
-function linkBridge(o: { secret: Uint8Array; shownDigits?: (computed: string) => string }) {
+function linkBridge(o: {
+	secret: Uint8Array;
+	shownDigits?: (computed: string) => string;
+	badProof?: boolean;
+}) {
 	const seal = sealKeysFromSeed(rnd(32));
 	const nb = rnd(32);
 	let np: Uint8Array = new Uint8Array(0);
@@ -142,7 +146,11 @@ function linkBridge(o: { secret: Uint8Array; shownDigits?: (computed: string) =>
 				result: {
 					...reply,
 					expiresAt: '99999',
-					proofB: b64u(st.bridgeProof(key, reply, unb64u(b.proofP, 32), np, nb))
+					proofB: b64u(
+						o.badProof
+							? crypto.getRandomValues(new Uint8Array(32))
+							: st.bridgeProof(key, reply, unb64u(b.proofP, 32), np, nb)
+					)
 				}
 			});
 		}
@@ -158,9 +166,9 @@ function linkBridge(o: { secret: Uint8Array; shownDigits?: (computed: string) =>
 const wait = (ms = 20) => new Promise((r) => setTimeout(r, ms));
 
 describe('the page uses a link session only after the person types the digits their terminal shows (LINK-1)', () => {
-	async function start(shown?: (c: string) => string) {
+	async function start(shown?: (c: string) => string, badProof = false) {
 		const secret = rnd(16);
-		const bridge = linkBridge({ secret, ...(shown ? { shownDigits: shown } : {}) });
+		const bridge = linkBridge({ secret, badProof, ...(shown ? { shownDigits: shown } : {}) });
 		const s = new SignerSession({ origin: ORIGIN, fetch: bridge.f });
 		s.setPendingLink(secret.slice(), 41763);
 		const connected = s.connectWithLink();
@@ -214,6 +222,35 @@ describe('the page uses a link session only after the person types the digits th
 		s.submitDigits(bridge.digits()); // what the person's own terminal would show, if anything
 		expect(s.state.phase).toBe('failed');
 		expect(s.bridge).toBeNull();
+	});
+
+	it('never activates before the signer has proved itself: right digits typed first, then a bridge whose proof is bad', async () => {
+		const { s, bridge, connected } = await start(undefined, true);
+		s.submitDigits(bridge.digits()); // the right four digits, typed before the signer has answered
+		expect(s.bridge).toBeNull();
+		bridge.accept(); // it answers, but its proof does not verify
+		await connected;
+		expect(s.state.phase).toBe('failed');
+		expect(s.state.error).toMatch(/not your bridge|not authentic|proof/i);
+		expect(s.bridge).toBeNull();
+		expect(bridge.requests).toEqual(['/v2/pair/start', '/v2/pair/finish']);
+	});
+
+	it('a link whose port is not where the signer is serving fails closed and says the signer could not be reached', async () => {
+		const down = new SignerSession({
+			origin: ORIGIN,
+			fetch: (async () => {
+				throw new TypeError('failed to fetch'); // nothing listens on that port
+			}) as never
+		});
+		down.setPendingLink(rnd(16), 41999);
+		await down.connectWithLink();
+		expect(down.state.phase).toBe('failed');
+		expect(down.state.error).toMatch(/could not reach the signer/i);
+		expect(down.bridge).toBeNull();
+		// and typing digits afterwards does nothing
+		down.submitDigits('1234');
+		expect(down.state.phase).toBe('failed');
 	});
 
 	it('does nothing with a link that is not waiting, refuses digits typed in any other state, and wipes the secret', async () => {
