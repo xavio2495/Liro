@@ -336,8 +336,11 @@ export type InclusionResult = { ok: true; receipt: Receipt } | { ok: false; reas
 
 /**
  * Checks a proof against what the chain recorded: the receipt decodes canonically, belongs to that room, is dated inside the
- * window, and its leaf reaches the anchored root at the claimed index among exactly the anchored count. It does NOT check the
- * receipt's signature or card (`verifyReceipt`): the batcher did that before anchoring, and a reader who wants it too runs it.
+ * window, and its leaf reaches the anchored root at the claimed index among exactly the anchored count.
+ *
+ * THIS IS NOT A VERDICT ON THE RECEIPT. It does not check the signature or the card, and the roles that may call
+ * `anchorReceipts` (grantor, uploader, relayer) can anchor a root over receipts with random signatures. A page must not say
+ * "this device opened it" on this result alone: use `verifyAnchoredReceipt`.
  */
 export function verifyInclusion(proofBytes: Uint8Array, anchor: AnchoredReceipts): InclusionResult {
   let p: Inclusion;
@@ -370,6 +373,7 @@ export type ReceiptRefusal =
   | "card_not_valid_at_ts"
   | "list_required"
   | "list_invalid"
+  | "list_expired"
   | "not_listed"
   | "signature_invalid";
 
@@ -429,10 +433,47 @@ export function verifyReceipt(i: VerifyReceiptInput): ReceiptVerdict {
       return { ok: false, reason: "list_invalid" };
     if (!deviceListCovers(i.list, receipt.ts, receipt.deviceCardHash))
       return { ok: false, reason: "not_listed" };
+    // a list that has itself run out at the batcher's clock does not vouch for a device: otherwise a removed or stolen
+    // device could hand over the last list that still named it and back-date receipts into that list's lifetime
+    if (i.list.validUntil < i.now) return { ok: false, reason: "list_expired" };
   }
   if (!verifyDeviceCardSignature(i.accountPublicKey, card))
     return { ok: false, reason: "card_signature" };
   if (!verifyReceiptSignature(card.receiptKey, receipt))
     return { ok: false, reason: "signature_invalid" };
   return { ok: true, receipt, card };
+}
+
+export type AnchoredVerdict =
+  | { ok: true; receipt: Receipt; card: DeviceCard }
+  | { ok: false; reason: string };
+
+/**
+ * The only result a page should show as "this device fetched or opened this": the proof reaches the anchored root AND the
+ * receipt passes every check the batcher owed it, judged at the time of the anchor (`anchoredAt`, the anchoring block's
+ * time), not at the reader's clock. A receipt is still the signing device's own claim: the anchor does not show that its
+ * account was a member of the room (SPEC-ENVELOPE-V2 §7.5).
+ */
+export function verifyAnchoredReceipt(i: {
+  proof: Uint8Array;
+  anchor: AnchoredReceipts;
+  /** The anchoring block's time, Unix seconds. */
+  anchoredAt: bigint;
+  card: Uint8Array;
+  accountPublicKey: Uint8Array;
+  list?: DeviceList;
+  requireList?: boolean;
+}): AnchoredVerdict {
+  const inc = verifyInclusion(i.proof, i.anchor);
+  if (!inc.ok) return { ok: false, reason: `inclusion:${inc.reason}` };
+  const p = decodeInclusion(i.proof);
+  const v = verifyReceipt({
+    receipt: p.signed,
+    card: i.card,
+    accountPublicKey: i.accountPublicKey,
+    now: i.anchoredAt,
+    ...(i.list ? { list: i.list } : {}),
+    ...(i.requireList !== undefined ? { requireList: i.requireList } : {}),
+  });
+  return v.ok ? v : { ok: false, reason: `receipt:${v.reason}` };
 }

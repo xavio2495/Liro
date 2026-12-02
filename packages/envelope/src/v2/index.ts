@@ -132,6 +132,7 @@ export {
 } from "./keys/device.js";
 export {
   type AnchoredReceipts,
+  type AnchoredVerdict,
   buildReceiptBatch,
   decodeInclusion,
   decodeReceipt,
@@ -159,6 +160,7 @@ export {
   signReceipt,
   type VerifyReceiptInput,
   validateReceiptBody,
+  verifyAnchoredReceipt,
   verifyInclusion,
   verifyReceipt,
   verifyReceiptPath,

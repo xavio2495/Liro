@@ -35,6 +35,7 @@ import {
   receiptRoot,
   receiptTreeRoot,
   signReceipt,
+  verifyAnchoredReceipt,
   verifyInclusion,
   verifyReceipt,
   verifyReceiptPath,
@@ -641,5 +642,101 @@ describe("receipt.json (the Python twin)", () => {
   it("path lengths match", () => {
     for (const c of cases.filter((x) => x.id.startsWith("path-length-")))
       expect(pathLength(c.inputs.index, c.inputs.count), c.id).toBe(c.expected?.length);
+  });
+});
+
+describe("the batcher's list must be current, and a page uses the combined check (RCPT-1, RCPT-3)", () => {
+  const DAY = 86_400n;
+  const acct = addressFromBytes(rnd(20)).bech32;
+  const accountKp = mldsa87.keygen();
+  const receiptKp = mldsa87.keygen();
+  const card = signDeviceCard(accountKp.secretKey, {
+    account: acct,
+    deviceId: rnd(16),
+    sigAlg: 2,
+    mlsSigKey: mldsa87.keygen().publicKey,
+    receiptKey: receiptKp.publicKey,
+    manifestKey: new Uint8Array(0),
+    caps: CAPS.receipts,
+    issuedAt: T0,
+    expiresAt: T0 + 10n * DAY,
+    seq: 1n,
+    displayName: "phone",
+  });
+  const cardBytes = encodeDeviceCard(card);
+  const hash = deviceCardHash(cardBytes);
+  const list = signDeviceList(accountKp.secretKey, {
+    account: acct,
+    seq: 1n,
+    issuedAt: T0,
+    validUntil: T0 + 3n * DAY,
+    cards: [hash],
+  });
+  const signed = (ts: bigint, key = receiptKp.secretKey) =>
+    encodeReceipt(signReceipt(key, body({ deviceCardHash: hash, ts })));
+
+  it("refuses a receipt backed only by a list that has run out at the batcher's clock", () => {
+    const base = { card: cardBytes, accountPublicKey: accountKp.publicKey, list };
+    const at = (now: bigint) => {
+      const v = verifyReceipt({ ...base, receipt: signed(T0 + 2n * DAY), now });
+      return v.ok ? "ok" : v.reason;
+    };
+    expect(at(T0 + 3n * DAY)).toBe("ok"); // the last instant the list covers
+    expect(at(T0 + 3n * DAY + 1n)).toBe("list_expired");
+    expect(at(T0 + 5n * DAY)).toBe("list_expired");
+  });
+
+  it("verifyAnchoredReceipt shows a receipt only when the proof AND the receipt's own checks hold", () => {
+    const ts = T0 + DAY;
+    const good = signed(ts);
+    // a hostile anchorer puts a receipt with a random signature under a real root
+    const forged = encodeReceipt({ ...body({ deviceCardHash: hash, ts }), signature: rnd(SIG) });
+    for (const [name, bytes, want] of [
+      ["good", good, "ok"],
+      ["forged", forged, "receipt:signature_invalid"],
+    ] as const) {
+      const r = decodeReceipt(bytes);
+      const batch = buildReceiptBatch([bytes]);
+      const anchor = { roomId: r.roomId, root: batch.root, count: 1, fromTs: ts, toTs: ts };
+      const proof = encodeInclusion(inclusionProof(batch, 0));
+      // inclusion alone says yes to both: it is not a verdict
+      expect(verifyInclusion(proof, anchor).ok, name).toBe(true);
+      const v = verifyAnchoredReceipt({
+        proof,
+        anchor,
+        anchoredAt: ts + 60n,
+        card: cardBytes,
+        accountPublicKey: accountKp.publicKey,
+        list,
+      });
+      expect(v.ok ? "ok" : v.reason, name).toBe(want);
+    }
+    // a proof that does not reach the root is refused before the receipt is looked at
+    const batch = buildReceiptBatch([good]);
+    const bad = verifyAnchoredReceipt({
+      proof: encodeInclusion(inclusionProof(batch, 0)),
+      anchor: { roomId: decodeReceipt(good).roomId, root: rnd(32), count: 1, fromTs: ts, toTs: ts },
+      anchoredAt: ts,
+      card: cardBytes,
+      accountPublicKey: accountKp.publicKey,
+      list,
+    });
+    expect(bad.ok ? "ok" : bad.reason).toBe("inclusion:not_in_root");
+    // judged at the anchor's time: the same receipt read much later still verifies, because the list was current then
+    const later = verifyAnchoredReceipt({
+      proof: encodeInclusion(inclusionProof(batch, 0)),
+      anchor: {
+        roomId: decodeReceipt(good).roomId,
+        root: batch.root,
+        count: 1,
+        fromTs: ts,
+        toTs: ts,
+      },
+      anchoredAt: ts + 3600n,
+      card: cardBytes,
+      accountPublicKey: accountKp.publicKey,
+      list,
+    });
+    expect(later.ok).toBe(true);
   });
 });

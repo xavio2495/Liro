@@ -281,7 +281,7 @@ describe("a device that has been taken out of the list", () => {
   // RCPT-1: the first list (issued T0, valid to T0+3d) names the card. At T0+1d the owner publishes a newer list without it.
   // The phone's key is in someone else's hands: on day 5 they sign a receipt dated day 2.5 and hand the batcher the FIRST
   // list, which still covers day 2.5. Every check passes, though that list had run out two days earlier.
-  it.fails("a list that has itself run out at the batcher's clock does not vouch for a device", () => {
+  it("a list that has itself run out at the batcher's clock does not vouch for a device", () => {
     const old = signDeviceList(accountKp.secretKey, {
       account: acct,
       seq: 1n,
