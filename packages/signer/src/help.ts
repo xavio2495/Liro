@@ -74,6 +74,8 @@ nothing. Add --broadcast to send it live. Unknown or misspelled flags are an err
                         p (or --pair-link at start) prints a one-click pairing link for a configured origin: open it and
                         answer one prompt instead of typing eight words. It works once, for 2 minutes.
                         --vault-origin lists the exact origins of passkey vaults this bridge may enrol (none by default).
+                        Paid access (offer, pay, confirm, dispute, claim, withdraw) is asked for by the page and confirmed
+                        here, one prompt per transaction; it needs an escrow pinned in the network profile (none is yet).
   deploy --contract LiroRooms|LiroKeyStatus|LiroCouncil [--owners 0x..,0x.. --threshold k --delay seconds] [--broadcast] [--force]
                         deploy a V2 contract. A dry run by default. After a broadcast the code at the new address must equal
                         the build's runtime code and every read-back of its descriptor must agree, or the deploy is reported

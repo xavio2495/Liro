@@ -4,6 +4,7 @@ import { type Hex, isAddress, keccak256, parseAbi } from "viem";
 import { evmPublicClient } from "../clients.js";
 import { type Network, SignerError } from "../config.js";
 import { chainFor, maskedKeccak } from "../evm.js";
+import { classifyEvmError } from "../txs.js";
 
 /**
  * The escrow behind paid access (SPEC-PAYMENT), as the bridge sees it: where it is, how it is recognised, and its views.
@@ -141,17 +142,37 @@ const erc20 = parseAbi([
   "function allowance(address owner, address spender) view returns (uint256)",
 ]);
 
+/** A read of the chain, with its failure said as what it is: the escrow's own "unknown", or the node not answering. */
+async function rpc<T>(read: () => Promise<T>): Promise<T> {
+  try {
+    return await read();
+  } catch (err) {
+    const f = classifyEvmError(err);
+    if (f.kind === "revert" && f.reason === "UnknownOffer")
+      throw new SignerError("UNKNOWN_OFFER", "the escrow has no such offer");
+    if (f.kind === "revert" && f.reason === "UnknownOrder")
+      throw new SignerError("UNKNOWN_ORDER", "the escrow has no such order");
+    throw new SignerError(
+      "NETWORK_UNAVAILABLE",
+      `reading the chain failed: ${f.kind === "network" ? f.message : f.reason}. Nothing was sent.`,
+    );
+  }
+}
+
 /** The live escrow over viem. Nothing here writes. */
 export function liveEscrowContext(net: Network, target: EscrowTarget): EscrowContext {
   const client = evmPublicClient(net, chainFor(net));
   const address = target.address;
   const read = <F extends string>(functionName: F, args: readonly unknown[] = []) =>
-    client.readContract({
-      address,
-      abi: liroEscrowAbi,
-      functionName,
-      args,
-    } as never) as Promise<never>;
+    rpc(
+      () =>
+        client.readContract({
+          address,
+          abi: liroEscrowAbi,
+          functionName,
+          args,
+        } as never) as Promise<never>,
+    );
   const toOffer = (o: Record<string, unknown>): EscrowOffer => ({
     payee: o.payee as Hex,
     open: o.open as boolean,
@@ -195,29 +216,34 @@ export function liveEscrowContext(net: Network, target: EscrowTarget): EscrowCon
       return { allowed: r[0], minPrice: r[1], arbiterFloor: r[2] };
     },
     nativeQuantum: () => read("nativeQuantum"),
-    tokenInfo: async (token) => ({
-      symbol: await client.readContract({ address: token, abi: erc20, functionName: "symbol" }),
-      decimals: Number(
-        await client.readContract({ address: token, abi: erc20, functionName: "decimals" }),
-      ),
-    }),
+    tokenInfo: (token) =>
+      rpc(async () => ({
+        symbol: await client.readContract({ address: token, abi: erc20, functionName: "symbol" }),
+        decimals: Number(
+          await client.readContract({ address: token, abi: erc20, functionName: "decimals" }),
+        ),
+      })),
     tokenBalance: (token, account) =>
-      client.readContract({
-        address: token,
-        abi: erc20,
-        functionName: "balanceOf",
-        args: [account],
-      }),
+      rpc(() =>
+        client.readContract({
+          address: token,
+          abi: erc20,
+          functionName: "balanceOf",
+          args: [account],
+        }),
+      ),
     allowance: (token, owner, spender) =>
-      client.readContract({
-        address: token,
-        abi: erc20,
-        functionName: "allowance",
-        args: [owner, spender],
-      }),
-    nativeBalance: (account) => client.getBalance({ address: account }),
+      rpc(() =>
+        client.readContract({
+          address: token,
+          abi: erc20,
+          functionName: "allowance",
+          args: [owner, spender],
+        }),
+      ),
+    nativeBalance: (account) => rpc(() => client.getBalance({ address: account })),
     codeHashOf: async (a) => {
-      const code = await client.getCode({ address: a });
+      const code = await rpc(() => client.getCode({ address: a }));
       if (!code || code === "0x") throw new SignerError("NO_CONTRACT", `no contract code at ${a}`);
       return keccak256(code);
     },
@@ -226,16 +252,16 @@ export function liveEscrowContext(net: Network, target: EscrowTarget): EscrowCon
   const verifyIdentity = () => {
     if (!identity) {
       const mine = (async () => {
-        const id = await client.getChainId();
+        const id = await rpc(() => client.getChainId());
         if (id !== target.evmChainId) {
           throw new SignerError(
             "WRONG_CHAIN",
             `the RPC reports chain ${id}, not ${target.evmChainId}: nothing was sent`,
           );
         }
-        const code = await client.getCode({ address });
+        const code = await rpc(() => client.getCode({ address }));
         if (!code || code === "0x") {
-          throw new SignerError("NO_CONTRACT", `no contract code at the escrow address`);
+          throw new SignerError("NO_CONTRACT", "no contract code at the escrow address");
         }
         if (!target.codeHashes.includes(maskedKeccak(code, target.maskRanges).toLowerCase())) {
           throw new SignerError(

@@ -214,7 +214,7 @@ interface ResolvedRecipient {
 }
 
 /** Every card is judged against the chain NOW; one that fails names its owner and nothing is sealed. */
-async function resolveRecipients(
+export async function resolveRecipients(
   chain: ChainContext,
   cards: Uint8Array[],
   reqs: Array<{ expiresAt: bigint }>,

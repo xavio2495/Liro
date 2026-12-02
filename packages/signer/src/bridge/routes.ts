@@ -3,6 +3,7 @@ import { type Network, SignerError } from "../config.js";
 import type { Identity } from "../keys.js";
 import type { KeystoreSession } from "../keystore/session.js";
 import { unb64u } from "./crypto.js";
+import type { EscrowContext } from "./escrow-chain.js";
 import type { SealStore, SignedStore } from "./seal-store.js";
 import type { BridgeUi } from "./server.js";
 
@@ -36,6 +37,8 @@ export interface RouteCtx {
   ui: BridgeUi;
   /** The chain this bridge verifies against; throws NOT_CONFIGURED when no V2 contract is configured. */
   chain(): Promise<ChainContext>;
+  /** The escrow behind paid access, identity verified; throws PAYMENTS_NOT_AVAILABLE when the network has none. */
+  escrow(): Promise<EscrowContext>;
   /** The session this request belongs to, and whether a given session id is still open. */
   sessionId: string;
   sessionAlive(id: string): boolean;

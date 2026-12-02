@@ -34,7 +34,8 @@ const NOT_BROADCAST = new Set([
 export interface ConfirmedCall {
   ctx: RouteCtx;
   deps: CallDeps;
-  chain: ChainContext;
+  /** the rooms chain context; not needed when `target` names another contract */
+  chain?: ChainContext;
   data: Hex;
   selector: string;
   /** another contract than LiroRooms (the escrow): its address and the code hashes it may have; the ABI names the events */
@@ -61,16 +62,24 @@ export interface ConfirmedCall {
 }
 
 export async function confirmedCall(i: ConfirmedCall) {
-  const { ctx, deps, chain } = i;
+  const { ctx, deps } = i;
+  const rooms = (): { to: Hex; codeHashes: readonly string[] } => {
+    if (!i.chain)
+      throw new SignerError("NOT_CONFIGURED", "no contract is configured for this call");
+    return {
+      to: `0x${Buffer.from(i.chain.contract.address).toString("hex")}` as Hex,
+      codeHashes: i.chain.contract.pinnedCodeHashes,
+    };
+  };
   const net = ctx.net();
   const handle = ctx.ks.handle;
   await i.recheck();
   const req = {
     net,
     handle,
-    to: i.target?.to ?? (`0x${Buffer.from(chain.contract.address).toString("hex")}` as Hex),
+    to: i.target?.to ?? rooms().to,
     data: i.data,
-    codeHashes: i.target?.codeHashes ?? chain.contract.pinnedCodeHashes,
+    codeHashes: i.target?.codeHashes ?? rooms().codeHashes,
     allowedSelectors: [i.selector],
     ...(i.value ? { value: i.value } : {}),
     ...(i.target?.maskRanges ? { maskRanges: i.target.maskRanges } : {}),

@@ -12,11 +12,13 @@ import type { KeyHandle } from "../keystore/handle.js";
 import type { KeystoreSession } from "../keystore/session.js";
 import { escapeControl, redact } from "../redact.js";
 import { aadResponse, b64u, sealField, unb64u } from "./crypto.js";
+import { ESCROW_NOT_AVAILABLE, type EscrowContext } from "./escrow-chain.js";
 import { Pairings, type PairingUi } from "./pairing.js";
 import type { ChainContext, KeyRoute, RouteCtx } from "./routes.js";
 import { ANCHOR_ROUTES } from "./routes-anchor.js";
 import { DEVICE_ROUTES } from "./routes-device.js";
 import { OPEN_ROUTES } from "./routes-open.js";
+import { PAY_ROUTES } from "./routes-pay.js";
 import { REVOKE_ROUTES } from "./routes-revoke.js";
 import { SEAL_ROUTES } from "./routes-seal.js";
 import { VAULT_ROUTES } from "./routes-vault.js";
@@ -65,6 +67,8 @@ export interface BridgeOptions {
   net?: Network;
   /** the chain context for verification, built on first use; absent = "not configured" */
   chain?: () => Promise<ChainContext>;
+  /** the escrow behind paid access; absent = no escrow on this network ("payments are not available") */
+  escrow?: () => Promise<EscrowContext>;
   now?: () => number;
   /** read timeout for headers and body (default 10 s); tests shorten it */
   bodyTimeoutMs?: number;
@@ -115,6 +119,19 @@ const STATUS: Record<string, number> = {
   NOT_A_RECIPIENT: 409,
   CODEHASH_MISMATCH: 409,
   MANIFEST_NOT_ANCHORED: 409,
+  PAYMENTS_NOT_AVAILABLE: 409,
+  WRONG_CHAIN: 409,
+  NO_CONTRACT: 409,
+  NOT_AUTHORIZED: 403,
+  UNKNOWN_ORDER: 404,
+  UNKNOWN_OFFER: 404,
+  ORDER_STATE: 409,
+  OFFER_CLOSED: 409,
+  TOKEN_NOT_ALLOWED: 409,
+  NEEDS_APPROVAL: 409,
+  INSUFFICIENT_FUNDS: 409,
+  NOTHING_TO_WITHDRAW: 409,
+  REQUEST_MISMATCH: 409,
   METHOD_NOT_ALLOWED: 405,
   TOO_LARGE: 413,
   BAD_HOST: 421,
@@ -222,6 +239,7 @@ export async function startBridge(o: BridgeOptions): Promise<RunningBridge> {
     ...SEAL_ROUTES,
     ...ANCHOR_ROUTES,
     ...REVOKE_ROUTES,
+    ...PAY_ROUTES,
   };
   let activity = now();
 
@@ -510,6 +528,12 @@ export async function startBridge(o: BridgeOptions): Promise<RunningBridge> {
               );
             }
             return o.chain();
+          },
+          escrow: async () => {
+            if (!o.escrow) throw new SignerError("PAYMENTS_NOT_AVAILABLE", ESCROW_NOT_AVAILABLE);
+            const e = await o.escrow();
+            await e.verifyIdentity(); // the chain and the code are checked before a route reads anything from it
+            return e;
           },
           sealResult: (plaintext) =>
             sealField(session.key, "s2c", auth.seq, aadResponse(path, auth.seq, reqMac), plaintext),

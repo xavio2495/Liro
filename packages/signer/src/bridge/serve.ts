@@ -5,6 +5,7 @@ import { type KeystoreSession, openKeystoreSession } from "../keystore/session.j
 import type { PassphraseReader } from "../keystore/sources.js";
 import { chainContextFrom } from "./chain-context.js";
 import { b64u } from "./crypto.js";
+import { type EscrowContext, liveEscrowContext, resolveEscrow } from "./escrow-chain.js";
 import type { ChainContext } from "./routes.js";
 import { type RunningBridge, startBridge } from "./server.js";
 import { COMMANDS_HELP, Terminal } from "./terminal.js";
@@ -37,6 +38,8 @@ export interface ServeDeps {
   terminal: Terminal;
   passphrase: PassphraseReader;
   now?: () => number;
+  /** tests only: the escrow instead of the profile's (or the development override's) */
+  escrow?: () => Promise<EscrowContext>;
   /** tests only: the chain context instead of the one built from the environment */
   chain?: () => Promise<ChainContext>;
   /** how often the idle check runs (default 10 s) */
@@ -77,6 +80,10 @@ export function assertNoInspector(
 
 export async function runServe(o: ServeOptions, d: ServeDeps): Promise<Serving> {
   assertNoInspector();
+  // the escrow is decided before anything is unlocked: a refused override stops the bridge here
+  const target = d.escrow ? undefined : resolveEscrow(o.net, { dev: o.dev ?? false });
+  const live = target ? liveEscrowContext(o.net, target) : undefined;
+  const escrowFactory = d.escrow ?? (live ? async () => live : undefined);
   const now = d.now ?? Date.now;
   const idleMs = o.idleLockMs ?? DEFAULT_IDLE_LOCK_MS;
   let ks: KeystoreSession | undefined;
@@ -130,6 +137,7 @@ export async function runServe(o: ServeOptions, d: ServeDeps): Promise<Serving> 
       keystore: () => ks,
       net: o.net,
       ...(chainFactory ? { chain: chainFactory } : {}),
+      ...(escrowFactory ? { escrow: escrowFactory } : {}),
       now,
     });
   } catch (err) {
