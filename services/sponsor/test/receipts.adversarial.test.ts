@@ -83,23 +83,39 @@ function rig(
     settings?: Partial<ReceiptSettings>;
     flags?: number;
     roles?: number;
+    rolesFn?: () => number;
     docs?: (doc: string) => boolean;
     tx?: (c: ReceiptsAnchorCall) => Promise<{ txHash: string; block: number; feeUqor?: number }>;
     stopped?: () => boolean;
     store?: ReceiptStore;
+    found?: (
+      room: string,
+      from: bigint,
+      want: { root: string; count: number; fromTs: bigint; toTs: bigint },
+    ) => Promise<{ txHash: string; block: number } | null>;
     key?: Uint8Array | null;
     keyOf?: () => Uint8Array | null;
   } = {},
 ) {
   const clock = new ManualClock(NOW);
   const store = o.store ?? new ReceiptStore(":memory:");
+  // the contents the chain's anchored manifests name (the tests' receipts all carry contentId 07…07)
+  for (const room of [ROOM, "cd".repeat(32)])
+    for (let i = 1; i <= 250; i++)
+      store.putContent(room, hex(Buffer.alloc(32, i)), "07".repeat(16), 0, NOW);
   const sent: ReceiptsAnchorCall[] = [];
   const spent: (number | undefined)[] = [];
   const svc = new ReceiptService({
     store,
+    lookup: {
+      latestBlock: async () => 1000n,
+      findReceiptsAnchored: async (room, from, want) =>
+        o.found ? o.found(room, from, want) : null,
+    },
     chain: {
+      getAnchoredHash: async () => null,
       getRoomFlags: async () => o.flags ?? 8,
-      roleOf: async () => o.roles ?? 8,
+      roleOf: async () => (o.rolesFn ? o.rolesFn() : (o.roles ?? 8)),
       getDocument: async (_r, doc) => ({
         status: (o.docs ? o.docs(doc) : true) ? 1 : 0,
         epoch: 0n,
@@ -173,7 +189,7 @@ const receiptFor = (
 describe("limits per device, per account", () => {
   // SPN-R1: the daily limit is per CARD. One account key can sign as many cards as its list holds (64), so one member can
   // take 64 x the per-device limit a day, and a few accounts fill the whole day's cap (100,000) for every room.
-  it.fails("one account cannot multiply its daily allowance by signing more device cards", async () => {
+  it("one account cannot multiply its daily allowance by signing more device cards", async () => {
     const d = device();
     const r = rig(d, { settings: { perDevicePerDay: 2 } });
     const m = moreCards(d, 4);
@@ -207,7 +223,7 @@ describe("the key an account signs lists with changes", () => {
   // SPN-R2: the newest list is kept by seq alone. A list signed by a key the account has since rotated away from stays the
   // "newest" for ever when its seq is high: the new key's lists have a lower seq, are never kept, and every receipt of that
   // account is then refused as list_invalid. A stolen key (the very reason to rotate) can plant such a list beforehand.
-  it.fails("a list signed by the key the account has rotated away from does not lock out the new key's lists", async () => {
+  it("a list signed by the key the account has rotated away from does not lock out the new key's lists", async () => {
     const d = device();
     const oldKey = d.accountKp;
     let current: Uint8Array = oldKey.publicKey;
@@ -333,7 +349,7 @@ describe("a batch that cannot be sent", () => {
   // SPN-R3: a revert is read as "the batch is bad" and given up on after 3 tries (about 15 minutes). A room that is paused
   // for an hour (a revert for the batcher's RELAYER call) loses the hour's receipts: they were accepted ("202"), the batch is
   // failed, the same receipts are now "duplicates" and can never be batched again.
-  it.fails("a room paused for an hour does not cost the receipts that were waiting", async () => {
+  it("a room paused for an hour does not cost the receipts that were waiting", async () => {
     const d = device();
     let paused = true;
     const r = rig(d, {
@@ -352,8 +368,11 @@ describe("a batch that cannot be sent", () => {
 
   it("a failed batch is reported as failed, and its receipts are not silently anchored", async () => {
     const d = device();
+    let relayer = 8;
     const r = rig(d, {
+      rolesFn: () => relayer, // the sponsor holds the role when the receipts arrive, and loses it afterwards
       tx: async () => {
+        relayer = 0;
         throw new AnchorSubmitError("revert", "NotAuthorized");
       },
     });

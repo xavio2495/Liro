@@ -11,8 +11,8 @@ import { createSponsorApp } from "./app.js";
 import type { SponsorConfig } from "./config.js";
 import { OnboardService } from "./onboard.js";
 import type { ChainPort, TxPort } from "./ports.js";
-import type { AnchorChain } from "./precheck.js";
 import {
+  type ReceiptDeps,
   ReceiptService,
   type ReceiptSettings,
   ReceiptStore,
@@ -35,7 +35,8 @@ export interface SponsorParts {
     onIncluded?: ConstructorParameters<typeof AnchorService>[0]["onIncluded"];
     /** Access receipts: checked on intake, anchored hourly with the same account and the same day's fee budget. */
     receipts?: {
-      chain: AnchorChain;
+      chain: ReceiptDeps["chain"];
+      lookup: ReceiptDeps["lookup"];
       tx: ReceiptTxPort;
       relayer: string;
       accountKey(account: string): Promise<Uint8Array | null>;
@@ -86,6 +87,7 @@ export function createSponsor(p: SponsorParts) {
       ? new ReceiptService({
           store: receiptStore,
           chain: p.anchor.receipts.chain,
+          lookup: p.anchor.receipts.lookup,
           tx: p.anchor.receipts.tx,
           spend: { stopped: () => anchor.budget().stopped, record: (f) => anchor.bookSpend(f) },
           clock,

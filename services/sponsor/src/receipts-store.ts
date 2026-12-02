@@ -20,6 +20,10 @@ export interface BatchRow {
   /** Unix seconds: not before this. */
   nextAt: number;
   createdAt: number;
+  /** The chain's head when the batch was made: a look for its anchor starts there. */
+  startBlock: number;
+  /** Unix seconds when the last send began, 0 when none has. */
+  sentAt: number;
   txHash: string | null;
   block: number | null;
   reason: string | null;
@@ -50,6 +54,16 @@ const MIGRATIONS = [
   `ALTER TABLE receipts ADD COLUMN card TEXT NOT NULL DEFAULT '';
    CREATE INDEX receipts_card ON receipts(card, created_at);
    CREATE TABLE device_lists(account TEXT PRIMARY KEY, seq TEXT NOT NULL, valid_until INTEGER NOT NULL, bytes BLOB NOT NULL);`,
+  // a batch records the block it was made at and when its send began (write-ahead: before a re-send the chain is asked whether
+  // it already landed), and the contents the chain's anchored manifests name (a receipt must name one of them)
+  `ALTER TABLE batches ADD COLUMN start_block INTEGER NOT NULL DEFAULT 0;
+   ALTER TABLE batches ADD COLUMN sent_at INTEGER NOT NULL DEFAULT 0;
+   CREATE TABLE contents(room TEXT NOT NULL, doc TEXT NOT NULL, content_id TEXT NOT NULL, epoch INTEGER NOT NULL,
+     seen_at INTEGER NOT NULL, PRIMARY KEY(room, doc, content_id));`,
+  // the account behind each receipt (an account may not multiply its allowance by signing more device cards)
+  `ALTER TABLE receipts ADD COLUMN account TEXT NOT NULL DEFAULT '';
+   CREATE INDEX receipts_account ON receipts(account, created_at);
+   CREATE INDEX receipts_room_day ON receipts(room, created_at);`,
 ];
 
 type R = Record<string, unknown>;
@@ -64,6 +78,8 @@ const toBatch = (r: R): BatchRow => ({
   attempts: r.attempts as number,
   nextAt: r.next_at as number,
   createdAt: r.created_at as number,
+  startBlock: r.start_block as number,
+  sentAt: r.sent_at as number,
   txHash: (r.tx_hash as string | null) ?? null,
   block: (r.block as number | null) ?? null,
   reason: (r.reason as string | null) ?? null,
@@ -112,7 +128,10 @@ export class ReceiptStore {
     }
   }
 
-  /** False when this body (the same event) is already held, whatever its signature. */
+  /**
+   * True when the receipt is now waiting for a batch: it is new, or the same event whose earlier batch was given up on (the
+   * device sending it again gets it anchored). False when the same event is already held and still has its chance.
+   */
   insert(r: {
     leaf: string;
     body: string;
@@ -122,13 +141,37 @@ export class ReceiptStore {
     createdAt: number;
     /** deviceCardHash, 64 hex. */
     card: string;
+    account: string;
   }): boolean {
     const res = this.db
       .prepare(
-        "INSERT OR IGNORE INTO receipts(leaf, body, room, ts, signed, created_at, card) VALUES(?,?,?,?,?,?,?)",
+        "INSERT OR IGNORE INTO receipts(leaf, body, room, ts, signed, created_at, card, account) VALUES(?,?,?,?,?,?,?,?)",
       )
-      .run(r.leaf, r.body, r.roomId, r.ts, r.signed, r.createdAt, r.card);
-    return Number(res.changes) === 1;
+      .run(r.leaf, r.body, r.roomId, r.ts, r.signed, r.createdAt, r.card, r.account);
+    if (Number(res.changes) === 1) return true;
+    const again = this.db
+      .prepare(
+        `UPDATE receipts SET batch = NULL, idx = NULL, created_at = ?
+         WHERE body = ? AND batch IN (SELECT id FROM batches WHERE state = 'failed')`,
+      )
+      .run(r.createdAt, r.body);
+    return Number(again.changes) === 1;
+  }
+
+  /** Receipts held for an account, or for a room, since a time. */
+  accountSince(account: string, t: number): number {
+    return (
+      this.db
+        .prepare("SELECT COUNT(*) AS n FROM receipts WHERE account = ? AND created_at >= ?")
+        .get(account, t) as { n: number }
+    ).n;
+  }
+  roomSince(room: string, t: number): number {
+    return (
+      this.db
+        .prepare("SELECT COUNT(*) AS n FROM receipts WHERE room = ? AND created_at >= ?")
+        .get(room, t) as { n: number }
+    ).n;
   }
 
   /** Receipts held for a device since a time. */
@@ -154,6 +197,26 @@ export class ReceiptStore {
          ON CONFLICT(account) DO UPDATE SET seq = excluded.seq, valid_until = excluded.valid_until, bytes = excluded.bytes`,
       )
       .run(account, String(seq), validUntil, bytes);
+  }
+  /** A content the chain's anchored manifest of a document names (checked against the chain before it is put here). */
+  putContent(room: string, doc: string, contentId: string, epoch: number, now: number): void {
+    this.db
+      .prepare(
+        "INSERT OR IGNORE INTO contents(room, doc, content_id, epoch, seen_at) VALUES(?,?,?,?,?)",
+      )
+      .run(room, doc, contentId, epoch, now);
+  }
+  hasContent(room: string, doc: string, contentId: string): boolean {
+    return (
+      this.db
+        .prepare("SELECT 1 AS x FROM contents WHERE room = ? AND doc = ? AND content_id = ?")
+        .get(room, doc, contentId) !== undefined
+    );
+  }
+  purgeContents(seenBefore: number): number {
+    return Number(
+      this.db.prepare("DELETE FROM contents WHERE seen_at < ?").run(seenBefore).changes,
+    );
   }
   purgeLists(expiredBefore: number): number {
     return Number(
@@ -203,8 +266,8 @@ export class ReceiptStore {
     this.tx(() => {
       this.db
         .prepare(
-          `INSERT INTO batches(id, room, root, count, from_ts, to_ts, state, attempts, next_at, created_at)
-           VALUES(?,?,?,?,?,?,?,?,?,?)`,
+          `INSERT INTO batches(id, room, root, count, from_ts, to_ts, state, attempts, next_at, created_at, start_block)
+           VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
         )
         .run(
           row.id,
@@ -217,6 +280,7 @@ export class ReceiptStore {
           row.attempts,
           row.nextAt,
           row.createdAt,
+          row.startBlock,
         );
       const up = this.db.prepare("UPDATE receipts SET batch = ?, idx = ? WHERE leaf = ?");
       leavesInOrder.forEach((leaf, i) => {
@@ -240,16 +304,18 @@ export class ReceiptStore {
   }
   setBatch(
     id: string,
-    f: Partial<Pick<BatchRow, "state" | "attempts" | "nextAt" | "txHash" | "block" | "reason">>,
+    f: Partial<
+      Pick<BatchRow, "state" | "attempts" | "nextAt" | "sentAt" | "txHash" | "block" | "reason">
+    >,
   ): void {
     const cur = this.batch(id);
     if (!cur) return;
     const n = { ...cur, ...f };
     this.db
       .prepare(
-        "UPDATE batches SET state = ?, attempts = ?, next_at = ?, tx_hash = ?, block = ?, reason = ? WHERE id = ?",
+        "UPDATE batches SET state = ?, attempts = ?, next_at = ?, sent_at = ?, tx_hash = ?, block = ?, reason = ? WHERE id = ?",
       )
-      .run(n.state, n.attempts, n.nextAt, n.txHash, n.block, n.reason, id);
+      .run(n.state, n.attempts, n.nextAt, n.sentAt, n.txHash, n.block, n.reason, id);
   }
   batchCounts(): Record<BatchState, number> {
     const out: Record<BatchState, number> = { sending: 0, anchored: 0, failed: 0 };

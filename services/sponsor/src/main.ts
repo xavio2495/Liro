@@ -94,7 +94,13 @@ async function start(): Promise<void> {
       tx,
       receipts: a.receipts
         ? {
-            chain: reader,
+            chain: {
+              getRoomFlags: (r) => reader.getRoomFlags(r),
+              roleOf: (r, a) => reader.roleOf(r, a),
+              getDocument: (r, d) => reader.getDocument(r, d),
+              getAnchoredHash: (r, d, e) => reader.getAnchoredHash(r, d, e),
+            },
+            lookup: reader,
             tx,
             relayer: key.evmAddress,
             accountKey: async (account) => {

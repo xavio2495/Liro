@@ -1,9 +1,10 @@
 import { randomBytes } from "node:crypto";
 import { toBech32 } from "@cosmjs/encoding";
-import { v2 } from "@liro/envelope";
+import { mldsaKeyFingerprint, v2 } from "@liro/envelope";
 import { type ClientId, ManualClock } from "@liro/service-kit";
 import { mldsa87 } from "@qorechain/pqc";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { build } from "../../../packages/envelope/test/support/v2-fixtures.js";
 import { AnchorStore, AnchorSubmitError } from "../src/anchor.js";
 import type { ReceiptsAnchorCall } from "../src/anchor-tx.js";
 import { parseSponsorConfig } from "../src/config.js";
@@ -83,22 +84,41 @@ function rig(
     settings?: Partial<ReceiptSettings>;
     flags?: number;
     roles?: number;
+    rolesFn?: () => number;
     docs?: (doc: string) => boolean;
     tx?: (c: ReceiptsAnchorCall) => Promise<{ txHash: string; block: number; feeUqor?: number }>;
     stopped?: () => boolean;
     store?: ReceiptStore;
+    found?: (
+      room: string,
+      from: bigint,
+      want: { root: string; count: number; fromTs: bigint; toTs: bigint },
+    ) => Promise<{ txHash: string; block: number } | null>;
     key?: Uint8Array | null;
+    /** false: the store knows no contents (they have to come from manifests). */
+    seed?: boolean;
+    anchoredHash?: (room: string, doc: string, epoch: number) => string | null;
   } = {},
 ) {
   const clock = new ManualClock(NOW);
   const store = o.store ?? new ReceiptStore(":memory:");
+  // the contents the chain's anchored manifests name (the tests' receipts all carry contentId 07…07)
+  for (const room of o.seed === false ? [] : [ROOM, "cd".repeat(32)])
+    for (let i = 1; i <= 250; i++)
+      store.putContent(room, hex(Buffer.alloc(32, i)), "07".repeat(16), 0, NOW);
   const sent: ReceiptsAnchorCall[] = [];
   const spent: (number | undefined)[] = [];
   const svc = new ReceiptService({
     store,
+    lookup: {
+      latestBlock: async () => 1000n,
+      findReceiptsAnchored: async (room, from, want) =>
+        o.found ? o.found(room, from, want) : null,
+    },
     chain: {
+      getAnchoredHash: async (r, d, e) => (o.anchoredHash ? o.anchoredHash(r, d, e) : null),
       getRoomFlags: async () => o.flags ?? 8,
-      roleOf: async () => o.roles ?? 8,
+      roleOf: async () => (o.rolesFn ? o.rolesFn() : (o.roles ?? 8)),
       getDocument: async (_r, doc) => ({
         status: (o.docs ? o.docs(doc) : true) ? 1 : 0,
         epoch: 0n,
@@ -178,7 +198,7 @@ describe("receipt intake", () => {
     const wrongKey = rig(d, { key: mldsa87.keygen().publicKey });
     expect(
       (await wrongKey.svc.submit(request(d, [d.receipt(1)]), client)).rejected[0]?.reason,
-    ).toBe("list_required");
+    ).toBe("card_signature");
     const noKey = rig(d, { key: null });
     expect((await noKey.svc.submit(request(d, [d.receipt(1)]), client)).rejected[0]?.reason).toBe(
       "account_key_missing",
@@ -415,20 +435,46 @@ describe("hourly anchoring and inclusion proofs", () => {
     expect(r.spent).toEqual([300, 300, 500]);
   });
 
-  it("gives up on a batch the chain keeps reverting, and does not build another from the same receipts", async () => {
+  it("keeps a batch the contract refuses while the sponsor is still the relayer, and gives up when it is not", async () => {
+    let relayer = 8;
     const r = rig(d, {
+      rolesFn: () => relayer,
       tx: async () => {
-        throw new AnchorSubmitError("revert", "the room is retired");
+        throw new AnchorSubmitError("revert", "the room is paused");
       },
     });
     await r.svc.submit(request(d, [d.receipt(1)]), client);
     r.clock.advance(3600);
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < 6; i++) {
       await r.svc.flush();
-      r.clock.advance(3600);
+      r.clock.advance(600);
     }
-    expect(r.sent).toHaveLength(3);
-    expect(r.svc.stats()).toMatchObject({ failed: 1, sending: 0, pending: 0 });
+    // retried every ten minutes, never rebuilt into a second batch
+    expect(r.sent).toHaveLength(6);
+    expect(r.svc.stats()).toMatchObject({ sending: 1, failed: 0, pending: 0 });
+    relayer = 0; // the role is gone: nothing left to wait for
+    await r.svc.flush();
+    expect(r.svc.stats()).toMatchObject({ sending: 0, failed: 1 });
+  });
+
+  it("a receipt whose batch was given up on is taken again when the device sends it again", async () => {
+    let relayer = 8;
+    const r = rig(d, {
+      rolesFn: () => relayer,
+      tx: async () => {
+        relayer = 0;
+        throw new AnchorSubmitError("revert", "NotAuthorized");
+      },
+    });
+    const s = d.receipt(1);
+    await r.svc.submit(request(d, [s]), client);
+    r.clock.advance(3600);
+    await r.svc.flush();
+    expect(r.svc.stats().failed).toBe(1);
+    relayer = 8; // the role is back
+    const again = await r.svc.submit(request(d, [s]), client);
+    expect(again).toEqual({ accepted: 1, duplicate: 0, rejected: [] });
+    expect(r.svc.stats().pending).toBe(1);
   });
 
   it("after a restart the same unconfirmed batch is sent again, not a second one", async () => {
@@ -500,7 +546,9 @@ describe("the sponsor's /v1/receipts", () => {
         tx: { submit: async () => ({ txHash: "T", block: 1 }), isAnchored: async () => false },
         store: new AnchorStore(":memory:"),
         receipts: {
+          lookup: { latestBlock: async () => 1000n, findReceiptsAnchored: async () => null },
           chain: {
+            getAnchoredHash: async () => null,
             getRoomFlags: async () => 8,
             roleOf: async () => 8,
             getDocument: async () => ({ status: 1, epoch: 0n, manifestHash: "00" }),
@@ -517,6 +565,8 @@ describe("the sponsor's /v1/receipts", () => {
         },
       },
     });
+    for (let i = 1; i <= 250; i++)
+      s.receiptStore?.putContent(ROOM, hex(Buffer.alloc(32, i)), "07".repeat(16), 0, NOW);
     return { s, clock, sent };
   };
   const post = (s: ReturnType<typeof make>["s"], body: unknown) =>
@@ -562,5 +612,425 @@ describe("the sponsor's /v1/receipts", () => {
       store: new SponsorStore(":memory:"),
     });
     expect((await post(off, { roomId: ROOM })).status).toBe(404);
+  });
+});
+
+// ---- the three limits closed: crash-safe anchoring, the content a receipt names, the key the account had at the time ----
+
+describe("a batch is never anchored twice", () => {
+  const d = device();
+  const submitAndSend = async (
+    store: ReceiptStore,
+    tx: NonNullable<NonNullable<Parameters<typeof rig>[1]>["tx"]>,
+  ) => {
+    const first = rig(d, { store, tx });
+    await first.svc.submit(request(d, [d.receipt(1), d.receipt(2)]), client);
+    first.clock.advance(3600);
+    await first.svc.flush();
+    return first;
+  };
+
+  it("finds a batch that landed while its answer was lost, and does not send it again", async () => {
+    const store = new ReceiptStore(":memory:");
+    // the transaction lands, then the answer is lost
+    const landed: ReceiptsAnchorCall[] = [];
+    await submitAndSend(store, async (c) => {
+      landed.push(c);
+      throw new AnchorSubmitError("unavailable", "the node dropped the connection");
+    });
+    const second = rig(d, {
+      store,
+      found: async (room, _from, want) =>
+        room === ROOM && want.root === (landed[0] as ReceiptsAnchorCall).root
+          ? { txHash: `0x${"ab".repeat(32)}`, block: 321 }
+          : null,
+    });
+    second.clock.set(NOW + 3600 + 4000);
+    await second.svc.flush();
+    expect(second.sent).toHaveLength(0);
+    expect(second.svc.stats()).toMatchObject({ anchored: 1, sending: 0 });
+  });
+
+  it("looks from the block the batch was made at, for exactly its root, count and window", async () => {
+    const store = new ReceiptStore(":memory:");
+    const sent: ReceiptsAnchorCall[] = [];
+    await submitAndSend(store, async (c) => {
+      sent.push(c);
+      throw new AnchorSubmitError("unavailable", "down");
+    });
+    const asked: { room: string; from: bigint; want: Record<string, unknown> }[] = [];
+    const second = rig(d, {
+      store,
+      found: async (room, from, want) => {
+        asked.push({ room, from, want });
+        return null;
+      },
+    });
+    second.clock.set(NOW + 3600 + 4000);
+    await second.svc.flush();
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toMatchObject({
+      room: ROOM,
+      from: 950n, // the head (1000) less the margin
+      want: { root: (sent[0] as ReceiptsAnchorCall).root, count: 2 },
+    });
+    expect(second.sent).toHaveLength(1); // not on chain: sent again, the same batch
+    expect((second.sent[0] as ReceiptsAnchorCall).root).toBe((sent[0] as ReceiptsAnchorCall).root);
+  });
+
+  it("waits while the chain cannot be asked, and while the first transaction may still be mined", async () => {
+    const store = new ReceiptStore(":memory:");
+    await submitAndSend(store, async () => {
+      throw new AnchorSubmitError("unavailable", "down");
+    });
+    let up = false;
+    const second = rig(d, {
+      store,
+      found: async () => {
+        if (!up) throw new Error("rpc down");
+        return null;
+      },
+    });
+    second.clock.set(NOW + 3600 + 30); // inside the grace after the first send
+    await second.svc.flush();
+    expect(second.sent).toHaveLength(0);
+    second.clock.advance(120);
+    await second.svc.flush(); // the grace is over but the chain cannot say: still no second send
+    expect(second.sent).toHaveLength(0);
+    up = true;
+    second.clock.advance(300);
+    await second.svc.flush();
+    expect(second.sent).toHaveLength(1);
+  });
+
+  it("does not make a batch while the chain's head cannot be read", async () => {
+    const store = new ReceiptStore(":memory:");
+    const clock = new ManualClock(NOW);
+    const svc = new ReceiptService({
+      store,
+      lookup: {
+        latestBlock: async () => {
+          throw new Error("down");
+        },
+        findReceiptsAnchored: async () => null,
+      },
+      chain: {
+        getAnchoredHash: async () => null,
+        getRoomFlags: async () => 8,
+        roleOf: async () => 8,
+        getDocument: async () => ({ status: 1, epoch: 0n, manifestHash: "00" }),
+      },
+      tx: {
+        anchorReceipts: async () => {
+          throw new Error("must not send");
+        },
+      },
+      spend: { stopped: () => false, record: () => {} },
+      clock,
+      relayer: RELAYER,
+      accountKey: async () => d.accountKp.publicKey,
+    });
+    for (let i = 1; i <= 250; i++)
+      store.putContent(ROOM, hex(Buffer.alloc(32, i)), "07".repeat(16), 0, NOW);
+    await svc.submit(request(d, [d.receipt(1)]), client);
+    clock.advance(3600);
+    expect(await svc.flush()).toEqual({ anchored: 0, failed: 0 });
+    expect(svc.stats()).toMatchObject({ pending: 1, sending: 0 });
+  });
+});
+
+describe("the content a receipt names", () => {
+  const d = device();
+  const manifestFor = (contentByte: number, epoch = 0n) => {
+    const m = build({ epoch });
+    m.roomId = Buffer.from(ROOM, "hex");
+    m.body = { ...m.body, contentId: Buffer.alloc(16, contentByte) };
+    const bytes = v2.encodeManifest(m);
+    const hash = v2.manifestHashOfBytes(bytes);
+    const doc = epoch === 0n ? v2.docIdEpoch0(m.roomId, hash) : m.docIdField;
+    return { bytes, hash: hex(hash), doc: hex(doc), epoch, m };
+  };
+  const receiptFor = (doc: string, content: number, i = 1) =>
+    d.receipt(i, { docId: Buffer.from(doc, "hex"), contentId: Buffer.alloc(16, content) });
+
+  it("refuses a receipt for a content no anchored manifest names", async () => {
+    const r = rig(d, { seed: false });
+    const out = await r.svc.submit(request(d, [d.receipt(1)]), client);
+    expect(out.rejected[0]?.reason).toBe("content_unknown");
+  });
+
+  it("learns a content from a manifest the chain anchored at its epoch, and then accepts receipts for it", async () => {
+    const mf = manifestFor(9);
+    const r = rig(d, {
+      seed: false,
+      anchoredHash: (room, doc, epoch) =>
+        room === ROOM && doc === mf.doc && epoch === 0 ? mf.hash : null,
+    });
+    const out = await r.svc.submit(
+      request(d, [receiptFor(mf.doc, 9)], { manifests: [b64(mf.bytes)] }),
+      client,
+    );
+    expect(out.accepted).toBe(1);
+    // remembered: a later request needs no manifest
+    const later = await r.svc.submit(request(d, [receiptFor(mf.doc, 9, 2)]), client);
+    expect(later.accepted).toBe(1);
+    // another content of the same document is still unknown, and so is the same content under another document
+    const other = await r.svc.submit(request(d, [receiptFor(mf.doc, 8, 3)]), client);
+    expect(other.rejected[0]?.reason).toBe("content_unknown");
+    const otherDoc = await r.svc.submit(request(d, [receiptFor("11".repeat(32), 9, 4)]), client);
+    expect(otherDoc.rejected[0]?.reason).toBe("content_unknown");
+  });
+
+  it("does not believe a manifest the chain did not anchor (another hash at that epoch, or none)", async () => {
+    const mf = manifestFor(9);
+    for (const anchored of [(): string | null => "ee".repeat(32), (): string | null => null]) {
+      const r = rig(d, { seed: false, anchoredHash: anchored });
+      const out = await r.svc.submit(
+        request(d, [receiptFor(mf.doc, 9)], { manifests: [b64(mf.bytes)] }),
+        client,
+      );
+      expect(out.rejected[0]?.reason).toBe("content_unknown");
+    }
+  });
+
+  it("ignores a manifest of another room, refuses one that is not a manifest, and a chain that cannot answer", async () => {
+    const mf = manifestFor(9);
+    const m2 = build({});
+    m2.roomId = Buffer.alloc(32, 5); // another room
+    const foreign = v2.encodeManifest(m2);
+    const r = rig(d, { seed: false, anchoredHash: () => mf.hash });
+    const out = await r.svc.submit(
+      request(d, [receiptFor(mf.doc, 9)], { manifests: [b64(foreign)] }),
+      client,
+    );
+    expect(out.rejected[0]?.reason).toBe("content_unknown");
+    await expect(
+      r.svc.submit(request(d, [d.receipt(1)], { manifests: [b64(randomBytes(50))] }), client),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    const down = rig(d, {
+      seed: false,
+      anchoredHash: () => {
+        throw new Error("rpc down");
+      },
+    });
+    await expect(
+      down.svc.submit(request(d, [receiptFor(mf.doc, 9)], { manifests: [b64(mf.bytes)] }), client),
+    ).rejects.toMatchObject({ code: "UNAVAILABLE" });
+  });
+
+  it("accepts a receipt for the content of an earlier epoch while a newer one is anchored", async () => {
+    const e0 = manifestFor(1);
+    const r = rig(d, {
+      seed: false,
+      anchoredHash: (_r, doc, epoch) => (doc === e0.doc && epoch === 0 ? e0.hash : null),
+    });
+    const out = await r.svc.submit(
+      request(d, [receiptFor(e0.doc, 1)], { manifests: [b64(e0.bytes)] }),
+      client,
+    );
+    expect(out.accepted).toBe(1);
+  });
+});
+
+describe("the key the account had at the receipt's time", () => {
+  /** An account that rotated from `oldKp` to `newKp` at `effective` (Unix seconds), with the certificate that says so. */
+  function rotated(effective: number, reason: 1 | 2 = 1) {
+    const account = toBech32("qor", randomBytes(20));
+    const oldKp = mldsa87.keygen();
+    const newKp = mldsa87.keygen();
+    const cert = v2.signRotationCert(oldKp.secretKey, newKp.secretKey, {
+      account,
+      oldKeyFp: Buffer.from(mldsaKeyFingerprint(oldKp.publicKey).slice(2), "hex"),
+      oldKey: oldKp.publicKey,
+      newKeyFp: Buffer.from(mldsaKeyFingerprint(newKp.publicKey).slice(2), "hex"),
+      newKey: newKp.publicKey,
+      effectiveTime: BigInt(effective),
+      reason,
+      rotationSeq: 1n,
+      rotationTxHash: randomBytes(32),
+      rotationHeight: 100n,
+    });
+    const receiptKp = mldsa87.keygen();
+    const mkCard = (key: Uint8Array, issuedAt: number) =>
+      v2.signDeviceCard(key, {
+        account,
+        deviceId: randomBytes(16),
+        sigAlg: 2,
+        mlsSigKey: mldsa87.keygen().publicKey,
+        receiptKey: receiptKp.publicKey,
+        manifestKey: new Uint8Array(0),
+        caps: v2.CAPS.receipts,
+        issuedAt: BigInt(issuedAt),
+        expiresAt: BigInt(issuedAt + 86_400),
+        seq: 1n,
+        displayName: "phone",
+      });
+    const mkList = (key: Uint8Array, seq: bigint, cards: Uint8Array[], issuedAt = T0) =>
+      v2.encodeDeviceList(
+        v2.signDeviceList(key, {
+          account,
+          seq,
+          issuedAt: BigInt(issuedAt),
+          validUntil: BigInt(issuedAt + 86_400),
+          cards,
+        }),
+      );
+    const receipt = (cardHash: Uint8Array, ts: number, i = 1) =>
+      v2.encodeReceipt(
+        v2.signReceipt(receiptKp.secretKey, {
+          roomId: Buffer.from(ROOM, "hex"),
+          docId: Buffer.alloc(32, 1),
+          contentId: Buffer.alloc(16, 7),
+          kind: 1,
+          ts: BigInt(ts + i),
+          deviceCardHash: cardHash,
+        }),
+      );
+    return { account, oldKp, newKp, cert: v2.encodeRotationCert(cert), mkCard, mkList, receipt };
+  }
+  const reqOf = (
+    cardBytes: Uint8Array,
+    list: Uint8Array,
+    receipts: Uint8Array[],
+    extra: object = {},
+  ) => ({
+    roomId: ROOM,
+    receipts: receipts.map((x) => ({ receiptBytes: b64(x) })),
+    cards: [b64(cardBytes)],
+    lists: [b64(list)],
+    ...extra,
+  });
+  const keyRig = (a: ReturnType<typeof rotated>) => rig(device(), { key: a.newKp.publicKey }); // the chain's registered key is the NEW one
+
+  it("accepts a receipt dated before the rotation from a card the old key signed, with the certificate", async () => {
+    const a = rotated(T0 + 5000);
+    const card = v2.encodeDeviceCard(a.mkCard(a.oldKp.secretKey, T0));
+    const hash = v2.deviceCardHash(card);
+    // a list the NEW key signed names the old card
+    const list = a.mkList(a.newKp.secretKey, 2n, [hash]);
+    const r = keyRig(a);
+    const out = await r.svc.submit(
+      reqOf(card, list, [a.receipt(hash, T0 + 3600)], { rotations: [b64(a.cert)] }),
+      client,
+    );
+    expect(out).toEqual({ accepted: 1, duplicate: 0, rejected: [] });
+  });
+
+  it("refuses a receipt dated after the rotation from a card the old key signed", async () => {
+    const a = rotated(T0 + 5000);
+    const card = v2.encodeDeviceCard(a.mkCard(a.oldKp.secretKey, T0));
+    const hash = v2.deviceCardHash(card);
+    const list = a.mkList(a.newKp.secretKey, 2n, [hash]);
+    const r = keyRig(a);
+    const out = await r.svc.submit(
+      reqOf(card, list, [a.receipt(hash, T0 + 6000)], { rotations: [b64(a.cert)] }),
+      client,
+    );
+    expect(out.rejected[0]?.reason).toBe("key_retired");
+  });
+
+  it("refuses a card signed by a key that was reported compromised, even for a time before the report", async () => {
+    const a = rotated(T0 + 5000, 2);
+    const card = v2.encodeDeviceCard(a.mkCard(a.oldKp.secretKey, T0));
+    const hash = v2.deviceCardHash(card);
+    const list = a.mkList(a.newKp.secretKey, 2n, [hash]);
+    const out = await keyRig(a).svc.submit(
+      reqOf(card, list, [a.receipt(hash, T0 + 3600)], { rotations: [b64(a.cert)] }),
+      client,
+    );
+    expect(out.rejected[0]?.reason).toBe("key_compromised");
+  });
+
+  it("without the certificate a card of the old key is not believed", async () => {
+    const a = rotated(T0 + 5000);
+    const card = v2.encodeDeviceCard(a.mkCard(a.oldKp.secretKey, T0));
+    const hash = v2.deviceCardHash(card);
+    const list = a.mkList(a.newKp.secretKey, 2n, [hash]);
+    const out = await keyRig(a).svc.submit(reqOf(card, list, [a.receipt(hash, T0 + 3600)]), client);
+    expect(out.rejected[0]?.reason).toBe("card_signature");
+  });
+
+  it("does not believe a certificate for another key, or one that does not lead to the registered key", async () => {
+    const a = rotated(T0 + 5000);
+    const b = rotated(T0 + 5000); // another account's rotation
+    const card = v2.encodeDeviceCard(a.mkCard(a.oldKp.secretKey, T0));
+    const hash = v2.deviceCardHash(card);
+    const list = a.mkList(a.newKp.secretKey, 2n, [hash]);
+    const out = await keyRig(a).svc.submit(
+      reqOf(card, list, [a.receipt(hash, T0 + 3600)], { rotations: [b64(b.cert)] }),
+      client,
+    );
+    expect(out.rejected[0]?.reason).toBe("card_signature");
+  });
+
+  it("accepts a card the NEW key signed, whatever the certificates say", async () => {
+    const a = rotated(T0 + 5000);
+    const card = v2.encodeDeviceCard(a.mkCard(a.newKp.secretKey, T0 + 5001));
+    const hash = v2.deviceCardHash(card);
+    const list = a.mkList(a.newKp.secretKey, 2n, [hash], T0 + 5001);
+    const out = await keyRig(a).svc.submit(reqOf(card, list, [a.receipt(hash, T0 + 6000)]), client);
+    // list/card valid from T0+5001: the receipt at T0+6001 is inside both
+    expect(out.accepted).toBe(1);
+  });
+
+  it("a list signed by the key the account has rotated away from does not lock out the new key's lists", async () => {
+    const a = rotated(T0 + 5000);
+    const card = v2.encodeDeviceCard(a.mkCard(a.newKp.secretKey, T0 + 5001));
+    const hash = v2.deviceCardHash(card);
+    const r = keyRig(a);
+    // planted before the rotation, by whoever held the old key, with an enormous number
+    const planted = a.mkList(a.oldKp.secretKey, 2n ** 60n, [], T0);
+    await r.svc.submit(
+      reqOf(card, planted, [a.receipt(hash, T0 + 6000)], { rotations: [b64(a.cert)] }),
+      client,
+    );
+    const real = a.mkList(a.newKp.secretKey, 2n, [hash], T0 + 5001);
+    const out = await r.svc.submit(
+      reqOf(card, real, [a.receipt(hash, T0 + 6000, 2)], { rotations: [b64(a.cert)] }),
+      client,
+    );
+    expect(out.accepted).toBe(1);
+  });
+});
+
+describe("what one request costs", () => {
+  it("verifies each card and each list once, so a request of junk receipts costs one signature check each", async () => {
+    const d = device();
+    const r = rig(d);
+    const junk = Array.from({ length: 60 }, (_, i) =>
+      d.receipt(i + 1, {}, mldsa87.keygen().secretKey),
+    );
+    const spy = vi.spyOn(mldsa87, "verify");
+    const out = await r.svc.submit(request(d, junk), client);
+    const calls = spy.mock.calls.length;
+    spy.mockRestore();
+    expect(out.accepted).toBe(0);
+    expect(out.rejected).toHaveLength(60);
+    // 60 receipt signatures, plus the list and the card once (the codec's own pass over the first receipt adds one each)
+    expect(calls).toBeLessThanOrEqual(60 + 4);
+  });
+
+  it("limits requests across all clients, not only per client", async () => {
+    const d = device();
+    const r = rig(d, { settings: { aggregateRequestsPerHour: 3, requestsPerHour: 10 } });
+    for (let i = 0; i < 3; i++)
+      await r.svc.submit(request(d, [d.receipt(i + 1)]), { key: `c${i}` } as unknown as ClientId);
+    await expect(
+      r.svc.submit(request(d, [d.receipt(9)]), { key: "c9" } as unknown as ClientId),
+    ).rejects.toMatchObject({ code: "RATE_LIMITED" });
+  });
+
+  it("limits one room's receipts per day", async () => {
+    const d = device();
+    const r = rig(d, { settings: { perRoomPerDay: 2, perDevicePerDay: 50 } });
+    const out = await r.svc.submit(
+      request(
+        d,
+        [1, 2, 3, 4].map((i) => d.receipt(i)),
+      ),
+      client,
+    );
+    expect(out.accepted).toBe(2);
+    expect(out.rejected.map((x) => x.reason)).toEqual(["room_quota", "room_quota"]);
   });
 });
