@@ -11,7 +11,8 @@ import { classifyEvmError } from "../txs.js";
  * The address comes from the network profile only. A development override (`LIRO_ESCROW_ADDRESS` with
  * `LIRO_ESCROW_CODEHASHES`) exists for a local test chain: it needs `--dev` and refuses the two QoreChain networks (9800,
  * 9801), so an environment variable can never point a payment at another contract on a real network. The code hash is
- * checked either way, with the immutable ranges zeroed (the constructor arguments differ per deployment).
+ * checked either way: a profile holds the exact runtime hash of its deployment; the override is checked against the package
+ * hash with the immutable ranges zeroed (a local deployment's constructor arguments are its own).
  */
 export const ESCROW_NOT_AVAILABLE =
   "payments are not available on this network: no escrow is deployed and pinned for it";
@@ -126,10 +127,12 @@ export function resolveEscrow(
   }
   const pinned = PROFILES[(net.profile ?? "diana") as ProfileId]?.deployments.v2?.escrow;
   if (!pinned) return undefined;
+  // A profile holds the EXACT runtime code hash of its deployment. The masked package hash does not cover the three values
+  // the constructor fixes (who lists tokens, the delay, the native unit), so it is not enough to call a deployment reviewed.
   return {
     address: pinned.address.toLowerCase() as Hex,
     codeHashes: pinned.codeHashes.map((h) => h.toLowerCase()),
-    maskRanges: MASK,
+    maskRanges: [],
     evmChainId,
     source: "profile",
   };

@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { liroEscrowAbi, ESCROW_ORDER_STATE as S } from "@liro/abi";
+import { v2 } from "@liro/envelope";
 import { bech32ToHex, generateMnemonic } from "@qorechain/sdk";
 import { type Abi, decodeFunctionData, type Hex, keccak256, parseAbi, toHex } from "viem";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -20,7 +21,12 @@ import { encodeKeystoreData } from "../src/keystore/data.js";
 import { writeKeystoreFile } from "../src/keystore/file.js";
 import { newKeystoreData } from "../src/keystore/handle.js";
 import { type KeystoreSession, openKeystoreSession } from "../src/keystore/session.js";
-import { checkAccessRequest, openAccessRequest, SEALED_REQUEST_BYTES } from "../src/pay-request.js";
+import {
+  checkAccessRequest,
+  openAccessRequest,
+  reqCommit,
+  SEALED_REQUEST_BYTES,
+} from "../src/pay-request.js";
 
 const PASS = "a long enough passphrase";
 const WEAK = { alg: "argon2id", m: 1024, t: 1, p: 1 } as const;
@@ -212,6 +218,58 @@ function setup(over: Partial<World> = {}, opts: { refuse?: boolean; chain?: Chai
   return { w, routes, ctx, run, asked, planned, sent, text, call, orderIdOf };
 }
 
+const card = (id: Identity, seq: bigint) =>
+  issueCardV2({
+    id,
+    net: NET,
+    state: {
+      pqc: { registered: true, publicKey: id.pqc.publicKey },
+      kem: { registered: true, publicKey: id.seal.mlkemPublicKey, registeredHeight: 5n },
+    },
+    seq,
+    now: NOW,
+  }).bytes;
+const account20 = (a: string) =>
+  Uint8Array.from(Buffer.from(bech32ToHex(a).replace(/^0x/, ""), "hex"));
+/** the chain facts a card is judged by, for the keystore's account and the seller's */
+const rooms = (): ChainContext => {
+  const people = () => [ks.handle.identity(), owner];
+  return {
+    reader: {
+      kemKeyOf: async (a: Uint8Array) => {
+        const p = people().find((x) => Buffer.from(account20(x.address)).equals(Buffer.from(a)));
+        return p && { publicKey: p.seal.mlkemPublicKey, registeredHeight: 5n };
+      },
+      cardsNotBefore: async () => null,
+    } as never,
+    keys: {
+      resolve: async (ref: { account?: string }) =>
+        people().find((x) => x.address === ref.account)?.pqc.publicKey ?? null,
+      account20,
+    } as never,
+    contract: { address: new Uint8Array(20), codeHash: null, pinnedCodeHashes: [] },
+    expected: {
+      chainId: "qorechain-diana",
+      evmChainId: 9800,
+      appId: "liro",
+      purpose: "dataroom/doc",
+    },
+  };
+};
+const b64 = (b: Uint8Array) => Buffer.from(b).toString("base64url");
+const SECRET = new Uint8Array(32).fill(0xcd);
+/** a payment for `who` (the keystore's own account unless said otherwise) */
+const payBody = (who: Identity = ks.handle.identity()) => {
+  const memberCard = card(who, 1n);
+  return {
+    body: { offerId: OFFER, memberCard: b64(memberCard), secret: b64(SECRET) },
+    commit: toHex(reqCommit(bytesOf(OFFER), v2.cardV2Hash(memberCard), SECRET)),
+  };
+};
+const bytesOf = (h: string) => Uint8Array.from(Buffer.from(h.slice(2), "hex"));
+const payer = (w: Partial<World> = {}, o: { refuse?: boolean } = {}) =>
+  setup(w, { ...o, chain: rooms() });
+
 describe("span", () => {
   it("says a window exactly and never rounds it up", () => {
     expect(span(86_400)).toBe("1 day");
@@ -286,15 +344,17 @@ describe("pay/offer", () => {
 });
 
 describe("pay", () => {
-  const body = { offerId: OFFER, reqCommit: "cd".repeat(32) };
-
-  it("a payment in QOR carries the price as value and says amount, seller, order, windows and the unmeasured note", async () => {
-    const s = setup();
-    const out = await s.run("/v2/pay", body);
-    const id = s.orderIdOf(OFFER, ks.handle.evmAddress as Hex, `0x${body.reqCommit}`);
+  it("a payment in QOR carries the price as value and says amount, member, seller, order, terms, windows and the unmeasured note", async () => {
+    const s = payer();
+    const p = payBody();
+    const out = await s.run("/v2/pay", p.body);
+    const id = s.orderIdOf(OFFER, ks.handle.evmAddress as Hex, p.commit);
     expect(out.orderId).toBe(id);
+    expect(out.reqCommit).toBe(p.commit);
     for (const part of [
       "1.5 QOR",
+      `member        this account (${ks.handle.address})`,
+      "aa".repeat(32),
       OTHER,
       OFFER,
       id,
@@ -304,14 +364,35 @@ describe("pay", () => {
       NATIVE_VALUE_UNMEASURED_NOTE,
     ])
       expect(s.text()).toContain(part);
-    expect(s.call()).toMatchObject({ functionName: "pay", args: [OFFER, `0x${body.reqCommit}`] });
+    expect(s.call()).toMatchObject({ functionName: "pay", args: [OFFER, p.commit] });
     expect(s.sent[0]?.value).toBe(15n * 10n ** 17n);
+  });
+
+  it("shouts when the money buys access for ANOTHER account, and takes no commitment on trust", async () => {
+    const s = payer();
+    const other = payBody(owner);
+    await s.run("/v2/pay", other.body);
+    expect(s.text()).toContain(`!! ANOTHER ACCOUNT: ${owner.address}`);
+    expect(s.call().args).toEqual([OFFER, other.commit]);
+    // a commitment of the page's own is not a field this route reads, and without the card nothing happens
+    const t = payer();
+    expect(await code(t.run("/v2/pay", { offerId: OFFER, reqCommit: "ee".repeat(32) }))).toBe(
+      "BAD_PARAMS",
+    );
+    expect(t.routes["/v2/pay"]?.fields).not.toContain("reqCommit");
+    // a card the chain would not confirm (signed by another key than the account's) pays for nobody
+    const forged = card(owner, 1n);
+    forged[forged.length - 1] = (forged.at(-1) as number) ^ 1;
+    expect(await code(t.run("/v2/pay", { ...payBody().body, memberCard: b64(forged) }))).toBe(
+      "CARD_INVALID",
+    );
+    expect(t.asked).toEqual([]);
   });
 
   it("refuses before asking: closed offer, removed token, no money, an order already paid, a refused yes sends nothing", async () => {
     const refused = async (w: Partial<World>, want: string) => {
-      const s = setup(w);
-      expect(await code(s.run("/v2/pay", body))).toBe(want);
+      const s = payer(w);
+      expect(await code(s.run("/v2/pay", payBody().body))).toBe(want);
       expect(s.asked).toEqual([]);
       expect(s.sent).toEqual([]);
     };
@@ -319,12 +400,13 @@ describe("pay", () => {
     await refused({ allowed: false }, "TOKEN_NOT_ALLOWED");
     await refused({ balance: QOR }, "INSUFFICIENT_FUNDS");
     await refused({ offers: new Map() }, "UNKNOWN_OFFER");
-    const paid = setup();
-    const id = paid.orderIdOf(OFFER, ks.handle.evmAddress as Hex, `0x${body.reqCommit}`);
+    const paid = payer();
+    const p = payBody();
+    const id = paid.orderIdOf(OFFER, ks.handle.evmAddress as Hex, p.commit);
     paid.w.orders.set(id, { order: order(), offer: offer() });
-    expect(await code(paid.run("/v2/pay", body))).toBe("ORDER_STATE");
-    const no = setup({}, { refuse: true });
-    expect(await code(no.run("/v2/pay", body))).toBe("CONFIRM_REFUSED");
+    expect(await code(paid.run("/v2/pay", p.body))).toBe("ORDER_STATE");
+    const no = payer({}, { refuse: true });
+    expect(await code(no.run("/v2/pay", payBody().body))).toBe("CONFIRM_REFUSED");
     expect(no.sent).toEqual([]);
   });
 
@@ -332,15 +414,17 @@ describe("pay", () => {
     const w = {
       offers: new Map([[OFFER, offer({ token: TOKEN, price: 2_500_000n })]]),
       balance: 9_000_000n,
-      symbol: "T‮ST",
+      symbol: "T\u202eST",
     };
-    const s = setup(w);
+    const s = payer(w);
+    const { body } = payBody();
     expect(await code(s.run("/v2/pay", body))).toBe("NEEDS_APPROVAL");
     expect(s.asked).toEqual([]);
     await s.run("/v2/pay/approve", { offerId: OFFER });
-    expect(s.text()).toContain("exactly 2.5 T\\u202eST");
+    expect(s.text()).toContain("exactly 2.5 T\\u202eST = 2500000 raw units");
     expect(s.text()).toContain(TOKEN);
-    expect(s.text()).toMatch(/moves nothing yet/);
+    expect(s.text()).toContain("aa".repeat(32));
+    expect(s.text()).toMatch(/this moves nothing/);
     expect(s.sent[0]).toMatchObject({ to: TOKEN, codeHashes: [`0x${"44".repeat(32)}`] });
     const a = decodeFunctionData({ abi: erc20, data: s.sent[0]?.data as Hex });
     expect([a.functionName, (a.args[0] as string).toLowerCase(), a.args[1]]).toEqual([
@@ -357,6 +441,19 @@ describe("pay", () => {
     expect(s.text()).not.toContain(NATIVE_VALUE_UNMEASURED_NOTE);
     expect(s.sent[1]?.value).toBeUndefined();
     expect(await code(setup().run("/v2/pay/approve", { offerId: OFFER }))).toBe("BAD_PARAMS");
+  });
+
+  it("an allowance that is not zero can be reset on its own, for tokens that refuse to change one", async () => {
+    const s = payer({
+      offers: new Map([[OFFER, offer({ token: TOKEN, price: 2_500_000n })]]),
+      allowance: 5n,
+    });
+    await s.run("/v2/pay/approve", { offerId: OFFER, reset: true });
+    expect(s.text()).toMatch(/may take NOTHING of this token/);
+    expect(decodeFunctionData({ abi: erc20, data: s.sent[0]?.data as Hex }).args[1]).toBe(0n);
+    expect(await code(s.run("/v2/pay/approve", { offerId: OFFER, reset: "yes" }))).toBe(
+      "BAD_PARAMS",
+    );
   });
 });
 
@@ -428,6 +525,43 @@ describe("the actions on an order", () => {
   });
 });
 
+describe("a retry, and a credit that moves", () => {
+  it("a confirm the node never answered, followed by the seller claiming at once, is 'not confirmed', not a refusal", async () => {
+    const mine = offer();
+    const od = order({ payer: me, state: S.DELIVERED });
+    const s = setup({ orders: new Map([[ORDER, { order: od, offer: mine }]]) });
+    s.ctx.confirm = async () => {};
+    const routes = createPayRoutes({
+      sleep: async () => {},
+      planCall: (async () => ({
+        expectedFeeUqor: 1n,
+        windowCostUqor: 1n,
+        window: { ok: true, live: true },
+      })) as never,
+      planWindow: (async () => ({})) as never,
+      openWindow: (async () => ({ txHash: "W" })) as never,
+      sendCall: (async () => {
+        s.w.orders.set(ORDER, { order: { ...od, state: S.CLOSED }, offer: mine });
+        throw new SignerError("NETWORK_UNAVAILABLE", "no answer");
+      }) as never,
+    });
+    const out = (await (routes["/v2/pay/confirm"] as KeyRoute).run(s.ctx, {
+      orderId: ORDER,
+    })) as Record<string, string>;
+    expect(out).toMatchObject({ status: "not confirmed", orderState: "closed", unconfirmed: true });
+    expect(out.txHash).toBeUndefined();
+  });
+
+  it("a withdrawal sends nothing when the credit is no longer what the terminal showed", async () => {
+    const s = setup({ credit: QOR });
+    s.ctx.confirm = async () => {
+      s.w.credit = 3n * QOR;
+    };
+    expect(await code(s.run("/v2/pay/withdraw", { token: "native" }))).toBe("CREDIT_CHANGED");
+    expect(s.sent).toEqual([]);
+  });
+});
+
 describe("pay/withdraw", () => {
   it("takes the whole credit to this account, and shouts when it goes elsewhere", async () => {
     const own = setup({ credit: QOR });
@@ -448,35 +582,6 @@ describe("pay/withdraw", () => {
 });
 
 describe("the access request", () => {
-  const card = (id: Identity, seq: bigint) =>
-    issueCardV2({
-      id,
-      net: NET,
-      state: {
-        pqc: { registered: true, publicKey: id.pqc.publicKey },
-        kem: { registered: true, publicKey: id.seal.mlkemPublicKey, registeredHeight: 5n },
-      },
-      seq,
-      now: NOW,
-    }).bytes;
-  const account20 = (a: string) =>
-    Uint8Array.from(Buffer.from(bech32ToHex(a).replace(/^0x/, ""), "hex"));
-  const rooms = (): ChainContext => ({
-    reader: {
-      kemKeyOf: async () => ({ publicKey: owner.seal.mlkemPublicKey, registeredHeight: 5n }),
-      cardsNotBefore: async () => null,
-    } as never,
-    keys: { resolve: async () => owner.pqc.publicKey, account20 },
-    contract: { address: new Uint8Array(20), codeHash: null, pinnedCodeHashes: [] },
-    expected: {
-      chainId: "qorechain-diana",
-      evmChainId: 9800,
-      appId: "liro",
-      purpose: "dataroom/doc",
-    },
-  });
-  const b64 = (b: Uint8Array) => Buffer.from(b).toString("base64url");
-
   async function paidWorld() {
     const memberCard = card(ks.handle.identity(), 1n);
     const s = setup(

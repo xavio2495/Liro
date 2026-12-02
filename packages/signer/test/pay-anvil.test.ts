@@ -204,17 +204,24 @@ describe.skipIf(!READY)("paid access against a local LiroEscrow", () => {
     };
   }
 
+  const account20 = (a: string) =>
+    Uint8Array.from(Buffer.from(bech32ToHex(a).replace(/^0x/, ""), "hex"));
+  /** the chain facts a card is judged by, for whoever is here */
   const facts = (): ChainContext => {
-    const id = seller.ks.handle.identity();
+    const people = () => [seller, buyer, judge].filter(Boolean).map((p) => p.ks.handle.identity());
     return {
       reader: {
-        kemKeyOf: async () => ({ publicKey: id.seal.mlkemPublicKey, registeredHeight: 1n }),
+        kemKeyOf: async (a: Uint8Array) => {
+          const id = people().find((x) => Buffer.from(account20(x.address)).equals(Buffer.from(a)));
+          return id && { publicKey: id.seal.mlkemPublicKey, registeredHeight: 1n };
+        },
         cardsNotBefore: async () => null,
       } as never,
       keys: {
-        resolve: async () => id.pqc.publicKey,
-        account20: (a) => Uint8Array.from(Buffer.from(bech32ToHex(a).replace(/^0x/, ""), "hex")),
-      },
+        resolve: async (ref: { account?: string }) =>
+          people().find((x) => x.address === ref.account)?.pqc.publicKey ?? null,
+        account20,
+      } as never,
       contract: { address: new Uint8Array(20), codeHash: null, pinnedCodeHashes: [] },
       expected: { chainId: "qorechain-diana", evmChainId: CHAIN, appId: "liro", purpose: "x" },
     };
@@ -312,8 +319,10 @@ describe.skipIf(!READY)("paid access against a local LiroEscrow", () => {
       })
     ).offerId as string;
   const buy = async (offerId: string) => {
-    const p = await buyer.run("/v2/pay/prepare", { offerId, memberCard: buyer.card() });
-    const paid = await buyer.run("/v2/pay", { offerId, reqCommit: p.reqCommit });
+    const memberCard = buyer.card();
+    const p = await buyer.run("/v2/pay/prepare", { offerId, memberCard });
+    const paid = await buyer.run("/v2/pay", { offerId, memberCard, secret: p.secret });
+    expect(paid.reqCommit).toBe(p.reqCommit); // pay makes the same commitment from the same card and secret
     return { orderId: paid.orderId as string, secret: p.secret as string, commit: p.reqCommit };
   };
   const stateOf = async (orderId: string) => {
@@ -382,8 +391,9 @@ describe.skipIf(!READY)("paid access against a local LiroEscrow", () => {
 
   it("a token sale with an arbiter: allow, pay, deliver, dispute, decide, both withdraw", async () => {
     const offerId = await makeOffer({ token, price: "4000000", arbiter: judge.evm });
-    const p = await buyer.run("/v2/pay/prepare", { offerId, memberCard: buyer.card() });
-    const body = { offerId, reqCommit: p.reqCommit };
+    const memberCard = buyer.card();
+    const p = await buyer.run("/v2/pay/prepare", { offerId, memberCard });
+    const body = { offerId, memberCard, secret: p.secret };
     expect(await refusal(buyer.run("/v2/pay", body))).toBe("NEEDS_APPROVAL");
     await buyer.run("/v2/pay/approve", { offerId });
     const { orderId } = await buyer.run("/v2/pay", body);
@@ -394,7 +404,9 @@ describe.skipIf(!READY)("paid access against a local LiroEscrow", () => {
     );
     await judge.run("/v2/pay/resolve", { orderId, toPayerBps: 2500 });
     // the mock token has decimals but no symbol: it is shown so, with its address
-    expect(judge.said.at(-1)).toContain("to the payer  1 (no symbol) (token 0x");
+    expect(judge.said.at(-1)).toContain(
+      "to the payer  1 (no symbol) = 1000000 raw units (token 0x",
+    );
     expect(judge.said.at(-1)?.toLowerCase()).toContain(token.toLowerCase());
     expect((await buyer.run("/v2/pay/withdraw", { token })).amount).toBe("1000000");
     expect((await seller.run("/v2/pay/withdraw", { token })).amount).toBe("3000000");

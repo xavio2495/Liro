@@ -96,7 +96,8 @@ async function money(esc: EscrowContext, token: Hex, raw: bigint): Promise<strin
   const symbol = escapeControl(info.symbol).slice(0, 16);
   if (!Number.isInteger(info.decimals) || info.decimals < 0 || info.decimals > 36)
     throw new SignerError("TOKEN_NOT_ALLOWED", "the token reports decimals that cannot be shown");
-  return `${decimalText(raw, info.decimals)} ${symbol} (token ${token})`;
+  // the decimals are the token's own claim, so the raw units are shown beside the amount they were turned into
+  return `${decimalText(raw, info.decimals)} ${symbol} = ${raw} raw units (token ${token})`;
 }
 
 /** A window in words, exact: never rounded up. */
@@ -189,6 +190,7 @@ async function send(s: Send): Promise<Record<string, unknown>> {
     ...(call.sent ? { txHash: call.sent.txHash, block: call.sent.block } : {}),
     ...(call.windowOpened ? { windowTxHash: call.windowOpened } : {}),
     attempts: call.attempts,
+    ...(call.recordedByEarlierAttempt ? { unconfirmed: true } : {}),
   };
 }
 
@@ -384,17 +386,24 @@ export function createPayRoutes(deps: CallDeps = REAL): Record<string, KeyRoute>
   };
 
   const approve: KeyRoute = {
-    fields: ["offerId"],
+    fields: ["offerId", "reset"],
     async run(ctx, b) {
       const offerId = reqHex32(b, "offerId");
+      if (b.reset !== undefined && typeof b.reset !== "boolean")
+        throw bad("reset must be true or false");
+      const reset = b.reset === true;
       const esc = await ctx.escrow();
       requireSend(ctx);
       const o = await openOffer(esc, offerId);
       if (isNative(o.token))
         throw bad("this offer is priced in QOR: there is nothing to allow, pay it directly");
       const me = ctx.id.evmAddress as Hex;
-      const enough = async () => (await esc.views.allowance(o.token, me, esc.address)) >= o.price;
-      if (await enough()) return { status: "already allowed", offerId };
+      const wanted = reset ? 0n : o.price;
+      const allowance = () => esc.views.allowance(o.token, me, esc.address);
+      const done = async () => (reset ? (await allowance()) === 0n : (await allowance()) >= wanted);
+      if (await done())
+        return { status: reset ? "nothing is allowed" : "already allowed", offerId };
+      const before = await allowance();
       const codeHash = await esc.views.codeHashOf(o.token);
       const sent = await send({
         ctx,
@@ -406,28 +415,50 @@ export function createPayRoutes(deps: CallDeps = REAL): Record<string, KeyRoute>
         data: encodeFunctionData({
           abi: erc20,
           functionName: "approve",
-          args: [esc.address, o.price],
+          args: [esc.address, wanted],
         }),
         lines: [
-          `allow         the escrow to take exactly ${await money(esc, o.token, o.price)} from this account`,
+          reset
+            ? `reset         the escrow may take NOTHING of this token from this account (it may take ${await money(esc, o.token, before)} now)`
+            : `allow         the escrow to take exactly ${await money(esc, o.token, wanted)} from this account`,
           `for           offer ${offerId}, sold by ${o.payee}`,
-          "this moves nothing yet: the payment is a second step you confirm separately",
+          `terms hash    ${o.termsHash}`,
+          "this moves nothing: a payment is a separate step you confirm on its own",
         ],
         recheck: async () => void (await openOffer(esc, offerId)),
-        alreadyDone: enough,
+        alreadyDone: done,
+      }).catch((e: unknown) => {
+        if (!reset && before > 0n && e instanceof SignerError && e.code === "WOULD_REVERT") {
+          throw new SignerError(
+            "WOULD_REVERT",
+            `${e.message} The escrow is already allowed ${before} raw units, and some tokens refuse to change an allowance that is not zero: reset it first (pay/approve with reset: true), then allow again.`,
+          );
+        }
+        throw e;
       });
-      return { status: "allowed", offerId, ...sent };
+      return { status: reset ? "reset" : "allowed", offerId, ...sent };
     },
   };
 
+  // The page does not get to choose the commitment: it hands over the member's card and the secret, and the commitment is
+  // made HERE from them, so the terminal can say which account this money buys access for. A commitment taken on trust would
+  // let a hostile page have the person pay for somebody else.
   const pay: KeyRoute = {
-    fields: ["offerId", "reqCommit"],
+    fields: ["offerId", "memberCard", "secret"],
     async run(ctx, b) {
       const offerId = reqHex32(b, "offerId");
-      const commit = reqHex32(b, "reqCommit", true);
+      const memberCard = reqBytes(b, "memberCard");
+      const secret = reqBytes(b, "secret", 32);
       const esc = await ctx.escrow();
       requireSend(ctx);
       const me = ctx.id.evmAddress as Hex;
+      const chain = await ctx.chain();
+      // the card is judged against the chain as a seller will judge it: nobody pays for a card that will be refused
+      const nowSec = BigInt(Math.floor(ctx.now().getTime() / 1000));
+      const [member] = await resolveRecipients(chain, [memberCard], [{ expiresAt: 0n }], nowSec);
+      if (!member) throw new SignerError("CARD_INVALID", "the member card cannot be used");
+      const mine = member.address === ctx.id.address;
+      const commit = hexOf(reqCommit(bytesOf(offerId), v2.cardV2Hash(memberCard), secret));
       const orderId = await esc.views.orderIdOf(offerId, me, commit);
       const check = async () => {
         const o = await openOffer(esc, offerId);
@@ -467,6 +498,10 @@ export function createPayRoutes(deps: CallDeps = REAL): Record<string, KeyRoute>
           `seller        ${o.payee}`,
           `offer         ${offerId}`,
           `order         ${orderId}`,
+          mine
+            ? `member        this account (${member.address}): the access you pay for goes to it`
+            : `member        !! ANOTHER ACCOUNT: ${member.address}. The access you pay for goes to THAT account, not to this one`,
+          `terms hash    ${o.termsHash}  (compare it with the listing you read: this signer cannot check a listing)`,
           ...windowLines(o),
           "paying does not give access by itself: send the seller the access request, then open the document and confirm",
           "public on chain: that this address paid this seller this amount (not which document, not the member)",
@@ -475,7 +510,14 @@ export function createPayRoutes(deps: CallDeps = REAL): Record<string, KeyRoute>
         recheck: async () => void (await check()),
         alreadyDone: async () => (await findOrder(esc, orderId)) !== undefined,
       });
-      return { status: "paid", offerId, orderId, ...sent };
+      return {
+        status: "paid",
+        offerId,
+        orderId,
+        reqCommit: commit,
+        member: member.address,
+        ...sent,
+      };
     },
   };
 
@@ -602,8 +644,20 @@ export function createPayRoutes(deps: CallDeps = REAL): Record<string, KeyRoute>
           ...own,
         ],
         recheck: async () => void (await check()),
-        alreadyDone: async () => (await esc.views.order(orderId)).order.state === a.done,
+        // a retry is only for an order still where it was: once it has moved, nothing more is sent
+        alreadyDone: async () => !a.from.includes((await esc.views.order(orderId)).order.state),
       });
+      if (sent.unconfirmed) {
+        // the node never answered for our transaction and the order moved: ours, or somebody else's call, did it
+        const now = stateName((await esc.views.order(orderId)).order.state);
+        return {
+          status: "not confirmed",
+          orderId,
+          orderState: now,
+          note: `the order is now ${now}. The node did not confirm this ${a.what}: it may have landed, or another call may have moved the order. Check the order before relying on it.`,
+          ...sent,
+        };
+      }
       return { status: a.status, orderId, ...sent };
     },
   });
@@ -768,9 +822,15 @@ export function createPayRoutes(deps: CallDeps = REAL): Record<string, KeyRoute>
             ? `to            this account (${to})`
             : `to            !! ANOTHER ADDRESS: ${to}. Money sent there cannot be taken back`,
         ],
+        // the contract pays out the WHOLE credit: if it is no longer what the terminal showed, ask again
         recheck: async () => {
-          if ((await credit()) === 0n)
-            throw new SignerError("NOTHING_TO_WITHDRAW", "the credit is gone");
+          const now = await credit();
+          if (now === 0n) throw new SignerError("NOTHING_TO_WITHDRAW", "the credit is gone");
+          if (now !== amount)
+            throw new SignerError(
+              "CREDIT_CHANGED",
+              `your credit changed from ${amount} to ${now} raw units: nothing was sent. Ask again.`,
+            );
         },
         alreadyDone: async () => (await credit()) === 0n,
       });

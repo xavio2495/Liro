@@ -23,7 +23,7 @@ import { type KeystoreSession, openKeystoreSession } from "../src/keystore/sessi
 import { checkAccessRequest, openAccessRequest, SEALED_REQUEST_BYTES } from "../src/pay-request.js";
 
 // dev-tester's probes of the paid-access bridge routes (PAY-UI-2). The harness is a copy of bridge-pay.test.ts's fakes.
-// `it.fails` marks a known gap: flip it to `it` when it is fixed.
+// ESC-BR-1, -2 and -3 were pinned here as known gaps and now run as normal tests (the pay body changed with the fix).
 const PASS = "a long enough passphrase";
 const WEAK = { alg: "argon2id", m: 1024, t: 1, p: 1 } as const;
 const NOW = new Date("2026-12-02T10:00:00Z");
@@ -218,10 +218,44 @@ function setup(
   return { w, routes, ctx, run, asked, planned, sent, text, call, orderIdOf };
 }
 
+// a member card of the keystore's own account, and the chain facts it is judged by: `pay` makes the commitment from the card
+const account20 = (a: string) =>
+  Uint8Array.from(Buffer.from(bech32ToHex(a).replace(/^0x/, ""), "hex"));
+const paying = () => {
+  const id = ks.handle.identity();
+  const memberCard = issueCardV2({
+    id,
+    net: NET,
+    state: {
+      pqc: { registered: true, publicKey: id.pqc.publicKey },
+      kem: { registered: true, publicKey: id.seal.mlkemPublicKey, registeredHeight: 5n },
+    },
+    seq: 1n,
+    now: NOW,
+  }).bytes;
+  const chain: ChainContext = {
+    reader: {
+      kemKeyOf: async () => ({ publicKey: id.seal.mlkemPublicKey, registeredHeight: 5n }),
+      cardsNotBefore: async () => null,
+    } as never,
+    keys: { resolve: async () => id.pqc.publicKey, account20 } as never,
+    contract: { address: new Uint8Array(20), codeHash: null, pinnedCodeHashes: [] },
+    expected: { chainId: "qorechain-diana", evmChainId: 9800, appId: "liro", purpose: "x" },
+  };
+  return {
+    chain,
+    body: {
+      offerId: OFFER,
+      memberCard: Buffer.from(memberCard).toString("base64url"),
+      secret: Buffer.alloc(32, 0xcd).toString("base64url"),
+    },
+  };
+};
+
 describe("what the terminal says about a payment", () => {
   // A hostile page chooses the commitment. It can name SOMEBODY ELSE'S card and a secret only the attacker knows: the person
   // pays with their own money and the attacker, who holds the secret, is the one who can ask to be let in.
-  it.fails("ESC-BR-2: pay names the member it is buying access for, so a page cannot slip in another one", async () => {
+  it("ESC-BR-2: pay names the member it is buying access for, so a page cannot slip in another one", async () => {
     const s = setup();
     const attacker = "ee".repeat(32); // any commitment the page likes
     await s.run("/v2/pay", { offerId: OFFER, reqCommit: attacker }).catch(() => {});
@@ -229,30 +263,34 @@ describe("what the terminal says about a payment", () => {
     expect(s.sent).toEqual([]);
   });
 
-  it.fails("ESC-BR-1: pay shows the offer's terms hash, which is what binds the listing the person read", async () => {
-    const s = setup();
-    await s.run("/v2/pay", { offerId: OFFER, reqCommit: "cd".repeat(32) });
+  it("ESC-BR-1: pay shows the offer's terms hash, which is what binds the listing the person read", async () => {
+    const p = paying();
+    const s = setup({}, { chain: p.chain });
+    await s.run("/v2/pay", p.body);
     expect(s.text()).toContain("aa".repeat(32));
   });
 
   it("the amount, seller and windows come from the escrow, never from the page", async () => {
-    const s = setup();
-    await expect(
-      s.run("/v2/pay", { offerId: OFFER, reqCommit: "cd".repeat(32), price: "1", seller: me }),
-    ).resolves.toBeDefined();
+    const p = paying();
+    const s = setup({}, { chain: p.chain });
+    await expect(s.run("/v2/pay", { ...p.body, price: "1", seller: me })).resolves.toBeDefined();
     expect(s.text()).toContain("1.5 QOR");
     expect(s.text()).toContain(OTHER);
     expect(s.sent[0]?.value).toBe(15n * 10n ** 17n);
   });
 
   it("a token's symbol cannot move the cursor or reorder the line, and the token address is always shown", async () => {
-    const s = setup({
-      offers: new Map([[OFFER, offer({ token: TOKEN, price: 2_000_000n })]]),
-      allowance: 10n ** 9n,
-      balance: 10n ** 9n,
-      symbol: "\u202eQOR\u001b[2K\r\nfee 0",
-    });
-    await s.run("/v2/pay", { offerId: OFFER, reqCommit: "cd".repeat(32) });
+    const p = paying();
+    const s = setup(
+      {
+        offers: new Map([[OFFER, offer({ token: TOKEN, price: 2_000_000n })]]),
+        allowance: 10n ** 9n,
+        balance: 10n ** 9n,
+        symbol: "\u202eQOR\u001b[2K\r\nfee 0",
+      },
+      { chain: p.chain },
+    );
+    await s.run("/v2/pay", p.body);
     for (const c of ["\u202e", "\u001b", "\r"]) expect(s.text()).not.toContain(c);
     expect(s.text()).toContain(TOKEN);
     expect(s.text()).not.toMatch(/^fee 0/m);
@@ -260,7 +298,7 @@ describe("what the terminal says about a payment", () => {
 });
 
 describe("a retried call that something else finished", () => {
-  it.fails("ESC-BR-3: a decision that never went through is not reported as made when someone else closed the order", async () => {
+  it("ESC-BR-3: a decision that never went through is not reported as made when someone else closed the order", async () => {
     let tries = 0;
     const orders = new Map([
       [ORDER, { order: order({ state: S.DISPUTED }), offer: offer({ arbiter: me }) }],
