@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { generateMnemonic } from "@qorechain/sdk";
 import { afterAll, describe, expect, it } from "vitest";
-import { runServe } from "../src/bridge/serve.js";
+import { assertNoInspector, runServe } from "../src/bridge/serve.js";
 import { Terminal } from "../src/bridge/terminal.js";
 import type { Network } from "../src/config.js";
 import { encryptKeystore } from "../src/keystore/crypto.js";
@@ -278,5 +278,28 @@ describe("serve: starts after the passphrase, locks on idle, on command and on e
     await first.stop();
     expect(existsSync(`${k.path}.bridge`)).toBe(false);
     b.t.close();
+  });
+});
+
+describe("serve refuses to run under a debugger (SPEC-BRIDGE 7)", () => {
+  it("--inspect in NODE_OPTIONS or on the command line, or an open inspector, is refused", () => {
+    for (const env of [
+      "--inspect",
+      "--inspect=9229",
+      "--inspect-brk",
+      "--inspect-port=9230",
+      "--max-old-space-size=2048 --inspect",
+      "--debug",
+    ]) {
+      expect(() => assertNoInspector({ NODE_OPTIONS: env }, []), env).toThrow(
+        /debugger or inspector/,
+      );
+    }
+    expect(() => assertNoInspector({}, ["--inspect-wait"])).toThrow(/debugger/);
+    expect(() => assertNoInspector({}, [], () => true)).toThrow(/debugger/);
+    expect(() =>
+      assertNoInspector({ NODE_OPTIONS: "--max-old-space-size=2048" }, ["--no-warnings"]),
+    ).not.toThrow();
+    expect(() => assertNoInspector({}, [])).not.toThrow();
   });
 });

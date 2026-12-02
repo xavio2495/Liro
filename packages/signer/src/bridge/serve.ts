@@ -46,7 +46,28 @@ export interface Serving {
   done: Promise<void>;
 }
 
+/**
+ * A debugger attached to this process can read the memory the keys are in (SPEC-BRIDGE §7): the bridge refuses to start
+ * under `--inspect*` (in the command line or in NODE_OPTIONS) or with the inspector already listening.
+ */
+export function assertNoInspector(
+  env: NodeJS.ProcessEnv = process.env,
+  execArgv: readonly string[] = process.execArgv,
+  inspectorOpen: () => boolean = () => false,
+): void {
+  const flagged = [...execArgv, ...(env.NODE_OPTIONS ?? "").split(/\s+/u)].some((a) =>
+    /^--(inspect|debug)(-brk|-wait|-port)?(=|$)/u.test(a),
+  );
+  if (flagged || inspectorOpen()) {
+    throw new SignerError(
+      "INSPECTOR_ATTACHED",
+      "the bridge holds keys in memory and will not run under a debugger or inspector: remove --inspect from the command line and NODE_OPTIONS",
+    );
+  }
+}
+
 export async function runServe(o: ServeOptions, d: ServeDeps): Promise<Serving> {
+  assertNoInspector();
   const now = d.now ?? Date.now;
   const idleMs = o.idleLockMs ?? DEFAULT_IDLE_LOCK_MS;
   let ks: KeystoreSession | undefined;
