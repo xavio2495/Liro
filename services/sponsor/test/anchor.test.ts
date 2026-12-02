@@ -200,4 +200,52 @@ describe("anchor queue", () => {
     expect(() => svc.status("nope")).toThrow(/no such/);
     expect(() => svc.status("0".repeat(24))).toThrow(/no such/);
   });
+
+  it("counts every request before the check runs, so failures cannot be repeated without limit", async () => {
+    let checks = 0;
+    const clock = new ManualClock(T0);
+    const svc = new AnchorService({
+      store: new AnchorStore(":memory:"),
+      tx: new FakeTx(),
+      clock,
+      settings: { failuresPerHour: 3, attemptsPerHour: 100 },
+      check: {
+        async check(body) {
+          checks++;
+          if ((body as { bad?: boolean }).bad) throw new ApiError("FORBIDDEN", "no");
+          return opOf(1);
+        },
+      },
+    });
+    for (let i = 0; i < 3; i++)
+      await expect(svc.enqueue({ bad: true }, client("x"))).rejects.toMatchObject({
+        code: "FORBIDDEN",
+      });
+    await expect(svc.enqueue({ bad: true }, client("x"))).rejects.toMatchObject({
+      code: "RATE_LIMITED",
+    });
+    expect(checks).toBe(3); // the fourth never reached the check
+    // another client is unaffected, and the window frees up
+    await svc.enqueue({}, client("honest"));
+    clock.advance(3601);
+    await expect(svc.enqueue({ bad: true }, client("x"))).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
+  });
+
+  it("our own chain trouble is not held against the client", async () => {
+    const svc = new AnchorService({
+      store: new AnchorStore(":memory:"),
+      tx: new FakeTx(),
+      clock: new ManualClock(T0),
+      settings: { failuresPerHour: 2 },
+      check: {
+        async check() {
+          throw new ApiError("UNAVAILABLE", "chain down");
+        },
+      },
+    });
+    for (let i = 0; i < 6; i++)
+      await expect(svc.enqueue({}, client())).rejects.toMatchObject({ code: "UNAVAILABLE" });
+  });
 });

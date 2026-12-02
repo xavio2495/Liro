@@ -16,6 +16,9 @@ import type { AnchorOp, AnchorPrecheck } from "./anchor.js";
 export const ROLE_UPLOADER = 1;
 export const ROLE_RELAYER = 8;
 export const ROOM_FLAG_ANON_DROP = 32;
+const ROOM_FLAG_MIGRATED = 1 << 14;
+const ROOM_FLAG_PAUSED = 1 << 15;
+const DOC_RETIRED = 2;
 const MAX_ENVELOPE_BYTES = 1024 * 1024;
 
 /** The chain reads the precheck needs (the gateway's ChainReader satisfies it). */
@@ -130,6 +133,10 @@ export class EnvelopePrecheck implements AnchorPrecheck {
     if ((relayerRoles & ROLE_RELAYER) === 0) {
       throw new ApiError("FORBIDDEN", "this sponsor is not the relayer for that room");
     }
+    // the contract reverts both of these: say no here, for free, instead of spending a queue slot and a simulation
+    if (flags & ROOM_FLAG_PAUSED) throw new ApiError("CONFLICT", "that room is paused");
+    if (flags & ROOM_FLAG_MIGRATED)
+      throw new ApiError("CONFLICT", "that room has moved to a newer contract");
     if (ref.kind === 3) {
       if ((flags & ROOM_FLAG_ANON_DROP) === 0 || !this.o.admitAnonymous) {
         throw new ApiError("FORBIDDEN", "this room does not accept anonymous uploads");
@@ -146,7 +153,9 @@ export class EnvelopePrecheck implements AnchorPrecheck {
     const rec = await swallow(this.o.chain.getDocument(roomId, docId));
     const hash = v2.toHex(manifestHash);
     const prev = v2.toHex(manifest.prevManifestHash);
-    if (rec.status === 0) {
+    const state = rec.status & 0x0f; // the high bits are flags (RELAYED in a policy room)
+    if (state === DOC_RETIRED) throw new ApiError("CONFLICT", "that document is retired");
+    if (state === 0) {
       if (manifest.epoch !== 0n)
         throw new ApiError("CONFLICT", "that document has no earlier epoch on chain");
     } else if (rec.epoch === manifest.epoch && rec.manifestHash === hash) {

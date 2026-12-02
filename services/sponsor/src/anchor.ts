@@ -20,6 +20,10 @@ export interface AnchorSettings {
   /** Ops accepted per day (all clients), and per client key. */
   maxPerDay: number;
   perClientPerDay: number;
+  /** Requests per client per hour, counted BEFORE any work (a decode, a signature check and chain reads). */
+  attemptsPerHour: number;
+  /** Of those, how many may fail per client per hour; a client past this is refused before the work runs. */
+  failuresPerHour: number;
 }
 
 export const DEFAULT_ANCHOR_SETTINGS: AnchorSettings = {
@@ -29,6 +33,8 @@ export const DEFAULT_ANCHOR_SETTINGS: AnchorSettings = {
   maxQueueAge: 6 * 3600,
   maxPerDay: 5000,
   perClientPerDay: 200,
+  attemptsPerHour: 120,
+  failuresPerHour: 20,
 };
 
 /** The checks that need no user key: the manifest's signature, the uploader's role, epoch order, voucher or PoW. */
@@ -68,6 +74,7 @@ export interface AnchorDeps {
 }
 
 const DAY = 86_400;
+const HOUR = 3600;
 /** Calldata of anchorBatch: selector + offset + length + 7 words per op. */
 export const batchCalldataBytes = (n: number): number =>
   n === 1 ? 4 + 7 * 32 : 4 + 64 + n * 7 * 32;
@@ -115,7 +122,26 @@ export class AnchorService {
   async enqueue(body: unknown, client: ClientId): Promise<AnchorStatus> {
     const { store, clock } = this.d;
     const now = clock.now();
-    const op = await this.d.check.check(body, client);
+    // Every request costs the sponsor work before it is known to be good, so it is counted first; failures count again.
+    for (const [key, max] of [
+      [`at:${client.key}`, this.s.attemptsPerHour],
+      [`atg:${client.aggregate}`, this.s.attemptsPerHour * 8],
+      [`af:${client.key}`, this.s.failuresPerHour],
+    ] as const) {
+      const wait = this.w.wait(key, 1, HOUR, max, now);
+      if (wait > 0) throw new ApiError("RATE_LIMITED", "too many requests, slow down", wait);
+    }
+    this.w.add(`at:${client.key}`, 1, HOUR, now);
+    this.w.add(`atg:${client.aggregate}`, 1, HOUR, now);
+    let op: AnchorOp;
+    try {
+      op = await this.d.check.check(body, client);
+    } catch (e) {
+      // our own chain trouble is not the client's failure
+      if (!(e instanceof ApiError && e.code === "UNAVAILABLE"))
+        this.w.add(`af:${client.key}`, 1, HOUR, now);
+      throw e;
+    }
     const existing = store.find(op);
     if (existing && existing.state !== "failed") return publicStatus(existing);
     for (const [key, max] of [

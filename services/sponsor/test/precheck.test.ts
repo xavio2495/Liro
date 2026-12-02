@@ -208,4 +208,19 @@ describe("EnvelopePrecheck", () => {
       /relayer/,
     );
   });
+
+  it("refuses a paused or migrated room and a retired document before anything is queued", async () => {
+    const e = make();
+    for (const flags of [1 << 15, 1 << 14]) {
+      const w = world();
+      w.flags = flags;
+      await expect(pre(w).check(e.body, client)).rejects.toMatchObject({ code: "CONFLICT" });
+    }
+    const e1 = make({ epoch: 1n });
+    const w = world();
+    w.doc = { status: 2, epoch: 0n, manifestHash: v2.toHex(e1.m.prevManifestHash) };
+    await expect(pre(w).check(e1.body, client)).rejects.toThrow(/retired/);
+    w.doc = { status: 2 | 0x10, epoch: 0n, manifestHash: v2.toHex(e1.m.prevManifestHash) };
+    await expect(pre(w).check(e1.body, client)).rejects.toThrow(/retired/); // the RELAYED flag bit does not hide it
+  });
 });

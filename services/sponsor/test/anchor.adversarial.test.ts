@@ -19,7 +19,7 @@ function envelope(over: Parameters<typeof build>[0] = {}, badSig = false) {
   m.contract = CONTRACT;
   const manifestBytes = v2.encodeManifest(m);
   const signature = v2.signManifest(kp.secretKey, manifestBytes);
-  if (badSig) signature[5] ^= 1;
+  if (badSig) signature[5] = (signature[5] ?? 0) ^ 1;
   const env = v2.encodeEnvelopeV2({ manifestBytes, signature, trailer: [] });
   const hash = v2.manifestHashOfBytes(manifestBytes);
   return {
@@ -100,9 +100,9 @@ describe("what the sponsor will pay to anchor", () => {
     expect(await code(service(world()).enqueue(envelope().body, client()))).toBe("ok");
   });
 
-  // KNOWN GAP (reported to dev-3): the adapter simulates first, so a refused op costs no fee, but it still takes a queue slot,
+  // Fixed (SPN-1/SPN-2): the adapter simulates first, so a refused op costs no fee, but it still takes a queue slot,
   // a simulation, and (inside a batch) a split-on-revert search. The precheck can say no for free from the room flags.
-  it.fails("a room whose flags the contract would refuse is refused before it reaches the queue", async () => {
+  it("a room whose flags the contract would refuse is refused before it reaches the queue", async () => {
     // the contract reverts RoomPaused / RoomMigrated; a reverted transaction still costs the sponsor its fee
     for (const [label, flags] of [
       ["paused", 1 << 15],
@@ -114,7 +114,7 @@ describe("what the sponsor will pay to anchor", () => {
     }
   });
 
-  it.fails("an epoch of a retired document is refused (the contract answers Retired)", async () => {
+  it("an epoch of a retired document is refused (the contract answers Retired)", async () => {
     const e = envelope({ epoch: 1n });
     const w = world();
     w.doc = { status: 2, epoch: 0n, manifestHash: v2.toHex(e.m.prevManifestHash) };
@@ -123,10 +123,10 @@ describe("what the sponsor will pay to anchor", () => {
 });
 
 describe("work done for a request that is not (yet) counted against a client", () => {
-  // KNOWN GAP (reported to dev-3): the per-client daily limit is counted only after the whole precheck succeeds, so
+  // Fixed (SPN-1/SPN-2): the per-client daily limit is counted only after the whole precheck succeeds, so
   // failing requests (a bad signature, a wrong role) are never limited. Each one costs a decode, an ML-DSA verification
   // and chain reads, and the endpoint has no other limiter. 1,000 failures from one address should not all be served.
-  it.fails("one client sending bad-signature envelopes is throttled before the work runs", async () => {
+  it("one client sending bad-signature envelopes is throttled before the work runs", async () => {
     const w = world();
     const svc = service(w);
     const bad = envelope({}, true);
