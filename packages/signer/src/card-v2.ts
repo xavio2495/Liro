@@ -157,11 +157,15 @@ export async function keysCard(o: KeysCardOptions) {
     try {
       // a card is never issued below the watermark: it would be void on arrival
       const clock = o.deps?.now ?? (() => new Date());
-      wm = await ensureAboveWatermark(o.wait ?? false, {
-        read: o.deps?.readWatermark ?? keyStatusReader(o.net, handle.evmAddress),
-        nowSeconds: () => Math.floor(clock().getTime() / 1000),
-        sleep: o.deps?.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))),
-      });
+      wm = await ensureAboveWatermark(
+        o.wait ?? false,
+        {
+          read: o.deps?.readWatermark ?? keyStatusReader(o.net, handle.evmAddress),
+          nowSeconds: () => Math.floor(clock().getTime() / 1000),
+          sleep: o.deps?.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))),
+        },
+        o.net.profile !== "diana",
+      );
       issued = issueCardV2({
         id: handle.identity(),
         net: o.net,

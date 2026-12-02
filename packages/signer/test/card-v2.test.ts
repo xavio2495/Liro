@@ -234,6 +234,19 @@ describe("keys card and the cards watermark", () => {
     expect(r.notes.join(" ")).toMatch(/NOT checked/);
   });
 
+  it("outside the testnet an unread watermark is a refusal, not a note", async () => {
+    const { f, common } = await base("wm-main");
+    const mainnet = { ...NET, profile: "vladi" } as unknown as Network;
+    await expect(
+      keysCard({
+        ...common,
+        net: mainnet,
+        deps: { readState: async () => f.state(), now: () => T0, readWatermark: async () => null },
+      }),
+    ).rejects.toMatchObject({ code: "WATERMARK_UNREAD" });
+    expect(f.read().counters.cardSeq).toBe(0);
+  });
+
   it("a watermark in the past or now lets the card through, and the value is reported", async () => {
     const { f, common } = await base("wm-ok");
     const r = await keysCard({

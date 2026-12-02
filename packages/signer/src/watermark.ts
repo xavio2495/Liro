@@ -1,5 +1,5 @@
-import { liroKeyStatusAbi } from "@liro/abi";
-import { type Hex, isAddress } from "viem";
+import { liroKeyStatusAbi, RUNTIME_CODE_HASHES } from "@liro/abi";
+import { type Hex, isAddress, keccak256 } from "viem";
 import { evmPublicClient } from "./clients.js";
 import { type Network, SignerError } from "./config.js";
 import { chainFor } from "./evm.js";
@@ -30,9 +30,19 @@ export interface WatermarkDeps {
 export async function ensureAboveWatermark(
   wait: boolean,
   d: WatermarkDeps,
+  /** true outside the testnet: an unread watermark is a refusal there, not a note */
+  required = false,
 ): Promise<WatermarkResult> {
   const w = await d.read();
-  if (w === null) return { checked: false };
+  if (w === null) {
+    if (required) {
+      throw new SignerError(
+        "WATERMARK_UNREAD",
+        "the cards watermark cannot be read (set LIRO_KEY_STATUS_ADDRESS to the deployed LiroKeyStatus): outside the testnet a card is not issued without it",
+      );
+    }
+    return { checked: false };
+  }
   const gap = Number(w) - d.nowSeconds();
   if (gap <= 0) return { checked: true, watermark: w };
   if (!wait) {
@@ -74,6 +84,19 @@ export function keyStatusReader(
       );
     }
     const pub = evmPublicClient(net, chainFor(net));
+    // an address typed wrongly, or a contract that is not ours, must not be able to say "no watermark": the code at it
+    // has to be the pinned LiroKeyStatus before its answer is believed
+    const code = await pub.getCode({ address: addr as Hex });
+    if (
+      !code ||
+      code === "0x" ||
+      keccak256(code) !== RUNTIME_CODE_HASHES.LiroKeyStatus.toLowerCase()
+    ) {
+      throw new SignerError(
+        "CODEHASH_MISMATCH",
+        `the code at LIRO_KEY_STATUS_ADDRESS is not the pinned LiroKeyStatus: check the address`,
+      );
+    }
     const w = await pub.readContract({
       address: addr as Hex,
       abi: liroKeyStatusAbi,
