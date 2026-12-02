@@ -137,7 +137,7 @@ describe("what one receipt buys", () => {
 
   // GRC-3: the receipt is looked up in the used set at the start of verify and entered at the end, with the account key read
   // (a REST call) in between. Two requests with the same receipt, sent together, both pass the lookup before either enters.
-  it.fails("the same receipt sent twice at once buys one download", async () => {
+  it("the same receipt sent twice at once buys one download", async () => {
     const h = rig();
     const b = h.r.bundle(h.w);
     const results = await Promise.allSettled([serve(h, b), serve(h, b), serve(h, b)]);

@@ -68,11 +68,34 @@ export class ReceiptGate {
     if (receipt.kind !== v2.RECEIPT_KIND.fetch) throw refused("not a fetch receipt");
     const now = this.o.clock.now();
     const window = this.o.windowSeconds ?? 300;
-    if (receipt.ts + BigInt(window) < BigInt(now)) throw refused("too_old");
-    if (receipt.ts > BigInt(now + window)) throw refused("in_the_future");
+    if (receipt.ts + BigInt(window) < BigInt(now))
+      throw refused("too_old (check the device's clock)");
+    if (receipt.ts > BigInt(now + window))
+      throw refused("in_the_future (check the device's clock)");
     for (const [k, until] of this.used) if (until <= now) this.used.delete(k);
     const body = hex(v2.encodeReceiptBody(receipt));
     if (this.used.has(body)) throw refused("already_used");
+    // Reserved NOW, before anything is awaited: requests that arrive together with the same receipt cannot all pass the look-up
+    // above. Released again if a later check refuses it, so a receipt refused for another reason can be fixed and sent again.
+    this.used.set(body, now + 2 * window + 1);
+    try {
+      return await this.check(b, receipt, bytes, cardBytes, card, list, certs, expect);
+    } catch (e) {
+      this.used.delete(body);
+      throw e;
+    }
+  }
+
+  private async check(
+    b: ReceiptBundle,
+    receipt: v2.Receipt,
+    bytes: Uint8Array,
+    cardBytes: Uint8Array,
+    card: v2.DeviceCard,
+    list: v2.DeviceList,
+    certs: v2.RotationCert[],
+    expect: { roomId: string; docId: string; contentId: string },
+  ): Promise<VerifiedReceipt> {
     if (hex(receipt.roomId) !== expect.roomId) throw refused("wrong_room");
     if (hex(receipt.docId) !== expect.docId) throw refused("wrong_document");
     if (hex(receipt.contentId) !== expect.contentId) throw refused("wrong_content");
@@ -99,8 +122,6 @@ export class ReceiptGate {
       cache: newJudgeCache(),
     });
     if (why) throw refused(why);
-    // spent only once it has passed everything: a receipt refused for another reason can be fixed and sent again
-    this.used.set(body, now + 2 * window + 1);
     return {
       roomId: expect.roomId,
       receipt: b.receipt,
