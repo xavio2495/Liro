@@ -13,6 +13,8 @@ export const SEND_ALLOWLIST: Readonly<Record<string, string>> = Object.freeze({
   outsider: "qor16w5p2cngfumcra2d7yrgzc6960l5ewrz47z3jl",
   // dev-tester's own testnet persona (made with init-persona), funded for the chain-fact probes
   devtest: "qor1g4rwy79jnqh7wt5sfskt4kdqxgx52ssaf6cllw",
+  // the account that deploys the V2 contracts on diana (made with init-persona, funded by the owner for that one job)
+  deployer: "qor14nmulrthfhgzslrk49z2v6wyf7yny8tl5mthwu",
 });
 
 /** 20 QOR per tx. */
