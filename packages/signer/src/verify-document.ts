@@ -117,6 +117,8 @@ export async function verifyDocumentFile(
       chainId: profile.chainId,
       checkpoint: { chainId: profile.chainId, ...lc.checkpoint },
       cometRpc: a.net.rpc,
+      // lets concurrent storage reads share one eth_getProof request
+      ...(a.net.evmRpc ? { evmRpc: a.net.evmRpc } : {}),
       trustingPeriodSeconds: lc.trustingPeriodSeconds,
       ...(a.witnessRpcs?.length ? { witnessRpcs: a.witnessRpcs } : {}),
     });
@@ -150,7 +152,7 @@ export async function verifyDocumentFile(
         gateway: {
           cardsNotBefore: async (acc) => (await gateway()).reader.cardsNotBefore?.(acc) ?? null,
           rotationConfirmed: async (cert) =>
-            (await gateway()).reader.rotationConfirmed?.(cert) ?? false,
+            (await gateway()).reader.rotationConfirmed?.(cert) ?? "unverifiable",
         },
       });
       // A witness the person configured is a cross-check they asked for. One that does not answer means the check ran against
