@@ -23,6 +23,7 @@
     "@liro/abi": "workspace:*",
     "@liro/chain-reader": "workspace:*",
     "@liro/envelope": "workspace:*",
+    "@liro/receipt-check": "workspace:*",
     "@liro/service-kit": "workspace:*",
     "@liro/signer": "workspace:*",
     "cosmjs-types": "0.11.0",

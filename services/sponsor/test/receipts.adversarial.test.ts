@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { toBech32 } from "@cosmjs/encoding";
 import { mldsaKeyFingerprint, v2 } from "@liro/envelope";
+import { restRotationTime } from "@liro/receipt-check";
 import { type ClientId, ManualClock } from "@liro/service-kit";
 import { mldsa87 } from "@qorechain/pqc";
 import { describe, expect, it } from "vitest";
@@ -8,7 +9,6 @@ import { AnchorStore, AnchorSubmitError } from "../src/anchor.js";
 import type { ReceiptsAnchorCall } from "../src/anchor-tx.js";
 import { parseSponsorConfig } from "../src/config.js";
 import { ReceiptService, type ReceiptSettings, ReceiptStore } from "../src/receipts.js";
-import { restRotationTime } from "../src/rotation-time.js";
 import { createSponsor } from "../src/sponsor.js";
 import { SponsorStore } from "../src/store.js";
 

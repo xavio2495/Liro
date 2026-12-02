@@ -1,0 +1,29 @@
+{
+  "name": "@liro/receipt-check",
+  "version": "0.0.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json"
+  },
+  "dependencies": {
+    "@liro/envelope": "workspace:*"
+  },
+  "devDependencies": {
+    "@cosmjs/encoding": "0.39.0",
+    "@qorechain/pqc": "0.2.3"
+  }
+}

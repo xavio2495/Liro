@@ -5,6 +5,7 @@ import { readFileSync, statSync } from "node:fs";
 import { fromBech32 } from "@cosmjs/encoding";
 import { serve } from "@hono/node-server";
 import { ViemChainReader } from "@liro/chain-reader";
+import { restRotationTime } from "@liro/receipt-check";
 import { ConfigError, RelayAlertSink, read } from "@liro/service-kit";
 import * as signer from "@liro/signer";
 import { SignerChainPort, type SignerLib, SignerTxPort } from "./adapters.js";
@@ -12,7 +13,6 @@ import { type AnchorSignerLib, SignerAnchorTx } from "./anchor-tx.js";
 import { BudgetAlerts } from "./budget-alerts.js";
 import { parseSponsorConfig } from "./config.js";
 import { EnvelopePrecheck } from "./precheck.js";
-import { restRotationTime } from "./rotation-time.js";
 import { createSponsor } from "./sponsor.js";
 
 const log = (event: string, fields: Record<string, string | number> = {}): void => {

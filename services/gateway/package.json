@@ -32,6 +32,7 @@
     "@liro/abi": "workspace:*",
     "@liro/chain-reader": "workspace:*",
     "@liro/envelope": "workspace:*",
+    "@liro/receipt-check": "workspace:*",
     "@liro/service-kit": "workspace:*",
     "aws4fetch": "1.0.20",
     "hono": "4.13.23",

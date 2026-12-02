@@ -141,6 +141,9 @@ importers:
       '@liro/envelope':
         specifier: workspace:*
         version: link:../../packages/envelope
+      '@liro/receipt-check':
+        specifier: workspace:*
+        version: link:../receipt-check
       '@liro/service-kit':
         specifier: workspace:*
         version: link:../service-kit
@@ -188,6 +191,19 @@ importers:
         specifier: 2.58.8
         version: 2.58.8(typescript@6.0.3)
 
+  services/receipt-check:
+    dependencies:
+      '@liro/envelope':
+        specifier: workspace:*
+        version: link:../../packages/envelope
+    devDependencies:
+      '@cosmjs/encoding':
+        specifier: 0.39.0
+        version: 0.39.0
+      '@qorechain/pqc':
+        specifier: 0.2.3
+        version: 0.2.3
+
   services/relay:
     dependencies:
       '@cosmjs/encoding':
@@ -228,6 +244,9 @@ importers:
       '@liro/envelope':
         specifier: workspace:*
         version: link:../../packages/envelope
+      '@liro/receipt-check':
+        specifier: workspace:*
+        version: link:../receipt-check
       '@liro/service-kit':
         specifier: workspace:*
         version: link:../service-kit
