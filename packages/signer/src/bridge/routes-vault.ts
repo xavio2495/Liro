@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
+import { v2 } from "@liro/envelope";
 import { sealKeysFromSeed } from "@qorechain/qoreseal";
 import { SignerError } from "../config.js";
-import { prepareDevice, shortFingerprint } from "../device.js";
+import { prepareDevice, prepareDeviceList, shortFingerprint } from "../device.js";
 import { escapeControl } from "../redact.js";
 import { wrapSeedForVault } from "../vault-wrap.js";
 import { b64u } from "./crypto.js";
@@ -24,7 +25,7 @@ const sha256 = (...parts: Uint8Array[]): Uint8Array => {
 };
 
 export const vaultEnrol: KeyRoute = {
-  fields: ["vaultOrigin", "kemPublicKey", "devicePublicKey", "nonce"],
+  fields: ["vaultOrigin", "kemPublicKey", "devicePublicKey", "nonce", "otherCards"],
   async run(ctx, b) {
     const vaultOrigin = reqString(b, "vaultOrigin", 200);
     if (!(ctx.vaultOrigins ?? []).includes(vaultOrigin)) {
@@ -36,6 +37,11 @@ export const vaultEnrol: KeyRoute = {
     const kemPublicKey = reqBytes(b, "kemPublicKey", 1568);
     const devicePublicKey = reqBytes(b, "devicePublicKey", 2592);
     const nonce = reqBytes(b, "nonce", 32);
+    // the account's other current device cards, so the signed list names every device and not only this vault
+    const otherRaw = b.otherCards ?? [];
+    if (!Array.isArray(otherRaw) || otherRaw.length > 63) {
+      throw new SignerError("BAD_PARAMS", "otherCards must be a list of at most 63 device cards");
+    }
     let host: string;
     try {
       host = new URL(vaultOrigin).host;
@@ -67,6 +73,36 @@ export const vaultEnrol: KeyRoute = {
       // the device id is the vault key's own: enrolling the same vault again names the same device
       const deviceId = sha256(te("liro/vault/device-id/1"), devicePublicKey).slice(0, 16);
       const seq = BigInt((await ctx.ks.counter("cardSeq")) + 1);
+      const lastList = BigInt(await ctx.ks.counter("deviceListSeq"));
+      const listSeq = lastList + 1n;
+      // A receipt is accepted only through a card the account signed AND a device list the account signed that names it
+      // (verifyReceipt), so enrolment signs both under this one confirmation. A device has ONE card on a list: this vault's
+      // older card is replaced, and cards that have run out are dropped. The others are checked now, before anyone is asked.
+      const nowT = BigInt(Math.floor(ctx.now().getTime() / 1000));
+      const deviceIdHex = Buffer.from(deviceId).toString("hex");
+      const decodeCard = (bytes: Uint8Array): v2.DeviceCard => {
+        try {
+          return v2.decodeDeviceCard(bytes);
+        } catch {
+          throw new SignerError("CARD_INVALID", "a card in otherCards does not decode");
+        }
+      };
+      const others = otherRaw
+        .map((c) => reqBytes({ card: c }, "card"))
+        .filter((bytes) => {
+          const c = decodeCard(bytes);
+          return Buffer.from(c.deviceId).toString("hex") !== deviceIdHex && c.expiresAt >= nowT;
+        });
+      prepareDeviceList(ctx.id, { cards: others, seq: listSeq, lastSeq: lastList }, ctx.now());
+      const otherLines = others.map((bytes) => {
+        const c = decodeCard(bytes);
+        const names = [
+          c.caps & v2.CAPS.chat ? "chat" : "",
+          c.caps & v2.CAPS.receipts ? "receipts" : "",
+          c.caps & v2.CAPS.signManifest ? "SIGN DOCUMENTS AS YOU" : "",
+        ].filter(Boolean);
+        return `  also listed: ${Buffer.from(c.deviceId).toString("hex")}${c.displayName ? ` (${escapeControl(c.displayName)})` : ""}: ${names.join(", ")}`;
+      });
       const prepared = prepareDevice(
         ctx.id,
         {
@@ -94,10 +130,18 @@ export const vaultEnrol: KeyRoute = {
           `valid until   ${new Date(Number(expiresAt) * 1000).toISOString()}  (the vault deletes the seed at that time; it cannot be forced to)`,
           `this lets the vault at ${escapeControl(vaultOrigin)} open documents sealed to your current key on this device; it cannot sign as you; its compromise reads every document sealed to this key`,
           ...prepared.summary,
+          `device list ${listSeq} (signed with it) names ${others.length + 1} device${others.length === 0 ? "" : "s"}: this vault${others.length ? " and" : ""}`,
+          ...otherLines,
         ],
       });
-      await ctx.ks.advanceCounter("cardSeq", Number(seq)); // saved BEFORE the signature leaves
+      await ctx.ks.advanceCounter("cardSeq", Number(seq)); // both numbers are saved BEFORE any signature leaves
+      await ctx.ks.advanceCounter("deviceListSeq", Number(listSeq));
       const card = prepared.sign();
+      const list = prepareDeviceList(
+        ctx.id,
+        { cards: [...others, card.bytes], seq: listSeq, lastSeq: lastList },
+        ctx.now(),
+      ).sign();
       const wrapped = wrapSeedForVault(seed, {
         nonce,
         account: ctx.id.address,
@@ -109,6 +153,8 @@ export const vaultEnrol: KeyRoute = {
         wrappedSeed: b64u(wrapped),
         deviceCard: b64u(card.bytes),
         cardHash: card.hash,
+        deviceList: b64u(list.bytes),
+        listSeq: listSeq.toString(),
         sealKeyHash: Buffer.from(sealKeyHash).toString("hex"),
         expiresAt: expiresAt.toString(),
       };

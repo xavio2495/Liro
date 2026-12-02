@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { v2 } from "@liro/envelope";
+import { mldsa87 } from "@qorechain/pqc";
 import { sealKeysFromSeed } from "@qorechain/qoreseal";
 import { generateMnemonic } from "@qorechain/sdk";
 import { afterAll, describe, expect, it } from "vitest";
@@ -82,10 +83,12 @@ function ctxFor(
 /** what the vault holds: its enrolment key pair and its device key */
 const vaultKeys = () => {
   const kem = sealKeysFromSeed(rnd(32));
+  const device = mldsa87.keygen();
   return {
     kemPublicKey: kem.mlkemPublicKey,
     kemSecretKey: kem.mlkemSecretKey,
-    devicePublicKey: rnd(2592),
+    devicePublicKey: device.publicKey,
+    deviceSecretKey: device.secretKey,
   };
 };
 const body = (v: ReturnType<typeof vaultKeys>, nonce = rnd(32), vaultOrigin = ORIGIN) => ({
@@ -204,7 +207,13 @@ describe("vault/enrol", () => {
     expect(await code(vaultEnrol.run(ctx, { ...body(v), nonce: b64u(rnd(16)) }))).toBe(
       "BAD_PARAMS",
     );
-    expect(vaultEnrol.fields).toEqual(["vaultOrigin", "kemPublicKey", "devicePublicKey", "nonce"]);
+    expect(vaultEnrol.fields).toEqual([
+      "vaultOrigin",
+      "kemPublicKey",
+      "devicePublicKey",
+      "nonce",
+      "otherCards",
+    ]);
   });
 });
 
@@ -280,5 +289,116 @@ describe("certify-device for a device without a chat key (sigAlg 0)", () => {
     expect(await code(certifyDevice.run(ctx, { ...base, capabilities: ["chat"] }))).toBe(
       "CARD_INVALID",
     );
+  });
+});
+
+describe("enrolment also signs the device list, so the vault's receipts verify", () => {
+  const T = BigInt(Math.floor(NOW.getTime() / 1000));
+  const enrol = async (
+    ks: KeystoreSession,
+    v: ReturnType<typeof vaultKeys>,
+    otherCards: string[] = [],
+  ) => {
+    const { ctx, asked } = ctxFor(ks, chainWith(ks.handle.identity().seal.mlkemPublicKey));
+    const out = (await vaultEnrol.run(ctx, { ...body(v), otherCards })) as Record<string, string>;
+    return { out, asked, ctx };
+  };
+
+  it("a receipt signed by the vault's key passes the real verifier with the card and list from the answer", async () => {
+    const ks = await keystore();
+    const v = vaultKeys();
+    const { out } = await enrol(ks, v);
+    const card = unb64u(out.deviceCard as string);
+    const list = v2.decodeDeviceList(unb64u(out.deviceList as string));
+    expect(out.listSeq).toBe("1");
+    expect(await ks.counter("deviceListSeq")).toBe(1);
+    expect(v2.verifyDeviceListSignature(ks.handle.identity().pqc.publicKey, list)).toBe(true);
+    const receipt = v2.signReceipt(v.deviceSecretKey, {
+      roomId: rnd(32),
+      docId: rnd(32),
+      contentId: rnd(16),
+      kind: v2.RECEIPT_KIND.open,
+      ts: T,
+      deviceCardHash: v2.deviceCardHash(card),
+    });
+    const verdict = v2.verifyReceipt({
+      receipt: v2.encodeReceipt(receipt),
+      card,
+      accountPublicKey: ks.handle.identity().pqc.publicKey,
+      now: T,
+      list,
+    });
+    expect(verdict.ok, verdict.ok ? "" : verdict.reason).toBe(true);
+    // without the list the verifier refuses: a card alone is not enough
+    expect(
+      v2.verifyReceipt({
+        receipt: v2.encodeReceipt(receipt),
+        card,
+        accountPublicKey: ks.handle.identity().pqc.publicKey,
+        now: T,
+      }),
+    ).toMatchObject({ ok: false, reason: "list_required" });
+  });
+
+  it("the list names the account's other current devices too; this vault's older card is replaced and expired ones are dropped", async () => {
+    const ks = await keystore();
+    const v = vaultKeys();
+    const first = await enrol(ks, v);
+    const myCard = unb64u(first.out.deviceCard as string);
+    // another device of the account (made the way certify-device makes it), an expired one, and this vault's older card
+    const { ctx } = ctxFor(ks, chainWith(undefined));
+    const other = (await certifyDevice.run(ctx, {
+      deviceId: b64u(rnd(16)),
+      sigAlg: 0,
+      receiptKey: b64u(rnd(2592)),
+      capabilities: ["receipts"],
+      displayName: "Phone",
+    })) as { card: string };
+    const expired = (await certifyDevice
+      .run(ctx, {
+        deviceId: b64u(rnd(16)),
+        sigAlg: 0,
+        receiptKey: b64u(rnd(2592)),
+        capabilities: ["receipts"],
+        expiresAt: (T - 10n).toString(),
+      })
+      .catch((e) => e)) as unknown;
+    expect(expired).toBeDefined(); // a card that is already past is refused at certification: nothing to drop here
+    const again = await enrol(ks, v, [other.card, b64u(myCard)]);
+    const list = v2.decodeDeviceList(unb64u(again.out.deviceList as string));
+    const hashes = list.cards.map((h) => Buffer.from(h).toString("hex"));
+    expect(hashes).toHaveLength(2); // Phone + the NEW card of this vault, not both vault cards
+    expect(hashes).toContain(Buffer.from(v2.deviceCardHash(unb64u(other.card))).toString("hex"));
+    expect(hashes).toContain(again.out.cardHash);
+    expect(hashes).not.toContain(first.out.cardHash);
+    expect(again.out.listSeq).toBe("2");
+    expect((again.asked[0]?.lines ?? []).join("\n")).toContain("Phone");
+    expect((again.asked[0]?.lines ?? []).join("\n")).toContain("device list 2");
+  });
+
+  it("a card of another account, a card that does not decode, or too many cards are refused before anyone is asked", async () => {
+    const ks = await keystore();
+    const stranger = await keystore();
+    const sc = ctxFor(stranger, chainWith(undefined)).ctx;
+    const foreign = (await certifyDevice.run(sc, {
+      deviceId: b64u(rnd(16)),
+      sigAlg: 0,
+      receiptKey: b64u(rnd(2592)),
+      capabilities: ["receipts"],
+    })) as { card: string };
+    const v = vaultKeys();
+    const { ctx, asked } = ctxFor(ks, chainWith(ks.handle.identity().seal.mlkemPublicKey));
+    expect(await code(vaultEnrol.run(ctx, { ...body(v), otherCards: [foreign.card] }))).toBe(
+      "CARD_INVALID",
+    );
+    expect(await code(vaultEnrol.run(ctx, { ...body(v), otherCards: [b64u(rnd(40))] }))).toBe(
+      "CARD_INVALID",
+    );
+    expect(
+      await code(vaultEnrol.run(ctx, { ...body(v), otherCards: Array(64).fill(foreign.card) })),
+    ).toBe("BAD_PARAMS");
+    expect(asked).toHaveLength(0);
+    expect(await ks.counter("cardSeq")).toBe(0);
+    expect(await ks.counter("deviceListSeq")).toBe(0);
   });
 });
