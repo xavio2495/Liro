@@ -7,7 +7,7 @@ import {ILiroRooms} from "../../../src/v2/ILiroRooms.sol";
 
 /// attestAccess is bound to the member (review finding ROOMS-1, fixed in b55a728). The member leaf is rebuilt on chain from
 /// the caller's account, so only the member can attest it. The leaf is computed HERE from the layout of
-/// SPEC-ENVELOPE-V2 §7.2 (74 bytes), not through the contract's own `memberLeaf` view.
+/// the envelope format (74 bytes), not through the contract's own `memberLeaf` view.
 contract LiroRoomsAttestTest is Test {
     LiroRooms rooms;
     address admin = address(0xAD);

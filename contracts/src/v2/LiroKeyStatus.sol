@@ -20,10 +20,12 @@ contract LiroKeyStatus is ILiroKeyStatus {
 
     mapping(address account => uint64) internal watermark; // 0
 
+    /// @notice The contract interface version, `(2, 0)`.
     function version() external pure returns (uint16 major, uint16 minor) {
         return (2, 0);
     }
 
+    /// @notice The most accounts `cardsNotBeforeMany` takes (256).
     function MAX_BATCH() external pure returns (uint256) {
         return MAX_MANY;
     }
@@ -36,10 +38,12 @@ contract LiroKeyStatus is ILiroKeyStatus {
         emit CardsNotBeforeRaised(msg.sender, t);
     }
 
+    /// @notice The watermark of `a`: cards issued before this time are void. Zero if never raised.
     function cardsNotBefore(address a) external view returns (uint64) {
         return watermark[a];
     }
 
+    /// @notice The watermarks of up to 256 accounts, in order.
     function cardsNotBeforeMany(address[] calldata a) external view returns (uint64[] memory out) {
         uint256 n = a.length;
         if (n > MAX_MANY) revert BatchTooLarge();

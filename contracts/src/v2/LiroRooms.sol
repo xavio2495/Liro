@@ -7,11 +7,16 @@ import {ILiroRooms} from "./ILiroRooms.sol";
 /// @notice Singleton for many confidential-document rooms: roles, document anchors with a per-epoch
 ///         history, revocation markers, receipt roots, and a per-room `logHead` over every event.
 /// @dev The contract stores anchors and markers, never members, uris or content. It cannot verify the
-///      ML-DSA signature of a manifest; every reader does that off chain (SPEC-CONTRACT-V2 section 8.1).
+///      ML-DSA signature of a manifest; every reader does that off chain.
 ///      It makes no external call, holds no value (nothing is payable) and has no signature recovery.
 ///
+///      WHAT IS PUBLIC. Everything here is public on chain: who anchored what and when, role changes, revocations and
+///      the per-room event log. In a room with PUBLIC_ATTESTATION, `attestAccess` publishes the member's commitment,
+///      the leaf's expiry and the caller's address, so who opened a document is public for every member who attests.
+///      Revocation records the leaf, not the person, and does not take back anything a member already decrypted.
+///
 ///      STORAGE IS A PUBLIC INTERFACE. the light client (lightproof) reads these slots with storage proofs, so the
-///      declaration order and the packing below are fixed by SPEC-CONTRACT-V2 section 5 and pinned by tests.
+///      declaration order and the packing below are fixed and pinned by tests.
 ///      All bit positions count from the least significant bit.
 ///
 ///      Room word `s1[roomId]`: admin 0..159 | flags 160..175 | docCount 176..207 | logSeq 208..255.
@@ -60,7 +65,7 @@ contract LiroRooms is ILiroRooms {
     uint256 private constant LOW_208 = (uint256(1) << 208) - 1;
     uint256 private constant LOW_176 = (uint256(1) << 176) - 1;
 
-    // ------------------------------------------------------------------ storage (section 5.7: this order is fixed)
+    // ------------------------------------------------------------------ storage (this order is fixed)
 
     mapping(bytes32 roomId => uint256) internal s1; // 0
     mapping(bytes32 roomId => bytes32) internal head; // 1
@@ -92,22 +97,28 @@ contract LiroRooms is ILiroRooms {
 
     // ------------------------------------------------------------------ constants as views
 
+    /// @notice The most leaves one `revokeLeaves` call takes (256).
     function MAX_LEAVES_PER_CALL() external pure returns (uint256) {
         return 256;
     }
 
+    /// @notice The most operations one `anchorBatch` call takes (64).
     function MAX_BATCH_OPS() external pure returns (uint256) {
         return 64;
     }
 
+    /// @notice The most initial holders of each role that `createRoom` takes (16).
     function MAX_INITIAL_HOLDERS() external pure returns (uint256) {
         return 16;
     }
 
+    /// @notice Seconds within which an admin may supersede a RELAYED anchor in a room that asks for admin
+    ///         confirmation (600).
     function CONFIRM_WINDOW() external pure returns (uint64) {
         return CONFIRM_WINDOW_SECONDS;
     }
 
+    /// @notice The contract interface version, `(2, 0)`.
     function version() external pure returns (uint16 major, uint16 minor) {
         return (2, 0);
     }
@@ -151,7 +162,7 @@ contract LiroRooms is ILiroRooms {
 
     // ------------------------------------------------------------------ documents
 
-    /// @notice Anchor a manifest hash for a document. See SPEC-CONTRACT-V2 section 2.2 for the order of checks.
+    /// @notice Anchor a manifest hash for a document. The order of checks is described on `_anchor`.
     function anchor(AnchorOp calldata op) external {
         _anchor(op);
     }
@@ -166,6 +177,11 @@ contract LiroRooms is ILiroRooms {
         }
     }
 
+    /// @dev One anchor, in this order: the room exists and is neither migrated nor paused; the caller may anchor
+    /// (UPLOADER or RELAYER, or the admin or a guardian for a supersede in a room that asks for admin confirmation);
+    /// the fields are well formed; then the document-specific rules: epoch 0 registers a new document under
+    /// `docId = keccak256(DOC_ID_DOMAIN, roomId, manifestHash)`; epoch >= 1 compare-and-swaps on `prevManifestHash`;
+    /// re-anchoring the same manifest is `NoChange`; a retired document refuses everything.
     function _anchor(AnchorOp calldata op) internal {
         bytes32 roomId = op.roomId;
         bytes32 docId = op.docId;
@@ -309,7 +325,7 @@ contract LiroRooms is ILiroRooms {
     ///         depth verifies and a node inside the tree cannot pass for a leaf. A leaf whose `expiresAt` has passed,
     ///         a leaf that was revoked, a retired document, and an epoch that is not the current one are refused.
     /// @param index position of the leaf in the sorted, perfect tree; bit i says whether the sibling at level i is
-    ///        on the right. The node rule is keccak256(0x01 || left || right) (SPEC-ENVELOPE-V2).
+    ///        on the right. The node rule is keccak256(0x01 || left || right) (the envelope format).
     function attestAccess(
         bytes32 roomId,
         bytes32 docId,
@@ -346,7 +362,7 @@ contract LiroRooms is ILiroRooms {
         _commit(roomId, w, uint32(w >> 176), AccessAttested.selector, keccak256(abi.encode(roomId, docId, epoch, leaf)));
     }
 
-    /// @notice The leaf of a member in the member tree (SPEC-ENVELOPE-V2: kind 1, a member).
+    /// @notice The leaf of a member in the member tree (the envelope format: kind 1, a member).
     function memberLeaf(bytes32 commit, uint64 expiresAt, address account) public pure returns (bytes32) {
         return keccak256(abi.encodePacked(uint8(0), "liro/v2/leaf", uint8(1), commit, expiresAt, account));
     }
@@ -370,6 +386,8 @@ contract LiroRooms is ILiroRooms {
 
     // ------------------------------------------------------------------ chat (opt-in)
 
+    /// @notice Announce a chat channel of the room (opt-in: the room needs CHAT_EVENTS). UPLOADER or GRANTOR only.
+    /// `commitment` is opaque to the contract.
     function openChannel(bytes32 roomId, bytes32 channelId, bytes32 commitment) external {
         uint256 w = _chatGate(roomId);
         if (channelId == 0 || commitment == 0) revert EmptyField();
@@ -379,6 +397,8 @@ contract LiroRooms is ILiroRooms {
         );
     }
 
+    /// @notice Anchor the Merkle root of a channel's transcript with its message count (CHAT_EVENTS rooms; UPLOADER or
+    /// GRANTOR). The messages themselves never reach the chain.
     function anchorTranscript(bytes32 roomId, bytes32 channelId, bytes32 root, uint32 count) external {
         uint256 w = _chatGate(roomId);
         if (channelId == 0 || root == 0 || count == 0) revert EmptyField();
@@ -529,6 +549,8 @@ contract LiroRooms is ILiroRooms {
         _setCompromised(p.roomId, w, address(uint160(p.data)), uint64(rec), address(uint160(rec >> 64)));
     }
 
+    /// @dev Record `since` for `account` if it is earlier than the date already recorded. `caller` is whoever the event
+    /// should name: the executor for an immediate mark, the proposing admin for a timelocked one.
     function _setCompromised(bytes32 roomId, uint256 w, address account, uint64 since, address caller) private {
         uint256 r = roles[roomId][account];
         if (r == 0) revert NoChange(); // the account never held a role here
@@ -545,6 +567,8 @@ contract LiroRooms is ILiroRooms {
         );
     }
 
+    /// @notice Start a hand-over of the admin role to `next`. It becomes effective only when `next` calls `acceptAdmin`
+    /// after the room's delay; the current admin can withdraw it with `cancelAdminChange` until then.
     function proposeAdmin(bytes32 roomId, address next) external {
         uint256 w = s1[roomId];
         address adminAddr = address(uint160(w));
@@ -576,6 +600,9 @@ contract LiroRooms is ILiroRooms {
         );
     }
 
+    /// @notice Complete a proposed admin hand-over. Only the proposed admin, and only after the room's delay.
+    /// Proposals made by the previous admin (role changes, compromise dates, a migration) stay pending; the new admin
+    /// cancels the ones it does not want.
     function acceptAdmin(bytes32 roomId) external {
         uint256 w = s1[roomId];
         if (address(uint160(w)) == address(0)) revert UnknownRoom();
@@ -589,6 +616,8 @@ contract LiroRooms is ILiroRooms {
         _commit(roomId, w, uint32(w >> 176), AdminAccepted.selector, keccak256(abi.encode(roomId, msg.sender)));
     }
 
+    /// @notice Freeze the room's writes (admin or guardian). Revocations, retirement, removal of roles, cancellations
+    /// and `unpause` keep working while paused.
     function pause(bytes32 roomId) external {
         uint256 w = s1[roomId];
         address adminAddr = address(uint160(w));
@@ -600,6 +629,7 @@ contract LiroRooms is ILiroRooms {
         _commit(roomId, w, uint32(w >> 176), Paused.selector, keccak256(abi.encode(roomId)));
     }
 
+    /// @notice Lift a pause. Admin only.
     function unpause(bytes32 roomId) external {
         uint256 w = s1[roomId];
         address adminAddr = address(uint160(w));
@@ -611,6 +641,8 @@ contract LiroRooms is ILiroRooms {
         _commit(roomId, w, uint32(w >> 176), Unpaused.selector, keccak256(abi.encode(roomId)));
     }
 
+    /// @notice Propose to move the room to `newRoomId` on `newContract` (which must hold code). Admin only. It runs
+    /// `executeMigration` after the room's delay. A newer proposal replaces an older one and restarts the delay.
     function proposeMigration(bytes32 roomId, address newContract, bytes32 newRoomId) external {
         uint256 w = s1[roomId];
         address adminAddr = address(uint160(w));
@@ -650,6 +682,9 @@ contract LiroRooms is ILiroRooms {
         );
     }
 
+    /// @notice Finish a proposed migration after its delay. Admin only. It is one-way: the room becomes read-only here
+    /// and `getRoom` reports where it moved. Readers should follow the pointer only if they have pinned the code of
+    /// `newContract`.
     function executeMigration(bytes32 roomId) external {
         uint256 w = s1[roomId];
         address adminAddr = address(uint160(w));
@@ -669,6 +704,7 @@ contract LiroRooms is ILiroRooms {
 
     // ------------------------------------------------------------------ views
 
+    /// @notice The room's admin, delay in seconds, flags, and where it migrated to (zero until it does).
     function getRoom(bytes32 roomId)
         external
         view
@@ -685,6 +721,7 @@ contract LiroRooms is ILiroRooms {
         }
     }
 
+    /// @notice The role bits of an account in a room (UPLOADER 1, GRANTOR 2, GUARDIAN 4, RELAYER 8).
     function roleOf(bytes32 roomId, address a) external view returns (uint8) {
         return _role(roomId, a);
     }
@@ -702,6 +739,9 @@ contract LiroRooms is ILiroRooms {
         return (uint8(r), uint64(r >> 8), uint64(r >> 72), uint64(r >> 136), (r & REGRANTED) != 0);
     }
 
+    /// @notice The current anchor of a document: manifest hash, epoch, format version, status byte (1 active, 2 retired,
+    /// 0x10 added when anchored by a relayer), when and in which block the current epoch was anchored, and when and
+    /// in which block the document was first registered. All zero for an unknown document.
     function getDocument(bytes32 roomId, bytes32 docId)
         external
         view
@@ -760,6 +800,8 @@ contract LiroRooms is ILiroRooms {
         return _anchorAt(roomId, docId, epoch, docMeta[roomId][docId]);
     }
 
+    /// @notice Up to 64 consecutive epochs of a document's history from `fromEpoch`: manifest hash, time and block of
+    /// each. Unknown or future epochs read as zero.
     function anchorsPage(bytes32 roomId, bytes32 docId, uint64 fromEpoch, uint64 n)
         external
         view
@@ -780,6 +822,7 @@ contract LiroRooms is ILiroRooms {
         }
     }
 
+    /// @notice For each leaf, the time it was revoked for this document, or 0 if it was not.
     function isRevoked(bytes32 roomId, bytes32 docId, bytes32[] calldata leaves)
         external
         view
@@ -793,10 +836,12 @@ contract LiroRooms is ILiroRooms {
         }
     }
 
+    /// @notice The number of documents ever registered in a room.
     function docCount(bytes32 roomId) external view returns (uint256) {
         return uint32(s1[roomId] >> 176);
     }
 
+    /// @notice Up to 256 document ids of a room, in registration order, from `start`.
     function docsPage(bytes32 roomId, uint256 start, uint256 n) external view returns (bytes32[] memory out) {
         uint256 total = uint32(s1[roomId] >> 176);
         if (n > MAX_PAGE) n = MAX_PAGE;
@@ -808,6 +853,8 @@ contract LiroRooms is ILiroRooms {
         }
     }
 
+    /// @notice The room's event log head and the number of events folded into it. A reader that has the room's events can
+    /// recompute the head and so detect a hidden or reordered event.
     function logHeadOf(bytes32 roomId) external view returns (bytes32, uint64) {
         return (head[roomId], uint64(s1[roomId] >> 208));
     }

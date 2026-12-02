@@ -26,7 +26,7 @@ contract RoomsGasTest is RoomsBase {
         emit log_named_uint(name, g);
     }
 
-    /// the measured value must stay at or under the agreed gate (SPEC-CONTRACT-V2 section 7.1)
+    /// the measured value must stay at or under the agreed gate (the agreed gas table)
     function _gate(string memory name, uint256 max) internal {
         uint256 g = _g(name);
         assertLe(g, max, string.concat("over its gate: ", name));

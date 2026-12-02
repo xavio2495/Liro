@@ -149,6 +149,8 @@ contract LiroCouncil {
         _touch(id, p);
     }
 
+    /// @notice Add the caller's confirmation to an open proposal. A stale proposal (opened before the last threshold decrease)
+    /// is refused with `Stale`.
     function confirm(uint256 id) external onlyOwner {
         Proposal storage p = _open(id);
         if (p.createdAt <= lastLoweredAt) revert Stale();
@@ -158,6 +160,8 @@ contract LiroCouncil {
         _touch(id, p);
     }
 
+    /// @notice Take back the caller's confirmation from an open proposal. If that drops the proposal below its quorum the
+    /// quorum time is cleared.
     function revokeConfirmation(uint256 id) external onlyOwner {
         Proposal storage p = _open(id);
         if (!_isConfirmed(id, msg.sender)) revert NotConfirmed();
@@ -220,6 +224,7 @@ contract LiroCouncil {
 
     // ------------------------------------------------------------------ self-calls: membership and settings
 
+    /// @notice Add an owner. Only the council itself can call it, through an executed proposal.
     function addOwner(address owner_) external onlySelf {
         if (owner_ == address(0) || isOwner[owner_] || _owners.length >= MAX_OWNERS) revert BadOwner();
         _add(owner_);
@@ -232,6 +237,7 @@ contract LiroCouncil {
         emit OwnerRemoved(owner_);
     }
 
+    /// @notice Replace one owner with another in a single step; the new owner starts with no confirmations. Council only.
     function swapOwner(address oldOwner, address newOwner) external onlySelf {
         if (!isOwner[oldOwner] || newOwner == address(0) || isOwner[newOwner]) revert BadOwner();
         _remove(oldOwner);
@@ -239,6 +245,8 @@ contract LiroCouncil {
         _add(newOwner);
     }
 
+    /// @notice Change the number of confirmations needed. Council only. Lowering it makes every proposal created at or before
+    /// that moment stale.
     function changeThreshold(uint256 threshold_) external onlySelf {
         if (threshold_ == 0 || threshold_ > _owners.length) revert BadThreshold();
         if (threshold_ < threshold) lastLoweredAt = uint64(block.timestamp);
@@ -246,6 +254,7 @@ contract LiroCouncil {
         emit ThresholdChanged(threshold_);
     }
 
+    /// @notice Change the wait between reaching the quorum and running (at most `MAX_DELAY`). Council only.
     function changeDelay(uint64 delay_) external onlySelf {
         if (delay_ > MAX_DELAY) revert BadDelay();
         delay = delay_;
@@ -254,14 +263,17 @@ contract LiroCouncil {
 
     // ------------------------------------------------------------------ views
 
+    /// @notice The current owners.
     function getOwners() external view returns (address[] memory) {
         return _owners;
     }
 
+    /// @notice The number of current owners.
     function ownerCount() external view returns (uint256) {
         return _owners.length;
     }
 
+    /// @notice A proposal's proposer, target, call data, creation time and state; `expired` once `PROPOSAL_TTL` has passed.
     function getProposal(uint256 id)
         external
         view
@@ -289,6 +301,7 @@ contract LiroCouncil {
         );
     }
 
+    /// @notice Whether `owner_` currently confirms the proposal (a removed owner never does).
     function isConfirmed(uint256 id, address owner_) external view returns (bool) {
         return _isConfirmed(id, owner_);
     }

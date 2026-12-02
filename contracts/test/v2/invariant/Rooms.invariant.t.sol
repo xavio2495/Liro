@@ -642,7 +642,7 @@ contract RoomsInvariantTest is RoomsBase {
         }
     }
 
-    /// L2: the layout of section 5 is what is in storage
+    /// L2: the documented storage layout is what is in storage
     function invariant_layoutPin() public view {
         for (uint256 r; r < 2; ++r) {
             bytes32 room = ids[r];

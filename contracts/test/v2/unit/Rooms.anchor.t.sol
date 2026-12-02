@@ -153,7 +153,7 @@ contract RoomsAnchorTest is RoomsBase {
         _assertLogHead(room);
     }
 
-    // ---------------------------------------------------------------- the order of checks (section 2.2)
+    // ---------------------------------------------------------------- the order of checks
 
     function test_unknownRoom() public {
         ILiroRooms.AnchorOp memory op = _first(bytes32(uint256(0xbad)), bytes32(uint256(1)));
