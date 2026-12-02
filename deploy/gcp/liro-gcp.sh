@@ -423,6 +423,7 @@ do_secrets() {
 # The commit that gets built is fixed ONCE, when `up` starts (before anything is created), so a commit made while the long
 # run is going cannot change what is built. If a source hash is given (the gate's), the commit must hash to it, or nothing runs.
 pin_source() {
+  local explicit=0; [[ -n "$PIN_COMMIT" ]] && explicit=1
   local c; c="$(git -C "$ROOT" rev-parse --verify "${PIN_COMMIT:-HEAD}^{commit}" 2>/dev/null)" || { say "refused: no such commit ${PIN_COMMIT:-HEAD}; the build needs a pinned commit"; exit 1; }
   PIN_COMMIT="$c"
   local h; h="$(source_hash "$PIN_COMMIT")"
@@ -430,11 +431,19 @@ pin_source() {
     say "refused: the source at $PIN_COMMIT hashes to $h, not to the $PIN_HASH that was cleared"; exit 1
   fi
   PIN_HASH="$h"
+  # The archive is cut from the commit, never from the working tree. With an explicit --commit, other people's uncommitted work
+  # cannot get into the image, so it is only noted. Without one (HEAD by default) a changed built file is refused: the person
+  # running it would otherwise believe they were deploying what is on disk.
   local dirty; dirty="$(built_paths_dirty)"
   if [[ -n "$dirty" ]]; then
-    say "refused: files that go into the image are changed or untracked (commit or remove them, then run again):"
-    printf '%s\n' "$dirty" | head -20 | sed 's/^/    /' >&2
-    exit 1
+    if [[ $explicit == 1 ]]; then
+      say "note: not included in the image (changed or untracked in the working tree, the build uses commit $PIN_COMMIT):"
+      printf '%s\n' "$dirty" | head -20 | sed 's/^/    /'
+    else
+      say "refused: files that go into the image are changed or untracked (commit or remove them, or name a commit with --commit):"
+      printf '%s\n' "$dirty" | head -20 | sed 's/^/    /' >&2
+      exit 1
+    fi
   fi
   say "source pinned: commit $PIN_COMMIT, source hash $PIN_HASH"
 }
