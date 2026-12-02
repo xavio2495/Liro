@@ -58,6 +58,15 @@ pnpm test           # the core suites (envelope, chain readers), no Foundry need
 node packages/signer/dist/cli.js status --address qor1lgwn74jvwlqymec04gk2myzqmyl989fz84zx94   # alice, our demo account: which keys it has on chain, read-only
 ```
 
+**Check a document without trusting the gateway.** `verify-document` checks a published V2 document with no key and decrypts nothing:
+
+```bash
+node packages/signer/dist/cli.js verify-document my.envelope           # chain facts from the gateway; the report says so
+node packages/signer/dist/cli.js verify-document my.envelope --light   # each fact checked against block headers
+```
+
+With `--light` the signer reads the chain's state and checks every value against a block header that more than two thirds of the validators signed, starting from a pinned checkpoint. It proves the contract's code hash, the room, the document's record and anchor history, the uploader's role, the signer's and recipients' registered keys, the card watermark, and key-rotation transactions that are not too far behind the checkpoint (an older rotation is reported as "unverifiable", never as confirmed). The report lists each fact as proven, from the gateway, or not checked, and a failed proof, an expired checkpoint or an unanswering `--witness` is a failure (exit 1), never a quiet fall back. What it does **not** give: the validators sign with classical keys, so this is not post-quantum; events and logs are not in a header; the checkpoint itself is taken on trust (see the release checklist); and without a `--witness <rpc>` (a node you run) one public operator is the only source. `verify-envelope` is for V1 documents only.
+
 ### Path 2: the whole system on your machine (about 5 minutes, about 300 MB of memory, no docker)
 
 Everything here uses our deployed contracts on the QoreChain diana testnet, so you deploy nothing, and you need no wallet or account to read, explore and verify. Chain access is read only.
