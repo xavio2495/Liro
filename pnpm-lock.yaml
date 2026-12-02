@@ -143,6 +143,18 @@ importers:
         specifier: workspace:*
         version: link:../service-kit
 
+  services/indexer:
+    dependencies:
+      '@liro/abi':
+        specifier: workspace:*
+        version: link:../../packages/abi
+      '@liro/service-kit':
+        specifier: workspace:*
+        version: link:../service-kit
+      viem:
+        specifier: 2.58.8
+        version: 2.58.8(typescript@6.0.3)
+
   services/relay:
     dependencies:
       '@hono/node-server':
