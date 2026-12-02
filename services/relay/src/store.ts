@@ -63,6 +63,11 @@ const MIGRATIONS = [
   CREATE TRIGGER audit_no_update BEFORE UPDATE ON audit BEGIN SELECT RAISE(ABORT, 'the audit log is append-only'); END;
   CREATE TRIGGER audit_no_delete BEFORE DELETE ON audit BEGIN SELECT RAISE(ABORT, 'the audit log is append-only'); END;
   `,
+  // the mailbox a listing belongs to, so an opt-out removes it under every spelling (+tags, gmail dots)
+  `
+  ALTER TABLE email_index ADD COLUMN box TEXT;
+  CREATE INDEX email_index_box ON email_index(box);
+  `,
 ];
 
 export interface DirectoryRow {
@@ -346,12 +351,18 @@ export class RelayStore {
   }
 
   // ---- the opt-in email index (only a keyed hash of the email, never the address of the mailbox) ----
-  emailIndexPut(emailHash: string, addr: string, now: number, expiresAt: number): void {
+  emailIndexPut(
+    emailHash: string,
+    addr: string,
+    now: number,
+    expiresAt: number,
+    box: string,
+  ): void {
     this.db
       .prepare(
-        "INSERT OR REPLACE INTO email_index(email_hash, addr, updated_at, expires_at) VALUES(?,?,?,?)",
+        "INSERT OR REPLACE INTO email_index(email_hash, addr, updated_at, expires_at, box) VALUES(?,?,?,?,?)",
       )
-      .run(emailHash, addr, now, expiresAt);
+      .run(emailHash, addr, now, expiresAt, box);
   }
   emailIndexGet(emailHash: string): { addr: string; expiresAt: number } | undefined {
     const r = this.db
@@ -359,11 +370,11 @@ export class RelayStore {
       .get(emailHash) as Row | undefined;
     return r ? { addr: r.addr as string, expiresAt: r.expires_at as number } : undefined;
   }
-  emailIndexDelete(emailHash: string): boolean {
-    return (
-      Number(
-        this.db.prepare("DELETE FROM email_index WHERE email_hash = ?").run(emailHash).changes,
-      ) > 0
+  /** Removes every listing of one mailbox (whatever its spelling) and the one with this exact hash. */
+  emailIndexDelete(emailHash: string, box: string): number {
+    return Number(
+      this.db.prepare("DELETE FROM email_index WHERE email_hash = ? OR box = ?").run(emailHash, box)
+        .changes,
     );
   }
   emailIndexCount(): number {

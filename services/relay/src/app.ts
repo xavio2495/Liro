@@ -157,13 +157,16 @@ export function createRelayApp(d: RelayAppDeps): Hono {
       const emailHash = dir.emailHashOf(email);
       // the mailbox first (a wrong code spends an attempt), then the account's consent
       service.consumeCode(email, code as string);
-      return c.json({ emailHash, ...(await dir.bindEmail(address, emailHash, consent)) });
+      return c.json({
+        emailHash,
+        ...(await dir.bindEmail(address, emailHash, consent, dir.boxHashOf(email))),
+      });
     });
     // Opting out: the mailbox code alone is enough (it is the mailbox the listing is about). Answers the same whether or not it was listed.
     app.post("/v1/directory/email/withdraw", async (c) => {
       const { email, code } = parseEmailWithdraw(await readJsonBody(c.req.raw, 4096));
       service.consumeCode(email, code);
-      dir.unbindEmail(dir.emailHashOf(email));
+      dir.unbindEmail(email);
       return c.json({ withdrawn: true });
     });
     app.get("/v1/directory/by-email/:hash", (c) =>

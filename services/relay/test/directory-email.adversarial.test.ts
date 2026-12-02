@@ -187,7 +187,7 @@ describe("withdrawing from the email index", () => {
 
   // GDE-2: opting out removes the listing under the spelling that was typed. The same mailbox can be listed under other
   // spellings (a +tag, dots in a Gmail address): each is its own hash, and each stays findable after the person has withdrawn.
-  it.fails("withdrawing a mailbox removes its listings under every spelling", async () => {
+  it("withdrawing a mailbox removes its listings under every spelling", async () => {
     const h = mk();
     const alice = person();
     putCard(h, alice.address);

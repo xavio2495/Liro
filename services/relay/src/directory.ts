@@ -7,6 +7,7 @@ import { createHmac } from "node:crypto";
 import { fromBech32 } from "@cosmjs/encoding";
 import { mldsaKeyFingerprint, v2 } from "@liro/envelope";
 import { ApiError, type ClientId, type Clock, Windows } from "@liro/service-kit";
+import { canonicalMailbox } from "./service.js";
 import type { RelayStore } from "./store.js";
 
 export const MAX_DIRECTORY_BYTES = 64 * 1024;
@@ -285,11 +286,19 @@ export class Directory {
       .digest("hex");
   }
 
+  /** A second keyed hash, of the mailbox with its spelling folded (+tag, gmail dots): it ties the spellings of one mailbox together for opting out. Never served. */
+  boxHashOf(email: string): string {
+    return createHmac("sha256", `${this.o.emailSalt ?? ""}/mailbox`)
+      .update(canonicalMailbox(email.trim().toLowerCase()))
+      .digest("hex");
+  }
+
   /** Files `emailHash` under `address` once the account's own signed consent says so. The mailbox proof is the caller's. */
   async bindEmail(
     address: string,
     emailHash: string,
     consent: unknown,
+    box: string,
   ): Promise<{ expiresAt: number }> {
     assertAddress(address);
     if (!/^[0-9a-f]{64}$/.test(emailHash))
@@ -320,15 +329,13 @@ export class Directory {
     )
       throw new ApiError("UNAVAILABLE", "the email index is full", 3600);
     const expiresAt = Math.min(Number(verdict.consent.expiresAt), now + 30 * 86_400);
-    this.o.store.emailIndexPut(emailHash, address, now, expiresAt);
+    this.o.store.emailIndexPut(emailHash, address, now, expiresAt, box);
     return { expiresAt };
   }
 
   /** Removes a binding. The caller has proven the mailbox, which is what the binding was about, so no account signature is needed. */
-  unbindEmail(emailHash: string): boolean {
-    if (!/^[0-9a-f]{64}$/.test(emailHash))
-      throw bad("emailHash must be 64 lowercase hex characters");
-    return this.o.store.emailIndexDelete(emailHash);
+  unbindEmail(email: string): number {
+    return this.o.store.emailIndexDelete(this.emailHashOf(email), this.boxHashOf(email));
   }
 
   /** The card published under the address an email hash points to; the same 404 for a hash nobody opted in. */
