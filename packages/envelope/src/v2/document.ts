@@ -2,9 +2,10 @@
 // (real and dummy), the links, the roster and the signed manifest into an envelope; and open one as a member or as a link
 // holder. The order of derivation has no cycle: leaves need only commitments; the root gives docCtx; docCtx gives the wraps.
 import type { SealKeyPair, SealRecipient } from "@qorechain/qoreseal";
+import { qorToEvmAddress } from "../encoding.js";
 import { openBody, sealBody } from "./body.js";
 import { type BundleInput, decodeBundle, encodeBundle } from "./bundle.js";
-import { concat, equalCt, wipe } from "./bytes.js";
+import { concat, equalCt, fromHex, wipe } from "./bytes.js";
 import {
   dummyEntry,
   type EntryPlaintext,
@@ -52,6 +53,8 @@ import {
 import { rosterKeyCommit as rkCommit } from "./schedule.js";
 
 const rnd = (n: number) => crypto.getRandomValues(new Uint8Array(n));
+/** The 20 bytes of an account, derived from its `qor1` address (the same 20 bytes the contract sees); never supplied separately. */
+const account20Of = (address: string): Uint8Array => fromHex(qorToEvmAddress(address).slice(2));
 const ZERO32 = new Uint8Array(32);
 
 export interface RoomContext {
@@ -65,8 +68,6 @@ export interface RoomContext {
 
 export interface Recipient {
   address: string;
-  /** The 20 bytes of the account (qorToEvm of the address). */
-  account20: Uint8Array;
   recipient: SealRecipient;
   cardHash: Uint8Array;
   /** Canonical card v2 bytes, for the roster. */
@@ -124,6 +125,9 @@ const bucketFor = (n: number): number => {
 };
 
 export async function sealDocumentV2(i: SealDocumentV2Input): Promise<SealedDocumentV2> {
+  // refuse an oversized request before validating each item
+  if (i.recipients.length > 1024)
+    throw new V2Error("TOO_LARGE", "too many recipients for one document");
   const epoch = i.prior?.epoch ?? 0n;
   const dek = rnd(32);
   const bodySalt = rnd(16);
@@ -152,7 +156,7 @@ export async function sealDocumentV2(i: SealDocumentV2Input): Promise<SealedDocu
       1,
       memberCommit(salt, r.address, keyHash, r.cardHash),
       r.expiresAt,
-      r.account20,
+      account20Of(r.address),
     );
     return {
       r,
@@ -452,18 +456,19 @@ async function openWithDek(
 
 export interface OpenAsMember extends OpenCommon {
   address: string;
-  account20: Uint8Array;
   /** Active generation first. */
   generations: readonly SealKeyPair[];
   roomTagKey?: Uint8Array;
 }
 
-/** Opens as a member: entry search, then the BINDING check (my leaf, recomputed from my own data, is in the signed root). */
+/**
+ * Opens as a member: entry search, then the BINDING check (my leaf, recomputed from my own data, is in the signed root).
+ * It does NOT judge whether the membership is still valid today (`expiresAt` is evaluated at the document's `anchoredAt`
+ * by the public verifier): "opened" is never "still allowed".
+ */
 export async function openDocumentAsMember(o: OpenAsMember): Promise<OpenedDocument> {
   const { manifest: m } = checkEnvelope(o);
   for (const e of m.members) validateEntry(e.entry);
-  const sHash = signerHash(m.signer);
-  void sHash;
   const mroot = m.memberRoot;
   const dctx = makeDocCtx({
     chainId: m.chainId,
@@ -496,7 +501,7 @@ export async function openDocumentAsMember(o: OpenAsMember): Promise<OpenedDocum
     1,
     memberCommit(p.salt, o.address, keyHash, p.cardHash),
     p.expiresAt,
-    o.account20,
+    account20Of(o.address),
   );
   if (!m.leaves.some((l) => equalCt(l, myLeaf)))
     throw new V2Error(
@@ -536,9 +541,18 @@ export async function openDocumentAsMember(o: OpenAsMember): Promise<OpenedDocum
 export interface OpenViaLink extends OpenCommon {
   /** Derives the link secret for one link record, or null when this holder cannot (wrong mode, missing key or password). */
   deriveSecret: (rec: LinkRecord) => Uint8Array | null;
+  /**
+   * The public id of the link the holder was given (`#l=<linkId>` in the URL). When present, ONLY that record is tried: a
+   * hostile manifest cannot make the page grind through every password record.
+   */
+  linkId?: Uint8Array;
+  /** Without a link id: how many password records (each one an Argon2 run) are tried at most. */
+  maxPasswordAttempts?: number;
+  /** Without a link id: the total Argon2 memory, in KiB, the tried records may add up to. */
+  argonBudgetKiB?: number;
 }
 
-/** Opens as a link holder: try each link record the holder can derive a secret for; the first wrap that opens gives the DEK. */
+/** Opens as a link holder: the record named by `linkId`, or else a bounded search; the first wrap that opens gives the DEK. */
 export async function openDocumentViaLink(o: OpenViaLink): Promise<OpenedDocument> {
   const { manifest: m } = checkEnvelope(o);
   const dctx = makeDocCtx({
@@ -554,7 +568,20 @@ export async function openDocumentViaLink(o: OpenViaLink): Promise<OpenedDocumen
     privacyMode: m.privacyMode,
     prevManifestHash: m.prevManifestHash,
   });
-  for (const rec of m.links) {
+  const candidates = o.linkId
+    ? m.links.filter((r) => equalCt(r.linkId, o.linkId as Uint8Array))
+    : m.links;
+  let passwordTries = 0;
+  let memory = 0;
+  const maxTries = o.maxPasswordAttempts ?? 4;
+  const budget = o.argonBudgetKiB ?? 128 * 1024;
+  for (const rec of candidates) {
+    if (rec.argon2 && !o.linkId) {
+      // each password record costs an Argon2 run: cap the count and the summed memory before spending any of it
+      if (passwordTries >= maxTries || memory + rec.argon2.mKiB > budget) continue;
+      passwordTries++;
+      memory += rec.argon2.mKiB;
+    }
     const s = o.deriveSecret(rec);
     if (!s) continue;
     let dek: Uint8Array;

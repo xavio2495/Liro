@@ -167,6 +167,37 @@ describe("the decoder refuses what the specification forbids", () => {
   });
 });
 
+describe("impossible roster combinations are refused by the decoder", () => {
+  it("a hidden roster with a clear sidecar, an open roster with a sealed one, and a key commitment without a sealed roster", () => {
+    const hidden = build({ privacy: 1 });
+    expect(
+      code(() =>
+        decodeManifest(encodeManifest({ ...hidden, roster: { ...hidden.roster, kind: 1 } })),
+      ),
+    ).toBe("MALFORMED");
+    const open = build({ privacy: 0 });
+    expect(
+      code(() =>
+        decodeManifest(
+          encodeManifest({
+            ...open,
+            roster: { ...open.roster, kind: 2 },
+            rosterKeyCommit: rnd(32),
+          }),
+        ),
+      ),
+    ).toBe("MALFORMED");
+    expect(
+      code(() =>
+        decodeManifest(encodeManifest({ ...hidden, rosterKeyCommit: new Uint8Array(32) })),
+      ),
+    ).toBe("MALFORMED");
+    expect(code(() => decodeManifest(encodeManifest({ ...open, rosterKeyCommit: rnd(32) })))).toBe(
+      "MALFORMED",
+    );
+  });
+});
+
 describe("hedged signing (SEC-09)", () => {
   it("two signatures of one manifest differ, both verify, and a changed manifest does not", () => {
     const kp = mldsa87.keygen();

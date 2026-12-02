@@ -1,5 +1,6 @@
 import { mldsa87 } from "@qorechain/pqc";
 import { generateSealKeys, recipientOf } from "@qorechain/qoreseal";
+import { addressFromBytes } from "@qorechain/qoresign";
 import { describe, expect, it } from "vitest";
 import { deriveLinkSecretTestProfile } from "../src/testing.js";
 import { toHex } from "../src/v2/bytes.js";
@@ -53,13 +54,12 @@ const code = async (f: () => Promise<unknown>) => {
   }
 };
 
-function member(i: number) {
+function member(_i: number) {
   const keys = generateSealKeys();
-  const address = `qor1${String(i).repeat(38)}`;
   const account20 = rnd(20);
+  const address = addressFromBytes(account20).bech32;
   const r: Recipient = {
     address,
-    account20,
     recipient: recipientOf(keys),
     cardHash: rnd(32),
     cardBytes: rnd(80),
@@ -109,7 +109,6 @@ describe("hidden roster: members and links", () => {
     const opened = await openDocumentAsMember({
       ...common(sealed),
       address: alice.address,
-      account20: alice.account20,
       generations: [alice.keys],
     });
     expect(text(opened)).toEqual(["%PDF demo", "hello"]);
@@ -133,7 +132,6 @@ describe("hidden roster: members and links", () => {
         openDocumentAsMember({
           ...common(sealed),
           address: carol.address,
-          account20: carol.account20,
           generations: [carol.keys],
         }),
       ),
@@ -143,32 +141,10 @@ describe("hidden roster: members and links", () => {
         openDocumentAsMember({
           ...common(sealed),
           address: bob.address,
-          account20: alice.account20,
           generations: [alice.keys],
         }),
       ),
     ).toBe("MEMBER_BINDING_FAILED");
-  });
-
-  it("a member whose account differs from the one in the signed leaf is refused (the leaf binds the account)", async () => {
-    const sealed = await sealDocumentV2({
-      ctx,
-      signer,
-      privacy: 1,
-      bundle,
-      recipients: [alice.r],
-      bodyUris: [],
-    });
-    expect(
-      await code(() =>
-        openDocumentAsMember({
-          ...common(sealed),
-          address: alice.address,
-          account20: rnd(20),
-          generations: [alice.keys],
-        }),
-      ),
-    ).toBe("LEAF_NOT_IN_ROOT");
   });
 
   it("link holders: a key link and a password link open it; they get the files but never the roster; a wrong key or password fails", async () => {
@@ -249,7 +225,6 @@ describe("hidden roster: members and links", () => {
         ...common(sealed),
         ...over,
         address: alice.address,
-        account20: alice.account20,
         generations: [alice.keys],
       });
     expect(await code(() => open({ expected: { ...ctx, chainId: "qorechain-vladi" } }))).toBe(
@@ -290,7 +265,6 @@ describe("hidden roster: members and links", () => {
           ...common(sealed),
           bodyChunks: bad,
           address: alice.address,
-          account20: alice.account20,
           generations: [alice.keys],
         }),
       ),
@@ -301,7 +275,6 @@ describe("hidden roster: members and links", () => {
           ...common(sealed),
           bodyChunks: [],
           address: alice.address,
-          account20: alice.account20,
           generations: [alice.keys],
         }),
       ),
@@ -325,7 +298,6 @@ describe("hidden roster: members and links", () => {
     const opened = await openDocumentAsMember({
       ...common(sealed),
       address: alice.address,
-      account20: alice.account20,
       generations: [alice.keys],
     });
     expect(opened.files[0]?.data.length).toBe(2_500_000);
@@ -407,7 +379,6 @@ describe("seal-time guarantees", () => {
     const opened = await openDocumentAsMember({
       ...common(s),
       address: bob.address,
-      account20: bob.account20,
       generations: [bob.keys],
     });
     expect(text(opened)).toEqual(["%PDF demo", "hello"]);
@@ -445,7 +416,6 @@ describe("seal-time guarantees", () => {
         await openDocumentAsMember({
           ...common(v1),
           address: alice.address,
-          account20: alice.account20,
           generations: [alice.keys],
         }),
       ),
@@ -453,9 +423,10 @@ describe("seal-time guarantees", () => {
   });
 
   it("more recipients than the largest bucket are refused", async () => {
-    const many = Array.from({ length: 1025 }, (_, i) => ({
-      ...member(i % 9).r,
-      address: `qor1${String(i).padStart(38, "0")}`,
+    const base = member(0).r;
+    const many = Array.from({ length: 1025 }, () => ({
+      ...base,
+      address: addressFromBytes(rnd(20)).bech32,
     }));
     expect(
       await code(() =>
@@ -463,4 +434,77 @@ describe("seal-time guarantees", () => {
       ),
     ).toBe("TOO_LARGE");
   }, 120_000);
+});
+
+describe("link holders cannot be made to grind (Argon2 budget)", () => {
+  it("with a link id only that record is tried; without one at most 4 password records, whatever the manifest holds", async () => {
+    const alice = member(1);
+    const params = { mKiB: 64, t: 2, p: 1, salt: rnd(16) };
+    const secret = rnd(32);
+    const links = Array.from(
+      { length: 256 },
+      () => ({ mode: LINK_MODE.password, secret, expiresAt: 0n, argon2: params }) as const,
+    );
+    const sealed = await sealDocumentV2({
+      ctx,
+      signer,
+      privacy: 1,
+      bundle,
+      recipients: [alice.r],
+      links,
+      bodyUris: [],
+    });
+    expect(sealed.manifest.links.length).toBe(256);
+
+    let calls = 0;
+    const none = await code(() =>
+      openDocumentViaLink({ ...common(sealed), deriveSecret: () => (calls++, rnd(32)) }),
+    );
+    expect(none).toBe("BAD_PASSWORD");
+    expect(calls).toBe(4); // not 256
+
+    calls = 0;
+    const target = sealed.manifest.links[200] as (typeof sealed.manifest.links)[number];
+    const hinted = await openDocumentViaLink({
+      ...common(sealed),
+      linkId: target.linkId,
+      deriveSecret: () => (calls++, secret),
+    });
+    expect(calls).toBe(1);
+    expect(text(hinted)).toEqual(["%PDF demo", "hello"]);
+
+    calls = 0;
+    expect(
+      await code(() =>
+        openDocumentViaLink({
+          ...common(sealed),
+          linkId: rnd(16),
+          deriveSecret: () => (calls++, secret),
+        }),
+      ),
+    ).toBe("BAD_PASSWORD");
+    expect(calls).toBe(0); // an unknown link id tries nothing
+  }, 60_000);
+
+  it("the summed Argon2 memory is capped too", async () => {
+    const alice = member(1);
+    const big = { mKiB: 100 * 1024, t: 2, p: 1, salt: rnd(16) };
+    const secret = rnd(32);
+    const sealed = await sealDocumentV2({
+      ctx,
+      signer,
+      privacy: 1,
+      bundle,
+      recipients: [alice.r],
+      links: [1, 2, 3].map(
+        () => ({ mode: LINK_MODE.password, secret, expiresAt: 0n, argon2: big }) as const,
+      ),
+      bodyUris: [],
+    });
+    let calls = 0;
+    await code(() =>
+      openDocumentViaLink({ ...common(sealed), deriveSecret: () => (calls++, rnd(32)) }),
+    );
+    expect(calls).toBe(1); // 100 MiB fits the 128 MiB budget once, a second record would not
+  });
 });

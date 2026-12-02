@@ -391,6 +391,17 @@ export function validateManifest(m: ManifestV2): void {
   }
   if (m.privacyMode === 0 && !isZero(m.rosterKeyCommit))
     throw bad("MALFORMED", "an open roster has no roster key commitment");
+  // the impossible combinations: a "hidden" document whose roster is clear (members would never learn), an open one whose
+  // roster is sealed, or a roster key commitment that does not belong to a sealed roster
+  if (m.privacyMode === 1 && m.roster.kind === 1)
+    throw bad("MALFORMED", "a hidden-roster document cannot have a clear roster");
+  if (m.privacyMode === 0 && m.roster.kind === 2)
+    throw bad("MALFORMED", "an open-roster document cannot have a sealed roster");
+  if ((m.roster.kind === 2) === isZero(m.rosterKeyCommit))
+    throw bad(
+      "MALFORMED",
+      "a roster key commitment belongs to a sealed roster, and a sealed roster needs one",
+    );
 }
 
 const padTo32 = (b: Uint8Array | undefined): Uint8Array => {
