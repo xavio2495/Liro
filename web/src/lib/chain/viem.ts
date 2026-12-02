@@ -76,6 +76,12 @@ export function viemRoomsViews(client: ReadClient, address: Hex): RoomsViews {
 				status: Number(at<number | bigint>(r, 3, 'status'))
 			};
 		},
+		async revokedAt(roomId, docId, leaves) {
+			const r = await read('isRevoked', [b32(roomId), b32(docId), leaves.map(b32)]);
+			if (!Array.isArray(r) || r.length !== leaves.length)
+				throw new Error('the contract answered isRevoked with the wrong number of entries');
+			return r.map((t) => BigInt(t as bigint));
+		},
 		async logHeadOf(roomId) {
 			const r = await read('logHeadOf', [b32(roomId)]);
 			return { head: hexToBytes(at<Hex>(r, 0, 'head')), count: at<bigint>(r, 1, 'count') };

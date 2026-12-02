@@ -45,6 +45,8 @@ export interface RoomsViews {
 	getDocument(roomId: Bytes, docId: Bytes): Promise<DocumentView>;
 	anchorAt(roomId: Bytes, docId: Bytes, epoch: bigint): Promise<AnchorView>;
 	logHeadOf(roomId: Bytes): Promise<{ head: Bytes; count: bigint }>;
+	/** When each leaf was revoked for this document (0 = not revoked): `isRevoked`. Absent on a chain model that has none. */
+	revokedAt?(roomId: Bytes, docId: Bytes, leaves: Bytes[]): Promise<bigint[]>;
 }
 
 /** What the page reads besides the room contract: the key-status contract and the account's KEM key. Each is optional. */
