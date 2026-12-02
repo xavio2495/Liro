@@ -161,7 +161,7 @@ describe("anchor queue", () => {
   });
 
   it("after a crash a submitted op is recognised as landed, or queued again, never sent blindly", async () => {
-    const { svc, tx, store } = mk();
+    const { svc, tx, store, clock } = mk();
     const q = await svc.enqueue({ n: 1 }, client());
     const q2 = await svc.enqueue({ n: 2 }, client("other"));
     store.update(q.id, { state: "submitted" });
@@ -169,7 +169,11 @@ describe("anchor queue", () => {
     tx.anchored.add(opOf(1).docId);
     await svc.drain();
     expect(svc.status(q.id).state).toBe("included");
-    expect(svc.status(q2.id).state).toBe("included"); // re-queued, then sent
+    expect(svc.status(q2.id).state).toBe("queued"); // not on chain yet: it waits a grace period first
+    expect(tx.sent).toHaveLength(0);
+    clock.advance(61);
+    await svc.drain();
+    expect(svc.status(q2.id).state).toBe("included");
     expect(tx.sent.flat().map((o) => o.docId)).toEqual([opOf(2).docId]);
   });
 
@@ -247,5 +251,35 @@ describe("anchor queue", () => {
     });
     for (let i = 0; i < 6; i++)
       await expect(svc.enqueue({}, client())).rejects.toMatchObject({ code: "UNAVAILABLE" });
+  });
+
+  it("an op whose answer was lost is checked against the chain before any resend, and not sent if it landed", async () => {
+    const { svc, tx, clock } = mk();
+    const q = await svc.enqueue({ n: 1 }, client());
+    tx.fail = new AnchorSubmitError("unavailable", "receipt timeout");
+    await svc.drain();
+    tx.fail = null;
+    tx.anchored.add(opOf(1).docId); // it landed after all
+    const sent = tx.sent.length;
+    clock.advance(700);
+    await svc.drain();
+    expect(tx.sent.length).toBe(sent);
+    expect(svc.status(q.id).state).toBe("included");
+  });
+
+  it("a chain that cannot be read means wait, not resend", async () => {
+    const { svc, tx, clock } = mk();
+    const q = await svc.enqueue({ n: 1 }, client());
+    tx.fail = new AnchorSubmitError("unavailable", "timeout");
+    await svc.drain();
+    tx.fail = null;
+    tx.isAnchored = async () => {
+      throw new Error("rpc down");
+    };
+    const sent = tx.sent.length;
+    clock.advance(700);
+    await svc.drain();
+    expect(tx.sent.length).toBe(sent);
+    expect(svc.status(q.id).state).toBe("queued");
   });
 });

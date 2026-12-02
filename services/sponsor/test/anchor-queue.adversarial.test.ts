@@ -71,7 +71,7 @@ describe("a transaction that landed while its answer was lost", () => {
   // KNOWN GAP (reported to dev-3): on "unavailable" the op goes back to the queue without asking the chain whether it
   // landed. A receipt timeout is exactly the case where it did, so the next pass sends it a second time, the contract
   // reverts it (WrongEpoch) and the sponsor pays the fee of a transaction that could only fail.
-  it.fails("is not sent a second time: the chain is asked before a retry", async () => {
+  it("is not sent a second time: the chain is asked before a retry", async () => {
     const { svc, tx, clock } = mk();
     const q = await svc.enqueue({ n: 1 }, client());
     tx.loseAnswers = 1;
@@ -92,7 +92,7 @@ describe("a transaction that landed while its answer was lost", () => {
   });
 
   it("a crash with an op in flight and a blind chain leaves it in flight, never sends it twice", async () => {
-    const { svc, tx, store } = mk();
+    const { svc, tx, store, clock } = mk();
     const q = await svc.enqueue({ n: 3 }, client());
     store.update(q.id, { state: "submitted" });
     tx.blind = true;
@@ -100,7 +100,10 @@ describe("a transaction that landed while its answer was lost", () => {
     expect(tx.submits).toHaveLength(0);
     expect(svc.status(q.id).state).toBe("submitted");
     tx.blind = false;
-    await svc.drain(); // the chain does not hold it: it goes back to the queue and is sent once
+    await svc.drain(); // the chain does not hold it yet: it waits a grace period (its first transaction may be in the mempool)
+    expect(tx.submits).toHaveLength(0);
+    clock.advance(61);
+    await svc.drain(); // then it is asked about again and sent once
     expect(tx.submits.flat()).toHaveLength(1);
     expect(svc.status(q.id).state).toBe("included");
   });

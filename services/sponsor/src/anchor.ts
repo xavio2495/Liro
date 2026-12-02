@@ -24,6 +24,8 @@ export interface AnchorSettings {
   attemptsPerHour: number;
   /** Of those, how many may fail per client per hour; a client past this is refused before the work runs. */
   failuresPerHour: number;
+  /** Seconds a recovered in-flight op waits before it may be sent again (its first transaction may still be in the mempool). */
+  recoveryGraceSeconds: number;
 }
 
 export const DEFAULT_ANCHOR_SETTINGS: AnchorSettings = {
@@ -35,6 +37,7 @@ export const DEFAULT_ANCHOR_SETTINGS: AnchorSettings = {
   perClientPerDay: 200,
   attemptsPerHour: 120,
   failuresPerHour: 20,
+  recoveryGraceSeconds: 60,
 };
 
 /** The checks that need no user key: the manifest's signature, the uploader's role, epoch order, voucher or PoW. */
@@ -216,12 +219,44 @@ export class AnchorService {
           continue; // cannot tell now: leave it for the next pass, never send it twice blindly
         }
         if (landed) this.markIncluded(r, null, null, tally);
-        else store.update(r.id, { state: "queued", nextAt: clock.now() });
+        else {
+          // not on chain YET: its transaction may still be waiting in the mempool, so wait a few blocks, and ask the
+          // chain again before it is sent (attempts > 0 marks it as "may already have been sent")
+          store.update(r.id, {
+            state: "queued",
+            attempts: r.attempts + 1,
+            nextAt: clock.now() + this.s.recoveryGraceSeconds,
+          });
+        }
       }
       for (;;) {
         const now = clock.now();
-        const batch = this.takeBatch(store.due(now, this.s.maxBatch));
-        if (batch.length === 0) break;
+        const due = store.due(now, this.s.maxBatch);
+        if (due.length === 0) break;
+        const startedIncluded = tally.included;
+        // A row that was tried before may have landed although the answer was lost (a receipt timeout): ask the chain
+        // first, so it is never sent twice (the second would revert and cost its fee). A chain that cannot be read
+        // means wait, not send.
+        const fresh: AnchorRow[] = [];
+        for (const r of due) {
+          if (r.attempts === 0) {
+            fresh.push(r);
+            continue;
+          }
+          try {
+            if (await tx.isAnchored(r.op)) this.markIncluded(r, null, null, tally);
+            else fresh.push(r);
+          } catch {
+            store.update(r.id, { nextAt: now + 30 });
+            tally.retried++;
+          }
+        }
+        const batch = this.takeBatch(fresh);
+        if (batch.length === 0) {
+          // nothing left to send from this look: go round again only if rows were settled (more may be due), never if the chain is blind
+          if (tally.retried === 0 && tally.included > startedIncluded) continue;
+          break;
+        }
         const before = tally.included + tally.failed + tally.retried;
         await this.sendGroup(batch, tally);
         if (tally.included + tally.failed + tally.retried === before) break;
@@ -300,7 +335,7 @@ export class AnchorService {
           store.update(r.id, {
             state: "queued",
             attempts,
-            nextAt: now + Math.min(600, 5 * 2 ** Math.min(attempts, 7)),
+            nextAt: now + Math.min(600, 30 * 2 ** Math.min(attempts - 1, 5)),
           });
           tally.retried++;
         }
