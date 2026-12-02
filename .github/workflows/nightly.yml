@@ -70,3 +70,21 @@ jobs:
             --body demo-room/*.body --cards cards --max-age-days 365
       - name: registry reads still work (keys of a demo persona)
         run: node packages/signer/dist/cli.js status --address qor1lgwn74jvwlqymec04gk2myzqmyl989fz84zx94
+
+  statistical:
+    name: statistical tests at full size (dummy versus real entries)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "24"
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: no bit position separates 10,000 real entries from 10,000 dummies (SPEC-ENVELOPE-V2 7.3)
+        env:
+          DISTINGUISHER_N: "10000"
+        run: pnpm exec vitest run packages/envelope/test/dummy-distinguisher.test.ts packages/envelope/test/v2-entries.test.ts --maxWorkers=1
