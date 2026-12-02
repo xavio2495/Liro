@@ -355,9 +355,15 @@ importers:
 
   web-vault:
     dependencies:
+      '@liro/abi':
+        specifier: workspace:*
+        version: link:../packages/abi
       '@liro/envelope':
         specifier: workspace:*
         version: link:../packages/envelope
+      viem:
+        specifier: ^2.21.0
+        version: 2.58.8(typescript@6.0.3)
     devDependencies:
       '@noble/hashes':
         specifier: 2.4.0

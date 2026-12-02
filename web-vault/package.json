@@ -17,7 +17,9 @@
 		"format": "prettier --write ."
 	},
 	"dependencies": {
-		"@liro/envelope": "workspace:*"
+		"@liro/abi": "workspace:*",
+		"@liro/envelope": "workspace:*",
+		"viem": "^2.21.0"
 	},
 	"devDependencies": {
 		"@noble/hashes": "2.4.0",

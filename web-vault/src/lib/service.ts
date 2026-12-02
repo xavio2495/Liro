@@ -18,7 +18,11 @@ export interface ServiceDeps {
 	chain(): Promise<ChainCtx>;
 	approve(a: Approval): Promise<boolean>;
 	now(): number;
+	/** Something the person should see in the vault's own window that is not a question (the code to compare with the signer). */
+	notice?(n: Notice): void;
 }
+
+export type Notice = { kind: 'fingerprint'; value: string };
 
 /** What goes back over the channel. Errors carry a stable code and one plain sentence, never a stack. */
 export type VaultResponse =
@@ -65,6 +69,7 @@ export class VaultService {
 					)
 						return fail('DECLINED', 'you declined');
 					const r = await vault.beginEnrol();
+					this.d.notice?.({ kind: 'fingerprint', value: r.fingerprint });
 					return { ok: true, type: req.type, result: r };
 				}
 				case 'enrol-finish': {
