@@ -181,6 +181,8 @@ export const shareCopy = {
 
 /** Behind "Show proof" only: the technical names are allowed here. */
 export const proofCopy = {
+	demoWorld:
+		'Checked against the demonstration world in this browser tab, not against the live chain.',
 	table: 'The public checks, in order',
 	block: 'Recorded in block',
 	contract: 'Room contract',

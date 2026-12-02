@@ -2,7 +2,7 @@
 // deployed, this is a set of in-memory test doubles, and the pages say so on screen (DemoBanner). Switching to the real
 // ones is this file only: `USING_MOCK` becomes false and the three factories below return the real implementations.
 import { getVault } from './vault/session.ts';
-import { policyFetch, profileFromEnv } from '@liro/envelope';
+import { policyFetch, profileFromEnv, v2 } from '@liro/envelope';
 import { type GatewayClient, httpGateway, mockGateway } from '@liro/gateway-client';
 import { mockDocSource } from './download/mockSource.ts';
 import type { DocSource } from './download/model.ts';
@@ -238,6 +238,23 @@ export function relayBase(): string | null {
 export function getRelay(): RelayClient {
 	relay ??= env.VITE_LIRO_RELAY ? httpRelay(env.VITE_LIRO_RELAY) : mockRelay();
 	return relay;
+}
+
+/**
+ * The context for one dropped version-2 file. A file made by this tab's demo names the demo's contract and is checked against the
+ * demo world, and the page must say so. Every other file is checked against the live chain (contract and network verified first);
+ * only a build with no deployment falls back to the demo world, where a real file does not pass.
+ */
+export async function getVerifyContextFor(
+	envelope: Uint8Array,
+	deps: { live?: () => LiveChain | null; demoContext?: () => VerifyContextV2 } = {}
+): Promise<{ ctx: VerifyContextV2; demo: boolean }> {
+	const demoContext = (deps.demoContext ?? getVerifyContext)();
+	const m = v2.decodeManifest(v2.decodeEnvelopeV2(envelope).manifestBytes);
+	if (v2.equalCt(m.contract, demoContext.contract.address)) return { ctx: demoContext, demo: true };
+	const live = (deps.live ?? liveChain)();
+	if (!live) return { ctx: demoContext, demo: true };
+	return { ctx: await live.verifyContext(), demo: false };
 }
 
 /** What the Verify page checks a version-2 file against: the demo world until the room contract is deployed. */

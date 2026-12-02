@@ -3,7 +3,8 @@
 	import ScrollRegion from '#lib/components/ScrollRegion.svelte';
 	import { isDefaultContract, CONFIG } from '#lib/room/config.ts';
 	import { verifyInWorker } from '#lib/room/verify-client.ts';
-	import { getVerifyContext } from '#lib/services.ts';
+	import { getVerifyContextFor } from '#lib/services.ts';
+	import { proofCopy } from '#lib/copy/strings.ts';
 	import { plainVerdictV2, readV2Drop, runV2, sniff, type V2Result } from '#lib/verify/v2page.ts';
 	import {
 		type Dropped,
@@ -22,6 +23,7 @@
 	let picker: HTMLInputElement | undefined = $state();
 	let v2res = $state<V2Result | null>(null);
 	let v2name = $state('');
+	let v2demo = $state(false);
 
 	const isDefault = isDefaultContract(CONFIG.contract);
 	const verdict = $derived(report ? plainVerdict(report) : null);
@@ -40,10 +42,10 @@
 			try {
 				const file = list[first] as File;
 				v2name = file.name;
-				v2res = await runV2(
-					await readV2Drop(file, kinds[first] as 'pack' | 'envelope'),
-					getVerifyContext()
-				);
+				const drop = await readV2Drop(file, kinds[first] as 'pack' | 'envelope');
+				const where = await getVerifyContextFor(drop.envelope);
+				v2demo = where.demo;
+				v2res = await runV2(drop, where.ctx);
 				dropped = null;
 			} catch (e) {
 				error = e instanceof Error ? e.message : String(e);
@@ -193,6 +195,9 @@
 		<h2 id="verdict2">
 			<span class="badge {verdict2.cls}">{verdict2.headline.toUpperCase()}</span>
 		</h2>
+		{#if v2demo}
+			<p role="note"><strong>{proofCopy.demoWorld}</strong></p>
+		{/if}
 		{#each verdict2.lines as line (line)}
 			<p>{line}</p>
 		{/each}
