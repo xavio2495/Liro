@@ -30,15 +30,30 @@ export async function sealFileIndex(i: {
 }): Promise<SealedFileIndex> {
   const s = fileIndexSchedule(i.dek, i.bodyCtx);
   try {
-    const sealed = await sealStream(
-      fileIndexPlain(i.prefix),
-      { encKey: s.encKey, noncePrefix: s.noncePrefix, bodyCtx: i.bodyCtx },
-      i.chunkSize,
-    );
-    return { ...sealed, sizePadded: sealed.chunks.reduce((n, c) => n + c.length, 0) };
+    return await sealFileIndexWithKeys({
+      keys: s,
+      bodyCtx: i.bodyCtx,
+      prefix: i.prefix,
+      ...(i.chunkSize !== undefined ? { chunkSize: i.chunkSize } : {}),
+    });
   } finally {
     wipe(s.encKey, s.noncePrefix);
   }
+}
+
+/** `sealFileIndex` for a holder of the index's key schedule (a page, with keys from the local signer). */
+export async function sealFileIndexWithKeys(i: {
+  keys: { encKey: Uint8Array; noncePrefix: Uint8Array };
+  bodyCtx: Uint8Array;
+  prefix: Uint8Array;
+  chunkSize?: number;
+}): Promise<SealedFileIndex> {
+  const sealed = await sealStream(
+    fileIndexPlain(i.prefix),
+    { encKey: i.keys.encKey, noncePrefix: i.keys.noncePrefix, bodyCtx: i.bodyCtx },
+    i.chunkSize,
+  );
+  return { ...sealed, sizePadded: sealed.chunks.reduce((n, c) => n + c.length, 0) };
 }
 
 export interface OpenedFileIndex {

@@ -18,8 +18,12 @@ export { R, W } from "./codec.js";
 export { equalCt, fromHex, keccak256, kmac, toHex, wipe } from "./crypto.js";
 export {
   type BodySink,
+  beginSeal,
   chunksOfFile,
   type FileList,
+  type FinishedSeal,
+  type FinishSealInput,
+  finishSeal,
   type LinkSpec,
   type OpenedDocument,
   type OpenedThumbs,
@@ -36,18 +40,23 @@ export {
   openThumbnailsViaLink,
   openThumbnailsWithKeys,
   type PageKeys,
+  type PageSealKeys,
   type Recipient,
   type RoomContext,
   type SealDocumentStreamingInput,
   type SealedDocumentV2,
+  type SealState,
   type StreamBundle,
   type StreamFile,
+  sealBundleWithKeys,
   sealDocumentV2,
   sealDocumentV2Streaming,
   type UnwrapInput,
   type UnwrappedForPage,
   unwrapForPage,
   wipePageKeys,
+  wipePageSealKeys,
+  wipeSealState,
 } from "./document.js";
 export {
   decodeEntryPlaintext,
@@ -78,6 +87,7 @@ export {
 } from "./envelope.js";
 export { type DecodedEnvelope, decodeAnyEnvelope } from "./envelopeAny.js";
 export { isV2Error, V2_ERROR_CODES, V2Error, type V2ErrorCode } from "./errors.js";
+export { sealFileIndexWithKeys } from "./fileIndex.js";
 export {
   decodeHandover,
   encodeHandover,
@@ -202,6 +212,7 @@ export {
   openThumb,
   openThumbWithKeys,
   sealThumb,
+  sealThumbWithKeys,
   THUMB_CLASSES,
   THUMB_FORMAT,
   THUMB_MAX_SIDE,

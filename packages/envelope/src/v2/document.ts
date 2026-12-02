@@ -2,6 +2,7 @@
 // (real and dummy), the links, the roster and the signed manifest into an envelope; and open one as a member or as a link
 // holder. The order of derivation has no cycle: leaves need only commitments; the root gives docCtx; docCtx gives the wraps.
 import { sha3_256 } from "@noble/hashes/sha3.js";
+import { mldsa87 } from "@qorechain/pqc";
 import type { SealKeyPair, SealRecipient } from "@qorechain/qoreseal";
 import { qorToEvmAddress } from "../encoding.js";
 import {
@@ -54,7 +55,7 @@ import {
   type SignerRef,
   signerHash,
 } from "./manifest.js";
-import { signManifest, verifyManifestSignature } from "./manifestSign.js";
+import { signedBytes, verifyManifestSignature } from "./manifestSign.js";
 import {
   compareLeaves,
   dummyCommit,
@@ -81,7 +82,7 @@ import {
   rosterSchedule,
   thumbnailSchedule,
 } from "./schedule.js";
-import { sealBodyStreaming } from "./streamSeal.js";
+import { sealBodyStreaming, sealBodyStreamingWithKeys } from "./streamSeal.js";
 import { openThumb, openThumbWithKeys, sealThumb, type Thumb } from "./thumbs.js";
 import { type VerifyInputV2, type VerifyReportV2, verifyV2 } from "./verify.js";
 
@@ -235,98 +236,205 @@ export async function sealDocumentV2Streaming(
   i: SealDocumentStreamingInput,
 ): Promise<SealedDocumentV2> {
   return sealCore(i, async (dek, ctx, salt16) => {
-    const sha3s: Uint8Array[] = [];
-    for (const f of i.bundle.files) sha3s.push(await sha3OfStream(f.stream()));
-    const plan = planBundle({
-      title: i.bundle.title,
-      message: i.bundle.message,
-      files: i.bundle.files.map((f, k) => ({
-        name: f.name,
-        mime: f.mime,
-        mtime: f.mtime,
-        size: f.size,
-        sha3: sha3s[k] as Uint8Array,
-      })),
+    const r = await sealBundleStream(i.bundle, i.onBodyChunk, i.chunkSize, async (a) => {
+      const x = await sealBodyStreaming({ dek, bodyCtx: ctx, salt16, ...a });
+      return x;
     });
-    async function* all() {
-      for (let k = 0; k < i.bundle.files.length; k++) {
-        const f = i.bundle.files[k] as StreamFile;
-        const h = sha3_256.create();
-        for await (const piece of f.stream()) {
-          h.update(piece);
-          yield piece;
-        }
-        if (!equalCt(h.digest(), sha3s[k] as Uint8Array))
-          throw new V2Error("MALFORMED", "a file changed while it was being sealed");
+    return { ...r, chunks: [] };
+  });
+}
+
+/**
+ * Hashes each file, plans the bundle, then reads the files again while a sealing function encrypts them chunk by chunk.
+ * Shared by the all-in-one seal and by the page, which seals with key schedules it was handed.
+ */
+async function sealBundleStream(
+  bundle: StreamBundle,
+  onBodyChunk: (ciphertext: Uint8Array, index: number) => void | Promise<void>,
+  chunkSize: number | undefined,
+  seal: (a: {
+    prefix: Uint8Array;
+    files: AsyncIterable<Uint8Array>;
+    dataLength: number;
+    paddedLength: number;
+    onChunk: (ciphertext: Uint8Array, index: number) => void | Promise<void>;
+    chunkSize?: number;
+  }) => Promise<{
+    chunkCount: number;
+    sizePadded: number;
+    root: Uint8Array;
+    indexHash: Uint8Array;
+    bodyCommit?: Uint8Array;
+  }>,
+) {
+  const sha3s: Uint8Array[] = [];
+  for (const f of bundle.files) sha3s.push(await sha3OfStream(f.stream()));
+  const plan = planBundle({
+    title: bundle.title,
+    message: bundle.message,
+    files: bundle.files.map((f, k) => ({
+      name: f.name,
+      mime: f.mime,
+      mtime: f.mtime,
+      size: f.size,
+      sha3: sha3s[k] as Uint8Array,
+    })),
+  });
+  async function* all() {
+    for (let k = 0; k < bundle.files.length; k++) {
+      const f = bundle.files[k] as StreamFile;
+      const h = sha3_256.create();
+      for await (const piece of f.stream()) {
+        h.update(piece);
+        yield piece;
       }
+      if (!equalCt(h.digest(), sha3s[k] as Uint8Array))
+        throw new V2Error("MALFORMED", "a file changed while it was being sealed");
     }
-    const r = await sealBodyStreaming({
-      dek,
-      bodyCtx: ctx,
-      salt16,
-      prefix: plan.prefix,
-      files: all(),
-      dataLength: Number(i.bundle.files.reduce((n, f) => n + f.size, 0n)),
-      paddedLength: plan.paddedLength,
-      onChunk: i.onBodyChunk,
-      ...(i.chunkSize !== undefined ? { chunkSize: i.chunkSize } : {}),
-    });
-    return {
+  }
+  const r = await seal({
+    prefix: plan.prefix,
+    files: all(),
+    dataLength: Number(bundle.files.reduce((n, f) => n + f.size, 0n)),
+    paddedLength: plan.paddedLength,
+    onChunk: onBodyChunk,
+    ...(chunkSize !== undefined ? { chunkSize } : {}),
+  });
+  return {
+    chunkCount: r.chunkCount,
+    sizePadded: r.sizePadded,
+    root: r.root,
+    indexHash: r.indexHash,
+    bodyCommit: r.bodyCommit ?? new Uint8Array(32),
+    prefix: plan.prefix,
+    fileCount: bundle.files.length,
+  };
+}
+
+/**
+ * The page's half of a seal: with the key schedule of a body it was handed (never the DEK), hash and encrypt the files chunk
+ * by chunk into `onBodyChunk` and return what the signer needs to finish the manifest (chunk count, size, root, index hash),
+ * plus the bundle prefix for the file index.
+ */
+export async function sealBundleWithKeys(i: {
+  keys: KeySchedule;
+  bodyCtx: Uint8Array;
+  bundle: StreamBundle;
+  onBodyChunk: (ciphertext: Uint8Array, index: number) => void | Promise<void>;
+  chunkSize?: number;
+}): Promise<{
+  body: { chunkCount: number; sizePadded: number; root: Uint8Array; indexHash: Uint8Array };
+  prefix: Uint8Array;
+  fileCount: number;
+}> {
+  const r = await sealBundleStream(i.bundle, i.onBodyChunk, i.chunkSize, (a) =>
+    sealBodyStreamingWithKeys({ keys: i.keys, bodyCtx: i.bodyCtx, ...a }),
+  );
+  return {
+    body: {
       chunkCount: r.chunkCount,
       sizePadded: r.sizePadded,
       root: r.root,
       indexHash: r.indexHash,
-      bodyCommit: r.bodyCommit,
-      chunks: [],
-      prefix: plan.prefix,
-      fileCount: i.bundle.files.length,
-    };
-  });
+    },
+    prefix: r.prefix,
+    fileCount: r.fileCount,
+  };
 }
 
-async function sealCore(
-  i: Omit<SealDocumentV2Input, "bundle">,
-  makeBody: BodyMaker,
-): Promise<SealedDocumentV2> {
-  // refuse an oversized request before validating each item
-  if (i.recipients.length > 1024)
-    throw new V2Error("TOO_LARGE", "too many recipients for one document");
-  const epoch = i.prior?.epoch ?? 0n;
-  const dek = rnd(32);
-  const bodySalt = rnd(16);
-  const rk = rnd(32);
+/** What a seal needs to remember between choosing its secrets and finishing the manifest. Plain bytes, so it can be wiped. */
+export interface SealState {
+  room: RoomContext;
+  signerRef: SignerRef;
+  privacy: 0 | 1;
+  prior?: SealDocumentV2Input["prior"];
+  chunkSize?: number;
+  epoch: bigint;
+  dek: Uint8Array;
+  rk: Uint8Array;
+  bodySalt: Uint8Array;
+  docNonce: Uint8Array;
+  contentId: Uint8Array;
+  signerHash: Uint8Array;
+  bodyCtx: Uint8Array;
+  /** False once wiped or finished: a state is used for one document, once. */
+  alive: boolean;
+}
+
+function newSealState(i: {
+  ctx: RoomContext;
+  signerRef: SignerRef;
+  privacy: 0 | 1;
+  prior?: SealDocumentV2Input["prior"];
+  chunkSize?: number;
+}): SealState {
+  const sHash = signerHash(i.signerRef);
   const docNonce = i.prior?.docNonce ?? rnd(16);
   const contentId = rnd(16);
-  const sHash = signerHash(i.signer.ref);
-  const ctx = makeBodyCtx({ ...i.ctx, docNonce, contentId, bodyAuthor: sHash });
-  const body = await makeBody(dek, ctx, bodySalt);
-  const thumbIn = [...(i.thumbnails ?? [])].sort((a, b) => a.index - b.index);
+  return {
+    room: i.ctx,
+    signerRef: i.signerRef,
+    privacy: i.privacy,
+    ...(i.prior ? { prior: i.prior } : {}),
+    ...(i.chunkSize !== undefined ? { chunkSize: i.chunkSize } : {}),
+    epoch: i.prior?.epoch ?? 0n,
+    dek: rnd(32),
+    rk: rnd(32),
+    bodySalt: rnd(16),
+    docNonce,
+    contentId,
+    signerHash: sHash,
+    bodyCtx: makeBodyCtx({ ...i.ctx, docNonce, contentId, bodyAuthor: sHash }),
+    alive: true,
+  };
+}
+
+/** Zeroes every secret in a seal state and marks it unusable. */
+export function wipeSealState(st: SealState): void {
+  wipe(st.dek, st.rk, st.bodySalt, st.docNonce, st.contentId);
+  st.alive = false;
+}
+
+interface AssembleInput {
+  body: { chunkCount: number; sizePadded: number; root: Uint8Array; indexHash: Uint8Array };
+  fileCount: number;
+  fileIndex?: { sizePadded: number; root: Uint8Array } | undefined;
+  thumbs: Array<{ index: number; sizePadded: number; root: Uint8Array }>;
+  recipients: Recipient[];
+  links?: LinkSpec[] | undefined;
+  bodyUris: string[];
+  rosterUris?: string[] | undefined;
+  sidecarUris?: string[] | undefined;
+  trailer?: TrailerItem[] | undefined;
+}
+
+/** Everything after the body and its sidecars exist: members, links, roster, manifest, signature, envelope. */
+async function assemble(
+  st: SealState,
+  a: AssembleInput,
+  signMessage: (message: Uint8Array) => Uint8Array,
+): Promise<SealedDocumentV2 & { rosterBlobOut?: SealedDocumentV2["rosterBlob"] }> {
+  if (!st.alive) throw new V2Error("INTERNAL_ERROR", "this seal was already finished or wiped");
+  if (a.recipients.length > 1024)
+    throw new V2Error("TOO_LARGE", "too many recipients for one document");
+  const { dek, rk, docNonce, epoch, bodyCtx: ctx, signerHash: sHash } = st;
+  const sched = bodySchedule(dek, ctx, st.bodySalt);
+  const bodyCommit = sched.bodyCommit.slice();
+  wipe(sched.encKey, sched.noncePrefix, sched.bodyCommit);
+
+  const thumbIn = [...a.thumbs].sort((x, y) => x.index - y.index);
   for (let k = 0; k < thumbIn.length; k++) {
     const t = thumbIn[k] as { index: number };
-    if (!Number.isInteger(t.index) || t.index < 0 || t.index >= body.fileCount)
+    if (!Number.isInteger(t.index) || t.index < 0 || t.index >= a.fileCount)
       throw new V2Error("MALFORMED", "a preview is for a file that is not in the bundle");
     if (k > 0 && (thumbIn[k - 1] as { index: number }).index === t.index)
       throw new V2Error("MALFORMED", "a file has one preview at most");
   }
-  if (thumbIn.length + (i.fileIndex ? 1 : 0) > 64)
+  if (thumbIn.length + (a.fileIndex ? 1 : 0) > 64)
     throw new V2Error("TOO_LARGE", "too many sidecars: at most 63 previews with a file index");
-  const thumbSealed = [];
-  for (const t of thumbIn)
-    thumbSealed.push({
-      index: t.index,
-      sealed: await sealThumb({ dek, bodyCtx: ctx, index: t.index, thumb: t.thumb }),
-    });
-  const fileIndex = i.fileIndex
-    ? await sealFileIndex({
-        dek,
-        bodyCtx: ctx,
-        prefix: body.prefix,
-        ...(i.chunkSize !== undefined ? { chunkSize: i.chunkSize } : {}),
-      })
-    : undefined;
 
   // leaves: members, link commitments, dummies
-  const recs = i.recipients.map((r) => {
+  const recs = a.recipients.map((r) => {
     const salt = rnd(16);
     const keyHash = memberKeyHash(
       r.recipient.mlkemPublicKey,
@@ -347,7 +455,7 @@ async function sealCore(
       known: r.roomTagKey !== undefined,
     };
   });
-  const links = (i.links ?? []).map((l) => {
+  const links = (a.links ?? []).map((l) => {
     const linkId = rnd(16);
     const fetchToken = linkFetchToken(l.secret, linkId);
     return {
@@ -357,9 +465,9 @@ async function sealCore(
       leaf: leafHash(2, linkCommit(linkId, fetchToken), l.expiresAt),
     };
   });
-  const bucket = i.privacy === 1 ? bucketFor(recs.length) : recs.length;
+  const bucket = st.privacy === 1 ? bucketFor(recs.length) : recs.length;
   const dummyMembers = Array.from({ length: bucket - recs.length }, () => ({
-    entry: dummyEntry(i.ctx.chainId),
+    entry: dummyEntry(st.room.chainId),
     leaf: leafHash(3, dummyCommit(rnd(32)), 0n),
   }));
   const real = [
@@ -374,15 +482,15 @@ async function sealCore(
   const leaves = padLeaves(real, extra);
   const memberRoot = memberRootCommitment(leaves);
 
-  const prevManifestHash = i.prior?.prevManifestHash ?? ZERO32.slice();
+  const prevManifestHash = st.prior?.prevManifestHash ?? ZERO32.slice();
   const dctx = makeDocCtx({
-    ...i.ctx,
+    ...st.room,
     docNonce,
     epoch,
     signerHash: sHash,
     memberRoot,
-    bodyCommit: body.bodyCommit,
-    privacyMode: i.privacy,
+    bodyCommit,
+    privacyMode: st.privacy,
     prevManifestHash,
   });
 
@@ -398,7 +506,7 @@ async function sealCore(
       cardHash: r.r.cardHash,
     };
     const entry = sealEntry({
-      chainId: i.ctx.chainId,
+      chainId: st.room.chainId,
       docCtx: dctx,
       address: r.r.address,
       recipient: r.r.recipient,
@@ -408,8 +516,8 @@ async function sealCore(
     members.push({
       tag,
       entry,
-      sortKey: i.privacy === 1 ? r.leaf : new TextEncoder().encode(r.r.address),
-      ...(i.privacy === 0
+      sortKey: st.privacy === 1 ? r.leaf : new TextEncoder().encode(r.r.address),
+      ...(st.privacy === 0
         ? {
             open: {
               address: r.r.address,
@@ -423,7 +531,7 @@ async function sealCore(
     });
   }
   for (const d of dummyMembers) members.push({ tag: randomTag(), entry: d.entry, sortKey: d.leaf });
-  members.sort((a, b) => cmpBytes(a.sortKey, b.sortKey));
+  members.sort((x, y) => cmpBytes(x.sortKey, y.sortKey));
 
   // links
   const linkRecords: LinkRecord[] = [];
@@ -437,7 +545,7 @@ async function sealCore(
       wrap: w.wrap,
     });
   }
-  linkRecords.sort((a, b) => compareLeaves(pad32(a.linkId), pad32(b.linkId)));
+  linkRecords.sort((x, y) => compareLeaves(pad32(x.linkId), pad32(y.linkId)));
 
   // roster
   let roster: ManifestV2["roster"] = { kind: 0, sizePadded: 0n, root: ZERO32.slice(), uris: [] };
@@ -452,16 +560,16 @@ async function sealCore(
         expiresAt: r.r.expiresAt,
         cardBytes: r.r.cardBytes,
       }))
-      .sort((a, b) => compareLeaves(a.leafHash, b.leafHash));
+      .sort((x, y) => compareLeaves(x.leafHash, y.leafHash));
     rosterRootValue = rosterRoot(records);
-    if (i.privacy === 1) {
-      const sealed = await sealRoster(records, rk, ctx, i.chunkSize);
+    if (st.privacy === 1) {
+      const sealed = await sealRoster(records, rk, ctx, st.chunkSize);
       rosterBlob = { chunks: sealed.chunks };
       roster = {
         kind: 2,
         sizePadded: BigInt(sealed.chunks.reduce((n, c) => n + c.length, 0)),
         root: sealed.root,
-        uris: i.rosterUris ?? [],
+        uris: a.rosterUris ?? [],
       };
       rosterKeyCommitValue = rkCommit(rk, ctx);
     } else {
@@ -471,52 +579,52 @@ async function sealCore(
         kind: 1,
         sizePadded: BigInt(plain.length),
         root: rosterRootValue,
-        uris: i.rosterUris ?? [],
+        uris: a.rosterUris ?? [],
       };
     }
   }
 
   const manifest: ManifestV2 = {
-    ...i.ctx,
-    evmChainId: BigInt(i.ctx.evmChainId),
-    docIdField: i.prior ? i.prior.docId : ZERO32.slice(),
+    ...st.room,
+    evmChainId: BigInt(st.room.evmChainId),
+    docIdField: st.prior ? st.prior.docId : ZERO32.slice(),
     docNonce,
     epoch,
     prevManifestHash,
-    privacyMode: i.privacy,
-    signer: i.signer.ref,
+    privacyMode: st.privacy,
+    signer: st.signerRef,
     memberRoot,
     bucket,
     leaves,
     members: members.map(({ sortKey: _k, ...m }) => m),
     links: linkRecords,
     body: {
-      contentId,
+      contentId: st.contentId,
       bodyAuthor: sHash,
-      salt: bodySalt,
-      chunkSize: i.chunkSize ?? CHUNK_SIZE,
-      chunkCount: body.chunkCount,
-      sizePadded: BigInt(body.sizePadded),
-      root: body.root,
-      indexHash: body.indexHash,
-      uris: i.bodyUris,
+      salt: st.bodySalt,
+      chunkSize: st.chunkSize ?? CHUNK_SIZE,
+      chunkCount: a.body.chunkCount,
+      sizePadded: BigInt(a.body.sizePadded),
+      root: a.body.root,
+      indexHash: a.body.indexHash,
+      uris: a.bodyUris,
     },
     sidecars: [
-      ...thumbSealed.map((t) => ({
+      ...thumbIn.map((t) => ({
         kind: 2,
         index: t.index,
-        sizePadded: BigInt(t.sealed.sizePadded),
-        root: t.sealed.root,
+        sizePadded: BigInt(t.sizePadded),
+        root: t.root,
         uris: [] as string[],
       })),
-      ...(fileIndex
+      ...(a.fileIndex
         ? [
             {
               kind: 3,
               index: 0,
-              sizePadded: BigInt(fileIndex.sizePadded),
-              root: fileIndex.root,
-              uris: i.sidecarUris ?? [],
+              sizePadded: BigInt(a.fileIndex.sizePadded),
+              root: a.fileIndex.root,
+              uris: a.sidecarUris ?? [],
             },
           ]
         : []),
@@ -524,30 +632,88 @@ async function sealCore(
     roster,
     rosterRoot: rosterRootValue,
     rosterKeyCommit: rosterKeyCommitValue,
-    bodyCommit: body.bodyCommit,
+    bodyCommit,
   };
   const manifestBytes = encodeManifest(manifest);
-  const signature = signManifest(i.signer.secretKey, manifestBytes);
-  const envelopeBytes = encodeEnvelopeV2({ manifestBytes, signature, trailer: i.trailer ?? [] });
+  const signature = signMessage(signedBytes(manifestBytes));
+  const envelopeBytes = encodeEnvelopeV2({ manifestBytes, signature, trailer: a.trailer ?? [] });
   const manifestHash = manifestHashOfBytes(manifestBytes);
-  const docId = i.prior ? i.prior.docId : docIdEpoch0(i.ctx.roomId, manifestHash);
+  const docId = st.prior ? st.prior.docId : docIdEpoch0(st.room.roomId, manifestHash);
 
   const roomTagKeys = new Map(recs.map((r) => [r.r.address, r.roomTagKey]));
-  const out: SealedDocumentV2 = {
+  return {
     envelopeBytes,
     manifest,
     manifestBytes,
     manifestHash,
     docId,
-    bodyChunks: body.chunks,
+    bodyChunks: [],
     ...(rosterBlob ? { rosterBlob } : {}),
+    secrets: { dek, rk, roomTagKeys, linkFetchTokens: links.map((l) => l.fetchToken) },
+  };
+}
+
+async function sealCore(
+  i: Omit<SealDocumentV2Input, "bundle">,
+  makeBody: BodyMaker,
+): Promise<SealedDocumentV2> {
+  // refuse an oversized request before validating each item
+  if (i.recipients.length > 1024)
+    throw new V2Error("TOO_LARGE", "too many recipients for one document");
+  const st = newSealState({
+    ctx: i.ctx,
+    signerRef: i.signer.ref,
+    privacy: i.privacy,
+    ...(i.prior ? { prior: i.prior } : {}),
+    ...(i.chunkSize !== undefined ? { chunkSize: i.chunkSize } : {}),
+  });
+  const body = await makeBody(st.dek, st.bodyCtx, st.bodySalt);
+  const thumbIn = [...(i.thumbnails ?? [])].sort((x, y) => x.index - y.index);
+  const thumbSealed = [];
+  for (const t of thumbIn) {
+    if (!Number.isInteger(t.index) || t.index < 0 || t.index >= body.fileCount)
+      throw new V2Error("MALFORMED", "a preview is for a file that is not in the bundle");
+    thumbSealed.push({
+      index: t.index,
+      sealed: await sealThumb({ dek: st.dek, bodyCtx: st.bodyCtx, index: t.index, thumb: t.thumb }),
+    });
+  }
+  const fileIndex = i.fileIndex
+    ? await sealFileIndex({
+        dek: st.dek,
+        bodyCtx: st.bodyCtx,
+        prefix: body.prefix,
+        ...(i.chunkSize !== undefined ? { chunkSize: i.chunkSize } : {}),
+      })
+    : undefined;
+  const out = await assemble(
+    st,
+    {
+      body,
+      fileCount: body.fileCount,
+      ...(fileIndex ? { fileIndex } : {}),
+      thumbs: thumbSealed.map((t) => ({
+        index: t.index,
+        sizePadded: t.sealed.sizePadded,
+        root: t.sealed.root,
+      })),
+      recipients: i.recipients,
+      links: i.links,
+      bodyUris: i.bodyUris,
+      rosterUris: i.rosterUris,
+      sidecarUris: i.sidecarUris,
+      trailer: i.trailer,
+    },
+    (message) => mldsa87.sign(i.signer.secretKey, message, { hedged: true }),
+  );
+  return {
+    ...out,
+    bodyChunks: body.chunks,
     ...(fileIndex ? { fileIndexBlob: { chunks: fileIndex.chunks } } : {}),
     ...(thumbSealed.length
       ? { thumbBlobs: thumbSealed.map((t) => ({ index: t.index, chunks: t.sealed.chunks })) }
       : {}),
-    secrets: { dek, rk, roomTagKeys, linkFetchTokens: links.map((l) => l.fetchToken) },
   };
-  return out;
 }
 
 const nextPow2 = (n: number) => {
@@ -1399,4 +1565,116 @@ export async function openThumbnailsWithKeys(i: {
     }
   }
   return { thumbs, dropped };
+}
+
+// ---- sealing in two halves: the signer keeps the DEK, the page encrypts the files (SPEC-BRIDGE §6.5) ----------------------------
+/** The key schedules the page encrypts with. No DEK, no roster key. */
+export interface PageSealKeys {
+  bodyCtx: Uint8Array;
+  /** The body salt the manifest will carry (public, but bound into the body key). */
+  salt: Uint8Array;
+  body: KeySchedule;
+  fileIndex: KeySchedule;
+  /** For file indexes 0 to 62: the most previews a document can carry beside its file index. */
+  thumbs: Record<number, KeySchedule>;
+}
+
+export function beginSeal(i: {
+  ctx: RoomContext;
+  signerRef: SignerRef;
+  privacy: 0 | 1;
+  prior?: SealDocumentV2Input["prior"];
+  chunkSize?: number;
+}): { state: SealState; pageKeys: PageSealKeys } {
+  const state = newSealState(i);
+  const body = bodySchedule(state.dek, state.bodyCtx, state.bodySalt);
+  const thumbs: Record<number, KeySchedule> = {};
+  for (let k = 0; k < 63; k++) thumbs[k] = thumbnailSchedule(state.dek, state.bodyCtx, k);
+  const pageKeys: PageSealKeys = {
+    bodyCtx: state.bodyCtx.slice(),
+    salt: state.bodySalt.slice(),
+    body: { encKey: body.encKey, noncePrefix: body.noncePrefix },
+    fileIndex: fileIndexSchedule(state.dek, state.bodyCtx),
+    thumbs,
+  };
+  wipe(body.bodyCommit);
+  return { state, pageKeys };
+}
+
+export function wipePageSealKeys(k: PageSealKeys): void {
+  for (const s of [k.body, k.fileIndex, ...Object.values(k.thumbs)]) wipe(s.encKey, s.noncePrefix);
+}
+
+export interface FinishSealInput {
+  /** From `sealBundleWithKeys` on the page. */
+  body: { chunkCount: number; sizePadded: number; root: Uint8Array; indexHash: Uint8Array };
+  fileCount: number;
+  fileIndex?: { sizePadded: number; root: Uint8Array };
+  thumbs?: Array<{ index: number; sizePadded: number; root: Uint8Array }>;
+  /** Already resolved and checked by the caller; this function does not look anyone up. */
+  recipients: Recipient[];
+  links?: LinkSpec[];
+  bodyUris: string[];
+  rosterUris?: string[];
+  sidecarUris?: string[];
+  trailer?: TrailerItem[];
+}
+
+export interface FinishedSeal {
+  envelopeBytes: Uint8Array;
+  manifest: ManifestV2;
+  manifestBytes: Uint8Array;
+  manifestHash: Uint8Array;
+  docId: Uint8Array;
+  rosterBlob?: SealedDocumentV2["rosterBlob"];
+  /** What the sender keeps to re-wrap later; the DEK and the roster key are not in it. */
+  secrets: { roomTagKeys: Map<string, Uint8Array>; linkFetchTokens: Uint8Array[] };
+}
+
+/**
+ * The signer's half: builds the entries, tags, member tree, links, roster and manifest around the DEK it kept, recomputes
+ * the key commitment from that DEK, and has `signMessage` sign the exact message (domain prefix included) ONCE. The state is
+ * wiped when this returns or throws: a seal state makes one document.
+ */
+export async function finishSeal(
+  state: SealState,
+  fin: FinishSealInput,
+  signMessage: (message: Uint8Array) => Uint8Array,
+): Promise<FinishedSeal> {
+  let signed = 0;
+  try {
+    const out = await assemble(
+      state,
+      {
+        body: fin.body,
+        fileCount: fin.fileCount,
+        fileIndex: fin.fileIndex,
+        thumbs: fin.thumbs ?? [],
+        recipients: fin.recipients,
+        links: fin.links,
+        bodyUris: fin.bodyUris,
+        rosterUris: fin.rosterUris,
+        sidecarUris: fin.sidecarUris,
+        trailer: fin.trailer,
+      },
+      (message) => {
+        if (++signed > 1) throw new V2Error("INTERNAL_ERROR", "a seal is signed once");
+        return signMessage(message);
+      },
+    );
+    return {
+      envelopeBytes: out.envelopeBytes,
+      manifest: out.manifest,
+      manifestBytes: out.manifestBytes,
+      manifestHash: out.manifestHash,
+      docId: out.docId,
+      ...(out.rosterBlob ? { rosterBlob: out.rosterBlob } : {}),
+      secrets: {
+        roomTagKeys: out.secrets.roomTagKeys,
+        linkFetchTokens: out.secrets.linkFetchTokens,
+      },
+    };
+  } finally {
+    wipeSealState(state);
+  }
 }

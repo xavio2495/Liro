@@ -77,15 +77,24 @@ export async function sealThumb(i: {
 }): Promise<SealedThumb> {
   const s = thumbnailSchedule(i.dek, i.bodyCtx, i.index);
   try {
-    const sealed = await sealStream(encodeThumb(i.thumb), {
-      encKey: s.encKey,
-      noncePrefix: s.noncePrefix,
-      bodyCtx: i.bodyCtx,
-    });
-    return { ...sealed, sizePadded: sealed.chunks.reduce((n, c) => n + c.length, 0) };
+    return await sealThumbWithKeys({ keys: s, bodyCtx: i.bodyCtx, thumb: i.thumb });
   } finally {
     wipe(s.encKey, s.noncePrefix);
   }
+}
+
+/** `sealThumb` for a holder of that preview's key schedule. */
+export async function sealThumbWithKeys(i: {
+  keys: { encKey: Uint8Array; noncePrefix: Uint8Array };
+  bodyCtx: Uint8Array;
+  thumb: Thumb;
+}): Promise<SealedThumb> {
+  const sealed = await sealStream(encodeThumb(i.thumb), {
+    encKey: i.keys.encKey,
+    noncePrefix: i.keys.noncePrefix,
+    bodyCtx: i.bodyCtx,
+  });
+  return { ...sealed, sizePadded: sealed.chunks.reduce((n, c) => n + c.length, 0) };
 }
 
 /** Opens one preview: tags, chunk root and the plaintext rules. Throws on any failure (the caller drops that preview). */

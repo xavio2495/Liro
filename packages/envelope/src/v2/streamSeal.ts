@@ -4,6 +4,7 @@
 // as `sealBody` over the whole plaintext (a test compares them).
 
 import { gcmEncrypt } from "../native.js";
+import type { KeySchedule } from "./body.js";
 import { concat, u32, wipe } from "./bytes.js";
 import { chunkLeaf, indexHash, merkleRoot } from "./chunkTree.js";
 import { V2Error } from "./errors.js";
@@ -37,12 +38,18 @@ export interface StreamSealResult {
   sizePadded: number;
 }
 
-export async function sealBodyStreaming(i: StreamSealInput): Promise<StreamSealResult> {
+/**
+ * `sealBodyStreaming` for a holder of the body's key schedule (a page that was given the schedule by the local signer, which
+ * keeps the DEK). The commitment is the signer's to compute, so it is not in the result.
+ */
+export async function sealBodyStreamingWithKeys(
+  i: Omit<StreamSealInput, "dek" | "salt16"> & { keys: KeySchedule },
+): Promise<Omit<StreamSealResult, "bodyCommit">> {
   const chunkSize = i.chunkSize ?? CHUNK_SIZE;
   if (i.paddedLength < i.prefix.length)
     throw new RangeError("the padded length is shorter than the bundle prefix");
   const n = Math.max(1, Math.ceil(i.paddedLength / chunkSize));
-  const s = bodySchedule(i.dek, i.bodyCtx, i.salt16);
+  const s = i.keys;
   const leaves: Uint8Array[] = [];
   let produced = 0; // plaintext bytes consumed
   let index = 0;
@@ -106,12 +113,21 @@ export async function sealBodyStreaming(i: StreamSealInput): Promise<StreamSealR
       leaves,
       root: merkleRoot(leaves),
       indexHash: indexHash(leaves),
-      bodyCommit: s.bodyCommit.slice(),
       sizePadded: size,
     };
   } finally {
-    wipe(s.encKey, s.noncePrefix, s.bodyCommit);
     void u32;
     void GCM_TAG;
+  }
+}
+
+export async function sealBodyStreaming(i: StreamSealInput): Promise<StreamSealResult> {
+  const s = bodySchedule(i.dek, i.bodyCtx, i.salt16);
+  try {
+    const { dek: _d, salt16: _s, ...rest } = i;
+    const r = await sealBodyStreamingWithKeys({ ...rest, keys: s });
+    return { ...r, bodyCommit: s.bodyCommit.slice() };
+  } finally {
+    wipe(s.encKey, s.noncePrefix, s.bodyCommit);
   }
 }
