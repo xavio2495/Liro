@@ -10,6 +10,7 @@ import {
 import type { Identity } from "./keys.js";
 import { deriveIdentity } from "./keys.js";
 import { defaultKeystorePath } from "./keystore/file.js";
+import { handleFromData, type KeyHandle, legacyKeystoreData } from "./keystore/handle.js";
 import { keystoreSource, type PassphraseReader, ttyPassphrase } from "./keystore/sources.js";
 import { assertLivePersona } from "./personas.js";
 import { registerSecret } from "./redact.js";
@@ -67,4 +68,60 @@ export async function loadIdentity(live: boolean, deps: LoadDeps = {}): Promise<
     }
   }
   return handle.identity();
+}
+
+/**
+ * Like `loadIdentity`, but returns the key HANDLE (what the contract-call helpers take): same gates, nothing looser. A live
+ * run from the environment needs a send-capable mnemonic that is a persona of this machine; a keystore must allow
+ * sending on the network. A dry run may use any account (and the handle it gets cannot send).
+ */
+export async function loadHandle(live: boolean, deps: LoadDeps = {}): Promise<KeyHandle> {
+  const env = deps.env ?? process.env;
+  if (hasEnvMnemonic(env)) {
+    if (live) assertSendAllowed(env);
+    const mnemonic = live ? readSigningMnemonic(true, env) : readMnemonic(env);
+    const network = profileOrRefuse(env).id;
+    const handle = await handleFromData(
+      await legacyKeystoreData({ mnemonic, network, sendNetworks: live ? [network] : [] }),
+      "env",
+    );
+    if (live && deps.personaDir !== undefined) {
+      try {
+        assertLivePersona(handle.address, deps.personaDir);
+      } catch (err) {
+        handle.lock();
+        throw err;
+      }
+    }
+    return handle;
+  }
+  const path = env.LIRO_KEYSTORE || defaultKeystorePath(env);
+  if (!existsSync(path)) {
+    throw new SignerError(
+      "NO_MNEMONIC",
+      `no keys: there is no keystore at ${path}. Create one with keys init (or, for tests and the demo, set QORE_MNEMONIC).`,
+    );
+  }
+  if (live) assertSendAllowed(env);
+  const reader = deps.passphrase ?? ttyPassphrase;
+  const handle = await keystoreSource({
+    path,
+    passphrase: async () => {
+      const p = await reader("Keystore passphrase: ");
+      registerSecret(p);
+      return p;
+    },
+    ...(deps.allowWeakKdf ? { allowWeakKdf: true } : {}),
+  }).unlock();
+  if (live) {
+    const network = profileOrRefuse(env).id;
+    if (!handle.canSendOn(network)) {
+      handle.lock();
+      throw new SignerError(
+        "SEND_NOT_ALLOWED",
+        `this keystore may not send on ${network}: run keys allow-send ${network}`,
+      );
+    }
+  }
+  return handle;
 }

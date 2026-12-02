@@ -47,6 +47,11 @@ nothing. Add --broadcast to send it live. Unknown or misspelled flags are an err
                         the window it would close; every EVM tx still allowed under it is lost, and a new window
                         costs another Cosmos tx. Needs the ML-DSA key on chain.
   deploy [--broadcast] [--force] [--fee-mode eip1559|legacy]  deploy LiroDataRoom (needs a live UNSCOPED window sized for it; see the dry run)
+  create-room --label <text> --admin <0x|qor1> [--delay s] [--flags n] [--uploaders a,b] [--grantors a,b] [--guardians a,b]
+              [--relayers a,b] [--broadcast]
+                        create a V2 room on the deployed LiroRooms (a dry run unless --broadcast). The room id is derived from
+                        your account and the label, so the same label is the same room. Needs your EVM window scoped to the
+                        LiroRooms address to broadcast; the dry run prints the room id, the gas and the fee.
   serve --origin <https origin> [--origin ...] [--port 41763] [--keystore <file>] [--idle-lock 15m] [--dev]
                         run the localhost bridge in this terminal so a web page can ask this signer for signatures and
                         keys without ever holding them. Pairing, every confirmation and every key stay here; it locks
@@ -119,6 +124,7 @@ export const COMMANDS = [
   "close-window",
   "deploy",
   "serve",
+  "create-room",
   "window-status",
   "check-access",
   "card",

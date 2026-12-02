@@ -48,7 +48,7 @@ import {
 import { parseFeeMode } from "./gas.js";
 import { helpRequest, USAGE } from "./help.js";
 import { safeFetch } from "./http.js";
-import { loadIdentity } from "./identity-source.js";
+import { loadHandle, loadIdentity } from "./identity-source.js";
 import { deriveIdentity } from "./keys.js";
 import {
   type KeysIO,
@@ -64,6 +64,7 @@ import { parseSend, registerLocalPersona } from "./personas.js";
 import { redact, safeJson } from "./redact.js";
 import { loadCards, restResolver } from "./resolver.js";
 import { openFile, parseDocId, parseEpoch, parseMembers, sealFile, viemRoomChain } from "./room.js";
+import { createRoom } from "./room-create.js";
 import { keysRotateKem } from "./rotate-kem.js";
 import { keysRotateMldsa } from "./rotate-mldsa.js";
 import {
@@ -557,6 +558,62 @@ async function main(argv: string[]) {
       }
       json({ ...report, ...(await deployContract(net, id, bytecode, plan)) });
       return;
+    }
+    case "create-room": {
+      // A V2 room on the deployed LiroRooms. Dry run unless --broadcast; the sender is the account of the persona/keystore.
+      const p = parseArgs(args, {
+        flags: ["--broadcast"],
+        options: [
+          "--label",
+          "--admin",
+          "--delay",
+          "--flags",
+          "--uploaders",
+          "--grantors",
+          "--guardians",
+          "--relayers",
+        ],
+      });
+      const need = (k: string) => {
+        const v = p.options.get(k);
+        if (v === undefined) throw new SignerError("INVALID_ARGUMENT", `${k} is required`);
+        return v;
+      };
+      const list = (k: string) =>
+        (p.options.get(k) ?? "")
+          .split(",")
+          .map((x) => x.trim())
+          .filter((x) => x !== "");
+      const delay = p.options.get("--delay") ?? "0";
+      const flags = p.options.get("--flags") ?? "0";
+      if (!/^\d+$/.test(delay) || !/^\d+$/.test(flags)) {
+        throw new SignerError("INVALID_ARGUMENT", "--delay and --flags are whole numbers");
+      }
+      const net = networkFromEnv();
+      const live = p.flags.has("--broadcast");
+      const handle = await loadHandle(live, { personaDir: PACKAGE_DIR });
+      try {
+        await assertDianaEndpoints(net);
+        return json(
+          await createRoom({
+            net,
+            handle,
+            live,
+            request: {
+              label: need("--label"),
+              admin: need("--admin"),
+              delaySeconds: BigInt(delay),
+              flags: Number(flags),
+              uploaders: list("--uploaders"),
+              grantors: list("--grantors"),
+              guardians: list("--guardians"),
+              relayers: list("--relayers"),
+            },
+          }),
+        );
+      } finally {
+        handle.lock();
+      }
     }
     case "serve": {
       // The localhost bridge: foreground, in this terminal. Confirmations are asked here, so a terminal is required.
