@@ -109,8 +109,8 @@ export const webpLossless = (w: number, h: number) => {
 	const body = [...ascii('WEBP'), ...ascii('VP8L'), ...le32(chunk.length), ...chunk];
 	return new Uint8Array([...ascii('RIFF'), ...le32(body.length), ...body]);
 };
-export const webpExt = (w: number, h: number, flags = 0) => {
-	const chunk = [
+export const webpExt = (w: number, h: number, flags = 0, frame: [number, number] = [w, h]) => {
+	const canvas = [
 		flags,
 		0,
 		0,
@@ -122,7 +122,17 @@ export const webpExt = (w: number, h: number, flags = 0) => {
 		((h - 1) >> 8) & 255,
 		((h - 1) >> 16) & 255
 	];
-	const body = [...ascii('WEBP'), ...ascii('VP8X'), ...le32(chunk.length), ...chunk];
+	const bits = ((frame[0] - 1) & 0x3fff) | (((frame[1] - 1) & 0x3fff) << 14);
+	const lossless = [0x2f, ...le32(bits >>> 0), 0, 0, 0, 0];
+	const body = [
+		...ascii('WEBP'),
+		...ascii('VP8X'),
+		...le32(canvas.length),
+		...canvas,
+		...ascii('VP8L'),
+		...le32(lossless.length),
+		...lossless
+	];
 	return new Uint8Array([...ascii('RIFF'), ...le32(body.length), ...body]);
 };
 

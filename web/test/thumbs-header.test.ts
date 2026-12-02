@@ -25,6 +25,29 @@ describe('reading the declared size from the image header', () => {
 		expect(pngDimensions(notFirst)).toBeNull();
 		expect(pngDimensions(new Uint8Array(10))).toBeNull();
 	});
+	it('an animated PNG is refused, a plain one is not', () => {
+		const apng = png(100, 100);
+		const withActl = new Uint8Array([
+			...apng.subarray(0, 33),
+			...be32(8),
+			...ascii('acTL'),
+			0,
+			0,
+			0,
+			2,
+			0,
+			0,
+			0,
+			0,
+			0,
+			0,
+			0,
+			0,
+			...apng.subarray(33)
+		]);
+		expect(pngDimensions(withActl)).toBeNull();
+		expect(pngDimensions(apng)).toEqual({ width: 100, height: 100 });
+	});
 	it('JPEG, including a frame header after other segments', () => {
 		expect(jpegDimensions(jpeg(512, 300))).toEqual({ width: 512, height: 300 });
 		expect(jpegDimensions(jpeg(65535, 65535))).toEqual({ width: 65535, height: 65535 });
@@ -58,6 +81,8 @@ describe('reading the declared size from the image header', () => {
 		expect(webpDimensions(webpLossless(512, 512))).toEqual({ width: 512, height: 512 });
 		expect(webpDimensions(webpExt(300, 200))).toEqual({ width: 300, height: 200 });
 		expect(webpDimensions(webpExt(300, 200, 0x02))).toBeNull(); // animation flag
+		expect(webpDimensions(webpExt(100, 100, 0, [16383, 16383]))).toBeNull(); // a small canvas in front of a huge frame
+		expect(webpDimensions(webpExt(100, 100, 0, [101, 100]))).toBeNull(); // a frame that disagrees by a pixel
 		const longer = webpLossy(10, 10);
 		new DataView(longer.buffer).setUint32(4, 99_999, true);
 		expect(webpDimensions(longer)).toBeNull();

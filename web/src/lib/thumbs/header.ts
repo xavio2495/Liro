@@ -23,6 +23,15 @@ export function pngDimensions(b: Uint8Array): Dimensions {
 	if (b.length < 33 || !sig.every((x, i) => b[i] === x)) return null;
 	// the first chunk must be IHDR, 13 bytes long
 	if (u32be(b, 8) !== 13 || !ascii(b, 12, 'IHDR')) return null;
+	// an animated PNG announces itself with an acTL chunk before the first IDAT: its frames multiply what a decoder allocates
+	let o = 33;
+	for (let chunks = 0; chunks < 64 && o + 8 <= b.length; chunks++) {
+		const len = u32be(b, o);
+		if (ascii(b, o + 4, 'acTL')) return null;
+		if (ascii(b, o + 4, 'IDAT') || ascii(b, o + 4, 'IEND')) break;
+		o += 12 + len;
+		if (len > b.length) break;
+	}
 	return { width: u32be(b, 16), height: u32be(b, 20) };
 }
 
@@ -48,6 +57,36 @@ export function jpegDimensions(b: Uint8Array): Dimensions {
 			return { height: u16be(b, o + 5), width: u16be(b, o + 7) };
 		}
 		o += 2 + len;
+	}
+	return null;
+}
+
+/** Reads the size from the first 'VP8 ' or 'VP8L' chunk at or after `from`, skipping the metadata chunks that may come first. */
+function firstWebpFrame(b: Uint8Array, from: number): Dimensions {
+	let o = from;
+	for (let chunks = 0; chunks < 16 && o + 8 <= b.length; chunks++) {
+		const size =
+			(b[o + 4] as number) |
+			((b[o + 5] as number) << 8) |
+			((b[o + 6] as number) << 16) |
+			((b[o + 7] as number) << 24);
+		if (ascii(b, o, 'VP8 ')) {
+			if (o + 18 > b.length || b[o + 11] !== 0x9d || b[o + 12] !== 0x01 || b[o + 13] !== 0x2a)
+				return null;
+			return { width: u16le(b, o + 14) & 0x3fff, height: u16le(b, o + 16) & 0x3fff };
+		}
+		if (ascii(b, o, 'VP8L')) {
+			if (o + 13 > b.length || b[o + 8] !== 0x2f) return null;
+			const bits =
+				((b[o + 9] as number) |
+					((b[o + 10] as number) << 8) |
+					((b[o + 11] as number) << 16) |
+					((b[o + 12] as number) << 24)) >>>
+				0;
+			return { width: (bits & 0x3fff) + 1, height: ((bits >>> 14) & 0x3fff) + 1 };
+		}
+		if (size < 0 || size > b.length) return null;
+		o += 8 + size + (size % 2);
 	}
 	return null;
 }
@@ -82,6 +121,10 @@ export function webpDimensions(b: Uint8Array): Dimensions {
 		if (((b[20] as number) & 0x02) !== 0) return null;
 		const w = ((b[24] as number) | ((b[25] as number) << 8) | ((b[26] as number) << 16)) + 1;
 		const h = ((b[27] as number) | ((b[28] as number) << 8) | ((b[29] as number) << 16)) + 1;
+		// the canvas is only a claim: the first image chunk after it must say the same size, so a small canvas cannot
+		// front a huge frame
+		const frame = firstWebpFrame(b, 20 + 10 + (10 % 2));
+		if (!frame || frame.width !== w || frame.height !== h) return null;
 		return { width: w, height: h };
 	}
 	return null;

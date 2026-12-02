@@ -1,7 +1,17 @@
 import { v2 } from '@liro/envelope';
 import { describe, expect, it } from 'vitest';
 import { previewHeaderOk } from '../src/lib/thumbs/header.ts';
-import { ascii, be16, be32, jpeg, le32, png, webpExt, webpLossless, webpLossy } from './support/images.ts';
+import {
+	ascii,
+	be16,
+	be32,
+	jpeg,
+	le32,
+	png,
+	webpExt,
+	webpLossless,
+	webpLossy
+} from './support/images.ts';
 
 // previewHeaderOk is the page's only defence between sender-controlled image bytes and the browser's decoder. These cases go
 // beyond the plain "huge size declared" ones: structures that try to make the reader see another header than the decoder will.
@@ -11,7 +21,9 @@ const ok = (format: v2.ThumbFormat, w: number, h: number, bytes: Uint8Array) =>
 
 describe('JPEG', () => {
 	// a small SOF hidden in an EXIF thumbnail (APP1) must not be read as the picture's own frame header
-	const embeddedSof = [0xff, 0xc0, 0x00, 0x11, 8, 0, 8, 0, 8, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1];
+	const embeddedSof = [
+		0xff, 0xc0, 0x00, 0x11, 8, 0, 8, 0, 8, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1
+	];
 	const app1 = (payload: number[]) => [0xff, 0xe1, ...be16(payload.length + 2), ...payload];
 
 	it('control: a plain 64x48 JPEG passes only with its own size', () => {
@@ -42,7 +54,7 @@ describe('JPEG', () => {
 describe('WebP', () => {
 	// KNOWN HARDENING GAP (THUMB-2): for a VP8X file only the canvas size is read; the image chunk after it is not. libwebp
 	// refuses a canvas that disagrees with its frame, but the page should not rely on that for a memory-safety check.
-	it.fails('a VP8X canvas of 100x100 followed by a lossy frame of 16383x16383 is dropped', () => {
+	it('a VP8X canvas of 100x100 followed by a lossy frame of 16383x16383 is dropped', () => {
 		const vp8x = [...ascii('VP8X'), ...le32(10), 0, 0, 0, 0, 99, 0, 0, 99, 0, 0];
 		const frame = [0x10, 0, 0, 0x9d, 0x01, 0x2a, 0xff, 0x3f, 0xff, 0x3f];
 		const vp8 = [...ascii('VP8 '), ...le32(frame.length), ...frame];
@@ -61,7 +73,7 @@ describe('WebP', () => {
 describe('PNG', () => {
 	// KNOWN HARDENING GAP (THUMB-3): an animated PNG (acTL chunk) is a valid preview to this check, while an animated WebP is
 	// refused. Frames multiply decoder work and the picture keeps animating.
-	it.fails('an animated PNG (acTL after IHDR) is dropped, like an animated WebP', () => {
+	it('an animated PNG (acTL after IHDR) is dropped, like an animated WebP', () => {
 		const base = png(8, 8);
 		const acTL = [...be32(8), ...ascii('acTL'), ...be32(0x7fffffff), ...be32(0), ...be32(0)];
 		const b = new Uint8Array([...base.slice(0, 33), ...acTL, ...base.slice(33)]);
@@ -112,8 +124,18 @@ describe('every format', () => {
 			return seed;
 		};
 		const pngSize = (b: Uint8Array) => ({
-			w: ((b[16] as number) << 24 | (b[17] as number) << 16 | (b[18] as number) << 8 | (b[19] as number)) >>> 0,
-			h: ((b[20] as number) << 24 | (b[21] as number) << 16 | (b[22] as number) << 8 | (b[23] as number)) >>> 0
+			w:
+				(((b[16] as number) << 24) |
+					((b[17] as number) << 16) |
+					((b[18] as number) << 8) |
+					(b[19] as number)) >>>
+				0,
+			h:
+				(((b[20] as number) << 24) |
+					((b[21] as number) << 16) |
+					((b[22] as number) << 8) |
+					(b[23] as number)) >>>
+				0
 		});
 		for (let i = 0; i < 20_000; i++) {
 			const b = png(64, 64).slice();
@@ -126,10 +148,16 @@ describe('every format', () => {
 			}
 			const wp = webpLossless(64, 64).slice();
 			for (let k = 0; k < 1 + (rand() % 4); k++) wp[rand() % 30] = rand() & 255;
-			const bits = ((wp[21] as number) | ((wp[22] as number) << 8) | ((wp[23] as number) << 16) | ((wp[24] as number) << 24)) >>> 0;
+			const bits =
+				((wp[21] as number) |
+					((wp[22] as number) << 8) |
+					((wp[23] as number) << 16) |
+					((wp[24] as number) << 24)) >>>
+				0;
 			const ww = (bits & 0x3fff) + 1;
 			const hh = ((bits >>> 14) & 0x3fff) + 1;
-			if (ok(F.webp, w, h, wp) && wp[20] === 0x2f) expect(ww <= 512 && hh <= 512 && ww === w && hh === h).toBe(true);
+			if (ok(F.webp, w, h, wp) && wp[20] === 0x2f)
+				expect(ww <= 512 && hh <= 512 && ww === w && hh === h).toBe(true);
 		}
 	});
 });
