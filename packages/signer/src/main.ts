@@ -716,7 +716,7 @@ async function main(argv: string[]) {
       const p = parseArgs(args, {
         flags: ["--dev", "--pair-link"],
         options: ["--port", "--keystore", "--idle-lock"],
-        repeatable: ["--origin"],
+        repeatable: ["--origin", "--vault-origin"],
       });
       if (!process.stdin.isTTY || !process.stderr.isTTY) {
         throw new SignerError(
@@ -741,6 +741,7 @@ async function main(argv: string[]) {
           port,
           dev: p.flags.has("--dev"),
           pairLink: p.flags.has("--pair-link"),
+          vaultOrigins: p.lists.get("--vault-origin") ?? [],
           idleLockMs,
           ...(p.options.get("--keystore")
             ? { keystorePath: resolve(p.options.get("--keystore") as string) }

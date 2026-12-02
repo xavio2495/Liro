@@ -43,6 +43,8 @@ export interface RouteCtx {
   seals: SealStore;
   /** The manifests this bridge signed in this run (what `anchor` may publish). */
   signed: SignedStore;
+  /** Origins of vaults this bridge may enrol (`--vault-origin`, exact); empty = none. */
+  vaultOrigins?: readonly string[];
   /** The network profile this bridge serves (endpoints, chain ids); throws NOT_CONFIGURED when none was given. */
   net(): Network;
   /** Seal a secret result for the page: AES-GCM under this message's key, bound to this path, sequence and request MAC. */

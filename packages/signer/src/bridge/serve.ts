@@ -27,6 +27,8 @@ export interface ServeOptions {
   idleLockMs?: number;
   /** print a one-click pairing link at start (the same as typing `p`) */
   pairLink?: boolean;
+  /** exact origins of vaults that may be enrolled (`--vault-origin`, repeatable) */
+  vaultOrigins?: string[];
   /** tests only: accept the cheap KDF parameters of test keystores */
   allowWeakKdf?: boolean;
 }
@@ -120,6 +122,7 @@ export async function runServe(o: ServeOptions, d: ServeDeps): Promise<Serving> 
       port: o.port ?? DEFAULT_PORT,
       origins: o.origins,
       dev: o.dev ?? false,
+      ...(o.vaultOrigins?.length ? { vaultOrigins: o.vaultOrigins } : {}),
       network: o.net.profile ?? "diana",
       profile: o.net.profile ?? "diana",
       ui: d.terminal,

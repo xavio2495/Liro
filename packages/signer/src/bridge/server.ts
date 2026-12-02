@@ -19,6 +19,7 @@ import { DEVICE_ROUTES } from "./routes-device.js";
 import { OPEN_ROUTES } from "./routes-open.js";
 import { REVOKE_ROUTES } from "./routes-revoke.js";
 import { SEAL_ROUTES } from "./routes-seal.js";
+import { VAULT_ROUTES } from "./routes-vault.js";
 import { SealStore, SignedStore } from "./seal-store.js";
 import { type BridgeSession, SessionTable } from "./session.js";
 import type { Operation } from "./terminal.js";
@@ -49,6 +50,8 @@ export interface BridgeOptions {
   /** exact origins; https only, or http://localhost:<p> / http://127.0.0.1:<p> when `dev` */
   origins: string[];
   dev?: boolean;
+  /** exact origins of vaults that may be enrolled (SPEC-BRIDGE §6.9); none by default */
+  vaultOrigins?: string[];
   network: string;
   profile: string;
   ui: BridgeUi;
@@ -192,6 +195,7 @@ function checkOrigins(origins: string[], dev: boolean): void {
 
 export async function startBridge(o: BridgeOptions): Promise<RunningBridge> {
   checkOrigins(o.origins, o.dev ?? false);
+  if (o.vaultOrigins?.length) checkOrigins(o.vaultOrigins, o.dev ?? false);
   const now = o.now ?? Date.now;
   const origins = new Set(o.origins);
   const bridgeId = b64u(randomBytes(4));
@@ -213,6 +217,7 @@ export async function startBridge(o: BridgeOptions): Promise<RunningBridge> {
   const recent: number[] = [];
   const routes = o.routes ?? {
     ...DEVICE_ROUTES,
+    ...VAULT_ROUTES,
     ...OPEN_ROUTES,
     ...SEAL_ROUTES,
     ...ANCHOR_ROUTES,
@@ -484,6 +489,7 @@ export async function startBridge(o: BridgeOptions): Promise<RunningBridge> {
           ks,
           id: ks.handle.identity(),
           ui: o.ui,
+          vaultOrigins: o.vaultOrigins ?? [],
           sessionId: session.id,
           sessionAlive: (id) => sessions.list().some((s) => s.id === id),
           seals,

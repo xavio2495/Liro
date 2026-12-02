@@ -38,14 +38,18 @@ export const certifyDevice: KeyRoute = {
     "displayName",
   ],
   async run(ctx, b) {
-    const sigAlg = reqInt(b, "sigAlg", 1, 2) as 1 | 2;
+    const sigAlg = reqInt(b, "sigAlg", 0, 2) as 0 | 1 | 2;
     const caps = reqStringList(b, "capabilities", 3);
     if (caps.some((c) => !CAPS.has(c))) throw new SignerError("BAD_PARAMS", "unknown capability");
+    if (sigAlg === 0 && b.mlsSigKey !== undefined && b.mlsSigKey !== "") {
+      throw new SignerError("BAD_PARAMS", "a device without a chat key sends no mlsSigKey");
+    }
     const manifestKey = optBytes(b, "manifestKey", 2592);
     const req: CertifyDeviceRequest = {
       deviceId: reqBytes(b, "deviceId", 16),
       sigAlg,
-      mlsSigKey: reqBytes(b, "mlsSigKey", sigAlg === 1 ? 32 : 2592),
+      mlsSigKey:
+        sigAlg === 0 ? new Uint8Array(0) : reqBytes(b, "mlsSigKey", sigAlg === 1 ? 32 : 2592),
       receiptKey: reqBytes(b, "receiptKey", 2592),
       ...(manifestKey ? { manifestKey } : {}),
       capabilities: caps as Capability[],

@@ -42,6 +42,12 @@ export interface KeyHandle {
   mldsaSign(message: Uint8Array): Uint8Array;
   /** seal keys to try when opening, active generation first (SPEC-KEYS §4) */
   sealKeysToTry(): SealKeyPair[];
+  /**
+   * A COPY of the ACTIVE seal generation's 32-byte seed, for `vault/enrol` and nothing else (SPEC-KEYS §8). A generation
+   * derived from the recovery words (a legacy imported account) has no separable seed: it throws NO_SEPARABLE_SEED. The
+   * caller wipes the copy.
+   */
+  exportSealSeedForVault(): { seed: Uint8Array; kemKeyId: string; n: number };
   /** the Identity the existing commands consume, from the ACTIVE generations */
   identity(): Identity;
   canSendOn(network: string): boolean;
@@ -162,6 +168,17 @@ export async function handleFromData(
       live();
       const kp = mldsaByN.get(active(data.mldsaGenerations).n) as PqcKeypair;
       return mldsa87.sign(kp.secretKey, message, { hedged: true });
+    },
+    exportSealSeedForVault() {
+      live();
+      const g = active(data.sealGenerations);
+      if (!g.seed) {
+        throw new SignerError(
+          "NO_SEPARABLE_SEED",
+          "this account's seal key comes from its recovery words and has no seed of its own: run keys rotate-kem --fresh first",
+        );
+      }
+      return { seed: new Uint8Array(g.seed), kemKeyId: g.kemKeyId, n: g.n };
     },
     sealKeysToTry() {
       live();

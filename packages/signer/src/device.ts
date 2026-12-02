@@ -27,8 +27,8 @@ const CAP_BIT: Record<Capability, number> = {
 
 export interface CertifyDeviceRequest {
   deviceId: Uint8Array;
-  /** 1 = Ed25519 (32-byte key), 2 = ML-DSA-87; the chat-signing algorithm */
-  sigAlg: 1 | 2;
+  /** 0 = no chat key (a device without the chat capability, such as a vault), 1 = Ed25519 (32-byte key), 2 = ML-DSA-87 */
+  sigAlg: 0 | 1 | 2;
   mlsSigKey: Uint8Array;
   receiptKey: Uint8Array;
   /** ML-DSA-87; required with `sign-manifest`, absent otherwise */
@@ -82,7 +82,7 @@ export function describeDeviceCard(c: v2.DeviceCard): string[] {
     `device        ${hex(c.deviceId)}${c.displayName ? ` (${escapeControl(c.displayName)})` : ""}`,
     `can           ${names.join(", ")}`,
     `valid until   ${new Date(Number(c.expiresAt) * 1000).toISOString()}`,
-    `chat key      ${shortFingerprint(c.mlsSigKey)}`,
+    `chat key      ${c.mlsSigKey.length === 0 ? "none" : shortFingerprint(c.mlsSigKey)}`,
     `receipt key   ${shortFingerprint(c.receiptKey)}`,
   ];
   if (c.manifestKey.length > 0) {
