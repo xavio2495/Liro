@@ -1,14 +1,14 @@
 // Manifest v2 (SPEC-ENVELOPE-V2 §10): one canonical encoding per manifest, the anchor hash, and the hedged ML-DSA-87
 // signature over `str("liro/v2/manifest-sig") ‖ manifestBytes`. The decoder checks every range, ordering and size rule,
 // then re-encodes what it parsed and refuses any difference: nothing non-canonical is ever signed, hashed or accepted.
-import { mldsa87 } from "@qorechain/pqc";
 import { domain } from "../domains.js";
+import { concat, equalCt } from "./bytes.js";
 import { R, W } from "./codec.js";
-import { concat, equalCt, h } from "./crypto.js";
-import { ENTRY_LEN } from "./entries.js";
+import { ENTRY_LEN } from "./constants.js";
 import { V2Error } from "./errors.js";
-import { compareLeaves, memberRootCommitment } from "./members.js";
+import { hashPure } from "./hash.js";
 import { CHUNK_SIZE } from "./padding.js";
+import { compareLeaves, memberRootCommitment } from "./tree.js";
 
 export const FORMAT_VERSION = 2;
 export const MAGIC = Uint8Array.of(0x4c, 0x49, 0x52, 0x4f); // "LIRO"
@@ -126,7 +126,7 @@ function readUris(r: R): string[] {
   return out;
 }
 
-function writeSigner(w: W, s: SignerRef) {
+export function writeSigner(w: W, s: SignerRef) {
   w.u8(s.kind);
   if (s.kind === 1) w.str(s.account);
   else if (s.kind === 2) w.str(s.account).fixed(s.deviceCardHash, 32, "deviceCardHash");
@@ -401,25 +401,13 @@ const padTo32 = (b: Uint8Array | undefined): Uint8Array => {
 
 /** The value anchored on chain: excludes the signature and the trailer. */
 export const manifestHashOfBytes = (manifestBytes: Uint8Array): Uint8Array =>
-  h("MANIFEST_HASH", manifestBytes);
+  hashPure("MANIFEST_HASH", manifestBytes);
 export const manifestHashOf = (m: ManifestV2): Uint8Array => manifestHashOfBytes(encodeManifest(m));
 
-/** The bytes the signature covers: str("liro/v2/manifest-sig") ‖ manifestBytes. */
-export const signedBytes = (manifestBytes: Uint8Array): Uint8Array =>
-  concat(new W().str(domain("MANIFEST_SIG")).done(), manifestBytes);
-
-/** ML-DSA-87, HEDGED (fresh randomness each time): two signatures of one manifest differ (SEC-09). */
-export function signManifest(secretKey: Uint8Array, manifestBytes: Uint8Array): Uint8Array {
-  return mldsa87.sign(secretKey, signedBytes(manifestBytes), { hedged: true });
-}
-export const verifyManifestSignature = (
-  publicKey: Uint8Array,
-  manifestBytes: Uint8Array,
-  signature: Uint8Array,
-): boolean => {
-  try {
-    return mldsa87.verify(publicKey, signedBytes(manifestBytes), signature);
-  } catch {
-    return false;
-  }
+/** The canonical encoding of a signer reference (SPEC-ENVELOPE-V2 §10.3) and its hash (`signerHash`). */
+export const encodeSignerRef = (s: SignerRef): Uint8Array => {
+  const w = new W();
+  writeSigner(w, s);
+  return w.done();
 };
+export const signerHash = (s: SignerRef): Uint8Array => hashPure("SIGNER", encodeSignerRef(s));

@@ -1,6 +1,6 @@
 // Identifiers and contexts (SPEC-ENVELOPE-V2 §3.1, §3.2).
 import { domain } from "../domains.js";
-import { concat, h, keccak256, u64 } from "./crypto.js";
+import { concat, h, keccak256, u8, u64 } from "./crypto.js";
 
 const te = new TextEncoder();
 
@@ -45,5 +45,38 @@ export function bodyCtx(i: BodyContextInput): Uint8Array {
     i.bodyAuthor,
     te.encode(i.appId),
     te.encode(i.purpose),
+  );
+}
+
+export interface DocContextInput {
+  chainId: string;
+  evmChainId: number;
+  contract: Uint8Array;
+  roomId: Uint8Array;
+  docNonce: Uint8Array;
+  epoch: bigint;
+  signerHash: Uint8Array;
+  /** The committed member root (keccak of depth and tree root), as written in the manifest. */
+  memberRoot: Uint8Array;
+  bodyCommit: Uint8Array;
+  privacyMode: 0 | 1;
+  prevManifestHash: Uint8Array;
+}
+
+/** docCtx: bound into every wrap; it contains the member root, the body commitment and the previous manifest hash. */
+export function docCtx(i: DocContextInput): Uint8Array {
+  return h(
+    "CONTEXT",
+    te.encode(i.chainId),
+    u64(BigInt(i.evmChainId)),
+    i.contract,
+    i.roomId,
+    i.docNonce,
+    u64(i.epoch),
+    i.signerHash,
+    i.memberRoot,
+    i.bodyCommit,
+    u8(i.privacyMode),
+    i.prevManifestHash,
   );
 }

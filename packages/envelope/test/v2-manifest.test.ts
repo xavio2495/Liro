@@ -12,10 +12,8 @@ import {
   type ManifestV2,
   manifestHashOf,
   manifestHashOfBytes,
-  signedBytes,
-  signManifest,
-  verifyManifestSignature,
 } from "../src/v2/manifest.js";
+import { signedBytes, signManifest, verifyManifestSignature } from "../src/v2/manifestSign.js";
 import {
   dummyCommit,
   leafHash,

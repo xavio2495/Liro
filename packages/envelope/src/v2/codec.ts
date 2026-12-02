@@ -1,7 +1,7 @@
 // A strict binary reader and writer for the v2 formats (SPEC-ENVELOPE-V2 §1.1): big-endian fixed integers,
 // u32-length-framed bytes and strings, fixed-width fields with no prefix. The reader refuses truncated input, trailing
 // bytes and out-of-range counts BEFORE it allocates anything for them.
-import { concat, u8, u32, u64 } from "./crypto.js";
+import { concat, u8, u32, u64 } from "./bytes.js";
 import { V2Error } from "./errors.js";
 
 const te = new TextEncoder();

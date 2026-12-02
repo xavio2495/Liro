@@ -1,7 +1,6 @@
 // The v2 wire form and the decoder dispatch (SPEC-ENVELOPE-V2 §2): "LIRO" ‖ u8(2) ‖ bytes(manifest) ‖ bytes(signature) ‖
 // bytes(trailer). A v1 envelope starts with a big-endian manifest length, never with the magic (the magic read as a u32
 // is about 1.28 GB, above any allowed envelope), so detection needs no heuristics.
-import { decodeEnvelope as decodeEnvelopeV1 } from "../encoding.js";
 import { R, W } from "./codec.js";
 import { V2Error } from "./errors.js";
 import { decodeManifest, FORMAT_VERSION, MAGIC, manifestHashOfBytes } from "./manifest.js";
@@ -88,26 +87,12 @@ export function encodeEnvelopeV2(e: EnvelopeV2): Uint8Array {
 
 const hasMagic = (b: Uint8Array) => b.length >= MAGIC.length && MAGIC.every((x, i) => b[i] === x);
 
-export type DecodedEnvelope =
-  | { version: 2; envelope: EnvelopeV2 }
-  | { version: 1; envelope: ReturnType<typeof decodeEnvelopeV1> };
-
-/**
- * Detects the format and decodes. v1 input is accepted only when `allowLegacy` is set (Advanced → Legacy); a version
- * other than 1 or 2, and a v1 input without the flag, are UNSUPPORTED_FORMAT. A v2 verifier never falls back to v1 rules.
- */
-export function decodeAnyEnvelope(
-  bytes: Uint8Array,
-  o: { allowLegacy?: boolean } = {},
-): DecodedEnvelope {
+/** Decodes a v2 envelope: the magic, the version, the three framed parts and nothing after them. */
+export function decodeEnvelopeV2(bytes: Uint8Array): EnvelopeV2 {
   if (bytes.length > MAX_ENVELOPE_BYTES)
     throw new V2Error("TOO_LARGE", "the envelope is larger than allowed");
-  if (!hasMagic(bytes)) {
-    if (!o.allowLegacy) throw new V2Error("UNSUPPORTED_FORMAT", "not a v2 envelope");
-    return { version: 1, envelope: decodeEnvelopeV1(bytes) };
-  }
-  const version = bytes[MAGIC.length];
-  if (version !== FORMAT_VERSION)
+  if (!hasMagic(bytes)) throw new V2Error("UNSUPPORTED_FORMAT", "not a v2 envelope");
+  if (bytes[MAGIC.length] !== FORMAT_VERSION)
     throw new V2Error("UNSUPPORTED_FORMAT", "unsupported envelope version");
   const r = new R(bytes.subarray(MAGIC.length + 1));
   const manifestBytes = r.bytes(MAX_ENVELOPE_BYTES);
@@ -116,7 +101,7 @@ export function decodeAnyEnvelope(
     throw new V2Error("MALFORMED", "the signature has the wrong length");
   const trailer = decodeTrailer(r.bytes(MAX_TRAILER_BYTES + 4096));
   r.end();
-  return { version: 2, envelope: { manifestBytes, signature, trailer } };
+  return { manifestBytes, signature, trailer };
 }
 
 /**
@@ -124,8 +109,7 @@ export function decodeAnyEnvelope(
  * return its hash. It does NOT verify the signature: callers that need authenticity run the full verifier.
  */
 export function manifestHashOfEnvelope(bytes: Uint8Array): Uint8Array {
-  const d = decodeAnyEnvelope(bytes);
-  if (d.version !== 2) throw new V2Error("UNSUPPORTED_FORMAT", "not a v2 envelope");
-  decodeManifest(d.envelope.manifestBytes); // canonical, or a typed error
-  return manifestHashOfBytes(d.envelope.manifestBytes);
+  const e = decodeEnvelopeV2(bytes);
+  decodeManifest(e.manifestBytes); // canonical, or a typed error
+  return manifestHashOfBytes(e.manifestBytes);
 }

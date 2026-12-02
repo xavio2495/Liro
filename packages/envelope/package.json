@@ -18,6 +18,10 @@
     "./internals": {
       "types": "./dist/internals.d.ts",
       "default": "./dist/internals.js"
+    },
+    "./pure": {
+      "types": "./dist/v2/pure.d.ts",
+      "default": "./dist/v2/pure.js"
     }
   },
   "scripts": {

@@ -28,7 +28,7 @@ export {
   wrapTranscript,
 } from "./entries.js";
 export {
-  decodeAnyEnvelope,
+  decodeEnvelopeV2,
   decodeTrailer,
   type EnvelopeV2,
   encodeEnvelopeV2,
@@ -37,6 +37,7 @@ export {
   TRAILER_TYPE,
   type TrailerItem,
 } from "./envelope.js";
+export { type DecodedEnvelope, decodeAnyEnvelope } from "./envelopeAny.js";
 export { isV2Error, V2_ERROR_CODES, V2Error, type V2ErrorCode } from "./errors.js";
 export {
   decodeHandover,
@@ -75,10 +76,9 @@ export {
   type ManifestV2,
   manifestHashOf,
   manifestHashOfBytes,
-  signManifest,
   validateManifest,
-  verifyManifestSignature,
 } from "./manifest.js";
+export { signManifest, verifyManifestSignature } from "./manifestSign.js";
 export {
   dummyCommit,
   LEAF_KIND,

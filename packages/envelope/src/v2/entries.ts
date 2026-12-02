@@ -18,9 +18,9 @@ import { V2Error } from "./errors.js";
 
 const te = new TextEncoder();
 
-export const ENTRY_PLAINTEXT_LEN = 152;
-/** Measured, then frozen: an anonymous hybrid entry for a 152-byte plaintext. */
-export const ENTRY_LEN = 1872;
+import { ENTRY_LEN, ENTRY_PLAINTEXT_LEN } from "./constants.js";
+
+export { ENTRY_LEN, ENTRY_PLAINTEXT_LEN };
 
 export interface EntryPlaintext {
   dek: Uint8Array;
