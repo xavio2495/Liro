@@ -28,7 +28,8 @@ export type ChainErrorCode =
   | "TOO_OLD"
   | "GAP"
   | "SOURCE"
-  | "LIMIT";
+  | "LIMIT"
+  | "FORK";
 
 export class ChainTrustError extends Error {
   constructor(
@@ -60,12 +61,26 @@ export interface TrustLevel {
   denominator: bigint;
 }
 
+/** 14 days: two thirds of the 21-day unbonding period both QoreChain networks report. */
+export const DEFAULT_TRUSTING_PERIOD_MS = 14 * 24 * 3600 * 1000;
+/** The longest trusting period a chain accepts: 20 days, one day short of the 21-day unbonding period. */
+export const MAX_TRUSTING_PERIOD_MS = 20 * 24 * 3600 * 1000;
+
 export interface TrustedHeaderChainOptions {
   checkpoint: Checkpoint;
   verifier: CommitVerifier;
   source: LightBlockSource;
-  /** how long a trusted header stays trusted, in ms; it must be shorter than the validators' unbonding period */
-  trustingPeriodMs: number;
+  /**
+   * How long a trusted header stays trusted, in ms (default 14 days). It must stay below the validators' unbonding
+   * period (21 days on diana and vladi): after it, validators can have left and still sign. Above 20 days is refused.
+   */
+  trustingPeriodMs?: number;
+  /**
+   * Further, independent nodes. After a header is verified from `source`, each witness is asked for the block at the
+   * same height; a different block hash is a fork (or a lying source) and fails closed. A witness that cannot answer
+   * is a warning, not a pass of anything. Only worth anything if the witness is operated independently.
+   */
+  witnesses?: readonly LightBlockSource[];
   /** how far ahead of this clock a header's time may be, in ms (default 10 s) */
   clockDriftMs?: number;
   /** the share of the trusted set's power that must vouch for a skipped-to header (default 1/3) */
@@ -94,9 +109,12 @@ export class TrustedHeaderChain implements HeaderSource {
   private readonly now: () => number;
   private readonly maxSteps: number;
   private readonly maxBackwardSteps: number;
+  private readonly trustingPeriodMs: number;
   /** every header verified so far, by height */
   private readonly verified = new Map<number, Trusted>();
   private tip: Trusted | undefined;
+  /** set when a witness disagrees: the chain refuses everything until a person starts a new one */
+  private halted: ChainTrustError | undefined;
   private lock: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly o: TrustedHeaderChainOptions) {
@@ -105,6 +123,12 @@ export class TrustedHeaderChain implements HeaderSource {
     this.now = o.now ?? Date.now;
     this.maxSteps = o.maxSteps ?? 200;
     this.maxBackwardSteps = o.maxBackwardSteps ?? 20_000;
+    this.trustingPeriodMs = o.trustingPeriodMs ?? DEFAULT_TRUSTING_PERIOD_MS;
+    if (!(this.trustingPeriodMs > 0) || this.trustingPeriodMs > MAX_TRUSTING_PERIOD_MS) {
+      throw new RangeError(
+        "the trusting period must be positive and at most 20 days (the unbonding period is 21)",
+      );
+    }
     if (
       !(this.trustLevel.numerator * 3n >= this.trustLevel.denominator) ||
       this.trustLevel.numerator >= this.trustLevel.denominator
@@ -118,6 +142,17 @@ export class TrustedHeaderChain implements HeaderSource {
     return this.tip?.height;
   }
 
+  /**
+   * The newest verified header as a checkpoint, with its time. A client that stores it (and refreshes it at least
+   * once per trusting period by using the chain) never needs the pinned checkpoint again.
+   */
+  latestTrusted(): (Checkpoint & { timeMs: number }) | undefined {
+    const t = this.tip;
+    return t
+      ? { chainId: this.o.checkpoint.chainId, height: t.height, hash: t.hash, timeMs: t.timeMs }
+      : undefined;
+  }
+
   /** The verified header at exactly this height. Serialised: two callers never move the trusted state at once. */
   headerAt(height: number): Promise<TrustedHeader> {
     const run = this.lock.then(() => this.headerAtLocked(height));
@@ -126,6 +161,7 @@ export class TrustedHeaderChain implements HeaderSource {
   }
 
   private async headerAtLocked(height: number): Promise<TrustedHeader> {
+    if (this.halted) throw this.halted;
     if (!Number.isSafeInteger(height) || height < 1)
       throw new ChainTrustError("INVALID", "bad height");
     const tip = await this.init();
@@ -139,6 +175,7 @@ export class TrustedHeaderChain implements HeaderSource {
     if (known) return this.out(known);
     if (height > tip.height) {
       await this.forward(height);
+      await this.crossCheck(height);
     } else {
       await this.backward(height);
     }
@@ -152,6 +189,7 @@ export class TrustedHeaderChain implements HeaderSource {
       chainId: this.o.checkpoint.chainId,
       height: t.height,
       appHash: fromHex(t.header.app_hash),
+      time: t.header.time,
       warnings: t.warnings,
     };
   }
@@ -242,7 +280,7 @@ export class TrustedHeaderChain implements HeaderSource {
     const { verifier, checkpoint } = this.o;
     const chainId = checkpoint.chainId;
     const now = this.now();
-    if (now >= trusted.timeMs + this.o.trustingPeriodMs) {
+    if (now >= trusted.timeMs + this.trustingPeriodMs) {
       throw new ChainTrustError(
         "EXPIRED",
         `the trusted header at ${trusted.height} is older than the trusting period`,
@@ -300,6 +338,34 @@ export class TrustedHeaderChain implements HeaderSource {
       }
     }
     return this.makeTrusted(signed, bytesToHex(hash), warnings);
+  }
+
+  // ---------------------------------------------------------------- witnesses
+
+  /** Ask every witness for the block at `height`: the same hash, or a fork. An unreachable witness is a warning. */
+  private async crossCheck(height: number): Promise<void> {
+    const witnesses = this.o.witnesses ?? [];
+    const t = this.verified.get(height);
+    if (!t || witnesses.length === 0) return;
+    for (const w of witnesses) {
+      let theirs: string;
+      try {
+        theirs = bytesToHex(this.o.verifier.headerHash((await w.signedHeader(height)).header));
+      } catch {
+        t.warnings = [...t.warnings, { height, kind: "witness-unreachable", count: 1 }];
+        continue;
+      }
+      if (theirs !== t.hash) {
+        // one of the two nodes is lying, and this chain cannot tell which: nothing it holds is trusted any more
+        this.verified.clear();
+        this.tip = undefined;
+        this.halted = new ChainTrustError(
+          "FORK",
+          `a witness reports a different block at height ${height}`,
+        );
+        throw this.halted;
+      }
+    }
   }
 
   // ---------------------------------------------------------------- backward

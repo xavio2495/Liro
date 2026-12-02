@@ -12,6 +12,15 @@
  *     such headers; `LightReader` asks it for the header at state height + 1 (the app hash of the state after block N
  *     is in the header of block N + 1) and checks the chain id and height before it uses the hash.
  *
+ * Trust settings: the trusting period defaults to 14 days (two thirds of the 21-day unbonding period both networks
+ * report) and is refused above 20; the checkpoint comes from the network profile and must be refreshed out of band
+ * once it is older than the trusting period (see ProfileLightClient in @liro/envelope for the procedure).
+ *
+ * Open limit, stated plainly: a witness cross-check (asking a second, independent node for the same block) needs a
+ * second operator, and only one public operator serves QoreChain's endpoints. `witnessRpcs` lets a user configure a
+ * node of their own; without one the report says "No independent witness", and a node that lies consistently to this
+ * client is not noticed.
+ *
  * What it does not do: events are not in the header, so a log cannot be proven (the per-room `logHead` in contract
  * state can, and `rooms.logHeadOf` reads it); consensus signatures are classical Ed25519, so this is not
  * post-quantum; the registry key layout is the chain's, found by probing, and the module stores keep only recent
@@ -22,11 +31,22 @@ export {
   type ChainErrorCode,
   ChainTrustError,
   type Checkpoint,
+  DEFAULT_TRUSTING_PERIOD_MS,
   type LightBlockSource,
+  MAX_TRUSTING_PERIOD_MS,
   TrustedHeaderChain,
   type TrustedHeaderChainOptions,
   type TrustLevel,
 } from "./chain.js";
+export {
+  createLightClient,
+  gatewayReport,
+  type LightClient,
+  type LightClientOptions,
+  type ReportLevel,
+  type TrustReport,
+  trustReport,
+} from "./client.js";
 export {
   addressOf,
   headerHash,

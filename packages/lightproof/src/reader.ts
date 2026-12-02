@@ -18,6 +18,8 @@ export interface Verified<T> {
   value: T;
   /** what the header verification noticed but passed (invalid signatures in a commit that still had a quorum) */
   warnings: readonly HeaderWarning[];
+  /** the block time of the header the proof was checked against */
+  blockTime?: string;
   /** the state height the proof is for (the app hash it was checked against is in the header of height + 1) */
   stateHeight: number;
   appHash: Uint8Array;
@@ -40,6 +42,7 @@ export class LightReader {
     return {
       value: fetched.value,
       warnings: header.warnings ?? [],
+      ...(header.time ? { blockTime: header.time } : {}),
       stateHeight: height,
       appHash: header.appHash,
     };

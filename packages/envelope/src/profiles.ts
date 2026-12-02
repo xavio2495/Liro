@@ -50,6 +50,31 @@ export interface ProfileServices {
   readonly indexer?: string;
 }
 
+/**
+ * What a light client needs to verify block headers on this network. The checkpoint is the one value taken on trust:
+ * a block (height and hash) the verifier starts from. It goes stale: a header older than the trusting period is no
+ * longer trusted (validators can unbond and then sign anything), so a checkpoint older than that CANNOT be used and
+ * must be replaced out of band.
+ *
+ * REFRESH (every release, and whenever a client reports the checkpoint expired):
+ *   1. Run, against your own node if you have one:
+ *        node packages/lightproof/scripts/capture-checkpoint.mjs --network <id> --rpc <rpc> --rest <rest>
+ *      It prints a recent finalized height, the block hash and the block time, and checks the unbonding period.
+ *   2. Compare the printed hash with a second source you trust (a block explorer, someone else's node). One public
+ *      operator serves every endpoint today, so a second source is a different channel, not a different operator.
+ *   3. Put height, hash and time here, and rerun the package tests: they re-derive the hash from the captured header
+ *      and check its commit before the pin is accepted.
+ * A client that keeps the newest header it verified (`TrustedHeaderChain.latestTrusted`) and uses it again within the
+ * trusting period does not need a fresh pin; one that was away longer does.
+ */
+export interface ProfileLightClient {
+  readonly checkpoint: { readonly height: number; readonly hash: string; readonly time: string };
+  /** how long a verified header stays trusted: two thirds of the unbonding period (never above 20 days) */
+  readonly trustingPeriodSeconds: number;
+  /** the validators' unbonding period, read from /cosmos/staking/v1beta1/params */
+  readonly unbondingSeconds: number;
+}
+
 export interface NetworkProfile {
   readonly id: ProfileId;
   /** Cosmos chain id. */
@@ -68,6 +93,8 @@ export interface NetworkProfile {
     readonly v2: ProfileV2Deployment | null;
   };
   readonly services: ProfileServices;
+  /** Header verification settings, or null where no checkpoint is pinned (a light client then refuses to start). */
+  readonly lightClient: ProfileLightClient | null;
   /** Measured fee facts, for documentation and sanity checks (the signer's own policy lives in its gas.ts). */
   readonly gas: { readonly cosmosMinGasPriceUqor: string; readonly evmBaseFeeWei?: string };
   /** Results of the on-chain checks of DESIGN-V2 §10.2 for this network; absent means not yet verified. */
@@ -129,6 +156,16 @@ export const PROFILES: Readonly<Record<ProfileId, NetworkProfile>> = deepFreeze(
       },
     },
     services: { maxRequestBytes: 120_000 },
+    // pinned 2026-12-02 (see ProfileLightClient for how to refresh it); unbonding read from the chain's staking params
+    lightClient: {
+      checkpoint: {
+        height: 11157688,
+        hash: "2b3c0f6279ae941beb7c17951a039dae4d6381332c4415c212470551503d6cb3",
+        time: "2026-12-02T17:01:54.61545923Z",
+      },
+      trustingPeriodSeconds: 14 * 24 * 3600,
+      unbondingSeconds: 1814400,
+    },
     gas: { cosmosMinGasPriceUqor: "0.1", evmBaseFeeWei: "100000000000" },
     facts: {
       // measured 2026-12-01
@@ -155,6 +192,16 @@ export const PROFILES: Readonly<Record<ProfileId, NetworkProfile>> = deepFreeze(
     endpoints: {},
     deployments: { v1: null, v2: null },
     services: { maxRequestBytes: 120_000 },
+    // pinned 2026-12-02. Read-only: mainnet has no deployment, so nothing here can be used to send anything.
+    lightClient: {
+      checkpoint: {
+        height: 4526598,
+        hash: "044c0785cf17fd82d8e2e9241f8e175777206532a1ca81acde442db504039dd6",
+        time: "2026-12-02T16:45:12.923143366Z",
+      },
+      trustingPeriodSeconds: 14 * 24 * 3600,
+      unbondingSeconds: 1814400,
+    },
     gas: { cosmosMinGasPriceUqor: "0.1" },
     facts: {
       keepsFullHistory: true,

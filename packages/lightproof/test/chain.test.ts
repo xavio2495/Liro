@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   ChainTrustError,
+  DEFAULT_TRUSTING_PERIOD_MS,
+  MAX_TRUSTING_PERIOD_MS,
   TrustedHeaderChain,
   type TrustedHeaderChainOptions,
 } from "../src/index.js";
@@ -322,5 +324,79 @@ describe("calls are serialised", () => {
     ]);
     expect([a.height, b.height, c.height]).toEqual([250, 400, 180]);
     expect(chain.trustedHeight).toBe(400);
+  });
+});
+
+describe("the trusting period", () => {
+  it("defaults to 14 days and is refused above 20 (the unbonding period is 21)", () => {
+    expect(DEFAULT_TRUSTING_PERIOD_MS).toBe(14 * DAY);
+    expect(MAX_TRUSTING_PERIOD_MS).toBe(20 * DAY);
+    const fake = stable();
+    const base = {
+      checkpoint: { chainId: CHAIN_ID, height: 100, hash: fake.blockHashOf(100) },
+      verifier: fakeVerifier,
+      source: fake.source(),
+    };
+    expect(() => new TrustedHeaderChain(base)).not.toThrow();
+    expect(() => new TrustedHeaderChain({ ...base, trustingPeriodMs: 20 * DAY })).not.toThrow();
+    expect(() => new TrustedHeaderChain({ ...base, trustingPeriodMs: 20 * DAY + 1 })).toThrow(
+      RangeError,
+    );
+    expect(() => new TrustedHeaderChain({ ...base, trustingPeriodMs: 0 })).toThrow(RangeError);
+    expect(() => new TrustedHeaderChain({ ...base, trustingPeriodMs: 21 * DAY })).toThrow(
+      RangeError,
+    );
+  });
+
+  it("with no period given, a header 15 days old is not trusted for the next hop and one 13 days old is", async () => {
+    const fake = stable();
+    const old = chainOver(fake, {
+      trustingPeriodMs: undefined,
+      now: () => T0 + 100_000 + 15 * DAY,
+    });
+    expect(await code(old.headerAt(101))).toBe("EXPIRED");
+    const fresh = chainOver(fake, {
+      trustingPeriodMs: undefined,
+      now: () => T0 + 100_000 + 13 * DAY,
+    });
+    expect(await code(fresh.headerAt(101))).toBe("ok");
+  });
+
+  it("a verified header can be kept as the next checkpoint", async () => {
+    const fake = stable();
+    const chain = chainOver(fake);
+    expect(chain.latestTrusted()).toBeUndefined();
+    await chain.headerAt(300);
+    const kept = chain.latestTrusted();
+    expect(kept?.height).toBe(300);
+    expect(kept?.hash).toBe(fake.blockHashOf(300).toLowerCase());
+    // a new chain started from it carries on
+    const again = chainOver(fake, {}, 300);
+    expect((await again.headerAt(350)).height).toBe(350);
+  });
+});
+
+describe("witnesses", () => {
+  it("agreeing witnesses change nothing; a witness that has another block is a fork and halts the chain", async () => {
+    const fake = stable();
+    const same = chainOver(fake, { witnesses: [fake.source(), fake.source()] });
+    expect((await same.headerAt(200)).warnings).toEqual([]);
+
+    const other = stable();
+    const h = other.headers.get(200);
+    if (!h) throw new Error("no header");
+    h.app_hash = "EE".repeat(32);
+    const forked = chainOver(fake, { witnesses: [fake.source(), other.source()] });
+    expect(await code(forked.headerAt(200))).toBe("FORK");
+    expect(forked.trustedHeight).toBeUndefined();
+    expect(await code(forked.headerAt(101))).toBe("FORK"); // halted: it does not carry on as if nothing happened
+  });
+
+  it("a witness that cannot answer is a warning on the header, not a pass for the witness and not a failure", async () => {
+    const fake = stable();
+    const down = { ...fake.source(), signedHeader: async () => Promise.reject(new Error("down")) };
+    const chain = chainOver(fake, { witnesses: [down] });
+    const h = await chain.headerAt(200);
+    expect(h.warnings).toEqual([{ height: 200, kind: "witness-unreachable", count: 1 }]);
   });
 });

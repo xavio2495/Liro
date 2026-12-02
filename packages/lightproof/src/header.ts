@@ -11,6 +11,8 @@ export interface TrustedHeader {
   chainId: string;
   height: number;
   appHash: Uint8Array;
+  /** the block time of the header, RFC 3339 (shown next to "verified against block headers") */
+  time?: string;
   /** things the verification noticed and passed anyway, e.g. a commit that carried invalid signatures */
   warnings?: readonly HeaderWarning[];
 }
@@ -18,7 +20,7 @@ export interface TrustedHeader {
 /** Something a header's verification noticed. A warning never turns a failure into a pass; it explains a pass. */
 export interface HeaderWarning {
   height: number;
-  kind: "invalid-signatures" | "unknown-validators";
+  kind: "invalid-signatures" | "unknown-validators" | "witness-unreachable";
   count: number;
 }
 
