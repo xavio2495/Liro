@@ -95,8 +95,15 @@ describe("profileFromEnv fails closed", () => {
 });
 
 describe("the v2 shape", () => {
-  it("has no v2 deployment yet on either network, so nothing treats v2 as live", () => {
-    for (const p of Object.values(PROFILES)) expect(p.deployments.v2).toBeNull();
+  it("has a v2 deployment on diana (deployed 2026-12-02, pinned by code hash) and none on mainnet", () => {
+    expect(PROFILES.vladi.deployments.v2).toBeNull();
+    const v2 = PROFILES.diana.deployments.v2;
+    expect(v2?.deployBlock).toBe(11146406);
+    for (const c of [v2?.keyStatus, v2?.rooms, v2?.council]) {
+      expect(c?.address).toMatch(/^0x[0-9a-f]{40}$/);
+      expect(c?.codeHashes).toHaveLength(1);
+      expect(c?.codeHashes[0]).toMatch(/^0x[0-9a-f]{64}$/);
+    }
   });
   it("carries the measured request-size limit (under the gateways' 128 KiB) and the chain facts", () => {
     for (const p of Object.values(PROFILES)) {

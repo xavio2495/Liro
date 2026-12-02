@@ -106,7 +106,28 @@ export const PROFILES: Readonly<Record<ProfileId, NetworkProfile>> = deepFreeze(
       rpc: "https://rpc-testnet.qore.host",
       evmRpc: "https://evm-testnet.qore.host",
     },
-    deployments: { v1: { ...DEFAULT_DEPLOYMENT }, v2: null },
+    deployments: {
+      v1: { ...DEFAULT_DEPLOYMENT },
+      // Deployed 2026-12-02 from the `deployer` account (qor14nmulrthfhgzslrk49z2v6wyf7yny8tl5mthwu), each accepted only
+      // after its runtime code matched the reviewed pin and its read-backs passed. LiroKeyStatus tx
+      // 0xeb4dee73…f4d6 (block 11146406), LiroRooms tx 0xd7f19ce7…e422 (block 11146424), LiroCouncil tx 0xf1e8ef54…34c1
+      // (block 11146440; 2-of-3 of owner, alice, bob; 48 h delay).
+      v2: {
+        keyStatus: {
+          address: "0x1cd2ff669be522e7594c3bae6a1ea89764bd2500",
+          codeHashes: ["0x409ac3d1834d2dd15a10f205764f4bbee4ae2dfd22112b6be20ffb7e3e6f109a"],
+        },
+        rooms: {
+          address: "0xad586c2d03d6e077483e208228511a9c1e0a2c7c",
+          codeHashes: ["0x5ba947bfa8e26f8a53a1351a0a67d923fee248d8380c4c056b586e6ba20efdd3"],
+        },
+        council: {
+          address: "0x9198aa824f59a5db0ed31aacbd522882706067f2",
+          codeHashes: ["0x5466acd90962c5301e98d4dd412526660f28da268f6f47ca5d7d1dcee27e961b"],
+        },
+        deployBlock: 11146406,
+      },
+    },
     services: { maxRequestBytes: 120_000 },
     gas: { cosmosMinGasPriceUqor: "0.1", evmBaseFeeWei: "100000000000" },
     facts: {
