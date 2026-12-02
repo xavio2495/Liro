@@ -82,6 +82,8 @@ export interface SealedTransfer {
 	/** The 32-byte secrets the gateway gets only the hashes of. */
 	fetchToken: Uint8Array;
 	deleteToken: Uint8Array;
+	/** Lets the sender (and only the sender) ask the relay for download notices; the gateway holds only its hash. */
+	watchToken: Uint8Array;
 	/** `/d/<docId>` (64 lower-case hex, no 0x, as the gateway writes ids) and the fragment that carries the link secret. */
 	docId: string;
 	fragment: string;
@@ -161,6 +163,7 @@ export function mockEngine(opts: MockEngineOptions = {}): SendEngine {
 				blobs: [memoryBlob('body', randomBytes(body)), memoryBlob('envelope', randomBytes(4_096))],
 				fetchToken,
 				deleteToken: randomBytes(32),
+				watchToken: randomBytes(32),
 				docId,
 				// the demo's link secret is the fetch token itself; the real one derives it from a separate secret
 				fragment: `#k=${toBase64Url(fetchToken)}`

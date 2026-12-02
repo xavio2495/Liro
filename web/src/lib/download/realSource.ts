@@ -34,13 +34,28 @@ export interface RealSourceDeps {
 }
 
 /** `#l=<linkId>&k=<key>` (either part may be missing: a password link has no key; an old demo link has only `k=`). */
+/**
+ * The link record a holder is trying: the one named by `l=`, else the first that fits what they hold (a key opens a key or
+ * key+password record; nothing at all can only be a password record).
+ */
+export function pickRecord(
+	links: v2.ManifestV2['links'],
+	link: { linkId?: Uint8Array; key?: Uint8Array }
+) {
+	if (link.linkId) return links.find((l) => v2.equalCt(l.linkId, link.linkId as Uint8Array));
+	return links.find((l) =>
+		link.key ? l.mode !== v2.LINK_MODE.password : l.mode === v2.LINK_MODE.password
+	);
+}
+
 export function parseLinkFragment(
 	fragment: string
 ): { linkId?: Uint8Array; key?: Uint8Array } | null {
 	const out: { linkId?: Uint8Array; key?: Uint8Array } = {};
 	for (const part of fragment.replace(/^#/, '').split('&')) {
+		if (part === '') continue;
 		const m = /^([lk])=([A-Za-z0-9_-]+)$/.exec(part);
-		if (!m) continue;
+		if (!m) return null;
 		try {
 			const b = fromBase64Url(m[2] as string);
 			if (m[1] === 'l' && b.length === 16) out.linkId = b;
@@ -50,7 +65,8 @@ export function parseLinkFragment(
 			return null;
 		}
 	}
-	return out.linkId || out.key ? out : null;
+	// an empty fragment is allowed: a password link mailed as `/d/<docId>` has none, and the document says what it needs
+	return out;
 }
 
 const rows = (r: v2.VerifyReportV2): ProofRow[] =>
@@ -131,9 +147,7 @@ export function realDocSource(deps: RealSourceDeps): DocSource {
 		const { res, bytes } = await envelopeOf(docId);
 		const env = v2.decodeEnvelopeV2(bytes);
 		const manifest = v2.decodeManifest(env.manifestBytes);
-		const rec = link.linkId
-			? manifest.links.find((l) => v2.equalCt(l.linkId, link.linkId as Uint8Array))
-			: manifest.links[0];
+		const rec = pickRecord(manifest.links, link);
 		if (!rec) throw new Error('bad link');
 		const epoch =
 			res.epochs.find((e) => e.epoch === res.current) ?? res.epochs[res.epochs.length - 1];
@@ -429,9 +443,7 @@ export function realDocSource(deps: RealSourceDeps): DocSource {
 			} catch {
 				return { kind: 'mismatch', proof };
 			}
-			const rec = link.linkId
-				? manifest.links.find((l) => v2.equalCt(l.linkId, link.linkId as Uint8Array))
-				: manifest.links[0];
+			const rec = pickRecord(manifest.links, link);
 			if (!rec) return { kind: 'incomplete' };
 			if (rec.expiresAt !== 0n && BigInt(now()) >= rec.expiresAt) return { kind: 'expired' };
 			// a link with a key part needs it; a password-only link does not

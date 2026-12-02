@@ -33,6 +33,10 @@ export interface SendResult {
 	/** Unix seconds from the chain. */
 	recordedAt: number;
 	deleteToken: string;
+	/** The sender's key for download notices from the relay; never leaves this device except to the relay. */
+	watchToken: string;
+	/** The body blob, which the relay watches. */
+	bodyBlobId: string;
 	blobIds: string[];
 }
 
@@ -357,13 +361,16 @@ export class SendFlow {
 			if (!this.upload) {
 				const fetchH = await verifierOf(sealed.fetchToken);
 				const delH = await verifierOf(sealed.deleteToken);
+				const watchH = await verifierOf(sealed.watchToken);
 				const kind = this.s.mode === 'link' ? 'link' : 'member';
 				this.upload = await this.deps.gateway.initUpload({
 					blobs: sealed.blobs.map((b) => ({
 						role: b.role,
 						size: b.size,
 						ttlDays: this.s.ttlDays,
-						...(b.role === 'body' ? { downloadLimit: this.s.downloadLimit } : {}),
+						...(b.role === 'body'
+							? { downloadLimit: this.s.downloadLimit, watchVerifier: watchH }
+							: {}),
 						fetchVerifiers: [{ kind, id: kind === 'link' ? 'l' : 'm', h: fetchH }],
 						deleteVerifier: delH
 					}))
@@ -450,6 +457,8 @@ export class SendFlow {
 					availableUntil: this.completedAt ?? expiresAt,
 					recordedAt: recorded.recordedAt,
 					deleteToken: toBase64Url(sealed.deleteToken),
+					watchToken: toBase64Url(sealed.watchToken),
+					bodyBlobId: up.blobs.find((b) => b.role === 'body')?.blobId ?? '',
 					blobIds: up.blobs.map((b) => b.blobId)
 				}
 			});

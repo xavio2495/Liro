@@ -19,6 +19,7 @@ const sealed = () => ({
 	blobs: [memoryBlob('body', rnd(5000)), memoryBlob('envelope', rnd(300))],
 	fetchToken: rnd(32),
 	deleteToken: rnd(32),
+	watchToken: rnd(32),
 	docId: 'ab'.repeat(32),
 	fragment: '#l=AAAAAAAAAAAAAAAAAAAAAA&k=BBBB'
 });
@@ -452,6 +453,7 @@ describe('the encrypted body goes to storage as it is made, not into memory', ()
 				blobs: [blob],
 				fetchToken: rnd(32),
 				deleteToken: rnd(32),
+				watchToken: rnd(32),
 				docId: 'a'.repeat(64),
 				fragment: '#l=x'
 			},

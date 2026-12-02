@@ -167,6 +167,7 @@ interface Meta {
 	fragment: string;
 	fetchToken: string;
 	deleteToken: string;
+	watchToken?: string;
 	blobs: Array<{ role: SealedBlob['role']; size: number; pieces: number[] }>;
 	request: SavedRequest;
 	upload: SavedUpload | null;
@@ -292,6 +293,7 @@ export function kvResumeStore(kv: KV, o: ResumeStoreOptions = {}): ResumeStore {
 				fragment: sealed.fragment,
 				fetchToken: toBase64Url(sealed.fetchToken),
 				deleteToken: toBase64Url(sealed.deleteToken),
+				watchToken: toBase64Url(sealed.watchToken),
 				blobs,
 				request,
 				upload: null
@@ -321,6 +323,7 @@ export function kvResumeStore(kv: KV, o: ResumeStoreOptions = {}): ResumeStore {
 					blobs,
 					fetchToken: fromBase64Url(m.fetchToken),
 					deleteToken: fromBase64Url(m.deleteToken),
+					watchToken: m.watchToken ? fromBase64Url(m.watchToken) : new Uint8Array(32),
 					docId: m.docId,
 					fragment: m.fragment
 				},

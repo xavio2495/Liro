@@ -181,3 +181,25 @@ describe('the file list comes from the small index, not from the body', () => {
 		expect(f.state.phase).toBe('locked');
 	});
 });
+
+describe('a password link carries no key, so it can be mailed as a bare /d/<docId>', () => {
+	it('opens with an empty fragment and the passphrase; has no k= in the link it hands out', async () => {
+		const w = world();
+		const s = await send(w, [{ name: 'a.txt', body: 'mail me' }], { passphrase: true });
+		expect(s.fragment).toMatch(/^#l=[A-Za-z0-9_-]{22}$/);
+		for (const frag of ['', s.fragment]) {
+			const f = await open(w, s.docId, frag);
+			expect(f.state.phase).toBe('locked');
+			await f.submitPassword(s.passphrase as string);
+			expect(f.state.phase).toBe('ready');
+			await f.download();
+			expect(await f.state.files[0]?.blob.text()).toBe('mail me');
+		}
+	});
+
+	it('a key link with an empty fragment is just incomplete', async () => {
+		const w = world();
+		const s = await send(w, [{ name: 'a.txt', body: 'x' }]);
+		expect((await open(w, s.docId, '')).state.phase).toBe('incomplete');
+	});
+});

@@ -125,14 +125,15 @@ export function realEngine(deps: RealEngineDeps): SendEngine {
 			const expiresAt = BigInt(now() + req.ttlDays * 86_400);
 			let link: v2.LinkSpec;
 			if (req.passphrase) {
+				// a password link: the address carries no key, so it can be sent by email without any secret in it; the
+				// generated passphrase (about 77 bits) behind Argon2id is what protects it
 				const params = { ...(deps.argon2 ?? DEFAULT_ARGON2), salt: rnd(16) };
 				const secret = await derive({
-					mode: v2.LINK_MODE.keyPassword,
-					linkKey,
+					mode: v2.LINK_MODE.password,
 					password: v2.passwordBytes(req.passphrase),
 					params
 				});
-				link = { mode: v2.LINK_MODE.keyPassword, secret, expiresAt, argon2: params };
+				link = { mode: v2.LINK_MODE.password, secret, expiresAt, argon2: params };
 			} else {
 				link = { mode: v2.LINK_MODE.key, secret: linkKey, expiresAt };
 			}
@@ -178,8 +179,11 @@ export function realEngine(deps: RealEngineDeps): SendEngine {
 				],
 				fetchToken: sealed.secrets.linkFetchTokens[0] as Uint8Array,
 				deleteToken: rnd(32),
+				watchToken: rnd(32),
 				docId,
-				fragment: `#l=${toBase64Url(linkRec.linkId)}&k=${toBase64Url(linkKey)}`
+				fragment: req.passphrase
+					? `#l=${toBase64Url(linkRec.linkId)}`
+					: `#l=${toBase64Url(linkRec.linkId)}&k=${toBase64Url(linkKey)}`
 			};
 		},
 
