@@ -7,6 +7,7 @@ The TypeScript tests consume these files; the twin is the generator, so the Type
 under test. Topics here are the ones SPEC-ENVELOPE-V2 has frozen; member entries, leaves, links, roster, manifest and
 LIROPACK are added after gate G1.
 """
+import hashlib
 import json
 import os
 import sys
@@ -336,9 +337,38 @@ def topic_argon2id():
     return cases
 
 
+THUMB_CLASSES = (16 * 1024, 64 * 1024, 256 * 1024)
+INDEX_CLASSES = (4096, 16384, 65536, 262144, 1 << 20, 4 << 20)
+CHUNK = 1 << 20
+
+
+def thumb_plain(fmt, w, h, img):
+    n = 10 + len(img)
+    cls = next(c for c in THUMB_CLASSES if c >= n)
+    return bytes([1, fmt]) + w.to_bytes(2, "big") + h.to_bytes(2, "big") + len(img).to_bytes(4, "big") + img + bytes(cls - n)
+
+
+def topic_thumb():
+    cases = []
+    for k, (fmt, w, h, n) in enumerate([(1, 320, 200, 1), (2, 512, 512, 16374), (3, 1, 1, 16375), (1, 480, 270, 65526), (2, 100, 100, 65527), (3, 512, 300, 262134)]):
+        img = spec.seeded(f"thumb/{k}", n)
+        p = thumb_plain(fmt, w, h, img)
+        cases.append(case(f"plain-{k}", "preview plaintext: version, format, width, height, length, image, zero padding to its class",
+                          {"format": fmt, "width": w, "height": h, "imageLen": n, "imageSeed": f"thumb/{k}"},
+                          {"length": len(p), "head": hx(p[:10]), "sha256": hashlib.sha256(p).hexdigest()}))
+    for size in (16384 + 16, 65536 + 16, 262144 + 16, 16384, 16400 + 1, 0, 5000):
+        cases.append(case(f"thumb-size-{size}", "isThumbSize(ciphertext size)", {"size": size}, {"valid": size in [c + 16 for c in THUMB_CLASSES]}))
+    for c in INDEX_CLASSES:
+        sz = c + 16 * ((c + CHUNK - 1) // CHUNK)
+        cases.append(case(f"index-size-{c}", "isPaddedSize('index', ciphertext size of the class)", {"size": sz}, {"valid": True}))
+    for size in (0, 4096, 4096 + 17, 5000, (4 << 20) + 16):
+        cases.append(case(f"index-size-bad-{size}", "isPaddedSize('index', size) is false off the classes", {"size": size}, {"valid": False}))
+    return cases
+
+
 TOPICS = {
     "kmac": topic_kmac, "ids": topic_ids, "leaves": topic_leaves, "links": topic_links, "roster": topic_roster, "manifest": topic_manifest, "padme": topic_padme, "stream": topic_stream,
-    "chunk-tree": topic_chunk_tree, "argon2id": topic_argon2id,
+    "chunk-tree": topic_chunk_tree, "argon2id": topic_argon2id, "thumb": topic_thumb,
 }
 
 

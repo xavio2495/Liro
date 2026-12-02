@@ -1,0 +1,282 @@
+{
+  "cases": [
+    {
+      "description": "preview plaintext: version, format, width, height, length, image, zero padding to its class",
+      "expected": {
+        "head": "0101014000c800000001",
+        "length": 16384,
+        "sha256": "d5c79f089b8f1c1dafba491d8099c4ab6db3d48a731f09ab0f613be4247ba7bc"
+      },
+      "id": "plain-0",
+      "inputs": {
+        "format": 1,
+        "height": 200,
+        "imageLen": 1,
+        "imageSeed": "thumb/0",
+        "width": 320
+      }
+    },
+    {
+      "description": "preview plaintext: version, format, width, height, length, image, zero padding to its class",
+      "expected": {
+        "head": "01020200020000003ff6",
+        "length": 16384,
+        "sha256": "4b2da81171878fc7ad7c719942c216ccc81a27f7505aca13fd8185c2a6bdc428"
+      },
+      "id": "plain-1",
+      "inputs": {
+        "format": 2,
+        "height": 512,
+        "imageLen": 16374,
+        "imageSeed": "thumb/1",
+        "width": 512
+      }
+    },
+    {
+      "description": "preview plaintext: version, format, width, height, length, image, zero padding to its class",
+      "expected": {
+        "head": "01030001000100003ff7",
+        "length": 65536,
+        "sha256": "2d84fbe5afb5c6915c1cadde548523edd99a191d691995d523a188005ad09e5f"
+      },
+      "id": "plain-2",
+      "inputs": {
+        "format": 3,
+        "height": 1,
+        "imageLen": 16375,
+        "imageSeed": "thumb/2",
+        "width": 1
+      }
+    },
+    {
+      "description": "preview plaintext: version, format, width, height, length, image, zero padding to its class",
+      "expected": {
+        "head": "010101e0010e0000fff6",
+        "length": 65536,
+        "sha256": "affab9d51f5f1690c50e327cc3482abee26ae9597e17887b79aa83fcc03716a5"
+      },
+      "id": "plain-3",
+      "inputs": {
+        "format": 1,
+        "height": 270,
+        "imageLen": 65526,
+        "imageSeed": "thumb/3",
+        "width": 480
+      }
+    },
+    {
+      "description": "preview plaintext: version, format, width, height, length, image, zero padding to its class",
+      "expected": {
+        "head": "0102006400640000fff7",
+        "length": 262144,
+        "sha256": "6f2fa9258c469b5605c98eb278739b2993796278cf6c56f1af7122a6f1730aa7"
+      },
+      "id": "plain-4",
+      "inputs": {
+        "format": 2,
+        "height": 100,
+        "imageLen": 65527,
+        "imageSeed": "thumb/4",
+        "width": 100
+      }
+    },
+    {
+      "description": "preview plaintext: version, format, width, height, length, image, zero padding to its class",
+      "expected": {
+        "head": "01030200012c0003fff6",
+        "length": 262144,
+        "sha256": "b04a114e98f908e0ce89aeafd650dd40f9889a39f45ca0370e861bbcf10ca472"
+      },
+      "id": "plain-5",
+      "inputs": {
+        "format": 3,
+        "height": 300,
+        "imageLen": 262134,
+        "imageSeed": "thumb/5",
+        "width": 512
+      }
+    },
+    {
+      "description": "isThumbSize(ciphertext size)",
+      "expected": {
+        "valid": true
+      },
+      "id": "thumb-size-16400",
+      "inputs": {
+        "size": 16400
+      }
+    },
+    {
+      "description": "isThumbSize(ciphertext size)",
+      "expected": {
+        "valid": true
+      },
+      "id": "thumb-size-65552",
+      "inputs": {
+        "size": 65552
+      }
+    },
+    {
+      "description": "isThumbSize(ciphertext size)",
+      "expected": {
+        "valid": true
+      },
+      "id": "thumb-size-262160",
+      "inputs": {
+        "size": 262160
+      }
+    },
+    {
+      "description": "isThumbSize(ciphertext size)",
+      "expected": {
+        "valid": false
+      },
+      "id": "thumb-size-16384",
+      "inputs": {
+        "size": 16384
+      }
+    },
+    {
+      "description": "isThumbSize(ciphertext size)",
+      "expected": {
+        "valid": false
+      },
+      "id": "thumb-size-16401",
+      "inputs": {
+        "size": 16401
+      }
+    },
+    {
+      "description": "isThumbSize(ciphertext size)",
+      "expected": {
+        "valid": false
+      },
+      "id": "thumb-size-0",
+      "inputs": {
+        "size": 0
+      }
+    },
+    {
+      "description": "isThumbSize(ciphertext size)",
+      "expected": {
+        "valid": false
+      },
+      "id": "thumb-size-5000",
+      "inputs": {
+        "size": 5000
+      }
+    },
+    {
+      "description": "isPaddedSize('index', ciphertext size of the class)",
+      "expected": {
+        "valid": true
+      },
+      "id": "index-size-4096",
+      "inputs": {
+        "size": 4112
+      }
+    },
+    {
+      "description": "isPaddedSize('index', ciphertext size of the class)",
+      "expected": {
+        "valid": true
+      },
+      "id": "index-size-16384",
+      "inputs": {
+        "size": 16400
+      }
+    },
+    {
+      "description": "isPaddedSize('index', ciphertext size of the class)",
+      "expected": {
+        "valid": true
+      },
+      "id": "index-size-65536",
+      "inputs": {
+        "size": 65552
+      }
+    },
+    {
+      "description": "isPaddedSize('index', ciphertext size of the class)",
+      "expected": {
+        "valid": true
+      },
+      "id": "index-size-262144",
+      "inputs": {
+        "size": 262160
+      }
+    },
+    {
+      "description": "isPaddedSize('index', ciphertext size of the class)",
+      "expected": {
+        "valid": true
+      },
+      "id": "index-size-1048576",
+      "inputs": {
+        "size": 1048592
+      }
+    },
+    {
+      "description": "isPaddedSize('index', ciphertext size of the class)",
+      "expected": {
+        "valid": true
+      },
+      "id": "index-size-4194304",
+      "inputs": {
+        "size": 4194368
+      }
+    },
+    {
+      "description": "isPaddedSize('index', size) is false off the classes",
+      "expected": {
+        "valid": false
+      },
+      "id": "index-size-bad-0",
+      "inputs": {
+        "size": 0
+      }
+    },
+    {
+      "description": "isPaddedSize('index', size) is false off the classes",
+      "expected": {
+        "valid": false
+      },
+      "id": "index-size-bad-4096",
+      "inputs": {
+        "size": 4096
+      }
+    },
+    {
+      "description": "isPaddedSize('index', size) is false off the classes",
+      "expected": {
+        "valid": false
+      },
+      "id": "index-size-bad-4113",
+      "inputs": {
+        "size": 4113
+      }
+    },
+    {
+      "description": "isPaddedSize('index', size) is false off the classes",
+      "expected": {
+        "valid": false
+      },
+      "id": "index-size-bad-5000",
+      "inputs": {
+        "size": 5000
+      }
+    },
+    {
+      "description": "isPaddedSize('index', size) is false off the classes",
+      "expected": {
+        "valid": false
+      },
+      "id": "index-size-bad-4194320",
+      "inputs": {
+        "size": 4194320
+      }
+    }
+  ],
+  "topic": "thumb",
+  "version": 1
+}

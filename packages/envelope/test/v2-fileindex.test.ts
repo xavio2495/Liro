@@ -247,7 +247,7 @@ describe("manifest decoder rules for sidecars", () => {
     }
   };
   it("accepts thumbnails then one index at 0", () => {
-    expect(tryEncode({ ...base(), sidecars: [sc(2, 0, 4112n), sc(2, 1, 4112n), sc(3, 0)] })).toBe(
+    expect(tryEncode({ ...base(), sidecars: [sc(2, 0, 16400n), sc(2, 1, 16400n), sc(3, 0)] })).toBe(
       "ok",
     );
     expect(tryEncode({ ...base(), sidecars: [sc(3, 0)] })).toBe("ok");
@@ -256,8 +256,8 @@ describe("manifest decoder rules for sidecars", () => {
     ["an unknown kind", [sc(4, 0)], "MALFORMED"],
     ["an index that is not sidecar 0", [sc(3, 1)], "MALFORMED"],
     ["two indexes", [sc(3, 0), sc(3, 0)], "NON_CANONICAL"],
-    ["an index before a thumbnail", [sc(3, 0), sc(2, 0, 4112n)], "NON_CANONICAL"],
-    ["thumbnails out of order", [sc(2, 1, 4112n), sc(2, 0, 4112n)], "NON_CANONICAL"],
+    ["an index before a thumbnail", [sc(3, 0), sc(2, 0, 16400n)], "NON_CANONICAL"],
+    ["thumbnails out of order", [sc(2, 1, 16400n), sc(2, 0, 16400n)], "NON_CANONICAL"],
     ["an index of a size that is not a class", [sc(3, 0, 5000n)], "MALFORMED"],
   ] as const)("refuses %s", (_n, sidecars, c) => {
     expect(tryEncode({ ...base(), sidecars: [...sidecars] })).toBe(c);

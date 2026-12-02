@@ -13,6 +13,11 @@ export class W {
     this.parts.push(u8(n));
     return this;
   }
+  u16(n: number) {
+    if (!Number.isInteger(n) || n < 0 || n > 0xffff) throw new RangeError("u16 out of range");
+    this.parts.push(new Uint8Array([n >>> 8, n & 0xff]));
+    return this;
+  }
   u32(n: number) {
     this.parts.push(u32(n));
     return this;
@@ -51,6 +56,10 @@ export class R {
   }
   u8(): number {
     return this.take(1)[0] as number;
+  }
+  u16(): number {
+    const t = this.take(2);
+    return ((t[0] as number) << 8) | (t[1] as number);
   }
   u32(): number {
     const t = this.take(4);

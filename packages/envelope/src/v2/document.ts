@@ -61,6 +61,7 @@ import {
 } from "./roster.js";
 import { rosterKeyCommit as rkCommit } from "./schedule.js";
 import { sealBodyStreaming } from "./streamSeal.js";
+import { openThumb, sealThumb, type Thumb } from "./thumbs.js";
 
 const rnd = (n: number) => crypto.getRandomValues(new Uint8Array(n));
 /** The 20 bytes of an account, derived from its `qor1` address (the same 20 bytes the contract sees); never supplied separately. */
@@ -110,6 +111,8 @@ export interface SealDocumentV2Input {
   trailer?: TrailerItem[];
   /** Also publish the file list as a small sidecar (SPEC-ENVELOPE-V2 §6.1), so a page can list names before the body. */
   fileIndex?: boolean;
+  /** Previews of files, by the file's index in the bundle (SPEC-ENVELOPE-V2 §6.2). At most one per file. */
+  thumbnails?: Array<{ index: number; thumb: Thumb }>;
   sidecarUris?: string[];
 }
 
@@ -124,6 +127,8 @@ export interface SealedDocumentV2 {
   rosterBlob?: { chunks: Uint8Array[] } | { plain: Uint8Array };
   /** The file index sidecar's ciphertext chunks, when one was made. */
   fileIndexBlob?: { chunks: Uint8Array[] };
+  /** The preview sidecars' ciphertext, in manifest order (ascending file index). */
+  thumbBlobs?: Array<{ index: number; chunks: Uint8Array[] }>;
   /** The secrets the sender keeps: they let it re-wrap links and find its members' tags next time. */
   secrets: {
     dek: Uint8Array;
@@ -150,6 +155,7 @@ interface BodyOut {
   chunks: Uint8Array[];
   /** `u32 headerLen ‖ header`: what the file index repeats. */
   prefix: Uint8Array;
+  fileCount: number;
 }
 type BodyMaker = (dek: Uint8Array, bodyCtx: Uint8Array, salt16: Uint8Array) => Promise<BodyOut>;
 
@@ -174,6 +180,7 @@ export async function sealDocumentV2(i: SealDocumentV2Input): Promise<SealedDocu
         0,
         4 + new DataView(plaintext.buffer, plaintext.byteOffset).getUint32(0),
       ),
+      fileCount: i.bundle.files.length,
     };
   });
 }
@@ -250,6 +257,7 @@ export async function sealDocumentV2Streaming(
       bodyCommit: r.bodyCommit,
       chunks: [],
       prefix: plan.prefix,
+      fileCount: i.bundle.files.length,
     };
   });
 }
@@ -270,6 +278,22 @@ async function sealCore(
   const sHash = signerHash(i.signer.ref);
   const ctx = makeBodyCtx({ ...i.ctx, docNonce, contentId, bodyAuthor: sHash });
   const body = await makeBody(dek, ctx, bodySalt);
+  const thumbIn = [...(i.thumbnails ?? [])].sort((a, b) => a.index - b.index);
+  for (let k = 0; k < thumbIn.length; k++) {
+    const t = thumbIn[k] as { index: number };
+    if (!Number.isInteger(t.index) || t.index < 0 || t.index >= body.fileCount)
+      throw new V2Error("MALFORMED", "a preview is for a file that is not in the bundle");
+    if (k > 0 && (thumbIn[k - 1] as { index: number }).index === t.index)
+      throw new V2Error("MALFORMED", "a file has one preview at most");
+  }
+  if (thumbIn.length + (i.fileIndex ? 1 : 0) > 64)
+    throw new V2Error("TOO_LARGE", "too many sidecars: at most 63 previews with a file index");
+  const thumbSealed = [];
+  for (const t of thumbIn)
+    thumbSealed.push({
+      index: t.index,
+      sealed: await sealThumb({ dek, bodyCtx: ctx, index: t.index, thumb: t.thumb }),
+    });
   const fileIndex = i.fileIndex
     ? await sealFileIndex({
         dek,
@@ -455,17 +479,26 @@ async function sealCore(
       indexHash: body.indexHash,
       uris: i.bodyUris,
     },
-    sidecars: fileIndex
-      ? [
-          {
-            kind: 3,
-            index: 0,
-            sizePadded: BigInt(fileIndex.sizePadded),
-            root: fileIndex.root,
-            uris: i.sidecarUris ?? [],
-          },
-        ]
-      : [],
+    sidecars: [
+      ...thumbSealed.map((t) => ({
+        kind: 2,
+        index: t.index,
+        sizePadded: BigInt(t.sealed.sizePadded),
+        root: t.sealed.root,
+        uris: [] as string[],
+      })),
+      ...(fileIndex
+        ? [
+            {
+              kind: 3,
+              index: 0,
+              sizePadded: BigInt(fileIndex.sizePadded),
+              root: fileIndex.root,
+              uris: i.sidecarUris ?? [],
+            },
+          ]
+        : []),
+    ],
     roster,
     rosterRoot: rosterRootValue,
     rosterKeyCommit: rosterKeyCommitValue,
@@ -487,6 +520,9 @@ async function sealCore(
     bodyChunks: body.chunks,
     ...(rosterBlob ? { rosterBlob } : {}),
     ...(fileIndex ? { fileIndexBlob: { chunks: fileIndex.chunks } } : {}),
+    ...(thumbSealed.length
+      ? { thumbBlobs: thumbSealed.map((t) => ({ index: t.index, chunks: t.sealed.chunks })) }
+      : {}),
     secrets: { dek, rk, roomTagKeys, linkFetchTokens: links.map((l) => l.fetchToken) },
   };
   return out;
@@ -1065,5 +1101,44 @@ export function openFileViaLink(
       throw new V2Error("MALFORMED", "the file is not the size its list says");
     if (!equalCt(h.digest(), f.sha3))
       throw new V2Error("CHUNK_AUTH_FAILED", "the file does not match its recorded hash");
+  });
+}
+
+// ---- previews (SPEC-ENVELOPE-V2 §6.2) ----------------------------------------------------------------------------------------
+export interface OpenedThumbs {
+  thumbs: Map<number, Thumb>;
+  /** File indexes whose preview was dropped: wrong tags, root, size, padding or format. The document is unaffected. */
+  dropped: number[];
+}
+
+/**
+ * Opens the previews a link holder can see. A preview for a file that is not in the list is ignored; one that fails any check
+ * is dropped and that file simply has none. Nothing here can fail the document.
+ */
+export function openThumbnailsViaLink(
+  o: Pick<OpenIndexCommon, "envelopeBytes" | "expected" | "signerKey"> &
+    LinkSearch & {
+      fileCount: number;
+      /** The ciphertext chunks of the preview sidecar for a file index, or null when they are not there. */
+      chunksFor: (index: number) => Promise<Uint8Array[] | null>;
+    },
+): Promise<OpenedThumbs> {
+  return withLinkDek(o, async (m, dek, ctx) => {
+    const thumbs = new Map<number, Thumb>();
+    const dropped: number[] = [];
+    for (const ref of m.sidecars) {
+      if (ref.kind !== 2 || ref.index >= o.fileCount) continue;
+      try {
+        const chunks = await o.chunksFor(ref.index);
+        if (!chunks) throw new V2Error("MALFORMED", "no preview data");
+        thumbs.set(
+          ref.index,
+          await openThumb({ dek, bodyCtx: ctx, index: ref.index, chunks, root: ref.root }),
+        );
+      } catch {
+        dropped.push(ref.index);
+      }
+    }
+    return { thumbs, dropped };
   });
 }

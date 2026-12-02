@@ -44,6 +44,7 @@ describe("the vector files", () => {
         "padme.json",
         "roster.json",
         "stream.json",
+        "thumb.json",
       ].sort(),
     );
   });

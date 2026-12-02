@@ -7,7 +7,7 @@ import { R, W } from "./codec.js";
 import { ENTRY_LEN } from "./constants.js";
 import { V2Error } from "./errors.js";
 import { hashPure } from "./hash.js";
-import { CHUNK_SIZE, isPaddedSize } from "./padding.js";
+import { CHUNK_SIZE, isPaddedSize, isThumbSize } from "./padding.js";
 import { compareLeaves, memberRootCommitment } from "./tree.js";
 
 export const FORMAT_VERSION = 2;
@@ -381,6 +381,8 @@ export function validateManifest(m: ManifestV2): void {
   for (const s of m.sidecars) {
     if (s.kind !== 2 && s.kind !== 3)
       throw bad("MALFORMED", "a sidecar is a thumbnail (2) or the file index (3)");
+    if (s.kind === 2 && !isThumbSize(Number(s.sizePadded)))
+      throw bad("MALFORMED", "a preview is not one of the allowed sizes");
     if (s.kind === 3) {
       indexes++;
       if (s.index !== 0) throw bad("MALFORMED", "the file index is sidecar 0");

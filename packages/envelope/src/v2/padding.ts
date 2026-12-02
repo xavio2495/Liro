@@ -27,6 +27,11 @@ export const INDEX_CLASSES = [4096, 16_384, 65_536, 262_144, 1 << 20, 4 << 20] a
 export const indexClass = (prefixLength: number): number | null =>
   INDEX_CLASSES.find((c) => c >= prefixLength) ?? null;
 
+/** Plaintext size classes of a preview (SPEC-ENVELOPE-V2 §6.2): coarse on purpose, because the ciphertext size is public. */
+export const THUMB_CLASSES = [16 * 1024, 64 * 1024, 256 * 1024] as const;
+/** Whether `n` is the ciphertext size of a preview of one of the classes (the plaintext plus one 16-byte tag). */
+export const isThumbSize = (n: number): boolean => THUMB_CLASSES.some((c) => c + GCM_TAG === n);
+
 export type SizeRole = "body" | "sidecar" | "roster" | "envelope" | "request" | "index";
 
 /** Whether `size` is a valid ciphertext size for the role. A coarse-size policy hint, not a security check. */

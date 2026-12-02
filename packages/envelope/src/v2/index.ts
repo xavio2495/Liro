@@ -17,6 +17,7 @@ export {
   type FileList,
   type LinkSpec,
   type OpenedDocument,
+  type OpenedThumbs,
   openDocumentAsMember,
   openDocumentAsMemberStreaming,
   openDocumentViaLink,
@@ -24,6 +25,7 @@ export {
   openFileIndexAsMember,
   openFileIndexViaLink,
   openFileViaLink,
+  openThumbnailsViaLink,
   type Recipient,
   type RoomContext,
   type SealDocumentStreamingInput,
@@ -131,9 +133,9 @@ export {
   decodePack,
   encodeHint,
   encodePack,
-  type ProfileHint,
   type Pack,
   type PackSource,
+  type ProfileHint,
   readPackStreaming,
   SECTION,
 } from "./liropack.js";
@@ -177,6 +179,19 @@ export {
   sealRoster,
 } from "./roster.js";
 export { rosterKeyCommit } from "./schedule.js";
+export {
+  decodeThumb,
+  encodeThumb,
+  isThumbSize,
+  openThumb,
+  sealThumb,
+  THUMB_CLASSES,
+  THUMB_FORMAT,
+  THUMB_MAX_SIDE,
+  type Thumb,
+  type ThumbFormat,
+  validateThumb,
+} from "./thumbs.js";
 export {
   type AnchorAtV2,
   type ChainReaderV2,
