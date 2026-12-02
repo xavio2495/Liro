@@ -4,6 +4,7 @@ pragma solidity 0.8.28;
 import {RoomsBase} from "../helpers/RoomsBase.sol";
 import {LiroRooms} from "../../../src/v2/LiroRooms.sol";
 import {ILiroRooms} from "../../../src/v2/ILiroRooms.sol";
+import {LiroKeyStatus} from "../../../src/v2/LiroKeyStatus.sol";
 
 /// Produces packages/lightproof/test/fixtures/rooms-layout.json: every storage word the contract's views touched in a
 /// scripted history (the slots come from the compiler's own layout, via `vm.record`), and what each view returned. The
@@ -197,6 +198,62 @@ contract LayoutFixtureTest is RoomsBase {
         }
     }
 
+    /// LiroKeyStatus: three accounts (one raised once, one twice, one never) and the slots the reads touch
+    function _keyStatus() internal returns (string memory) {
+        LiroKeyStatus ks = new LiroKeyStatus();
+        address a1 = makeAddr("card-owner-1");
+        address a2 = makeAddr("card-owner-2");
+        address a3 = makeAddr("card-owner-3");
+        _at(1_800_200_000);
+        vm.prank(a1);
+        ks.raiseCardsNotBefore(1_800_200_000);
+        vm.prank(a2);
+        ks.raiseCardsNotBefore(1_800_199_000);
+        _at(1_800_200_100);
+        vm.prank(a2);
+        ks.raiseCardsNotBefore(1_800_200_050);
+        string memory values;
+        address[3] memory who = [a1, a2, a3];
+        for (uint256 i; i < 3; ++i) {
+            values = _comma(
+                values,
+                string.concat(
+                    '{"account": "', vm.toString(who[i]), '", "cardsNotBefore": ', _s(ks.cardsNotBefore(who[i])), "}"
+                )
+            );
+        }
+        (bytes32[] memory reads, bytes32[] memory writes) = vm.accesses(address(ks));
+        string memory slots;
+        for (uint256 pass; pass < 2; ++pass) {
+            bytes32[] memory src = pass == 0 ? reads : writes;
+            for (uint256 i; i < src.length; ++i) {
+                bool seen;
+                if (pass == 1) {
+                    for (uint256 j; j < reads.length; ++j) {
+                        if (reads[j] == src[i]) seen = true;
+                    }
+                }
+                for (uint256 j; j < i; ++j) {
+                    if (src[j] == src[i]) seen = true;
+                }
+                if (seen) continue;
+                slots = _comma(
+                    slots,
+                    string.concat('"', vm.toString(src[i]), '": "', vm.toString(vm.load(address(ks), src[i])), '"')
+                );
+            }
+        }
+        return string.concat(
+            '{\n    "contract": "',
+            vm.toString(address(ks)),
+            '",\n    "slots": {\n      ',
+            slots,
+            '\n    },\n    "expect": [\n      ',
+            values,
+            "\n    ]\n  }"
+        );
+    }
+
     function test_layoutFixtureMatchesTheContract() public {
         vm.record();
         _at(1_800_000_000);
@@ -320,7 +377,10 @@ contract LayoutFixtureTest is RoomsBase {
             "\n  ],\n",
             '  "logHead": [\n    ',
             heads,
-            "\n  ]\n  }\n}\n"
+            "\n  ]\n  },\n",
+            '  "keyStatus": ',
+            _keyStatus(),
+            "\n}\n"
         );
 
         if (vm.envOr("WRITE_FIXTURES", false)) {

@@ -267,3 +267,16 @@ export async function logHeadOf(
   const head = await read(roomSlot(roomId, SLOT.head));
   return { head: hex32(head), seq: safe(w >> 208n) };
 }
+
+/**
+ * LiroKeyStatus: `watermark[account]` is a uint64 in its own slot at base slot 0. `cardsNotBefore` is the time before
+ * which the account's cards are void (raise-only), 0 when it never raised it.
+ */
+export const KEYSTATUS_SLOT = { watermark: 0n } as const;
+
+export const watermarkSlot = (account: string): Uint8Array =>
+  mapSlot(addrKey(account), slotWord(KEYSTATUS_SLOT.watermark));
+
+export async function cardsNotBefore(read: SlotReader, account: string): Promise<number> {
+  return safe((await read(watermarkSlot(account))) & MASK64);
+}

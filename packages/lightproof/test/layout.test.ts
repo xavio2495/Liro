@@ -7,6 +7,11 @@ import { bytesToHex, rooms, type SlotReader, tableSlotReader } from "../src/inde
 const here = dirname(fileURLToPath(import.meta.url));
 
 interface Layout {
+  keyStatus: {
+    contract: string;
+    slots: Record<string, string>;
+    expect: { account: string; cardsNotBefore: number }[];
+  };
   contract: string;
   slots: Record<string, string>;
   expect: {
@@ -117,5 +122,25 @@ describe("the documented storage layout reads what the compiled contract's views
     const stray = [...asked].filter((s) => !touched.has(s));
     expect(stray).toEqual([]);
     expect(asked.size).toBeGreaterThan(30);
+  });
+});
+
+describe("LiroKeyStatus: the watermark slot of an account", () => {
+  it("reads cardsNotBefore as the compiled contract returns it, zero for an account that never raised it", async () => {
+    const ks = layout.keyStatus;
+    expect(ks.expect.length).toBe(3);
+    const asked = new Set<string>();
+    const table = tableSlotReader(ks.slots);
+    const read: SlotReader = (slot) => {
+      asked.add(bytesToHex(slot));
+      return table(slot);
+    };
+    for (const e of ks.expect)
+      expect(await rooms.cardsNotBefore(read, e.account)).toBe(e.cardsNotBefore);
+    expect(ks.expect.some((e) => e.cardsNotBefore === 0)).toBe(true);
+    expect(ks.expect.some((e) => e.cardsNotBefore > 0)).toBe(true);
+    // every slot asked for is one the contract touched itself
+    const touched = new Set(Object.keys(ks.slots).map((k) => k.replace(/^0x/, "")));
+    expect([...asked].filter((s) => !touched.has(s))).toEqual([]);
   });
 });
