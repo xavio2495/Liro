@@ -9,6 +9,7 @@ import { v2 } from '@liro/envelope';
 import { mldsa87 } from '@qorechain/pqc';
 import { type GatewayClient, toBase64Url } from '@liro/gateway-client';
 import type { Bytes } from '../chain/views.ts';
+import { deriveLinkSecretOffThread } from '../crypto/argon.ts';
 import type { RecordContext, Recorded, SealedTransfer, SendEngine, SendRequest } from './engine.ts';
 
 const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
@@ -46,7 +47,7 @@ export interface RealEngineDeps {
 	/** Argon2id parameters for a passphrase link. The production profile unless a test passes a small one. */
 	argon2?: { mKiB: number; t: number; p: number };
 	/** Derives a link secret; tests inject the small test profile. */
-	deriveSecret?: typeof v2.deriveLinkSecret;
+	deriveSecret?: (i: Parameters<typeof v2.deriveLinkSecret>[0]) => Promise<Uint8Array> | Uint8Array;
 	now?: () => number;
 }
 
@@ -62,7 +63,7 @@ interface Pending {
 
 export function realEngine(deps: RealEngineDeps): SendEngine {
 	const now = deps.now ?? (() => Math.floor(Date.now() / 1000));
-	const derive = deps.deriveSecret ?? v2.deriveLinkSecret;
+	const derive = deps.deriveSecret ?? deriveLinkSecretOffThread;
 	const pending = new Map<string, Pending>();
 	return {
 		async seal(req: SendRequest, signal?: AbortSignal): Promise<SealedTransfer> {
@@ -93,7 +94,7 @@ export function realEngine(deps: RealEngineDeps): SendEngine {
 			let link: v2.LinkSpec;
 			if (req.passphrase) {
 				const params = { ...(deps.argon2 ?? DEFAULT_ARGON2), salt: rnd(16) };
-				const secret = derive({
+				const secret = await derive({
 					mode: v2.LINK_MODE.keyPassword,
 					linkKey,
 					password: v2.passwordBytes(req.passphrase),

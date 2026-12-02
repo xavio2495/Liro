@@ -20,6 +20,7 @@ import {
 	type ProofRow,
 	WrongPassword
 } from './model.ts';
+import { deriveLinkSecretOffThread } from '../crypto/argon.ts';
 import { makeZip } from './zip.ts';
 
 const CHUNK_WIRE = (1 << 20) + 16;
@@ -31,7 +32,7 @@ export interface RealSourceDeps {
 	expected: { chainId: string; evmChainId: number; appId: string; purpose: string };
 	contract: { address: Uint8Array; codeHash: string | null; pinnedCodeHashes: readonly string[] };
 	/** Derives a link secret; tests inject the small test profile. */
-	deriveSecret?: typeof v2.deriveLinkSecret;
+	deriveSecret?: (i: Parameters<typeof v2.deriveLinkSecret>[0]) => Promise<Uint8Array> | Uint8Array;
 	now?: () => number;
 }
 
@@ -65,7 +66,7 @@ interface Opened {
 
 export function realDocSource(deps: RealSourceDeps): DocSource {
 	const now = deps.now ?? (() => Math.floor(Date.now() / 1000));
-	const derive = deps.deriveSecret ?? v2.deriveLinkSecret;
+	const derive = deps.deriveSecret ?? deriveLinkSecretOffThread;
 	const opened = new Map<string, Opened>();
 
 	async function envelopeOf(docId: string) {
@@ -188,13 +189,13 @@ export function realDocSource(deps: RealSourceDeps): DocSource {
 			if (!epoch) throw new Error('not found');
 
 			// one Argon2 run: the secret gives the fetch token now and opens the wrap below
-			const secret = (() => {
+			const secret = await (async () => {
 				if (rec.mode !== v2.LINK_MODE.key && rec.mode !== v2.LINK_MODE.password && !link.key)
 					return null;
 				if (rec.mode === v2.LINK_MODE.key)
-					return derive({ mode: rec.mode, ...(link.key ? { linkKey: link.key } : {}) });
+					return await derive({ mode: rec.mode, ...(link.key ? { linkKey: link.key } : {}) });
 				if (!password) return null;
-				return derive({
+				return await derive({
 					mode: rec.mode,
 					...(link.key ? { linkKey: link.key } : {}),
 					password: v2.passwordBytes(password),
