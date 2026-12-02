@@ -191,7 +191,8 @@ export function ensureContractArtifacts(root: string): void {
 
 export default function setup(): void {
   const root = dirname(fileURLToPath(import.meta.url));
-  ensureContractArtifacts(root);
+  // the core `pnpm test` (no contract-artifact suites, no Foundry needed) sets this; `pnpm test:all` does not
+  if (process.env.LIRO_SKIP_CONTRACT_ARTIFACTS !== "1") ensureContractArtifacts(root);
   const tsc = resolve(root, "node_modules/typescript/bin/tsc");
   for (const { dir, marker, ...rest } of BUILT_PACKAGES) {
     const pkg = resolve(root, dir);
