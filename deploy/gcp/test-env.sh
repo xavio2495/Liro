@@ -18,13 +18,30 @@ printf '#!/bin/sh\necho "test-env: the cloud must not be called" >&2\nexit 97\n'
 chmod +x "$TMP/bin/gcloud"
 
 dry() { # database kind
-  printf 'PROJECT=liro-fake-test1\nREGION=europe-west1\nDATABASE=%s\nINDEXER=on\nEXPORTS=off\n' "$1" >"$TMP/$1.env"
+  printf 'PROJECT=liro-fake-test1\nREGION=europe-west1\nDATABASE=%s\nINDEXER=on\nEXPORTS=off\nWEB_ORIGIN=https://app.example.test\n' "$1" >"$TMP/$1.env"
   PATH="$TMP/bin:$PATH" CLOUDSDK_CONFIG="$TMP/gcloud-config" LIRO_GCP_STATE="$TMP/state-$1" \
     timeout 120 "$ROOT/deploy/gcp/liro-gcp.sh" up --config "$TMP/$1.env" --commit HEAD --dry-run --yes --confirm liro-fake-test1 \
     >"$TMP/$1.log" 2>&1 || { echo "the dry run failed:"; tail -20 "$TMP/$1.log"; exit 1; }
 }
 dry cloudsql
 dry external
+
+# the web origin: one of --web-origin and --web-image is needed, only a browser-shaped https origin is taken, and the
+# web service's own run.app name is used only when an image is given without an origin
+printf 'PROJECT=liro-fake-test1\nREGION=europe-west1\nDATABASE=cloudsql\nINDEXER=on\nEXPORTS=off\n' >"$TMP/bare.env"
+origin_run() { PATH="$TMP/bin:$PATH" CLOUDSDK_CONFIG="$TMP/gcloud-config" LIRO_GCP_STATE="$TMP/state-origin" \
+  timeout 120 "$ROOT/deploy/gcp/liro-gcp.sh" up --config "$TMP/bare.env" --commit HEAD --dry-run --yes --confirm liro-fake-test1 "$@" 2>&1; }
+origin_fail=0
+expect() { if [[ "$2" == ok ]]; then echo "ok    $1"; else echo "FAIL  $1"; origin_fail=1; fi; }
+out="$(origin_run)" && rc=0 || rc=$?
+expect "neither a web origin nor a web image: up is refused before anything" "$([[ $rc != 0 ]] && grep -q 'say where the web app is served from' <<<"$out" && ! grep -q '^+ gcloud' <<<"$out" && echo ok || echo no)"
+for bad in http://app.example.test https://app.example.test/ https://App.example.test https://app.example.test:443 https://app.example.test/x app.example.test 'https://a.test,https://b.test'; do
+  out="$(origin_run --web-origin "$bad")" && rc=0 || rc=$?
+  expect "web origin refused: $bad" "$([[ $rc != 0 ]] && grep -q 'WEB_ORIGIN must be an https origin' <<<"$out" && ! grep -q '^+ gcloud' <<<"$out" && echo ok || echo no)"
+done
+out="$(origin_run --web-image europe-west1-docker.pkg.dev/liro-fake-test1/liro/web@sha256:00)" && rc=0 || rc=$?
+expect "a web image without an origin: the web service's run.app name" "$(grep -q 'ALLOWED_ORIGINS=https://liro-web-000000000000.europe-west1.run.app@' <<<"$out" && echo ok || echo no)"
+[[ $origin_fail == 0 ]] || { echo "the web origin checks FAILED"; exit 1; }
 
 cat >"$TMP/check.mjs" <<'JS'
 import { spawnSync } from "node:child_process";
@@ -84,6 +101,16 @@ for (const database of ["cloudsql", "external"]) {
       writeFileSync(`${print}/${name}.env`, `${Object.entries(t.env).map(([k, v]) => `${k}=${v}`).join("\n")}\n`);
     if (print && database === "cloudsql") writeFileSync(`${print}/${name}.args`, `${t.args}\n`);
   }
+  // the doctor writes to the real bucket from the web origin: the bucket's CORS rule must be in place BEFORE it runs
+  const log = readFileSync(`${tmp}/${database}.log`, "utf8");
+  const cors = log.search(/^\+ gcloud storage buckets update gs:\/\/\S+-blobs --cors-file=/m);
+  const run = log.search(/^\+ gcloud run jobs execute liro-doctor /m);
+  say(cors >= 0 && run >= 0 && cors < run, `${database}: the bucket CORS rule is set before the doctor runs`);
+  const origin = /^\[cors\] the bucket allows only (\S+)$/m.exec(log)?.[1];
+  say(origin !== undefined && origin === found.get("liro-doctor")?.env.ALLOWED_ORIGINS?.split(",")[0], `${database}: the CORS origin is the one the doctor sends`);
+  for (const name of ["liro-gateway", "liro-gateway-ops", "liro-doctor"])
+    say(found.get(name)?.env.ALLOWED_ORIGINS === "https://app.example.test", `${database}: ${name} accepts the configured web origin and nothing else`);
+  say(origin === "https://app.example.test", `${database}: the bucket CORS names the configured web origin`);
   // the front-end range the proxies step adds later must load too, and the check must notice a missing variable
   for (const [name, t] of found) {
     if (t.program !== "gateway") continue;

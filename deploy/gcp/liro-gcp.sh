@@ -16,7 +16,7 @@ usage: liro-gcp.sh <plan|up|status|down|gate-hash|rotate-db-password SERVICE> [o
   gate-hash  print the hash of the source the image is built from (HEAD); exit 1 if any built file is changed or untracked
   plan     print every resource and the monthly cost; makes no call at all
   up       create what is missing (idempotent), then run the checks and publish: apis, registry, accounts, bucket, hmac,
-           [sql], secrets, build, gateway, ops, [indexer], scheduler, doctor, proxies, [web], cors, publish, [exports]
+           [sql], secrets, build, gateway, ops, [indexer], scheduler, cors, doctor, proxies, [web], publish, [exports]
   rotate-db-password SERVICE   a new password for the database user of gateway or indexer, stored as a new secret version
   status   read-only: which resources exist
   down     delete everything `up` created in the project (prints the list first; you type the project id)
@@ -30,6 +30,8 @@ options (a --config file can hold the same settings as KEY=value lines; a flag b
                           nothing is created for it, and this deployment costs about 10 USD a month less            DATABASE
   --indexer on|off        the chain indexer (a job every minute and a read API). Default on                       INDEXER
   --exports on|off        a monthly SQL export of the indexer's tables to a private bucket. Default off            EXPORTS
+  --web-origin URL        where the web app is served from (https://host[:port]); the gateway and the bucket accept only it.
+                          Needed unless --web-image is given (then the default is that web service's run.app name)     WEB_ORIGIN
   --web-image REF         also serve the static web app from this image (by digest)                               WEB_IMAGE
   --operator EMAIL        who may call the takedown door (default: the gcloud account in use)                     OPERATOR_EMAIL
   --prefix NAME           resource name prefix, so more than one deployment fits in a project. Default liro       PREFIX
@@ -49,7 +51,7 @@ EOF
 }
 
 # ---- settings -------------------------------------------------------------------------------------------------------------
-PROJECT="" REGION="" DATABASE="" INDEXER="" EXPORTS="" WEB_IMAGE="" OPERATOR_EMAIL="" PREFIX="" CONFIG="" DRY_RUN=0 YES=0 CONFIRM="" PIN_COMMIT="" PIN_HASH=""
+PROJECT="" REGION="" DATABASE="" INDEXER="" EXPORTS="" WEB_IMAGE="" WEB_ORIGIN="" OPERATOR_EMAIL="" PREFIX="" CONFIG="" DRY_RUN=0 YES=0 CONFIRM="" PIN_COMMIT="" PIN_HASH=""
 CHAIN_RPC_URLS="" CHAIN_ID="" ROOMS_ADDRESS="" ROOMS_CODE_HASHES="" START_BLOCK="" KEYSTATUS_ADDRESS="" KEYSTATUS_CODE_HASHES=""
 KEYSTATUS_START_BLOCK="" QORE_REST="" NETWORK_ID="" MAX_TOTAL_GB="" TRUSTED_OVERRIDE=""
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -93,6 +95,7 @@ while [[ $# -gt 0 ]]; do
     --indexer) INDEXER="${2:?--indexer needs on or off}"; FROM_FLAGS[INDEXER]=1; shift 2 ;;
     --exports) EXPORTS="${2:?--exports needs on or off}"; FROM_FLAGS[EXPORTS]=1; shift 2 ;;
     --web-image) WEB_IMAGE="${2:?--web-image needs a reference}"; FROM_FLAGS[WEB_IMAGE]=1; shift 2 ;;
+    --web-origin) WEB_ORIGIN="${2:?--web-origin needs an origin}"; FROM_FLAGS[WEB_ORIGIN]=1; shift 2 ;;
     --operator) OPERATOR_EMAIL="${2:?--operator needs an email}"; FROM_FLAGS[OPERATOR_EMAIL]=1; shift 2 ;;
     --prefix) PREFIX="${2:?--prefix needs a name}"; FROM_FLAGS[PREFIX]=1; shift 2 ;;
     --dry-run) DRY_RUN=1; shift ;;
@@ -106,7 +109,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 # a settings file: KEY=value lines, only the keys below (it is read as data, never run as a script)
-ALLOWED_KEYS=" PROJECT REGION DATABASE INDEXER EXPORTS WEB_IMAGE OPERATOR_EMAIL PREFIX CHAIN_RPC_URLS CHAIN_ID ROOMS_ADDRESS ROOMS_CODE_HASHES START_BLOCK KEYSTATUS_ADDRESS KEYSTATUS_CODE_HASHES KEYSTATUS_START_BLOCK QORE_REST NETWORK_ID MAX_TOTAL_GB "
+ALLOWED_KEYS=" PROJECT REGION DATABASE INDEXER EXPORTS WEB_IMAGE WEB_ORIGIN OPERATOR_EMAIL PREFIX CHAIN_RPC_URLS CHAIN_ID ROOMS_ADDRESS ROOMS_CODE_HASHES START_BLOCK KEYSTATUS_ADDRESS KEYSTATUS_CODE_HASHES KEYSTATUS_START_BLOCK QORE_REST NETWORK_ID MAX_TOTAL_GB "
 if [[ -n "$CONFIG" ]]; then
   [[ -f "$CONFIG" ]] || { echo "no such config file: $CONFIG" >&2; exit 2; }
   while IFS= read -r line || [[ -n "$line" ]]; do
@@ -141,6 +144,11 @@ MAX_TOTAL_GB="${MAX_TOTAL_GB:-20}"
 [[ "$DATABASE" == cloudsql || "$DATABASE" == external ]] || { echo "--database is cloudsql or external" >&2; exit 2; }
 [[ "$INDEXER" == on || "$INDEXER" == off ]] || { echo "--indexer is on or off" >&2; exit 2; }
 [[ "$EXPORTS" == on || "$EXPORTS" == off ]] || { echo "--exports is on or off" >&2; exit 2; }
+# an origin exactly as a browser sends it: https, lowercase host, no default port, no path, no trailing slash
+if [[ -n "$WEB_ORIGIN" ]]; then
+  [[ "$WEB_ORIGIN" =~ ^https://[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+(:[1-9][0-9]{0,4})?$ && "$WEB_ORIGIN" != *:443 ]] \
+    || { echo "WEB_ORIGIN must be an https origin as a browser sends it, like https://app.example.com (lowercase, no path, no trailing slash, no :443): $WEB_ORIGIN" >&2; exit 2; }
+fi
 [[ "$MAX_TOTAL_GB" =~ ^[0-9]{1,5}$ ]] || { echo "MAX_TOTAL_GB is a whole number" >&2; exit 2; }
 if [[ "$EXPORTS" == on && "$DATABASE" == external ]]; then echo "--exports needs --database cloudsql (it uses Cloud SQL's export)" >&2; exit 2; fi
 if [[ "$EXPORTS" == on && "$INDEXER" == off ]]; then echo "--exports exports the indexer's tables: it needs --indexer on" >&2; exit 2; fi
@@ -217,7 +225,8 @@ ensure_secret() {
 }
 allow_secret() { g secrets add-iam-policy-binding "$1" --member="serviceAccount:$(sa_email "$2")" --role=roles/secretmanager.secretAccessor --condition=None >/dev/null; }
 sql_conn() { echo "$PROJECT:$REGION:$SQL_INSTANCE"; }
-web_origin() { service_url "$SVC_WEB"; }
+# the one origin the gateway (ALLOWED_ORIGINS) and the bucket's CORS rule accept
+web_origin() { if [[ -n "$WEB_ORIGIN" ]]; then echo "$WEB_ORIGIN"; else service_url "$SVC_WEB"; fi; }
 
 # the value of one environment variable of a deployed service, read from the service itself (empty if unset or no service)
 live_env() { # service key
@@ -251,7 +260,7 @@ plan() {
   [[ "$EXPORTS" == on ]] && sas="$sas, $SA_EXPORT (one permission)"
   [[ "$INDEXER" == off ]] && total="$total, the indexer's ~3 left out"
   say "LIRO ON GOOGLE CLOUD   project=$PROJECT   region=$REGION   prefix=$PREFIX"
-  say "database: $DATABASE   indexer: $INDEXER   exports: $EXPORTS   web: ${WEB_IMAGE:-no}"
+  say "database: $DATABASE   indexer: $INDEXER   exports: $EXPORTS   web image: ${WEB_IMAGE:-no}   web origin: ${WEB_ORIGIN:-$(if [[ -n "$WEB_IMAGE" ]]; then echo "the web service's run.app name"; else echo "NOT SET (up needs it)"; fi)}"
   say "Run model: scale to zero + scheduled jobs. ONE container image does it all (gateway, ops door, indexer): one build, one digest."
   say "USD per month, list price, before the free tiers. Nothing below exists yet; \"up\" creates it."
   say ""
@@ -768,13 +777,15 @@ confirm() { # up|down
 }
 
 up() {
+  [[ -n "$WEB_ORIGIN" || -n "$WEB_IMAGE" ]] || { say "refused: say where the web app is served from: --web-origin https://host (or WEB_ORIGIN= in the config file), or give --web-image"; exit 2; }
   prereqs
   pin_source
   plan
   say ""
   say "up creates the resources above in project $PROJECT and costs money."
   confirm up
-  local steps=(apis registry accounts bucket hmac sql secrets build gateway ops indexer scheduler doctor proxies web cors publish exports)
+  # cors comes BEFORE the doctor: the doctor writes to the real bucket with the web origin and fails unless the bucket answers it
+  local steps=(apis registry accounts bucket hmac sql secrets build gateway ops indexer scheduler cors doctor proxies web publish exports)
   local s
   for s in "${steps[@]}"; do
     if step_on "$s"; then "do_$s"; fi

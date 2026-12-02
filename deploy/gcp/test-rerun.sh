@@ -63,6 +63,7 @@ REGION=europe-west1
 DATABASE=cloudsql
 INDEXER=on
 EXPORTS=off
+WEB_ORIGIN=https://app.example.test
 ENV
 
 rotate() { # service, then extra environment
