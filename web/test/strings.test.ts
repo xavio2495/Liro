@@ -13,6 +13,7 @@ const SAMPLE: Record<string, unknown[]> = {
 	remove: ['report.pdf'],
 	expiresOption: [7],
 	sending: [2, '120 MB'],
+	resumeBody: [2, '120 MB'],
 	progress: [58],
 	timeLeft: [40],
 	recordedOn: ['3 Dec 2026, 14:02'],

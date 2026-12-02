@@ -55,6 +55,13 @@ export const sendCopy = {
 	timeLeft: (s: number) =>
 		s < 60 ? `about ${Math.max(1, Math.round(s))} s left` : `about ${Math.round(s / 60)} min left`,
 	keepOpen: 'Keep this tab open. If it closes, reopen this page and it continues.',
+	keepOpenNoResume:
+		'Keep this tab open until it finishes. This browser cannot keep your upload safe if the page closes.',
+	resumeTitle: 'Finish an earlier send',
+	resumeBody: (n: number, size: string) =>
+		`You started sending ${plural(n, 'file', 'files')} (${size}) and it did not finish. It is already encrypted on this device.`,
+	resumeContinue: 'Continue sending',
+	resumeDiscard: 'Discard it',
 	cancel: 'Cancel',
 	recording: 'Recording on QoreChain…',
 	ready: 'Ready to share',

@@ -13,6 +13,7 @@ import {
 import { sendCopy, sendErrors } from '../copy/strings.ts';
 import { type PickedFile, type SealedTransfer, type SendEngine } from './engine.ts';
 import { generatePassphrase } from './passphrase.ts';
+import type { ResumedSend, ResumeStore } from './resumeStore.ts';
 
 export type Phase = 'empty' | 'ready' | 'sending' | 'recording' | 'done' | 'error';
 export type ErrorKind = 'tooLarge' | 'unreachable' | 'tooMany' | 'notRecorded' | 'generic';
@@ -45,6 +46,14 @@ export interface FlowState {
 	fileError: string | null;
 	result: SendResult | null;
 	config: ConfigResponse | null;
+	/** A send this browser kept from an earlier visit, which can be finished or discarded. */
+	resumable: {
+		savedAt: number;
+		files: Array<{ name: string; size: number }>;
+		bytes: number;
+	} | null;
+	/** False when this browser cannot keep the send safe if the page closes: the page then asks to keep it open. */
+	canResume: boolean;
 }
 
 export interface CursorStore {
@@ -66,6 +75,7 @@ export interface FlowDeps {
 	gateway: GatewayClient;
 	engine: SendEngine;
 	cursor?: CursorStore;
+	resume?: ResumeStore;
 	sleep?: (ms: number) => Promise<void>;
 	now?: () => number;
 }
@@ -108,7 +118,9 @@ export class SendFlow {
 		error: null,
 		fileError: null,
 		result: null,
-		config: null
+		config: null,
+		resumable: null,
+		canResume: true
 	};
 	private listeners = new Set<() => void>();
 	private ctl: AbortController | null = null;
@@ -121,7 +133,10 @@ export class SendFlow {
 	} | null = null;
 	private passphrase: string | undefined;
 	private completedAt: number | null = null;
-	private readonly deps: Required<Omit<FlowDeps, 'cursor'>> & { cursor?: CursorStore };
+	private readonly deps: Required<Omit<FlowDeps, 'cursor' | 'resume'>> & {
+		cursor?: CursorStore;
+		resume?: ResumeStore;
+	};
 
 	constructor(deps: FlowDeps) {
 		this.deps = {
@@ -150,6 +165,88 @@ export class SendFlow {
 		} catch {
 			this.set({ error: { kind: 'unreachable', message: sendErrors.unreachable } });
 		}
+		const saved = await this.deps.resume?.load().catch(() => null);
+		if (saved) {
+			this.saved = saved;
+			this.set({
+				resumable: {
+					savedAt: saved.savedAt,
+					files: saved.request.files,
+					bytes: saved.sealed.blobs.reduce((n, b) => n + b.bytes.length, 0)
+				}
+			});
+		}
+	}
+
+	private saved: ResumedSend | null = null;
+
+	/** Gives the flow the browser's store (found asynchronously); call before `init()`. */
+	attachResume(store: ResumeStore | null) {
+		if (store) this.deps.resume = store;
+		else delete this.deps.resume;
+	}
+
+	/** Finish the send this browser kept: the encrypted data is uploaded from where the service left off. */
+	async continueSaved() {
+		const saved = this.saved;
+		if (!saved) return;
+		this.saved = null;
+		this.sealed = saved.sealed;
+		this.passphrase = saved.request.passphrase;
+		this.upload = null;
+		if (saved.upload) {
+			try {
+				const st = await this.deps.gateway.uploadStatus(
+					saved.upload.uploadId,
+					saved.upload.uploadCap
+				);
+				if (st.state !== 'open') throw new Error('upload closed');
+				this.upload = {
+					uploadId: saved.upload.uploadId,
+					uploadCap: saved.upload.uploadCap,
+					expiresAt: st.expiresAt,
+					blobs: saved.upload.blobs.map((b) => {
+						const sb = st.blobs.find((x) => x.blobId === b.blobId);
+						if (!sb) throw new Error('blob missing');
+						return {
+							blobId: b.blobId,
+							role: b.role as 'body' | 'envelope' | 'roster',
+							mode: sb.mode,
+							partSize: sb.partSize,
+							partCount: sb.partCount,
+							partUrls: []
+						};
+					})
+				};
+			} catch {
+				// the service no longer holds that upload: the saved data is uploaded afresh
+				this.upload = null;
+			}
+		}
+		this.set({
+			files: saved.request.files.map((f) => ({ name: f.name, size: f.size })),
+			mode: saved.request.mode,
+			people: saved.request.people,
+			ttlDays: saved.request.ttlDays,
+			downloadLimit: saved.request.downloadLimit,
+			message: saved.request.message,
+			passwordOn: saved.request.passphrase !== undefined,
+			resumable: null,
+			phase: 'ready'
+		});
+		await this.send();
+	}
+
+	/** Throw away the send this browser kept, and what the service holds of it. */
+	async discardSaved() {
+		const saved = this.saved;
+		this.saved = null;
+		this.set({ resumable: null });
+		await this.deps.resume?.clear().catch(() => {});
+		if (saved?.upload)
+			await this.deps.gateway
+				.abortUpload(saved.upload.uploadId, saved.upload.uploadCap)
+				.catch(() => {});
 	}
 
 	get canSend(): boolean {
@@ -212,6 +309,10 @@ export class SendFlow {
 		this.set({ phase: 'sending', error: null, startedAtMs: this.s.startedAtMs ?? Date.now() });
 		try {
 			if (!this.sealed) {
+				const store = this.deps.resume;
+				const need = this.s.files.reduce((n, f) => n + f.size, 0) * 1.1 + 1024 * 1024;
+				const keep = store ? await store.canHold(need).catch(() => false) : false;
+				this.set({ canResume: keep });
 				this.sealed = await this.deps.engine.seal(
 					{
 						files: this.s.files,
@@ -224,6 +325,23 @@ export class SendFlow {
 					},
 					ctl.signal
 				);
+				if (keep && store) {
+					// saved before the first byte is uploaded, so a closed page loses nothing already encrypted
+					await store
+						.save({
+							sealed: this.sealed,
+							request: {
+								mode: this.s.mode,
+								ttlDays: this.s.ttlDays,
+								downloadLimit: this.s.downloadLimit,
+								message: this.s.message,
+								...(this.passphrase ? { passphrase: this.passphrase } : {}),
+								people: this.s.people,
+								files: this.s.files.map((f) => ({ name: f.name, size: f.size }))
+							}
+						})
+						.catch(() => this.set({ canResume: false }));
+				}
 			}
 			const sealed = this.sealed;
 			const total = sealed.blobs.reduce((n, b) => n + b.bytes.length, 0);
@@ -246,6 +364,14 @@ export class SendFlow {
 					uploadId: this.upload.uploadId,
 					uploadCap: this.upload.uploadCap
 				});
+				if (this.s.canResume)
+					await this.deps.resume
+						?.setUpload({
+							uploadId: this.upload.uploadId,
+							uploadCap: this.upload.uploadCap,
+							blobs: this.upload.blobs.map((b) => ({ blobId: b.blobId, role: b.role }))
+						})
+						.catch(() => {});
 			}
 			const up = this.upload;
 			const doneBytes = new Map<string, number>();
@@ -300,6 +426,7 @@ export class SendFlow {
 				throw Object.assign(new Error('not recorded'), { notRecorded: true });
 			}
 			this.deps.cursor?.clear();
+			await this.deps.resume?.clear().catch(() => {});
 			this.set({
 				phase: 'done',
 				result: {
@@ -357,7 +484,12 @@ export class SendFlow {
 			startedAtMs: null,
 			error: null
 		});
-		if (up) await this.deps.gateway.abortUpload(up.uploadId, up.uploadCap).catch(() => {});
+		// the service is told first and without waiting: an upload part still in flight must not outlive the cancel
+		const aborted = up
+			? this.deps.gateway.abortUpload(up.uploadId, up.uploadCap).catch(() => {})
+			: undefined;
+		await this.deps.resume?.clear().catch(() => {});
+		await aborted;
 	}
 
 	reset() {

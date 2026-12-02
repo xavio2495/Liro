@@ -7,6 +7,7 @@
 	import { fmtDate, fmtDateTime, fmtSize } from '#lib/format.ts';
 	import { getEngine, getGateway } from '#lib/services.ts';
 	import { canSend, disabledReason, memoryCursor, SendFlow } from '#lib/send/flow.ts';
+	import { browserResumeStore } from '#lib/send/resumeStore.ts';
 
 	const flow = new SendFlow({ gateway: getGateway(), engine: getEngine(), cursor: memoryCursor() });
 	let s = $state(flow.state);
@@ -25,7 +26,12 @@
 			s = flow.state;
 			left = flow.secondsLeft();
 		});
-		void flow.init();
+		void browserResumeStore()
+			.catch(() => null)
+			.then((store) => {
+				flow.attachResume(store);
+				return flow.init();
+			});
 		return off;
 	});
 
@@ -164,7 +170,7 @@
 			<p class="note" aria-live="polite">
 				{sendCopy.progress(pct)}{left !== null ? ` · ${sendCopy.timeLeft(left)}` : ''}
 			</p>
-			<p class="note">{sendCopy.keepOpen}</p>
+			<p class="note">{s.canResume ? sendCopy.keepOpen : sendCopy.keepOpenNoResume}</p>
 			<p>
 				<button type="button" class="btn" onclick={() => flow.cancel()}>{sendCopy.cancel}</button>
 			</p>
@@ -175,6 +181,22 @@
 {:else}
 	{#if s.error}
 		<div class="callout warn" role="alert"><p>{s.error.message}</p></div>
+	{/if}
+	{#if s.resumable}
+		<section class="callout" aria-labelledby="resume-h">
+			<h2 id="resume-h">{sendCopy.resumeTitle}</h2>
+			<p>
+				{sendCopy.resumeBody(s.resumable.files.length, fmtSize(s.resumable.bytes))}
+			</p>
+			<p class="actions">
+				<button type="button" class="btn primary" onclick={() => flow.continueSaved()}>
+					{sendCopy.resumeContinue}
+				</button>
+				<button type="button" class="btn" onclick={() => flow.discardSaved()}>
+					{sendCopy.resumeDiscard}
+				</button>
+			</p>
+		</section>
 	{/if}
 
 	<div
