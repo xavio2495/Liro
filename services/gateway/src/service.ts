@@ -400,22 +400,27 @@ export class GatewayService {
       }
       if (b.mode === "single")
         throw new ApiError("UPLOAD_INCOMPLETE", "blob has not been uploaded");
-      const have = await this.storage.listParts(b.storageKey, b.providerUploadId as string);
-      const byN = new Map(have.map((p) => [p.partNumber, p]));
       const claimed = req.blobs.find((x) => x.blobId === b.blobId)?.parts;
-      for (let n = 1; n <= b.partCount; n++) {
-        const p = byN.get(n);
-        if (!p || p.size !== this.partSizeOf(b, n))
-          throw new ApiError("UPLOAD_INCOMPLETE", `part ${n} is missing or has the wrong size`);
+      try {
+        const have = await this.storage.listParts(b.storageKey, b.providerUploadId as string);
+        const byN = new Map(have.map((p) => [p.partNumber, p]));
+        for (let n = 1; n <= b.partCount; n++) {
+          const p = byN.get(n);
+          if (!p || p.size !== this.partSizeOf(b, n))
+            throw new ApiError("UPLOAD_INCOMPLETE", `part ${n} is missing or has the wrong size`);
+        }
+        for (const c of claimed ?? []) {
+          if (byN.get(c.partNumber)?.etag !== normEtag(c.etag))
+            throw new ApiError("UPLOAD_INCOMPLETE", `part ${c.partNumber} does not match`);
+        }
+        plans.set(b.blobId, {
+          exists: false,
+          parts: have.map((p) => ({ partNumber: p.partNumber, etag: p.etag })),
+        });
+      } catch (e) {
+        if (!(await this.finishedMeanwhile(b))) throw e;
+        plans.set(b.blobId, { exists: true, parts: [] });
       }
-      for (const c of claimed ?? []) {
-        if (byN.get(c.partNumber)?.etag !== normEtag(c.etag))
-          throw new ApiError("UPLOAD_INCOMPLETE", `part ${c.partNumber} does not match`);
-      }
-      plans.set(b.blobId, {
-        exists: false,
-        parts: have.map((p) => ({ partNumber: p.partNumber, etag: p.etag })),
-      });
     }
 
     // Pass 2: finish the storage objects, check sizes, then hashes. Any mismatch voids the whole upload.
@@ -427,12 +432,17 @@ export class GatewayService {
           exists: boolean;
           parts: { partNumber: number; etag: string }[];
         };
-        if (!plan.exists)
-          await this.storage.completeMultipart(
-            b.storageKey,
-            b.providerUploadId as string,
-            plan.parts,
-          );
+        if (!plan.exists) {
+          try {
+            await this.storage.completeMultipart(
+              b.storageKey,
+              b.providerUploadId as string,
+              plan.parts,
+            );
+          } catch (e) {
+            if (!(await this.finishedMeanwhile(b))) throw e;
+          }
+        }
         const head = await this.storage.head(b.storageKey);
         if (!head || head.size !== b.size)
           throw new ApiError("HASH_MISMATCH", "stored size differs from the declared size");
@@ -467,6 +477,16 @@ export class GatewayService {
         })),
       },
     };
+  }
+
+  /**
+   * Another `complete` of the same upload (a double click, a retry that lands on a second instance) may finish the object
+   * while this one is working: the store then no longer knows the multipart upload. The object being there with the
+   * declared size means the work is done; the size and hash checks that follow still apply to it.
+   */
+  private async finishedMeanwhile(b: BlobRow): Promise<boolean> {
+    const head = await this.storage.head(b.storageKey);
+    return head !== null && head.size === b.size;
   }
 
   /** Streams the stored object once and compares SHA-256. A mismatch deletes it. */
