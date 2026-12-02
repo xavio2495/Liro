@@ -5,7 +5,9 @@ import { concat, u8, u32, u64 } from "./bytes.js";
 import { V2Error } from "./errors.js";
 
 const te = new TextEncoder();
-const td = new TextDecoder("utf-8", { fatal: true });
+// A byte-order mark is kept, never silently dropped: otherwise two different byte strings would read as the same string, and
+// a signature checked over the rebuilt fields would verify for a copy that no one signed.
+const td = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 export class W {
   private parts: Uint8Array[] = [];

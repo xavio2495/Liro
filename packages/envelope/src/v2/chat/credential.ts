@@ -2,7 +2,6 @@
 // believed as an author, its credential is judged here against the chain's facts. The account's registered ML-DSA-87 key
 // signed the card and the device list; the card lets this device chat and is current, not revoked by the account's watermark,
 // and on the newest device list seen; and the MLS leaf's signing key is exactly the card's. Anything unreadable is a refusal.
-import { sha256 } from "@noble/hashes/sha2.js";
 import { equalCt } from "../bytes.js";
 import {
   CAPS,
@@ -12,6 +11,7 @@ import {
   decodeDeviceList,
   deviceCardHash,
   deviceCardValidAt,
+  deviceListContentHash,
   deviceListCovers,
   verifyDeviceCardSignature,
   verifyDeviceListSignature,
@@ -35,12 +35,11 @@ export interface ChatFacts {
   /** `LiroKeyStatus.cardsNotBefore` of the account; null when it could not be read */
   cardsNotBefore: bigint | null;
   /**
-   * The highest device-list sequence number this client has ever seen for the account, from ANY list the account validly
-   * signed, including one that refused a device; null the first time. `noteChatList` keeps it.
+   * The newest device list this client has ever seen for the account, from ANY list the account validly signed, including one
+   * that refused a device; null the first time. `noteChatList` keeps it. Number and content go together, so a caller cannot
+   * keep one and lose the check on the other.
    */
-  highestListSeq: bigint | null;
-  /** the SHA-256 of the list seen at that number, when kept: another list with the same number is refused */
-  highestListHash?: Uint8Array | null;
+  seenList: SeenList | null;
   /** Unix seconds */
   now: bigint;
   /** the chat was created with the labelled compatibility option (classical Ed25519 device keys) */
@@ -68,7 +67,7 @@ export type ChatRefusal =
 /** A device list whose signature verified under the account's key: remember it, whatever the verdict. */
 export interface SeenList {
   seq: bigint;
-  /** SHA-256 of the list bytes */
+  /** `deviceListContentHash`: what the list says, not the bytes it came in */
   hash: Uint8Array;
 }
 
@@ -104,7 +103,7 @@ export function checkChatCredential(c: ChatCredential, f: ChatFacts): ChatVerdic
     else if (!verifyDeviceListSignature(f.accountKey, l)) listProblem = "list_signature";
     else {
       list = l;
-      seen = { listSeq: l.seq, listHash: sha256(c.list) };
+      seen = { listSeq: l.seq, listHash: deviceListContentHash(l) };
     }
   } catch {
     list = null;
@@ -127,12 +126,8 @@ export function checkChatCredential(c: ChatCredential, f: ChatFacts): ChatVerdic
   if (f.cardsNotBefore === null) return no("watermark_unknown");
   if (card.issuedAt < f.cardsNotBefore) return no("revoked");
   if (!list || !seen) return no(listProblem);
-  if (f.highestListSeq !== null && list.seq < f.highestListSeq) return no("list_stale");
-  if (
-    f.highestListHash &&
-    list.seq === f.highestListSeq &&
-    !equalCt(seen.listHash, f.highestListHash)
-  )
+  if (f.seenList && list.seq < f.seenList.seq) return no("list_stale");
+  if (f.seenList && list.seq === f.seenList.seq && !equalCt(seen.listHash, f.seenList.hash))
     return no("list_conflict");
   if (list.validUntil < f.now) return no("list_expired");
   if (!deviceListCovers(list, f.now, deviceCardHash(c.card))) return no("not_listed");

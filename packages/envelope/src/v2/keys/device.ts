@@ -2,6 +2,7 @@
 // `sign-manifest` capability needs its own dedicated ML-DSA-87 `manifestKey`, and a device-signed manifest verifies under
 // exactly that key (never `mlsSigKey`, which may be Ed25519, and never `receiptKey`). A device list names the cards that are
 // current for a window; a verifier needs the list that covers the anchor time.
+import { sha256 } from "@noble/hashes/sha2.js";
 import { mldsa87 } from "@qorechain/pqc";
 import { domain } from "../../domains.js";
 import { concat, equalCt } from "../bytes.js";
@@ -230,8 +231,16 @@ export function decodeDeviceList(bytes: Uint8Array): DeviceList {
   b.end();
   const l: DeviceList = { account, seq, issuedAt, validUntil, cards, signature };
   validateDeviceList(l);
+  if (!equalCt(encodeDeviceList(l), bytes))
+    throw new V2Error("NON_CANONICAL", "the device list is not in its canonical form");
   return l;
 }
+
+/**
+ * What a list SAYS, as a hash: of the canonical signed body rebuilt from its fields, never of the bytes it arrived in, so
+ * neither another encoding nor a fresh (hedged) signature over the same content looks like a different list.
+ */
+export const deviceListContentHash = (l: DeviceList): Uint8Array => sha256(listBody(l));
 
 export function verifyDeviceListSignature(accountPublicKey: Uint8Array, l: DeviceList): boolean {
   try {

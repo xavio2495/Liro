@@ -75,7 +75,7 @@ const credential = (l: Uint8Array): ChatCredential => ({
 const facts: ChatFacts = {
   accountKey: accountKey.publicKey,
   cardsNotBefore: 0n,
-  highestListSeq: null,
+  seenList: null,
   now: NOW,
   allowCompat: false,
 };
@@ -92,13 +92,20 @@ describe("a removed device and the newest list", () => {
     expect(checkChatCredential(credential(withoutIt), facts).ok).toBe(false);
     expect(checkChatCredential(credential(withTheDevice), facts).ok).toBe(true);
     expect(
-      checkChatCredential(credential(withTheDevice), { ...facts, highestListSeq: 5n }).ok,
+      checkChatCredential(credential(withTheDevice), {
+        ...facts,
+        seenList: { seq: 5n, hash: rnd(32) },
+      }).ok,
     ).toBe(false);
   });
-  it("two different lists with the same number are both taken", () => {
+  it("another list with the number already seen is refused: number and content are kept together", () => {
     const twin = list(4n, [rnd(32), deviceCardHash(card)].sort(Buffer.compare));
-    for (const l of [withTheDevice, twin])
-      expect(checkChatCredential(credential(l), { ...facts, highestListSeq: 4n }).ok).toBe(true);
+    const seen = noteChatList(null, checkChatCredential(credential(withTheDevice), facts));
+    expect(checkChatCredential(credential(withTheDevice), { ...facts, seenList: seen }).ok).toBe(
+      true,
+    );
+    const v = checkChatCredential(credential(twin), { ...facts, seenList: seen });
+    expect(v.ok ? "ok" : v.reason).toBe("list_conflict");
   });
   it("the watermark cuts a card issued before it, and not one issued at it (as for documents)", () => {
     expect(
@@ -126,15 +133,14 @@ describe("one encoding of a signed device list", () => {
     for (const h of l.cards) w.fixed(h, 32, "card");
     return new W().bytes(w.done()).bytes(l.signature).done();
   };
-  it.fails("a second encoding of a validly signed list is refused", () => {
+  it("a second encoding of a validly signed list is refused", () => {
     expect(checkChatCredential(credential(reencoded()), facts).ok).toBe(false);
   });
-  it.fails("the account's own list is still accepted after a carrier's copy of it was seen first", () => {
+  it("the account's own list is still accepted after a carrier's copy of it was seen first", () => {
     const seen = noteChatList(null, checkChatCredential(credential(reencoded()), facts));
     const v = checkChatCredential(credential(withTheDevice), {
       ...facts,
-      highestListSeq: seen?.seq ?? null,
-      highestListHash: seen?.hash ?? null,
+      seenList: seen,
     });
     expect(v.ok ? "ok" : v.reason).toBe("ok");
   });

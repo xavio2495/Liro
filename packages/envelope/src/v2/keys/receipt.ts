@@ -325,7 +325,10 @@ export function decodeInclusion(bytes: Uint8Array): Inclusion {
   const path: Uint8Array[] = [];
   for (let i = 0; i < depth; i++) path.push(r.fixed(32));
   r.end();
-  return { signed, index, count, path };
+  const out = { signed, index, count, path };
+  if (!equalCt(encodeInclusion(out), bytes))
+    throw new V2Error("NON_CANONICAL", "the receipt proof is not in its canonical form");
+  return out;
 }
 
 /** What `ReceiptsAnchored(roomId, root, count, from, to)` and the anchor's block say. */

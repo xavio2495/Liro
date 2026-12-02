@@ -1,6 +1,7 @@
 import { mldsa87 } from "@qorechain/pqc";
 import { addressFromBytes } from "@qorechain/qoresign";
 import { describe, expect, it } from "vitest";
+import { domain } from "../src/domains.js";
 import {
   CHAT_RETENTION_SECONDS,
   type ChatCredential,
@@ -26,12 +27,14 @@ import {
 } from "../src/v2/chat/index.js";
 import {
   CAPS,
+  decodeDeviceList,
   deviceCardHash,
   encodeDeviceCard,
   encodeDeviceList,
   signDeviceCard,
   signDeviceList,
 } from "../src/v2/keys/device.js";
+import { decodeInclusion, encodeInclusion } from "../src/v2/keys/receipt.js";
 import { padme } from "../src/v2/padding.js";
 import { rnd } from "./support/v2-fixtures.js";
 
@@ -206,7 +209,7 @@ describe("a member's credential", () => {
   const facts: ChatFacts = {
     accountKey: accountKey.publicKey,
     cardsNotBefore: 0n,
-    highestListSeq: null,
+    seenList: null,
     now: NOW,
     allowCompat: false,
   };
@@ -229,8 +232,11 @@ describe("a member's credential", () => {
     expect(reason(make({ expiresAt: NOW - 1n, issuedAt: NOW - 1000n }))).toBe("card_not_current");
     expect(reason(make(), { cardsNotBefore: null })).toBe("watermark_unknown");
     expect(reason(make(), { cardsNotBefore: NOW })).toBe("revoked");
-    expect(reason(make(), { highestListSeq: 6n })).toBe("list_stale");
-    expect(reason(make(), { highestListSeq: 5n })).toBe("ok");
+    expect(reason(make(), { seenList: { seq: 6n, hash: rnd(32) } })).toBe("list_stale");
+    const same = make();
+    expect(reason(same, { seenList: noteChatList(null, checkChatCredential(same, facts)) })).toBe(
+      "ok",
+    );
     expect(reason(make({ validUntil: NOW - 1n }))).toBe("list_expired");
     expect(reason(make({ listed: false }))).toBe("not_listed");
     expect(reason({ ...make(), leafSignatureKey: mldsa87.keygen().publicKey })).toBe(
@@ -242,13 +248,11 @@ describe("a member's credential", () => {
     const removed = { ...old, list: make({ listSeq: 5n, listed: false }).list };
     let seen = noteChatList(null, checkChatCredential(old, facts));
     expect(seen?.seq).toBe(4n);
-    const v = checkChatCredential(removed, { ...facts, highestListSeq: seen!.seq });
+    const v = checkChatCredential(removed, { ...facts, seenList: seen });
     expect(v.ok).toBe(false);
     seen = noteChatList(seen, v);
     expect(seen?.seq).toBe(5n);
-    expect(reason(old, { highestListSeq: seen!.seq, highestListHash: seen!.hash })).toBe(
-      "list_stale",
-    );
+    expect(reason(old, { seenList: seen })).toBe("list_stale");
     // a refusal for another reason still reports a list whose signature verified; an unsigned or foreign list never does
     expect(checkChatCredential(make({ caps: CAPS.receipts }), facts).listSeq).toBe(5n);
     expect(
@@ -259,9 +263,17 @@ describe("a member's credential", () => {
   it("another list with the number already seen is refused", () => {
     const a = checkChatCredential(make({ listSeq: 7n }), facts);
     const seen = noteChatList(null, a)!;
-    expect(reason(make({ listSeq: 7n }), { highestListSeq: 7n, highestListHash: seen.hash })).toBe(
-      "list_conflict",
-    );
+    // the same number naming other devices is another list
+    expect(reason(make({ listSeq: 7n, listed: false }), { seenList: seen })).toBe("list_conflict");
+    // a fresh (hedged) signature over the same content is the same list
+    const first = make({ listSeq: 7n });
+    const kept = noteChatList(null, checkChatCredential(first, facts))!;
+    const resigned = {
+      ...first,
+      list: encodeDeviceList(signDeviceList(accountKey.secretKey, decodeDeviceList(first.list))),
+    };
+    expect(hex(resigned.list)).not.toBe(hex(first.list));
+    expect(reason(resigned, { seenList: kept })).toBe("ok");
   });
   it("accepts a classical (Ed25519) device only in a chat created with the compatibility option, and says so", () => {
     const c = make({ sigAlg: 1 });
@@ -334,5 +346,20 @@ describe("a device-signed relay request", () => {
   it("refuses a relay that is not a bare origin", () => {
     for (const relay of ["https://relay.example/", "relay.example", "https://Relay.example", ""])
       expect(() => chatRequestMessage({ ...request, relay })).toThrow();
+  });
+});
+
+describe("one encoding of a signed record: a byte-order mark is never silently dropped", () => {
+  it("a receipt proof with a byte-order mark before its tag is refused", () => {
+    const signed = rnd(200);
+    const good = encodeInclusion({ signed, index: 0, count: 1, path: [] });
+    expect(decodeInclusion(good).count).toBe(1);
+    const tag = new TextEncoder().encode(`﻿${domain("TAG_RECEIPT_PROOF")}`);
+    const rest = good.slice(4 + domain("TAG_RECEIPT_PROOF").length);
+    const bad = new Uint8Array(4 + tag.length + rest.length);
+    new DataView(bad.buffer).setUint32(0, tag.length);
+    bad.set(tag, 4);
+    bad.set(rest, 4 + tag.length);
+    expect(() => decodeInclusion(bad)).toThrow();
   });
 });

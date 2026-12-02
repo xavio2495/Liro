@@ -122,6 +122,7 @@ export {
   decodeDeviceList,
   deviceCardHash,
   deviceCardValidAt,
+  deviceListContentHash,
   deviceListCovers,
   encodeDeviceCard,
   encodeDeviceList,
