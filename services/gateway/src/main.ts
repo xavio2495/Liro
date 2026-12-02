@@ -16,6 +16,34 @@ try {
   process.exit(1);
 }
 
+if (process.argv[2] === "doctor") {
+  // `doctor` talks to the configured storage (for S3 that is the real provider) and writes one small probe object.
+  const { mkdirSync } = await import("node:fs");
+  const { configWarnings, probeDataDir, probeStorage, render, worst } = await import("./doctor.js");
+  mkdirSync(config.dataDir, { recursive: true });
+  const g = createGateway(config, { log: () => {} });
+  const origin = config.allowedOrigins[0];
+  const send = async (
+    req: import("./api.js").PresignedRequest,
+    body?: Uint8Array,
+    extra: Record<string, string> = {},
+  ) => {
+    const headers = new Headers({ ...req.headers, ...extra });
+    if (body && !headers.has("content-length")) headers.set("content-length", String(body.length));
+    const r = new Request(req.url, { method: req.method, headers, body: body as never });
+    // the fs adapter's links point at this gateway: answer them in process; S3 links go to the provider
+    return config.storage.kind === "fs" ? g.app.fetch(r) : fetch(r);
+  };
+  const checks = [
+    ...configWarnings(config, { chainConfigured: false, hashFunction: false }),
+    await probeDataDir(config.dataDir),
+    ...(await probeStorage(g.storage, send, origin ? { origin } : {})),
+  ];
+  process.stdout.write(`${render(checks)}\n`);
+  g.store.close();
+  process.exit(worst(checks) === "fail" ? 1 : 0);
+}
+
 const gw = createGateway(config, { log });
 // No chain reader is wired yet (it needs the V2 contract ABI): registrations stay "unanchored" and expire after 24 h.
 log("chain_not_configured");

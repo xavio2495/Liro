@@ -22,6 +22,8 @@ export interface FakeS3Options {
   secretAccessKey: string;
   clock: Clock;
   minPartSize?: number;
+  /** Answer requests that carry an Origin header the way a bucket with a CORS rule does. */
+  cors?: { origin: string; exposeEtag: boolean };
 }
 
 const md5 = (b: Uint8Array): string => createHash("md5").update(b).digest("hex");
@@ -54,7 +56,13 @@ export class FakeS3 {
 
   readonly fetch = async (input: Request | string | URL, init?: RequestInit): Promise<Response> => {
     const req = input instanceof Request ? input : new Request(input, init);
-    return this.handle(req);
+    const res = await this.handle(req);
+    const origin = req.headers.get("origin");
+    if (this.o.cors && origin === this.o.cors.origin) {
+      res.headers.set("access-control-allow-origin", origin);
+      if (this.o.cors.exposeEtag) res.headers.set("access-control-expose-headers", "ETag");
+    }
+    return res;
   };
 
   // ---- signature check --------------------------------------------------------------------------------------------
