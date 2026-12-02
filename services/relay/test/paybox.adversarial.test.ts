@@ -50,6 +50,7 @@ function mk(
     LIRO_PROFILE: "dev",
     ALLOWED_ORIGINS: APP,
     PAY_INBOX: "true",
+    PAY_RELAY_ORIGIN: "http://relay.test",
     PAY_POW_BITS: "0",
     PAY_POSTS_PER_HOUR: "10000",
     PAY_FETCH_ATTEMPTS_PER_HOUR: "10000",
@@ -123,6 +124,7 @@ function mk(
           BigInt(ts),
           nonce,
           extra,
+          "http://relay.test",
         ),
       ),
     };

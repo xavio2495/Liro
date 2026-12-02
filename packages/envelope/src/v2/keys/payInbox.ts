@@ -19,6 +19,18 @@ const OPS: Record<PayInboxOp, number> = { fetch: 1, ack: 2 };
 const U64 = 0xffff_ffff_ffff_ffffn;
 const bad = (m: string) => new V2Error("MALFORMED", m);
 
+// an origin as a client dials it: scheme, lowercase host (or a bracketed IPv6 address), optional port; no path, no slash
+const RELAY_ORIGIN =
+  /^https?:\/\/(\[[0-9a-f:]+\]|[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*)(:[1-9][0-9]{0,4})?$/;
+
+function relayOrigin(relay: string): string {
+  if (typeof relay !== "string" || relay.length > 200 || !RELAY_ORIGIN.test(relay))
+    throw bad(
+      "the relay is named by its origin: http(s)://host[:port], lowercase, nothing after it",
+    );
+  return relay;
+}
+
 function payeeBytes(payee: Uint8Array | string): Uint8Array {
   if (typeof payee !== "string") {
     if (payee.length !== 20) throw bad("a payee is 20 bytes");
@@ -59,8 +71,10 @@ export function payInboxAckExtra(itemHashes: Uint8Array[]): Uint8Array {
 }
 
 /**
- * The exact bytes the payee signs: `Writer{ str(domain), str(tag), u8(op), u64(chainId), payee(20), u64(ts), nonce(16),
- * bytes(extra) }`. `extra` is `payInboxFetchExtra(...)` for a fetch and `payInboxAckExtra(...)` for an ack.
+ * The exact bytes the payee signs: `Writer{ str(domain), str(tag), u8(op), u64(chainId), payee(20), str(relay), u64(ts),
+ * nonce(16), bytes(extra) }`. `extra` is `payInboxFetchExtra(...)` for a fetch and `payInboxAckExtra(...)` for an ack.
+ * `relay` is the origin of the relay the request is meant for, exactly as the client dials it: take it from your own
+ * configuration, never from what a relay says about itself, or one relay could have you sign for another.
  */
 export function payInboxMessage(
   op: PayInboxOp,
@@ -69,6 +83,7 @@ export function payInboxMessage(
   ts: bigint,
   nonce: Uint8Array,
   extra: Uint8Array,
+  relay: string,
 ): Uint8Array {
   if (!(op in OPS)) throw bad("an op is fetch or ack");
   if (chainId < 0n || chainId > U64 || ts < 0n || ts > U64) throw bad("a number is out of range");
@@ -83,6 +98,7 @@ export function payInboxMessage(
       .u8(OPS[op])
       .u64(chainId)
       .fixed(payeeBytes(payee), 20, "payee")
+      .str(relayOrigin(relay))
       .u64(ts)
       .fixed(nonce, 16, "nonce")
       .bytes(extra)
@@ -99,10 +115,10 @@ export function signPayInboxRequest(
   ts: bigint,
   nonce: Uint8Array,
   extra: Uint8Array,
+  relay: string,
 ): Uint8Array {
-  return mldsa87.sign(accountSecretKey, payInboxMessage(op, chainId, payee, ts, nonce, extra), {
-    hedged: true,
-  });
+  const message = payInboxMessage(op, chainId, payee, ts, nonce, extra, relay);
+  return mldsa87.sign(accountSecretKey, message, { hedged: true });
 }
 
 export type PayInboxRefusal = "malformed" | "stale" | "signature_invalid";
@@ -120,13 +136,15 @@ export function verifyPayInboxRequest(i: {
   ts: bigint;
   nonce: Uint8Array;
   extra: Uint8Array;
+  /** The origin of the relay that is checking. */
+  relay: string;
   signature: Uint8Array;
   accountPublicKey: Uint8Array;
   now: bigint;
 }): PayInboxVerdict {
   let msg: Uint8Array;
   try {
-    msg = payInboxMessage(i.op, i.chainId, i.payee, i.ts, i.nonce, i.extra);
+    msg = payInboxMessage(i.op, i.chainId, i.payee, i.ts, i.nonce, i.extra, i.relay);
   } catch {
     return { ok: false, reason: "malformed" };
   }

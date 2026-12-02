@@ -49,6 +49,7 @@ function mk(
     LIRO_PROFILE: "dev",
     ALLOWED_ORIGINS: APP,
     PAY_INBOX: "true",
+    PAY_RELAY_ORIGIN: "http://relay.test",
     PAY_POW_BITS: "0",
     PAY_POSTS_PER_HOUR: "10000",
     PAY_FETCH_ATTEMPTS_PER_HOUR: "10000",
@@ -122,6 +123,7 @@ function mk(
           BigInt(ts),
           nonce,
           extra,
+          "http://relay.test",
         ),
       ),
     };
@@ -155,6 +157,7 @@ describe("the mailbox: leaving a request and collecting it", () => {
     const c = await h.call("GET", "/v1/pay/config");
     expect(c.json).toEqual({
       chainId: CHAIN,
+      relay: "http://relay.test",
       maxItemBytes: 32768,
       ttlSeconds: 31 * 86400,
       powBits: 12,
@@ -165,7 +168,11 @@ describe("the mailbox: leaving a request and collecting it", () => {
   it("is off unless switched on, and cannot be switched on in production yet", () => {
     const dev = { LIRO_PROFILE: "dev", ALLOWED_ORIGINS: APP };
     expect(parseRelayConfig(dev).pay.enabled).toBe(false);
-    expect(parseRelayConfig({ ...dev, PAY_INBOX: "true" }).pay.enabled).toBe(true);
+    const on = { ...dev, PAY_INBOX: "true", PAY_RELAY_ORIGIN: "https://relay.example" };
+    expect(parseRelayConfig(on).pay.enabled).toBe(true);
+    expect(() => parseRelayConfig({ ...dev, PAY_INBOX: "true" })).toThrow(/PAY_RELAY_ORIGIN/);
+    for (const bad of ["https://relay.example/", "https://Relay.example", "relay.example"])
+      expect(() => parseRelayConfig({ ...on, PAY_RELAY_ORIGIN: bad })).toThrow(/PAY_RELAY_ORIGIN/);
     const prod = {
       ALLOWED_ORIGINS: APP,
       RELAY_SECRET: "r".repeat(40),
@@ -601,5 +608,17 @@ describe("a post that cannot be filed costs no chain read", () => {
       expect((await h.post(A, id, sealed(), { pow }, `203.0.113.${i + 1}`)).status).toBe(409);
     expect((await h.post(A, id, first, { pow })).status).toBe(201);
     expect(reads).toBe(0);
+  });
+});
+
+describe("a request names its relay", () => {
+  it("is refused by a relay with another origin, though chain, payee and keys are the same", async () => {
+    const one = mk();
+    const other = mk({ clock: one.clock, env: { PAY_RELAY_ORIGIN: "https://other.example" } });
+    const s = sealed();
+    await other.post(A, order(), s);
+    const ack = one.ackBody(A, [sha(s)]);
+    expect((await one.call("POST", "/v1/pay/inbox/ack", ack)).status).toBe(200);
+    expect((await other.call("POST", "/v1/pay/inbox/ack", ack)).status).toBe(403);
   });
 });

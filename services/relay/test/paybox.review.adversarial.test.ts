@@ -35,6 +35,7 @@ function mk(
     LIRO_PROFILE: "dev",
     ALLOWED_ORIGINS: "https://app.example.eu",
     PAY_INBOX: "true",
+    PAY_RELAY_ORIGIN: "http://relay.test",
     PAY_POW_BITS: "0",
     PAY_POSTS_PER_HOUR: "10000",
     PAY_FETCH_ATTEMPTS_PER_HOUR: "10000",
@@ -77,7 +78,16 @@ function mk(
     ts,
     nonce: Buffer.from(nonce).toString("hex"),
     sig: b64(
-      v2.signPayInboxRequest(kp.secretKey, op, BigInt(CHAIN), A.hex, BigInt(ts), nonce, extra),
+      v2.signPayInboxRequest(
+        kp.secretKey,
+        op,
+        BigInt(CHAIN),
+        A.hex,
+        BigInt(ts),
+        nonce,
+        extra,
+        "http://relay.test",
+      ),
     ),
   });
   const fetchBody = (ts?: number, nonce?: Uint8Array) =>
@@ -156,9 +166,9 @@ describe("one use of a signed request", () => {
     );
   });
 
-  it.fails("meant for one relay is not accepted by another relay of the same chain", async () => {
+  it("meant for one relay is not accepted by another relay of the same chain", async () => {
     const one = mk();
-    const other = mk({ clock: one.clock });
+    const other = mk({ clock: one.clock, env: { PAY_RELAY_ORIGIN: "http://other.test" } });
     const s = sealed();
     await other.post(order(), s);
     // the first relay is handed an ack; whoever runs it replays it at the second, where it deletes the same item

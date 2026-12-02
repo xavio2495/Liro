@@ -55,6 +55,8 @@ export interface RelayConfig {
    */
   pay: {
     enabled: boolean;
+    /** This relay's public origin: every signed fetch and ack names it. Empty when the mailbox is off. */
+    relayOrigin: string;
     chainId: number;
     powBits: number;
     ttlSeconds: number;
@@ -88,6 +90,20 @@ function payInbox(env: Env, prod: boolean): boolean {
       "PAY_INBOX stays off in production: the mailbox needs the on-chain order check, which is not wired yet",
     );
   return on;
+}
+
+function payRelayOrigin(env: Env, prod: boolean): string {
+  const v = read(env, "PAY_RELAY_ORIGIN");
+  if (!payInbox(env, prod)) return "";
+  if (!v)
+    throw new ConfigError(
+      "PAY_INBOX needs PAY_RELAY_ORIGIN: the public origin clients dial, which they sign into every fetch and ack",
+    );
+  if (origin(v, "PAY_RELAY_ORIGIN") !== v)
+    throw new ConfigError(
+      "PAY_RELAY_ORIGIN must be written as an origin: lowercase, no path or trailing slash",
+    );
+  return v;
 }
 
 export function parseRelayConfig(env: Env): RelayConfig {
@@ -228,6 +244,7 @@ export function parseRelayConfig(env: Env): RelayConfig {
     },
     pay: {
       enabled: payInbox(env, prod),
+      relayOrigin: payRelayOrigin(env, prod),
       chainId: int(env, "CHAIN_ID", 9800, 1, Number.MAX_SAFE_INTEGER),
       // 0 turns the proof of work off: only in the dev profile
       powBits: int(env, "PAY_POW_BITS", 16, prod ? 1 : 0, 28),

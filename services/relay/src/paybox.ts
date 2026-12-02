@@ -36,6 +36,8 @@ export interface OrderLookup {
 }
 
 export interface PayBoxConfig {
+  /** This relay's public origin; a fetch or ack signed for another relay is refused. */
+  relayOrigin: string;
   /** The EVM chain id a fetch or ack is signed for. */
   chainId: number;
   powBits: number;
@@ -95,6 +97,8 @@ export class PayBox {
     const c = this.o.config;
     return {
       chainId: c.chainId,
+      // for a person to compare; a client signs the origin it dials, never this
+      relay: c.relayOrigin,
       maxItemBytes: PAY_MAX_ITEM_BYTES,
       ttlSeconds: c.ttlSeconds,
       powBits: c.powBits,
@@ -239,6 +243,7 @@ export class PayBox {
       ts: BigInt(req.ts),
       nonce: req.nonce,
       extra,
+      relay: c.relayOrigin,
       signature: req.sig,
       accountPublicKey: key,
       now: BigInt(now),
