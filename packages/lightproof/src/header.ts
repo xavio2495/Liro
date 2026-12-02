@@ -1,0 +1,33 @@
+/**
+ * The seam where header verification plugs in. A proof from a store says "this key holds this value under app hash X";
+ * it is worth something only if X came out of a block header whose commit was verified (more than two thirds of the
+ * voting power signed it, under a validator set you trust). That verification is a separate component. Anything that
+ * implements `HeaderSource` MUST hand back only headers it has verified.
+ *
+ * The app hash of the state after block N is in the header of block N + 1, so reading state at height N asks for the
+ * header at N + 1.
+ */
+export interface TrustedHeader {
+  chainId: string;
+  height: number;
+  appHash: Uint8Array;
+}
+
+export interface HeaderSource {
+  /** The verified header at exactly this height, or a rejection when it cannot be verified. */
+  headerAt(height: number): Promise<TrustedHeader>;
+}
+
+/**
+ * A header source that vouches for nothing but what it was told: for tests and for fixtures captured earlier. Never
+ * use it to trust data from the network.
+ */
+export function fixedHeaders(headers: readonly TrustedHeader[]): HeaderSource {
+  return {
+    async headerAt(height) {
+      const h = headers.find((x) => x.height === height);
+      if (!h) throw new Error(`no header for height ${height}`);
+      return h;
+    },
+  };
+}
