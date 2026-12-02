@@ -17,6 +17,7 @@
 	{#each LIMITS as l (l.title)}
 		<li>
 			<strong>{l.title}</strong>
+			{#if l.when}<em class="when">Applies when: {l.when}</em>{/if}
 			<span>{l.body}</span>
 			{#if l.details}
 				<details>
@@ -37,6 +38,11 @@
 	}
 	.limits strong {
 		display: block;
+	}
+	.when {
+		display: block;
+		color: var(--ink-1);
+		font-size: 0.86rem;
 	}
 	.limits span {
 		color: var(--ink-1);

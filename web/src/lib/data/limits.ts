@@ -1,49 +1,82 @@
-// What Liro does not do. Shown verbatim on the Limits page; the README lists the same eleven items.
-export const LIMITS: ReadonlyArray<{ title: string; body: string; details?: string }> = [
+// What Liro does not do. Shown verbatim on the Limits page; the README's limits section is generated from this list. Plain words
+// in the default view: anything technical is under `details`. An item with `when` is shown only where its condition holds.
+export interface Limit {
+	title: string;
+	body: string;
+	/** Technical detail, collapsed by default. */
+	details?: string;
+	/** The condition the item applies under; shown with it, so nobody reads it as true everywhere. */
+	when?: string;
+}
+
+export const LIMITS: ReadonlyArray<Limit> = [
 	{
-		title: 'Someone who can read a document can leak it',
-		body: 'A member can copy what they decrypted, or the key they hold.'
+		title: 'Someone who can read a document can copy it',
+		body: 'Anyone who can open a document can save it, photograph it or pass it on, and Liro cannot stop that. In rooms that require receipts, every download through Liro’s storage is signed by the person who made it, so there is a record of who fetched what. A receipt shows a device fetched it, not that anyone read it.'
 	},
 	{
-		title: 'Revocation does not reach copies already downloaded',
-		body: "Removing a member moves the room to a new epoch and later documents are sealed without them. What they already hold stays readable to them. The checks only stop a replay being passed off as the room's current document."
+		title: 'Removing someone is not instant, and it does not take back what they saved',
+		body: 'Removing someone takes effect when it is recorded on QoreChain. Until the new version is recorded, someone who still holds the old access token can fetch the old version through Liro. Anything they already downloaded stays readable to them.'
 	},
 	{
-		title: 'Membership and activity are visible',
-		body: 'Member addresses, key hashes, the body size and its location (uri) are in the manifest in the clear. The contract log shows who was granted access and who reported fetching a document, and when; a fetch is only logged if the member chooses to report it. There is no hidden-participation mode.'
+		title: 'Some things are visible, and some are permanent',
+		body: 'The chain shows that a room exists, who runs it, who may add documents, roughly how many members it has, how big documents are (rounded up) and when they change. In the default rooms it does not show who the members are or who opened what. Liro’s storage and mail services see network addresses, timing and sizes. Records on a public chain cannot be deleted, so the room’s administrator and the fact that a document was recorded stay public for good.'
 	},
 	{
 		title: 'Authenticity depends on the on-chain record',
-		body: "Uploader, manifest hash and epoch come from the room contract, never from the file. If the owner's key or the contract is compromised, so is the room. A caller that takes those values from the envelope loses every guarantee above."
+		body: 'Who sent a document, which version is current and what it was recorded as all come from the room’s contract on QoreChain, never from the file itself. If the owner’s key or the contract is compromised, so is the room.'
 	},
 	{
 		title: 'The encryption is standard, not custom',
-		body: 'Liro uses well known encryption and adds checks on top, so a file cannot be quietly swapped for another one under a different key. It does not invent its own encryption. The extra checks are tested, but the attack they guard against is not shown in the demo.',
+		body: 'Liro uses well known encryption and adds checks on top, so a file cannot be quietly swapped for another one under a different key. It does not invent its own encryption.',
 		details:
-			"The file itself is still encrypted with AES-256-GCM. Liro commits to the key (a hash of it in the signed manifest) and pins the ciphertext hash, but it does not replace GCM with a fully committing cipher, and it relies on QoreSeal's key exchange construction rather than its own HPKE transcript. Defence against key-equivocation is built in and unit-tested; the attack itself is not demonstrated in the demo."
+			'The body is AES-256-GCM in 1 MiB chunks under a key derived with KMAC256, and a commitment to that key and the document’s context is checked before any chunk is decrypted, so the ciphertext cannot be presented under two keys. Each recipient’s copy of the key is wrapped with QoreSeal’s ML-KEM-1024 and X25519 hybrid, with Liro’s context bound in. Liro does not use HPKE because no standard HPKE key exchange matches the chain’s ML-KEM-1024 and X25519 keys.'
 	},
 	{
 		title: 'You have to trust the page you load',
-		body: 'Whoever serves the Liro web page could ship a modified page that reads what you open. Keys never live in the page: they stay in your signer or a separate vault. Each release is reproducible, with a published fingerprint you can check, but using the web app means trusting the page you load. The command line, or a copy of the site you run yourself, removes that trust. The page can check who signed a document and for whom; only a member using the local signer can open it.'
+		body: 'Whoever serves the Liro web page could ship a modified page that reads what you open. Keys never live in the page: they stay in your signer or a separate vault. Each release is reproducible, with a published fingerprint you can check, but using the web app means trusting the page you load. The command line, or a copy of the site you run yourself, removes that trust. Whatever displays a document can see it, so a compromised browser or extension can read what you open.'
 	},
 	{
-		title: 'Recipient cards have no expiry',
-		body: 'Only an issue date. Liro enforces a 30-day maximum age, but a card cannot be revoked inside that window.'
+		title: 'Recipient cards expire, but a card already used is already used',
+		body: 'A card, which tells a sender how to encrypt for you, expires after 7 days by default (a sender can choose from 1 to 30) and can be revoked straight away. A sender who sealed a document before the revocation was recorded has already encrypted it to the old card.'
 	},
 	{
-		title: 'One gateway, no light client',
-		body: "Every on-chain fact (the contract record, the key registry, the contract's code hash) comes from one HTTPS gateway, with no light client and no second source. A compromised gateway could serve a matching forged key and record. Pinning the contract's code hash and the owner's key fingerprint stops a different contract or a different owner key being substituted; it does not make the gateway's answers independent."
+		title: 'Quantum-safe signing, classical write access',
+		body: 'Who wrote a document is proved with a quantum-safe signature. Permission to change a room on the chain still rests on ordinary keys that can only act inside short windows opened by a quantum-safe signature. A stolen ordinary key inside an open window could pause a room or record junk, which readers flag as unsigned. It could not forge a document.',
+		details:
+			'Authorship rests on the uploader’s ML-DSA-87 key. Write access to the room contract rests on classical secp256k1 keys, usable only inside windows that an ML-DSA-signed transaction opens. Team rooms use a k-of-n council with a timelock. QoreChain mainnet has no post-quantum signature check inside contracts, so none of this is claimed for mainnet.'
 	},
 	{
-		title: "Previews are made from the sender's file, in the sender's browser",
-		body: "A preview is a small image of a picture or of a PDF's first page, sealed for the same people as the document, so anyone who may open the document sees it. A PDF is read by a bundled copy of Mozilla's pdf.js in a worker; the extra content policy that keeps that worker off the network is a header, which only a host that serves the site's header file applies. Encrypted PDFs and pages that use JPEG 2000 or JBIG2 images get no preview or a partial one."
+		title: 'Facts from the chain come from one place',
+		body: 'Everything the page reads from QoreChain comes through one gateway, with no light client yet to check it against block headers. A compromised gateway could show a matching forged key and record. Pinning the contract’s code and checking more than one source are on the list; until then this is a limit.'
+	},
+	{
+		title: 'A link is a secret',
+		body: 'Anyone who has a link (and its password, if there is one) can read the file until it expires or the link is stopped. A file sent by link from someone with no account shows “sender unverified”.'
+	},
+	{
+		title: 'The storage service can withhold a file, not change it',
+		body: 'The storage service holds only encrypted files and never has the keys. It can see sizes, timing and download counts, and it can withhold a file but not change it unnoticed. It cannot tell when a person’s access ends, because that is hidden inside the sealed member list, so the page checks it.'
 	},
 	{
 		title: 'A host can take a link down',
-		body: 'The storage service holds only encrypted files and never has the keys. It can see sizes, timing and download counts, and it can withhold a file but not change it unnoticed. Whoever runs it can remove a link, and can be asked to by anyone who reports it. It cannot read what is in it, and it cannot remove the record of the document on QoreChain.'
+		body: 'Whoever runs the storage can remove a link, and can be asked to by anyone who reports it. It cannot read what is in it, and it cannot remove the record of the document on QoreChain.'
+	},
+	{
+		title: 'Previews are made from the sender’s file, in the sender’s browser',
+		body: 'A preview is a small image of a picture or of a PDF’s first page, sealed for the same people as the document, so anyone who may open the document sees it. A PDF is read by a bundled copy of Mozilla’s pdf.js in a worker; the extra content policy that keeps that worker off the network is a header, which only a host that serves the site’s header file applies. Encrypted PDFs and pages that use JPEG 2000 or JBIG2 images get no preview or a partial one.'
+	},
+	{
+		title: 'If you lose or leak your keys',
+		body: 'Opening a document needs your seal key, held in your signer’s encrypted keystore. Your recovery phrase is only needed to restore the account and to sign as it. If a key leaks, changing it protects documents sealed afterwards. Documents sealed to the old key before it leaked stay exposed.'
+	},
+	{
+		title: 'A second copy on a mirror',
+		when: 'A room has a mirror turned on.',
+		body: 'A second copy of the encrypted files is kept by the mirror’s provider. Liro deletes it at the same time as the main copy, but the provider may keep encrypted remnants for a period it does not publish. Removing a member re-encrypts files from then on, and the older encrypted copy on a mirror can still be opened by anyone who held the old key.'
 	},
 	{
 		title: 'Testnet only',
-		body: 'Nothing has been reviewed for mainnet, where custom precompiles and the qor_ RPC namespace do not exist.'
+		body: 'Liro runs on the QoreChain test network until an outside audit is done. Nothing here has been reviewed for the main network, where some of the chain’s features do not exist.'
 	}
 ];

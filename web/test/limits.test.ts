@@ -1,0 +1,54 @@
+import { describe, expect, it } from 'vitest';
+import { LIMITS } from '../src/lib/data/limits.ts';
+
+const all = LIMITS.map((l) => `${l.title} ${l.body}`).join('\n');
+
+describe('the limits (the Limits page and the README are generated from this list)', () => {
+	it('has a title and a body for each, and no title twice', () => {
+		for (const l of LIMITS) {
+			expect(l.title.length, l.title).toBeGreaterThan(5);
+			expect(l.body.length, l.title).toBeGreaterThan(40);
+		}
+		expect(new Set(LIMITS.map((l) => l.title)).size).toBe(LIMITS.length);
+	});
+
+	it('keeps the technical words out of the default text: they live under details', () => {
+		for (const l of LIMITS)
+			expect(`${l.title} ${l.body}`, l.title).not.toMatch(
+				/AES|GCM|KMAC|HPKE|ML-KEM|ML-DSA|X25519|secp256k1|AEAD|KEM\b|Merkle|keccak/i
+			);
+		// and the detail that was moved there is still there
+		expect(LIMITS.find((l) => /encryption/i.test(l.title))?.details).toMatch(/AES-256-GCM/);
+	});
+
+	it('says what product-head asked it to say', () => {
+		expect(all).toMatch(/Whoever serves the Liro web page could ship a modified page/);
+		expect(all).toMatch(/using the web app means trusting the page you load/);
+		expect(all).toMatch(/can withhold a file but not change it unnoticed/);
+		expect(all).toMatch(/A host can take a link down|Whoever runs the storage can remove a link/);
+		expect(all).toMatch(/Removing someone takes effect when it is recorded on QoreChain/);
+		expect(all).toMatch(/old access token can fetch the old version through Liro/);
+		expect(all).toMatch(/Anything they already downloaded stays readable/);
+		expect(all).toMatch(/cannot tell when a person’s access ends/);
+		expect(all).toMatch(/A link is a secret/);
+	});
+
+	it('no longer says what was true only of version 1', () => {
+		expect(all).not.toMatch(/Recipient cards have no expiry/i);
+		expect(all).not.toMatch(/only an issue date/i);
+		expect(all).not.toMatch(/GCM with a fully committing/i);
+		expect(all).not.toMatch(/relies on QoreSeal's KEM construction rather than/i);
+		expect(all).toMatch(/expires after 7 days by default/);
+	});
+
+	it('leaves chat out until it exists, and shows the mirror only under its condition', () => {
+		expect(all).not.toMatch(/\bchat\b/i);
+		const mirror = LIMITS.find((l) => /mirror/i.test(l.title));
+		expect(mirror?.when).toMatch(/mirror turned on/i);
+		for (const l of LIMITS.filter((x) => x !== mirror)) expect(l.when).toBeUndefined();
+	});
+
+	it('does not claim a light client that does not exist', () => {
+		expect(all).toMatch(/no light client yet/);
+	});
+});
