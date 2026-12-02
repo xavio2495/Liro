@@ -18,6 +18,12 @@
 		<li>
 			<strong>{l.title}</strong>
 			<span>{l.body}</span>
+			{#if l.details}
+				<details>
+					<summary>Details</summary>
+					<span>{l.details}</span>
+				</details>
+			{/if}
 		</li>
 	{/each}
 </ol>

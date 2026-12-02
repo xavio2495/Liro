@@ -1,5 +1,5 @@
 // What Liro does not do. Shown verbatim on the Limits page; the README lists the same eleven items.
-export const LIMITS: ReadonlyArray<{ title: string; body: string }> = [
+export const LIMITS: ReadonlyArray<{ title: string; body: string; details?: string }> = [
 	{
 		title: 'Someone who can read a document can leak it',
 		body: 'A member can copy what they decrypted, or the key they hold.'
@@ -17,8 +17,10 @@ export const LIMITS: ReadonlyArray<{ title: string; body: string }> = [
 		body: "Uploader, manifest hash and epoch come from the room contract, never from the file. If the owner's key or the contract is compromised, so is the room. A caller that takes those values from the envelope loses every guarantee above."
 	},
 	{
-		title: 'The body cipher is still AES-256-GCM',
-		body: "Liro commits to the key (a hash of it in the signed manifest) and pins the ciphertext hash. It does not replace GCM with a fully committing AEAD, and it relies on QoreSeal's KEM construction rather than its own HPKE transcript. Defence against key-equivocation is built in and unit-tested; the attack itself is not demonstrated in the demo."
+		title: 'The encryption is standard, not custom',
+		body: 'Liro uses well known encryption and adds checks on top, so a file cannot be quietly swapped for another one under a different key. It does not invent its own encryption. The extra checks are tested, but the attack they guard against is not shown in the demo.',
+		details:
+			"The file itself is still encrypted with AES-256-GCM. Liro commits to the key (a hash of it in the signed manifest) and pins the ciphertext hash, but it does not replace GCM with a fully committing cipher, and it relies on QoreSeal's key exchange construction rather than its own HPKE transcript. Defence against key-equivocation is built in and unit-tested; the attack itself is not demonstrated in the demo."
 	},
 	{
 		title: 'You have to trust the page you load',
