@@ -85,50 +85,87 @@ export class ChainWatch {
     );
   }
 
-  /** Alerts once for each change of an account's registered ML-DSA key; the first reading is only the baseline. */
+  /**
+   * Alerts once for each change of an account's registered ML-DSA key; the first reading is only the baseline. What is
+   * compared is the key's fingerprint, the migration key and the height the account was created at (a rotation shows in
+   * them); the alert names which of them changed and never carries a key.
+   */
   async checkAccounts(): Promise<number> {
     let sent = 0;
     for (const account of this.o.accounts) {
-      let print: string;
+      let now: Reading;
       try {
         const body = (await this.get(
           `/qorechain/pqc/v1/account/${encodeURIComponent(account)}`,
         )) as {
           found?: unknown;
-          account?: { public_key?: unknown };
+          account?: {
+            public_key?: unknown;
+            migration_public_key?: unknown;
+            created_at_height?: unknown;
+          };
         };
         if (typeof body.found !== "boolean") throw new Error("no found flag");
-        print =
-          body.found && typeof body.account?.public_key === "string"
-            ? sha256Hex(body.account.public_key)
-            : "none";
+        const a = body.account;
+        now =
+          body.found && a && typeof a.public_key === "string"
+            ? {
+                key: sha256Hex(a.public_key),
+                migration:
+                  typeof a.migration_public_key === "string" && a.migration_public_key !== ""
+                    ? sha256Hex(a.migration_public_key)
+                    : "",
+                height:
+                  typeof a.created_at_height === "string" ? a.created_at_height.slice(0, 20) : "",
+              }
+            : NONE;
       } catch {
         this.o.log?.("key_check_failed");
         continue;
       }
       const k = `pqc:${account}`;
-      const was = this.o.store.getMeta(k);
-      if (was === undefined) {
-        this.o.store.setMeta(k, print);
+      const raw = this.o.store.getMeta(k);
+      if (raw === undefined) {
+        this.o.store.setMeta(k, JSON.stringify(now));
         continue;
       }
-      if (was === print) continue;
+      const was = JSON.parse(raw) as Reading;
+      const changed = (["key", "migration", "height"] as const).filter((f) => was[f] !== now[f]);
+      if (changed.length === 0) continue;
+      const what =
+        was.key === NONE.key
+          ? "it had no key"
+          : now.key === NONE.key
+            ? "it has no key now"
+            : changed.map((f) => FIELD[f]).join(", ");
       try {
         await this.o.sink.send({
           kind: "pqc_key_changed",
           severity: "critical",
-          message: `The registered ML-DSA key of ${account} changed (${was === "none" ? "it had none" : "a rotation"}).`,
+          message: `The registered ML-DSA key record of ${account} changed (${what}).`,
         });
       } catch {
         this.o.log?.("alert_delivery_failed", { kind: "pqc_key_changed" });
         continue; // the baseline stays, so the next pass tells again
       }
-      this.o.store.setMeta(k, print);
+      this.o.store.setMeta(k, JSON.stringify(now));
       sent++;
     }
     return sent;
   }
 }
+
+interface Reading {
+  key: string;
+  migration: string;
+  height: string;
+}
+const NONE: Reading = { key: "none", migration: "", height: "" };
+const FIELD = {
+  key: "the key",
+  migration: "the migration key",
+  height: "the registration height",
+} as const;
 
 /** Only the key matters when an alert is cleared. */
 const STUB: Alert = { kind: "cleared", severity: "info", message: "" };

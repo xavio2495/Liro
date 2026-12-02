@@ -93,7 +93,7 @@ describe("a planned chain upgrade", () => {
   });
 
   it("says nothing when there is no plan, and a failed read is not an alert", async () => {
-    const none = rig({ [PLAN]: () => ({ body: { plan: null } }) });
+    const none = rig({ [PLAN]: () => ({ body: '{"plan":null}' }) }); // diana's answer when nothing is planned
     await none.cw.checkUpgrade(1);
     expect(none.sent).toEqual([]);
     const down = rig({ [PLAN]: () => ({ status: 503, body: "" }) });
@@ -126,38 +126,76 @@ describe("a planned chain upgrade", () => {
 });
 
 describe("a registered key that changed", () => {
-  const found = (pk: string) => () => ({ body: { found: true, account: { public_key: pk } } });
+  /** diana's answer for an account with a key (read-only check, 2026-12-02); the key itself is shortened here. */
+  const record = (
+    o: {
+      public_key?: string;
+      migration_public_key?: string | null;
+      created_at_height?: string;
+    } = {},
+  ) => ({
+    found: true,
+    account: {
+      address: ACCOUNT,
+      public_key: o.public_key ?? "AAAA",
+      algorithm_id: 1,
+      algorithm_name: "dilithium5",
+      ecdsa_pubkey: "A2d0Y29tcHJlc3NlZA==",
+      key_type: "hybrid",
+      created_at_height: o.created_at_height ?? "11102407",
+      migration_public_key: o.migration_public_key ?? null,
+      migration_algorithm_id: 0,
+      classical_key_source: "stored",
+      possession_proven: true,
+    },
+  });
+  const answer =
+    (o: Parameters<typeof record>[0] = {}) =>
+    () => ({ body: record(o) });
 
-  it("takes the first reading as the baseline, and tells a change once", async () => {
-    let answer = found("AAAA");
-    const h = rig({ [KEY]: () => answer() }, { accounts: [ACCOUNT] });
+  it("takes the first reading as the baseline, and tells a change once, naming what changed", async () => {
+    let a = answer();
+    const h = rig({ [KEY]: () => a() }, { accounts: [ACCOUNT] });
     expect(await h.cw.checkAccounts()).toBe(0); // baseline
     expect(await h.cw.checkAccounts()).toBe(0);
-    answer = found("BBBB");
+    a = answer({ public_key: "BBBB", created_at_height: "11112971" });
     expect(await h.cw.checkAccounts()).toBe(1);
     expect(h.sent[0]).toMatchObject({ kind: "pqc_key_changed", severity: "critical" });
     expect(h.sent[0]?.message).toContain(ACCOUNT);
+    expect(h.sent[0]?.message).toContain("the key, the registration height");
     expect(await h.cw.checkAccounts()).toBe(0); // not again
-    // the key itself is never in the alert
+    // no key is ever in the alert
     expect(JSON.stringify(h.sent)).not.toContain("BBBB");
   });
 
-  it("tells an account that had no key and now has one, and one that lost it", async () => {
-    let answer: () => { body: unknown } = () => ({ body: { found: false } });
-    const h = rig({ [KEY]: () => answer() }, { accounts: [ACCOUNT] });
+  it("notices a migration key appearing, even when the key itself is the same", async () => {
+    let a = answer();
+    const h = rig({ [KEY]: () => a() }, { accounts: [ACCOUNT] });
     await h.cw.checkAccounts();
-    answer = found("AAAA");
+    a = answer({ migration_public_key: "CCCC" });
     expect(await h.cw.checkAccounts()).toBe(1);
-    answer = () => ({ body: { found: false } });
-    expect(await h.cw.checkAccounts()).toBe(1);
+    expect(h.sent[0]?.message).toContain("the migration key");
+    expect(h.sent[0]?.message).not.toContain("CCCC");
   });
 
-  it("is not an alert when the node cannot be read, and keeps the baseline when the sink is down", async () => {
+  it("tells an account that had no key and now has one, and one that lost it (found: false is explicit)", async () => {
+    let a: () => { body: unknown } = () => ({ body: { found: false } });
+    const h = rig({ [KEY]: () => a() }, { accounts: [ACCOUNT] });
+    await h.cw.checkAccounts();
+    a = answer();
+    expect(await h.cw.checkAccounts()).toBe(1);
+    expect(h.sent[0]?.message).toContain("it had no key");
+    a = () => ({ body: { found: false } });
+    expect(await h.cw.checkAccounts()).toBe(1);
+    expect(h.sent[1]?.message).toContain("it has no key now");
+  });
+
+  it("is not an alert when the node cannot be read or answers something else, and keeps the baseline when the sink is down", async () => {
     let status = 200;
     let pk = "AAAA";
     let down = false;
     const h = rig(
-      { [KEY]: () => ({ status, body: { found: true, account: { public_key: pk } } }) },
+      { [KEY]: () => ({ status, body: record({ public_key: pk }) }) },
       { accounts: [ACCOUNT], sinkDown: () => down },
     );
     await h.cw.checkAccounts();
@@ -169,6 +207,13 @@ describe("a registered key that changed", () => {
     expect(await h.cw.checkAccounts()).toBe(0);
     down = false;
     expect(await h.cw.checkAccounts()).toBe(1); // the change is told once the sink is back
+    // an answer without the found flag (another endpoint, an error body) changes nothing
+    const odd = rig(
+      { [KEY]: () => ({ body: { code: 12, message: "Not Implemented" } }) },
+      { accounts: [ACCOUNT] },
+    );
+    expect(await odd.cw.checkAccounts()).toBe(0);
+    expect(odd.store.getMeta(`pqc:${ACCOUNT}`)).toBeUndefined();
   });
 });
 
