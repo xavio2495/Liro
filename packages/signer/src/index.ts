@@ -1,7 +1,8 @@
 // The library surface of @liro/signer: what a service (the gas sponsor, the indexer, the gateway client) may import.
-// DELIBERATELY KEY-FREE: nothing here takes or returns a mnemonic, a seed or a signing key. The CLI and the bridge
-// keep key handling inside the package; a service gets its key from the keystore or fd key source (SPEC-KEYS), never
-// from readMnemonic. A test fails if this list gains a key-handling name.
+// KEY-FREE except ONE entry: nothing here takes or returns a mnemonic or a seed. The CLI and the bridge keep key
+// handling inside the package. A service gets its key through `unlockKey` (an encrypted keystore opened with its
+// passphrase, returned as an opaque handle), never from readMnemonic and never from an environment or fd key source.
+// A test fails if this list gains any other key-handling name.
 export const PACKAGE = "@liro/signer";
 
 export {
@@ -59,6 +60,7 @@ export {
 export { assertNetworkEndpoints } from "./net.js";
 export { evmTransport, NETWORK_POLICY } from "./policy.js";
 export { escapeControl, redact, redactShort, safeJson } from "./redact.js";
+export { type UnlockKeyOptions, unlockKey } from "./unlock.js";
 export { type EvmWindow, readEvmWindow } from "./window.js";
 export {
   broadcastWindow,

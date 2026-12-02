@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
-// The library entry is what services (the gas sponsor, the indexer) import. It must stay key-free.
+// The library entry is what services (the gas sponsor, the indexer) import. It is key-free except for `unlockKey`.
 const root = (p: string) => fileURLToPath(new URL(`../${p}`, import.meta.url));
 
 describe("@liro/signer library surface", () => {
@@ -75,6 +75,78 @@ describe("@liro/signer library surface", () => {
     } finally {
       if (before === undefined) delete process.env.QORE_MNEMONIC;
       else process.env.QORE_MNEMONIC = before;
+    }
+  });
+});
+
+describe("@liro/signer unlockKey", () => {
+  it("is the only key-handling entry, and the other key sources stay out of the library", async () => {
+    const lib = await import("../src/index.js");
+    expect(typeof lib.unlockKey).toBe("function");
+    for (const name of [
+      "fdSource",
+      "envSource",
+      "keystoreSource",
+      "ttyPassphrase",
+      "handleFromData",
+      "newKeystoreData",
+      "loadIdentity",
+      "keysInit",
+      "keysRotateKem",
+      "keysRotateMldsa",
+    ]) {
+      expect((lib as Record<string, unknown>)[name], name).toBeUndefined();
+    }
+  });
+
+  it("opens an encrypted keystore with its passphrase and gives an opaque handle; a wrong passphrase is refused", async () => {
+    const { mkdtempSync, rmSync, mkdirSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const { generateMnemonic } = await import("@qorechain/sdk");
+    const { encryptKeystore } = await import("../src/keystore/crypto.js");
+    const { encodeKeystoreData } = await import("../src/keystore/data.js");
+    const { writeKeystoreFile } = await import("../src/keystore/file.js");
+    const { newKeystoreData } = await import("../src/keystore/handle.js");
+    const { unlockKey } = await import("../src/index.js");
+    const dir = mkdtempSync(join(tmpdir(), "liro-unlock-"));
+    try {
+      mkdirSync(join(dir, "k"));
+      const path = join(dir, "k", "keystore.json");
+      const data = await newKeystoreData({
+        mnemonic: generateMnemonic(256),
+        network: "diana",
+        sendNetworks: [],
+      });
+      const pass = "a long enough passphrase";
+      writeKeystoreFile(
+        path,
+        encryptKeystore(encodeKeystoreData(data), pass, data.network, data.address, {
+          kdf: { alg: "argon2id", m: 1024, t: 1, p: 1 },
+          allowWeakKdf: true,
+        }),
+      );
+      // the cheap test KDF is NOT accepted through the library: a service never opens a weakened keystore
+      await expect(unlockKey({ path, passphrase: async () => pass })).rejects.toMatchObject({
+        code: "KEYSTORE_WEAK_KDF",
+      });
+      const strong = join(dir, "k", "strong.json");
+      writeKeystoreFile(
+        strong,
+        encryptKeystore(encodeKeystoreData(data), pass, data.network, data.address, {
+          kdf: { alg: "argon2id", m: 65_536, t: 2, p: 1 },
+        }),
+      );
+      await expect(
+        unlockKey({ path: strong, passphrase: async () => "not the passphrase" }),
+      ).rejects.toMatchObject({ code: "KEYSTORE_DECRYPT_FAILED" });
+      const h = await unlockKey({ path: strong, passphrase: async () => pass });
+      expect(h.kind).toBe("keystore");
+      expect(h.address).toBe(data.address);
+      expect(h.mldsaSign(new Uint8Array([1, 2, 3])).length).toBe(4627);
+      h.lock();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });
