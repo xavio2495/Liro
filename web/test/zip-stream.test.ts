@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
+import { archiveName } from '../src/lib/download/zip.ts';
 import { ZipStream } from '../src/lib/download/zipStream.ts';
 import { inspect } from './support/zipcheck.ts';
 
@@ -66,7 +67,6 @@ describe('the streaming zip writer, read back by Python and unzip', () => {
 		await z.data(new Uint8Array(1));
 		await expect(z.data(new Uint8Array(1))).rejects.toThrow(); // more bytes than announced
 		await z.end();
-		await expect(z.begin('a', 0)).rejects.toThrow(); // same name
 		await expect(z.begin('../x', 0)).rejects.toThrow(); // a name that climbs out
 		await z.begin('b', 0);
 		await z.end();
@@ -90,5 +90,47 @@ describe('the streaming zip writer, read back by Python and unzip', () => {
 		const z2 = new ZipStream(async () => {});
 		await z2.begin('huge.bin', 0xffff_ffffn);
 		await expect(z2.end()).rejects.toThrow(); // announced but not written
+	});
+});
+
+describe('names that would not extract safely everywhere', () => {
+	it('keeps a plain name, and adjusts Windows reserved names, trailing dots and spaces and forbidden characters', () => {
+		const t = new Set<string>();
+		expect(archiveName('report.pdf', t)).toBe('report.pdf');
+		expect(archiveName('CON', new Set())).toBe('_CON');
+		expect(archiveName('nul.txt', new Set())).toBe('_nul.txt');
+		expect(archiveName('AUX.log', new Set())).toBe('_AUX.log');
+		expect(archiveName('com1', new Set())).toBe('_com1');
+		expect(archiveName('console.txt', new Set())).toBe('console.txt');
+		expect(archiveName('a.', new Set())).toBe('a_');
+		expect(archiveName('a  ', new Set())).toBe('a__');
+		expect(archiveName('what?<is>:this|"*.txt', new Set())).toBe('what__is__this___.txt');
+	});
+	it('a name that differs only by case or Unicode form from an earlier one is numbered, never overwritten', () => {
+		const t = new Set<string>();
+		expect(archiveName('Report.pdf', t)).toBe('Report.pdf');
+		expect(archiveName('report.PDF', t)).toBe('report (2).PDF');
+		expect(archiveName('REPORT.pdf', t)).toBe('REPORT (3).pdf');
+		expect(archiveName('noext', t)).toBe('noext');
+		expect(archiveName('NOEXT', t)).toBe('NOEXT (2)');
+		expect(archiveName('.hidden', t)).toBe('.hidden');
+		expect(archiveName('.HIDDEN', t)).toBe('.HIDDEN (2)');
+		expect(archiveName('caf\u00e9.txt', t)).toBe('caf\u00e9.txt');
+		expect(archiveName('cafe\u0301.txt', t)).toBe('caf\u00e9 (2).txt'); // the same name in another Unicode form (names are stored in NFC)
+	});
+	it('a name that climbs out of the folder is still refused', () => {
+		expect(() => archiveName('../x', new Set())).toThrow();
+		expect(() => archiveName('a/b', new Set())).toThrow();
+	});
+	it('an archive with such names reads back, each file under its adjusted name', async () => {
+		const files = [
+			{ name: 'Report.pdf', data: rnd(10) },
+			{ name: 'report.PDF', data: rnd(11) },
+			{ name: 'NUL', data: rnd(12) }
+		];
+		const r = inspect(await build(files));
+		expect(r.bad).toBeNull();
+		expect(Object.keys(r.entries)).toEqual(['Report.pdf', 'report (2).PDF', '_NUL']);
+		expect(r.entries['report (2).PDF']?.[0]).toBe(sha(files[1]?.data as Uint8Array));
 	});
 });

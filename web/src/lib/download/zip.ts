@@ -40,6 +40,32 @@ export function safeName(name: string): string {
 	return n;
 }
 
+const RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
+/** How two names compare on a file system that ignores case and Unicode form (macOS, Windows). */
+const foldKey = (n: string) => n.normalize('NFD').toLowerCase();
+
+/**
+ * The name an entry gets in the archive. The file's real name is kept wherever it can be, but a name that would not extract
+ * safely everywhere is adjusted rather than the download refused: Windows reserved names get a leading underscore, a trailing
+ * dot or space and the characters Windows forbids become `_`, and a name that matches an earlier one apart from case or Unicode
+ * form becomes `name (2).ext`, so extracting never silently overwrites one file with another. `taken` is updated.
+ */
+export function archiveName(name: string, taken: Set<string>): string {
+	let n = safeName(name)
+		.replace(/[<>:"|?*]/g, '_')
+		.replace(/[. ]+$/, (m) => '_'.repeat(m.length));
+	if (RESERVED.test(n.split('.')[0] ?? '')) n = `_${n}`;
+	let candidate = n;
+	if (taken.has(foldKey(candidate))) {
+		const dot = n.lastIndexOf('.');
+		const stem = dot > 0 ? n.slice(0, dot) : n;
+		const ext = dot > 0 ? n.slice(dot) : '';
+		for (let i = 2; taken.has(foldKey(candidate)); i++) candidate = `${stem} (${i})${ext}`;
+	}
+	taken.add(foldKey(candidate));
+	return candidate;
+}
+
 export function makeZip(
 	files: ReadonlyArray<{ name: string; data: Uint8Array; mtime?: Date }>
 ): Uint8Array {

@@ -1025,8 +1025,8 @@ export function chunksOfFile(
 export function openFileViaLink(
   o: Omit<OpenIndexCommon, "fileIndexChunks"> &
     LinkSearch & {
-      header: ReturnType<typeof decodeBundle>["header"];
-      prefixLength: number;
+      /** From `openFileIndexViaLink` with the leading body chunks: the list must have been checked against the file. */
+      list: Pick<FileList, "header" | "prefixLength" | "checkedAgainstFile">;
       fileIndex: number;
       /** Ciphertext chunks starting at `chunksOfFile(...).firstChunk`. */
       chunks: Iterable<Uint8Array> | AsyncIterable<Uint8Array>;
@@ -1034,14 +1034,17 @@ export function openFileViaLink(
     },
 ): Promise<void> {
   return withLinkDek(o, async (m, dek, ctx) => {
-    const f = o.header.files[o.fileIndex];
+    if (!o.list.checkedAgainstFile)
+      throw new V2Error("MALFORMED", "the file list was not checked against the file");
+    const f = o.list.header.files[o.fileIndex];
     if (!f) throw new V2Error("MALFORMED", "no such file");
-    const r = chunksOfFile(o.header, o.prefixLength, o.fileIndex, {
+    const r = chunksOfFile(o.list.header, o.list.prefixLength, o.fileIndex, {
       ...(o.chunkSize !== undefined ? { chunkSize: o.chunkSize } : {}),
       chunkCount: m.body.chunkCount,
       sizePadded: Number(m.body.sizePadded),
     });
     const h = sha3_256.create();
+    let delivered = 0n;
     await openByteRange({
       dek,
       bodyCtx: ctx,
@@ -1053,10 +1056,13 @@ export function openFileViaLink(
       chunks: o.chunks,
       onData: async (p) => {
         h.update(p);
+        delivered += BigInt(p.length);
         await o.onData(p);
       },
       ...(o.chunkSize !== undefined ? { chunkSize: o.chunkSize } : {}),
     });
+    if (delivered !== f.size)
+      throw new V2Error("MALFORMED", "the file is not the size its list says");
     if (!equalCt(h.digest(), f.sha3))
       throw new V2Error("CHUNK_AUTH_FAILED", "the file does not match its recorded hash");
   });

@@ -117,7 +117,8 @@ export function realDocSource(deps: RealSourceDeps): DocSource {
 		indexChunks?: Uint8Array[];
 		/** The header the index announced; the body's own header must equal it. */
 		indexHeader?: v2.OpenedDocument['header'];
-		indexPrefixLength?: number;
+		/** The index as `openFileIndexViaLink` returned it (checked against the body's first chunks). */
+		list?: Awaited<ReturnType<typeof v2.openFileIndexViaLink>>;
 		contents?: Contents;
 		result?: Opened;
 		indexToken(): string;
@@ -491,7 +492,7 @@ export function realDocSource(deps: RealSourceDeps): DocSource {
 					const list = await listFromIndex(s, idx, split(lead));
 					s.indexChunks = idx;
 					s.indexHeader = list.header;
-					s.indexPrefixLength = list.prefixLength;
+					s.list = list;
 					s.contents = {
 						files: list.header.files.map((f) => ({ name: f.name, size: Number(f.size) })),
 						...(list.header.message ? { message: list.header.message } : {})
@@ -516,12 +517,11 @@ export function realDocSource(deps: RealSourceDeps): DocSource {
 				await this.unlock(docId, fragment, o.password);
 				s = sessions.get(docId);
 			}
-			if (!s?.indexHeader || s.indexPrefixLength === undefined || !s.epoch)
-				throw new Error('this document has no file index');
+			if (!s?.indexHeader || !s.list) throw new Error('this document has no file index');
 			const file = s.indexHeader.files[fileIndex];
 			if (!file) throw new Error('no such file');
 			const store = await (deps.outStore?.() ?? Promise.resolve(memoryOutStore()));
-			const r = v2.chunksOfFile(s.indexHeader, s.indexPrefixLength, fileIndex, {
+			const r = v2.chunksOfFile(s.list.header, s.list.prefixLength, fileIndex, {
 				chunkCount: s.manifest.body.chunkCount,
 				sizePadded: s.epoch.sizePadded
 			});
@@ -555,8 +555,7 @@ export function realDocSource(deps: RealSourceDeps): DocSource {
 				}
 				await v2.openFileViaLink({
 					...linkOpen(s),
-					header: s.indexHeader,
-					prefixLength: s.indexPrefixLength,
+					list: s.list,
 					fileIndex,
 					chunks: chunks(),
 					onData: (p) => out.write(p)

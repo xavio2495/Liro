@@ -2,7 +2,7 @@
 // files can be handed over as one archive without holding any of it. Sizes are known from the signed file list, so an entry
 // switches to ZIP64 exactly when it needs to (a size of 4 GiB or more), and the end-of-archive record does when the archive
 // needs it. The CRC-32 comes last, in a data descriptor.
-import { crc32Finish, crc32Update, safeName } from './zip.ts';
+import { archiveName, crc32Finish, crc32Update } from './zip.ts';
 
 const te = new TextEncoder();
 const U32 = 0xffff_ffff;
@@ -54,9 +54,7 @@ export class ZipStream {
 	async begin(rawName: string, size: number | bigint, mtime?: Date) {
 		if (this.finished) throw new Error('the archive is finished');
 		if (this.cur) throw new Error('the previous entry is not ended');
-		const name = safeName(rawName);
-		if (this.names.has(name)) throw new Error('two files have the same name');
-		this.names.add(name);
+		const name = archiveName(rawName, this.names);
 		const sz = BigInt(size);
 		if (sz < 0n) throw new RangeError('size');
 		const zip64 = this.o.zip64 === 'always' || sz >= BigInt(U32);

@@ -77,14 +77,17 @@ describe("opening one file of a body", async () => {
   const open = async (
     i: number,
     chunks: Uint8Array[],
-    over: Partial<{ header: typeof list.header; secret: Uint8Array }> = {},
+    over: Partial<{ header: typeof list.header; secret: Uint8Array; unchecked: boolean }> = {},
   ) => {
     const out: Uint8Array[] = [];
     await openFileViaLink({
       ...common,
       ...(over.secret ? { deriveSecret: () => (over.secret as Uint8Array).slice() } : {}),
-      header: over.header ?? list.header,
-      prefixLength: list.prefixLength,
+      list: {
+        ...list,
+        header: over.header ?? list.header,
+        ...(over.unchecked ? { checkedAgainstFile: false } : {}),
+      },
       fileIndex: i,
       chunks,
       onData: (p) => void out.push(p.slice()),
@@ -125,6 +128,18 @@ describe("opening one file of a body", async () => {
     const lie = structuredClone(list.header);
     (lie.files[2] as { sha3: Uint8Array }).sha3 = rnd(32);
     expect(await code(() => open(2, chunks, { header: lie }))).toBe("CHUNK_AUTH_FAILED");
+  });
+
+  it("a list that was not checked against the file is refused; a size that disagrees with the data fails its hash", async () => {
+    expect(await code(() => open(0, slice(0).chunks, { unchecked: true }))).toBe("MALFORMED");
+    const shorter = structuredClone(list.header);
+    (shorter.files[1] as { size: bigint }).size = 3n; // announced smaller than the file: the hash cannot match
+    expect(await code(() => open(1, slice(1).chunks, { header: shorter }))).toBe(
+      "CHUNK_AUTH_FAILED",
+    );
+    const past = structuredClone(list.header);
+    (past.files[4] as { size: bigint }).size = 50_000_000n; // past the end of the body
+    expect(await code(() => open(4, slice(4).chunks, { header: past }))).toBe("MALFORMED");
   });
 
   it("a wrong link secret never decrypts anything", async () => {
