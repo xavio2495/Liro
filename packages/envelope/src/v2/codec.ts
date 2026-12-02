@@ -63,6 +63,10 @@ export class R {
   fixed(n: number): Uint8Array {
     return this.take(n).slice();
   }
+  /** Moves past `n` bytes without copying them. */
+  skip(n: number): void {
+    this.take(n);
+  }
   bytes(max = 0xffff_ffff): Uint8Array {
     const n = this.u32();
     if (n > max) throw new V2Error("TOO_LARGE", "a field is longer than allowed");
