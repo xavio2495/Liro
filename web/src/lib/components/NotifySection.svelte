@@ -61,6 +61,7 @@
 		>
 			<label for="n-to">{sendCopy.notifyRecipientsLabel}</label>
 			<textarea id="n-to" rows="3" bind:value={recipients} required></textarea>
+			<p class="note">{sendCopy.notifyPrivacy}</p>
 			<label class="check">
 				<input type="checkbox" bind:checked={watch} />
 				{sendCopy.notifyWatch}

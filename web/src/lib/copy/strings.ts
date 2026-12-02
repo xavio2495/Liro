@@ -84,6 +84,8 @@ export const sendCopy = {
 	notifyVerify: 'Check code',
 	notifyRecipientsLabel: 'Who should get the link? (up to 20 email addresses, separated by commas)',
 	notifyWatch: 'Tell me when someone opens it',
+	notifyPrivacy:
+		"To send this, we give the Liro mail service the document's address and these email addresses. It uses them to send the mail and to tell you when it is opened, and keeps only a scrambled copy of the recipients' addresses for up to 30 days to stop abuse.",
 	notifySend: 'Send the link',
 	notifyDone: (n: number) =>
 		`The link was sent to ${n === 1 ? '1 address' : `${n} addresses`}. Send the password separately.`,

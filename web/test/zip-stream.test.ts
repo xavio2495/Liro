@@ -134,3 +134,15 @@ describe('names that would not extract safely everywhere', () => {
 		expect(r.entries['report (2).PDF']?.[0]).toBe(sha(files[1]?.data as Uint8Array));
 	});
 });
+
+describe('a number added to a long name keeps it within 255 bytes', () => {
+	it('shortens the stem, not the extension or the number', () => {
+		const t = new Set<string>();
+		const long = `${'é'.repeat(120)}.pdf`; // 244 bytes
+		const a = archiveName(long, t);
+		const b = archiveName(long.toUpperCase(), t);
+		expect(a).toBe(long);
+		expect(new TextEncoder().encode(b).length).toBeLessThanOrEqual(255);
+		expect(b.endsWith(' (2).PDF')).toBe(true);
+	});
+});

@@ -60,7 +60,14 @@ export function archiveName(name: string, taken: Set<string>): string {
 		const dot = n.lastIndexOf('.');
 		const stem = dot > 0 ? n.slice(0, dot) : n;
 		const ext = dot > 0 ? n.slice(dot) : '';
-		for (let i = 2; taken.has(foldKey(candidate)); i++) candidate = `${stem} (${i})${ext}`;
+		for (let i = 2; taken.has(foldKey(candidate)); i++) {
+			const suffix = ` (${i})${ext}`;
+			// keep the whole name within 255 bytes: shorten the stem, never the extension or the number
+			let st = stem;
+			while (te.encode(st + suffix).length > 255 && st.length > 0)
+				st = [...st].slice(0, -1).join('');
+			candidate = st + suffix;
+		}
 	}
 	taken.add(foldKey(candidate));
 	return candidate;
