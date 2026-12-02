@@ -434,13 +434,25 @@ export async function verifyV2(i: VerifyInputV2): Promise<VerifyReportV2> {
           if (cardItem) {
             try {
               const card = decodeDeviceCard(cardItem.bytes);
-              const cardKeyOk =
-                card.account === account &&
-                chain.periods.some((p) => verifyDeviceCardSignature(p.key, card));
-              if (!cardKeyOk)
+              // the key that signed the card must itself have been the account's key when this version was recorded:
+              // a key rotated away (possibly the leaked one) cannot vouch for a device after the rotation
+              const cardSigners =
+                card.account === account
+                  ? chain.periods.filter((p) => verifyDeviceCardSignature(p.key, card))
+                  : [];
+              const cardJudged = sigAt
+                ? cardSigners.map((p) => judgeKeyPeriod(p, sigAt, false))
+                : [];
+              const cardKeyPass = cardJudged.find((j) => j.status === "pass");
+              if (cardSigners.length === 0)
                 result = {
                   status: "fail",
                   detail: "the device card is not signed by this account",
+                };
+              else if (sigAt && !cardKeyPass)
+                result = {
+                  status: "fail",
+                  detail: "the device card was signed with a key the account had already replaced",
                 };
               else if ((card.caps & CAPS.signManifest) === 0)
                 result = { status: "fail", detail: "this device is not allowed to sign documents" };
@@ -476,7 +488,11 @@ export async function verifyV2(i: VerifyInputV2): Promise<VerifyReportV2> {
                   (l) =>
                     l.account === account &&
                     deviceListCovers(l, sigAt.anchoredAt, wantHash) &&
-                    chain.periods.some((p) => verifyDeviceListSignature(p.key, l)),
+                    chain.periods.some(
+                      (p) =>
+                        verifyDeviceListSignature(p.key, l) &&
+                        judgeKeyPeriod(p, sigAt, false).status === "pass",
+                    ),
                 );
                 if (revoked)
                   result = {
@@ -494,11 +510,13 @@ export async function verifyV2(i: VerifyInputV2): Promise<VerifyReportV2> {
                     status: "fail",
                     detail: "the signature does not verify under the device's manifest key",
                   };
-                else
+                else {
+                  if (cardKeyPass?.warning) notes.push(cardKeyPass.warning);
                   result = {
                     status: "pass",
                     detail: "signed by a device the account's list names",
                   };
+                }
               }
             } catch (e) {
               result = {
