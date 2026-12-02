@@ -676,7 +676,13 @@ describe("sweeper", () => {
     const events = await h.gw.store.pendingEvents(10);
     expect(events.map((e) => e.kind)).toEqual(["download", "expiring"]);
     expect(JSON.stringify(events)).not.toContain(u.fetch.token);
-    expect(Object.keys(events[0] as object).sort()).toEqual(["at", "blobId", "kind", "seq"]);
+    expect(Object.keys(events[0] as object).sort()).toEqual([
+      "at",
+      "blobId",
+      "kind",
+      "seq",
+      "watch",
+    ]);
   });
 
   it("aborts abandoned multipart uploads and deletes their parts", async () => {

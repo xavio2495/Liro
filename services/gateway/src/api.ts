@@ -47,6 +47,8 @@ export interface InitBlob {
   fetchVerifiers?: FetchVerifier[];
   /** hex SHA-256 of the 32-byte delete token. */
   deleteVerifier: string;
+  /** hex SHA-256 of a separate 32-byte watch token: the relay only notifies a sender who can present it. */
+  watchVerifier?: string;
 }
 
 export interface InitUploadRequest {

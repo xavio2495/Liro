@@ -227,6 +227,7 @@ export class GatewayService {
           downloadLimit: b.downloadLimit ?? null,
           downloadsUsed: 0,
           deleteHash: b.deleteVerifier,
+          watchHash: b.watchVerifier ?? null,
           purgeAt: null,
           reminded: false,
         });

@@ -47,6 +47,20 @@ export class HttpDocLookup implements DocLookup {
   }
 }
 
+/**
+ * One key per real mailbox for the per-recipient limit: `bob+1@x.com` and `bob+2@x.com` are the same inbox, and so are the
+ * dotted forms and the googlemail alias on Gmail. The mail is still delivered to the address as typed.
+ */
+export function canonicalMailbox(raw: string): string {
+  const email = raw.toLowerCase();
+  const at = email.lastIndexOf("@");
+  let local = email.slice(0, at).split("+")[0] as string;
+  let domain = email.slice(at + 1);
+  if (domain === "googlemail.com") domain = "gmail.com";
+  if (domain === "gmail.com") local = local.replace(/\./g, "");
+  return `${local}@${domain}`;
+}
+
 export interface RelayDeps {
   store: RelayStore;
   mailer: Mailer;
@@ -79,6 +93,13 @@ export class RelayService {
   async requestCode(email: string, client: ClientId): Promise<void> {
     const c = this.d.config.limits;
     const t = this.emailHash(email);
+    const day = this.limit(`code:td:${t}`, 1, DAY, c.codesPerTargetPerDay);
+    if (day > 0)
+      throw new ApiError(
+        "RATE_LIMITED",
+        "too many verification requests for this address today",
+        day,
+      );
     for (const [key, max] of [
       [`code:t:${t}`, c.codesPerTargetPerHour],
       [`code:c:${client.key}`, c.codesPerClientPerHour],
@@ -89,6 +110,7 @@ export class RelayService {
     }
     for (const key of [`code:t:${t}`, `code:c:${client.key}`, `code:a:${client.aggregate}`])
       this.take(key, 1, HOUR);
+    this.take(`code:td:${t}`, 1, DAY);
     const now = this.d.clock.now();
     const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
     this.d.store.putCode(t, this.mac(`code:${code}:${email}`), now + c.codeTtl);
@@ -166,7 +188,7 @@ export class RelayService {
       [`r:${sender}`, req.recipients.length, DAY, c.recipientsPerSenderPerDay],
       ["g:mails", req.recipients.length, DAY, c.mailsPerDay],
       ...req.recipients.map((r): [string, number, number, number] => [
-        `m:${this.emailHash(r)}`,
+        `m:${this.emailHash(canonicalMailbox(r))}`,
         1,
         DAY,
         c.mailsPerRecipientPerDay,
@@ -194,12 +216,18 @@ export class RelayService {
 
   // ---- watches and gateway events ---------------------------------------------------------------------------------
 
-  watch(token: string, req: { blobId: string; events: ("download" | "expiring")[] }): void {
+  /** A watch carries the blob's own watch token: the relay keeps only its hash and notifies only on events that carry the same hash. */
+  watch(
+    token: string,
+    req: { blobId: string; watchToken: string; events: ("download" | "expiring")[] },
+  ): void {
     const { email, hash } = this.senderOf(token);
+    const watchHash = hashToken(req.watchToken) as string;
     this.d.store.putWatch(
       req.blobId,
       hash,
       email,
+      watchHash,
       req.events.includes("download"),
       req.events.includes("expiring"),
       this.d.clock.now(),
@@ -211,7 +239,7 @@ export class RelayService {
     rawBody: string,
     timestamp: string | null,
     signature: string | null,
-    parse: (b: unknown) => GatewayEvent[],
+    parse: (b: unknown) => { gatewayId: string; events: GatewayEvent[] },
   ): { accepted: number } {
     const secret = this.d.config.gatewayWebhookSecret;
     if (!secret) throw notFound();
@@ -234,10 +262,12 @@ export class RelayService {
       throw new ApiError("BAD_REQUEST", "body is not valid JSON");
     }
     let accepted = 0;
-    for (const e of parse(json)) {
-      if (!this.d.store.markSeen(e.seq, now)) continue; // delivered before
+    const { gatewayId, events } = parse(json);
+    for (const e of events) {
+      if (!this.d.store.markSeen(gatewayId, e.seq, now)) continue; // delivered before by this gateway
       if (e.kind !== "download" && e.kind !== "expiring") continue;
-      for (const w of this.d.store.watchersOf(e.blobId)) {
+      if (e.watch === null) continue; // a blob nobody can watch
+      for (const w of this.d.store.watchersOf(e.blobId, e.watch)) {
         if ((e.kind === "download" && w.download) || (e.kind === "expiring" && w.expiring)) {
           this.d.store.addNotice(w.email, e.kind, e.blobId, e.at);
         }

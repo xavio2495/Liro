@@ -65,6 +65,7 @@ export function parseInit(body: unknown, maxBlobs = 16): InitUploadRequest {
       "downloadLimit",
       "fetchVerifiers",
       "deleteVerifier",
+      "watchVerifier",
     ]);
     const out: InitBlob = {
       role: oneOf(r.role, "role", ROLES),
@@ -72,6 +73,7 @@ export function parseInit(body: unknown, maxBlobs = 16): InitUploadRequest {
       deleteVerifier: hex64(r.deleteVerifier, "deleteVerifier"),
     };
     if (r.sha256 !== undefined) out.sha256 = hex64(r.sha256, "sha256");
+    if (r.watchVerifier !== undefined) out.watchVerifier = hex64(r.watchVerifier, "watchVerifier");
     if (r.ttlDays !== undefined) out.ttlDays = uint(r.ttlDays, "ttlDays", 1, 3650);
     if (r.downloadLimit !== undefined)
       out.downloadLimit =

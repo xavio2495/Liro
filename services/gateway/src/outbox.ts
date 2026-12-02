@@ -9,6 +9,8 @@ import type { GatewayStore } from "./store.js";
 export interface OutboxOptions {
   url: string;
   secret: string;
+  /** Stable id of this gateway instance: the relay deduplicates on (gatewayId, seq). */
+  gatewayId: string;
   store: GatewayStore;
   clock: Clock;
   fetch?: typeof fetch;
@@ -23,7 +25,7 @@ export async function deliverOutbox(
   o.metrics?.set("liro_gateway_outbox_pending", events.length);
   if (events.length === 0) return { delivered: 0, failed: false };
   const ts = String(o.clock.now());
-  const body = JSON.stringify({ events });
+  const body = JSON.stringify({ gatewayId: o.gatewayId, events });
   try {
     const res = await (o.fetch ?? fetch)(o.url, {
       method: "POST",

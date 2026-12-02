@@ -42,6 +42,8 @@ export interface Config {
   relayWebhook: { url: string; secret: string } | null;
   /** The V2 contract the gateway reads (anchors, roles, revocations). Without it registrations never anchor. */
   chain: { rpcUrls: string[]; roomsAddress: string } | null;
+  /** Stable id of this instance in the events it sends (set a different one per gateway). */
+  gatewayId: string;
   /** Network label returned by the resolve endpoint. */
   networkId: string;
   dataDir: string;
@@ -81,6 +83,16 @@ export interface Config {
 
 const MIB = 1024 * 1024;
 const DAY = 86_400;
+
+function gatewayIdOf(env: Env): string {
+  const id = read(env, "GATEWAY_ID") ?? "gateway-1";
+  if (!/^[A-Za-z0-9_.-]{1,64}$/.test(id)) {
+    throw new ConfigError(
+      "GATEWAY_ID must be 1 to 64 letters, digits, dots, dashes or underscores",
+    );
+  }
+  return id;
+}
 
 export function parseConfig(env: Env): Config {
   const profileRaw = read(env, "LIRO_PROFILE") ?? "production";
@@ -230,6 +242,7 @@ export function parseConfig(env: Env): Config {
     },
     networkId: read(env, "NETWORK_ID") ?? "qorechain-diana",
     relayWebhook,
+    gatewayId: gatewayIdOf(env),
     chain,
     dataDir: read(env, "DATA_DIR") ?? "./data",
     storage,

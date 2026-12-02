@@ -1,7 +1,7 @@
 import { hmacHex } from "@liro/service-kit";
 import { afterEach, describe, expect, it } from "vitest";
 import { ConfigError, parseConfig } from "../src/config.js";
-import { bytes, download, type Harness, makeHarness, uploadOne } from "./support/harness.js";
+import { bytes, download, type Harness, makeHarness, token, uploadOne } from "./support/harness.js";
 
 const DAY = 86_400;
 const live: Harness[] = [];
@@ -67,7 +67,13 @@ describe("outbox delivery to the relay", () => {
       at: number;
     }[];
     expect(events.map((e) => e.kind)).toEqual(["download"]);
-    expect(Object.keys(events[0] as object).sort()).toEqual(["at", "blobId", "kind", "seq"]);
+    expect(Object.keys(events[0] as object).sort()).toEqual([
+      "at",
+      "blobId",
+      "kind",
+      "seq",
+      "watch",
+    ]);
     expect(call.body).not.toContain(u.fetch.token);
     expect(call.body).not.toContain(u.cap);
     expect(await h.gw.store.pendingEvents(10)).toHaveLength(0);
@@ -90,6 +96,7 @@ describe("outbox delivery to the relay", () => {
     const delivered = await (await import("../src/outbox.js")).deliverOutbox({
       url: "http://relay.test/x",
       secret: "s".repeat(40),
+      gatewayId: "gateway-1",
       store: h2.gw.store,
       clock: h2.clock,
       fetch: ok.fetch,
@@ -238,5 +245,52 @@ describe("outbox hardening (dev-tester, 58ad729)", () => {
     h.clock.advance(2 * DAY);
     await h.gw.store.purge(h.clock.now());
     expect(await h.gw.store.pendingEvents(10)).toHaveLength(0);
+  });
+});
+
+describe("watch verifier and instance id", () => {
+  it("carries the blob's watch verifier (a hash) and the gateway id, so the relay can tell an owner's watch from a stranger's", async () => {
+    const rec = recorder();
+    const h = mk({ overrides: { relayFetch: rec.fetch }, env: { GATEWAY_ID: "gw-eu-1" } });
+    const watch = token();
+    const t = token();
+    const del = token();
+    const data = bytes(100);
+    const init = await h.call("POST", "/v1/uploads", {
+      body: {
+        blobs: [
+          {
+            role: "body",
+            size: data.length,
+            fetchVerifiers: [{ kind: "link", id: "k", h: t.h }],
+            deleteVerifier: del.h,
+            watchVerifier: watch.h,
+          },
+        ],
+      },
+    });
+    const b = init.json.blobs[0];
+    await h.send(b.partUrls[0], data);
+    await h.call("POST", `/v1/uploads/${init.json.uploadId}/complete`, {
+      bearer: init.json.uploadCap,
+      body: { blobs: [{ blobId: b.blobId }] },
+    });
+    await h.call("POST", `/v1/blobs/${b.blobId}/token`, { body: { kind: "link", token: t.token } });
+    await h.gw.deliver();
+    const body = JSON.parse((rec.seen[0] as Seen).body);
+    expect(body.gatewayId).toBe("gw-eu-1");
+    expect(body.events[0].watch).toBe(watch.h);
+    expect(JSON.stringify(body)).not.toContain(watch.token); // only the hash ever leaves
+  });
+
+  it("rejects a malformed watch verifier and an invalid gateway id", async () => {
+    const h = mk();
+    const bad = await h.call("POST", "/v1/uploads", {
+      body: {
+        blobs: [{ role: "body", size: 10, deleteVerifier: "a".repeat(64), watchVerifier: "xyz" }],
+      },
+    });
+    expect(bad.status).toBe(400);
+    expect(() => parseConfig({ LIRO_PROFILE: "dev", GATEWAY_ID: "bad id!" })).toThrow(/GATEWAY_ID/);
   });
 });

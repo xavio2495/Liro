@@ -47,6 +47,8 @@ export interface BlobRow {
   downloadLimit: number | null;
   downloadsUsed: number;
   deleteHash: string;
+  /** SHA-256 of the sender's watch token (who may ask the relay for notices about this blob); null when none was registered. */
+  watchHash: string | null;
   /** Row is removed at this time (tombstone retention after expiry or deletion). */
   purgeAt: number | null;
   reminded: boolean;
@@ -92,6 +94,8 @@ export interface OutboxEvent {
   kind: "download" | "expiring" | "expired" | "deleted";
   blobId: string;
   at: number;
+  /** The blob's watch verifier (a hash), so the relay can tell a real owner's watch from a stranger's. */
+  watch: string | null;
 }
 
 export interface GatewayStore {
@@ -185,6 +189,7 @@ const MIGRATIONS: string[] = [
     PRIMARY KEY(doc_id, epoch, manifest_hash, upload_id));
   CREATE INDEX docs_state ON docs(state, expires_at);
   `,
+  `ALTER TABLE blobs ADD COLUMN watch_hash TEXT;`,
 ];
 
 type Row = Record<string, unknown>;
@@ -208,6 +213,7 @@ const BLOB_COLS: Record<keyof BlobRow, string> = {
   downloadLimit: "download_limit",
   downloadsUsed: "downloads_used",
   deleteHash: "delete_hash",
+  watchHash: "watch_hash",
   purgeAt: "purge_at",
   reminded: "reminded",
 };
@@ -231,6 +237,7 @@ const toBlob = (r: Row): BlobRow => ({
   downloadLimit: (r.download_limit as number | null) ?? null,
   downloadsUsed: r.downloads_used as number,
   deleteHash: r.delete_hash as string,
+  watchHash: (r.watch_hash as string | null) ?? null,
   purgeAt: (r.purge_at as number | null) ?? null,
   reminded: r.reminded === 1,
 });
@@ -307,8 +314,8 @@ export class SqliteStore implements GatewayStore {
     this.db
       .prepare(
         `INSERT INTO blobs(blob_id, upload_id, role, size, sha256, storage_key, provider_upload_id, state, mode, part_size,
-           part_count, created_at, expires_at, ttl_days, blob_class, download_limit, downloads_used, delete_hash, purge_at, reminded)
-         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+           part_count, created_at, expires_at, ttl_days, blob_class, download_limit, downloads_used, delete_hash, purge_at, reminded, watch_hash)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       )
       .run(
         b.blobId,
@@ -331,6 +338,7 @@ export class SqliteStore implements GatewayStore {
         b.deleteHash,
         b.purgeAt,
         b.reminded ? 1 : 0,
+        b.watchHash,
       );
   }
 
@@ -558,7 +566,7 @@ export class SqliteStore implements GatewayStore {
     return (
       this.db
         .prepare(
-          "SELECT seq, kind, blob_id, at FROM events_outbox WHERE delivered_at IS NULL ORDER BY seq LIMIT ?",
+          "SELECT e.seq, e.kind, e.blob_id, e.at, b.watch_hash FROM events_outbox e LEFT JOIN blobs b ON b.blob_id = e.blob_id WHERE e.delivered_at IS NULL ORDER BY e.seq LIMIT ?",
         )
         .all(limit) as Row[]
     ).map((r) => ({
@@ -566,6 +574,7 @@ export class SqliteStore implements GatewayStore {
       kind: r.kind as OutboxEvent["kind"],
       blobId: r.blob_id as string,
       at: r.at as number,
+      watch: (r.watch_hash as string | null) ?? null,
     }));
   }
 

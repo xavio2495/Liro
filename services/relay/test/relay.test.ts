@@ -1,15 +1,18 @@
-import { hmacHex, ManualClock } from "@liro/service-kit";
+import { hashToken, hmacHex, ManualClock } from "@liro/service-kit";
 import { afterEach, describe, expect, it } from "vitest";
 import { parseRelayConfig } from "../src/config.js";
 import { MemoryMailer } from "../src/mail.js";
 import { createRelay } from "../src/relay.js";
 import type { DocLookup } from "../src/service.js";
+import { canonicalMailbox } from "../src/service.js";
 import { RelayStore } from "../src/store.js";
 
 const T0 = 1_800_000_000;
 const APP = "https://app.example.eu";
 const SECRET = "w".repeat(40);
 const DOC = "d".repeat(64);
+const WATCH = "w".repeat(43); // a 32-byte watch token, base64url
+const WATCH_H = hashToken(WATCH) as string;
 const BLOB = "abcdefghijklmnopqrstuvwxyz".slice(0, 26).replace(/[^a-z2-7]/g, "a");
 const live: (() => void)[] = [];
 afterEach(() => {
@@ -82,9 +85,12 @@ const sign = (body: string, ts: number, secret = SECRET) => ({
 const post = async (
   h: ReturnType<typeof mk>,
   events: object[],
-  over: { ts?: number; secret?: string } = {},
+  over: { ts?: number; secret?: string; gateway?: string } = {},
 ) => {
-  const body = JSON.stringify({ events });
+  const body = JSON.stringify({
+    gatewayId: over.gateway ?? "gw-1",
+    events: events.map((e) => ({ watch: WATCH_H, ...e })),
+  });
   const res = await h.r.app.fetch(
     new Request("http://relay.test/v1/internal/events", {
       method: "POST",
@@ -326,7 +332,7 @@ describe("gateway events", () => {
         await h.call(
           "POST",
           "/v1/watch",
-          { blobId: BLOB, events: ["download", "expiring"] },
+          { blobId: BLOB, watchToken: WATCH, events: ["download", "expiring"] },
           { authorization: `Bearer ${token}` },
         )
       ).status,
@@ -392,10 +398,24 @@ describe("gateway events", () => {
     const { token } = await verified(h);
     const auth = { authorization: `Bearer ${token}` };
     expect(
-      (await h.call("POST", "/v1/watch", { blobId: "bad", events: ["download"] }, auth)).status,
+      (
+        await h.call(
+          "POST",
+          "/v1/watch",
+          { blobId: "bad", watchToken: WATCH, events: ["download"] },
+          auth,
+        )
+      ).status,
     ).toBe(400);
     expect(
-      (await h.call("POST", "/v1/watch", { blobId: BLOB, events: ["nonsense"] }, auth)).status,
+      (
+        await h.call(
+          "POST",
+          "/v1/watch",
+          { blobId: BLOB, watchToken: WATCH, events: ["nonsense"] },
+          auth,
+        )
+      ).status,
     ).toBe(400);
     expect((await h.call("POST", "/v1/watch", { blobId: BLOB, events: ["download"] })).status).toBe(
       401,
@@ -425,5 +445,93 @@ describe("configuration", () => {
     expect(
       parseRelayConfig({ LIRO_PROFILE: "dev", ALLOWED_ORIGINS: APP }).requireAnchoredLinks,
     ).toBe(false);
+  });
+});
+
+describe("review fixes (dev-tester, 9712f03)", () => {
+  async function watcher(h: ReturnType<typeof mk>, email: string, watchToken: string) {
+    const { token } = await verified(h, email);
+    const r = await h.call(
+      "POST",
+      "/v1/watch",
+      { blobId: BLOB, watchToken, events: ["download"] },
+      { authorization: `Bearer ${token}` },
+    );
+    expect(r.status).toBe(204);
+  }
+
+  it("notifies only the sender who holds the blob's own watch token, not a stranger who knows the public blob id", async () => {
+    const h = mk();
+    await watcher(h, "owner@example.org", WATCH);
+    await watcher(h, "stranger@example.org", "x".repeat(43)); // a made-up watch token for the same blob id
+    h.mailer.sent.length = 0;
+    await post(h, [{ seq: 1, kind: "download", blobId: BLOB, at: T0 }]);
+    await h.r.service.flush();
+    expect(h.mailer.sent.map((m) => m.to)).toEqual(["owner@example.org"]);
+  });
+
+  it("sends nothing for a blob that has no watch verifier", async () => {
+    const h = mk();
+    await watcher(h, "owner@example.org", WATCH);
+    h.mailer.sent.length = 0;
+    await post(h, [{ seq: 1, kind: "download", blobId: BLOB, at: T0, watch: null }]);
+    expect((await h.r.service.flush()).sent).toBe(0);
+  });
+
+  it("deduplicates per gateway: a second gateway restarting at sequence 1 is not dropped", async () => {
+    const h = mk();
+    await watcher(h, "owner@example.org", WATCH);
+    expect(
+      (await post(h, [{ seq: 1, kind: "download", blobId: BLOB, at: T0 }], { gateway: "gw-a" }))
+        .json.accepted,
+    ).toBe(1);
+    expect(
+      (await post(h, [{ seq: 1, kind: "download", blobId: BLOB, at: T0 }], { gateway: "gw-a" }))
+        .json.accepted,
+    ).toBe(0);
+    expect(
+      (await post(h, [{ seq: 1, kind: "download", blobId: BLOB, at: T0 }], { gateway: "gw-b" }))
+        .json.accepted,
+    ).toBe(1);
+  });
+
+  it("counts plus-tags, dots and the googlemail alias as one mailbox for the per-recipient limit", async () => {
+    const h = mk({ MAILS_PER_RECIPIENT_PER_DAY: "1", RECIPIENTS_PER_SENDER_PER_DAY: "50" });
+    const { token } = await verified(h);
+    expect((await notify(h, token, { recipients: ["bob+1@gmail.com"] })).status).toBe(202);
+    for (const r of ["bob+2@gmail.com", "b.o.b@gmail.com", "bob@googlemail.com", "BOB@gmail.com"]) {
+      expect((await notify(h, token, { recipients: [r] })).status, r).toBe(429);
+    }
+    expect((await notify(h, token, { recipients: ["bob@example.org"] })).status).toBe(202); // other domains keep their dots and tags apart
+    expect(h.mailer.sent.at(-1)?.to).toBe("bob@example.org");
+    expect(canonicalMailbox("A.b+x@GoogleMail.com")).toBe("ab@gmail.com");
+    expect(canonicalMailbox("a.b@example.org")).toBe("a.b@example.org");
+  });
+
+  it("refuses a percent sign in an address (source routing on old mail servers)", async () => {
+    const h = mk();
+    expect(
+      (await h.call("POST", "/v1/senders/verify", { email: "user%host@example.org" })).status,
+    ).toBe(400);
+  });
+
+  it("caps verification codes per address per day, whoever asks", async () => {
+    const h = mk({
+      CODES_PER_TARGET_PER_HOUR: "100",
+      CODES_PER_CLIENT_PER_HOUR: "1000",
+      CODES_PER_TARGET_PER_DAY: "2",
+    });
+    const ask = (peer: string) =>
+      h.call(
+        "POST",
+        "/v1/senders/verify",
+        { email: "victim@example.org" },
+        { "x-test-peer": peer },
+      );
+    expect((await ask("203.0.113.1")).status).toBe(202);
+    expect((await ask("198.18.0.1")).status).toBe(202);
+    expect((await ask("192.0.2.9")).status).toBe(429);
+    h.clock.advance(86_401);
+    expect((await ask("192.0.2.9")).status).toBe(202);
   });
 });

@@ -21,10 +21,10 @@ const MIGRATIONS = [
   CREATE TABLE senders(token_hash TEXT PRIMARY KEY, email TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL);
   CREATE INDEX senders_expiry ON senders(expires_at);
   CREATE TABLE watches(
-    blob_id TEXT NOT NULL, token_hash TEXT NOT NULL, email TEXT NOT NULL,
+    blob_id TEXT NOT NULL, token_hash TEXT NOT NULL, email TEXT NOT NULL, watch_hash TEXT NOT NULL,
     want_download INTEGER NOT NULL, want_expiring INTEGER NOT NULL, created_at INTEGER NOT NULL,
     PRIMARY KEY(blob_id, token_hash));
-  CREATE TABLE seen_events(seq INTEGER PRIMARY KEY, at INTEGER NOT NULL);
+  CREATE TABLE seen_events(gateway_id TEXT NOT NULL, seq INTEGER NOT NULL, at INTEGER NOT NULL, PRIMARY KEY(gateway_id, seq));
   CREATE TABLE notices(
     id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT NOT NULL, kind TEXT NOT NULL, blob_id TEXT NOT NULL,
     at INTEGER NOT NULL, sent_at INTEGER);
@@ -99,21 +99,28 @@ export class RelayStore {
     blobId: string,
     tokenHash: string,
     email: string,
+    watchHash: string,
     download: boolean,
     expiring: boolean,
     now: number,
   ): void {
     this.db
       .prepare(
-        "INSERT OR REPLACE INTO watches(blob_id, token_hash, email, want_download, want_expiring, created_at) VALUES(?,?,?,?,?,?)",
+        "INSERT OR REPLACE INTO watches(blob_id, token_hash, email, watch_hash, want_download, want_expiring, created_at) VALUES(?,?,?,?,?,?,?)",
       )
-      .run(blobId, tokenHash, email, download ? 1 : 0, expiring ? 1 : 0, now);
+      .run(blobId, tokenHash, email, watchHash, download ? 1 : 0, expiring ? 1 : 0, now);
   }
-  watchersOf(blobId: string): { email: string; download: boolean; expiring: boolean }[] {
+  /** Only watchers who presented the blob's own watch token (its hash equals the one the gateway registered). */
+  watchersOf(
+    blobId: string,
+    watchHash: string,
+  ): { email: string; download: boolean; expiring: boolean }[] {
     return (
       this.db
-        .prepare("SELECT email, want_download, want_expiring FROM watches WHERE blob_id = ?")
-        .all(blobId) as Row[]
+        .prepare(
+          "SELECT email, want_download, want_expiring FROM watches WHERE blob_id = ? AND watch_hash = ?",
+        )
+        .all(blobId, watchHash) as Row[]
     ).map((r) => ({
       email: r.email as string,
       download: r.want_download === 1,
@@ -123,10 +130,10 @@ export class RelayStore {
 
   // ---- events and notices ----
   /** Records a gateway event sequence number; false when it was already seen (the gateway delivers at least once). */
-  markSeen(seq: number, now: number): boolean {
+  markSeen(gatewayId: string, seq: number, now: number): boolean {
     const r = this.db
-      .prepare("INSERT OR IGNORE INTO seen_events(seq, at) VALUES(?,?)")
-      .run(seq, now);
+      .prepare("INSERT OR IGNORE INTO seen_events(gateway_id, seq, at) VALUES(?,?,?)")
+      .run(gatewayId, seq, now);
     return Number(r.changes) > 0;
   }
   addNotice(email: string, kind: Notice["kind"], blobId: string, at: number): void {

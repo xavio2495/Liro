@@ -37,6 +37,7 @@ export interface RelayConfig {
     mailsPerRecipientPerDay: number;
     mailsPerDay: number;
     codesPerTargetPerHour: number;
+    codesPerTargetPerDay: number;
     codesPerClientPerHour: number;
     aggregateMultiplier: number;
     codeTtl: number;
@@ -119,6 +120,7 @@ export function parseRelayConfig(env: Env): RelayConfig {
       mailsPerRecipientPerDay: int(env, "MAILS_PER_RECIPIENT_PER_DAY", 3, 1, 100),
       mailsPerDay: int(env, "MAILS_PER_DAY", 2000, 1, 1_000_000),
       codesPerTargetPerHour: int(env, "CODES_PER_TARGET_PER_HOUR", 3, 1, 100),
+      codesPerTargetPerDay: int(env, "CODES_PER_TARGET_PER_DAY", 6, 1, 1000),
       codesPerClientPerHour: int(env, "CODES_PER_CLIENT_PER_HOUR", 10, 1, 1000),
       aggregateMultiplier: int(env, "AGGREGATE_MULTIPLIER", 8, 1, 1000),
       codeTtl: 600,

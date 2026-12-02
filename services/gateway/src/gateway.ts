@@ -102,6 +102,7 @@ export function createGateway(config: Config, o: GatewayOverrides = {}) {
     try {
       return await deliverOutbox({
         ...config.relayWebhook,
+        gatewayId: config.gatewayId,
         store,
         clock,
         fetch: o.relayFetch,

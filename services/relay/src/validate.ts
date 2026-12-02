@@ -18,7 +18,7 @@ export function normaliseEmail(raw: unknown): string {
   const e = raw.trim().toLowerCase();
   if (
     e.length > 254 ||
-    !/^[a-z0-9._%+-]{1,64}@[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$/.test(e) ||
+    !/^[a-z0-9._+-]{1,64}@[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$/.test(e) ||
     e.includes("..") ||
     e.startsWith(".") ||
     e.split("@")[0]?.endsWith(".")
@@ -60,8 +60,14 @@ export function parseNotify(b: unknown, max: number): NotifyRequest {
   return { recipients, linkUrl: o.linkUrl, mode: "password" };
 }
 
-export function parseWatch(b: unknown): { blobId: string; events: ("download" | "expiring")[] } {
-  const o = rec(b, "request", ["blobId", "events"]);
+export function parseWatch(b: unknown): {
+  blobId: string;
+  watchToken: string;
+  events: ("download" | "expiring")[];
+} {
+  const o = rec(b, "request", ["blobId", "watchToken", "events"]);
+  if (typeof o.watchToken !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(o.watchToken))
+    return bad("watchToken is invalid");
   if (typeof o.blobId !== "string" || !/^[a-z2-7]{26}$/.test(o.blobId))
     return bad("blobId is invalid");
   if (
@@ -71,7 +77,11 @@ export function parseWatch(b: unknown): { blobId: string; events: ("download" | 
   ) {
     return bad('events must list "download" and/or "expiring"');
   }
-  return { blobId: o.blobId, events: [...new Set(o.events)] as ("download" | "expiring")[] };
+  return {
+    blobId: o.blobId,
+    watchToken: o.watchToken,
+    events: [...new Set(o.events)] as ("download" | "expiring")[],
+  };
 }
 
 export interface GatewayEvent {
@@ -79,19 +89,32 @@ export interface GatewayEvent {
   kind: string;
   blobId: string;
   at: number;
+  /** The blob's watch verifier, or null when it has none. */
+  watch: string | null;
 }
 
-export function parseEvents(b: unknown): GatewayEvent[] {
-  const o = rec(b, "request", ["events"]);
+export function parseEvents(b: unknown): { gatewayId: string; events: GatewayEvent[] } {
+  const o = rec(b, "request", ["gatewayId", "events"]);
+  if (typeof o.gatewayId !== "string" || !/^[A-Za-z0-9_.-]{1,64}$/.test(o.gatewayId))
+    return bad("gatewayId is invalid");
   if (!Array.isArray(o.events) || o.events.length > 500)
     return bad("events must be a list of at most 500");
-  return o.events.map((e) => {
-    const r = rec(e, "event", ["seq", "kind", "blobId", "at"]);
+  const events = o.events.map((e) => {
+    const r = rec(e, "event", ["seq", "kind", "blobId", "at", "watch"]);
     if (!Number.isSafeInteger(r.seq) || (r.seq as number) < 1) return bad("event.seq is invalid");
     if (typeof r.kind !== "string" || r.kind.length > 16) return bad("event.kind is invalid");
     if (typeof r.blobId !== "string" || !/^[a-z2-7]{26}$/.test(r.blobId))
       return bad("event.blobId is invalid");
     if (!Number.isSafeInteger(r.at)) return bad("event.at is invalid");
-    return { seq: r.seq as number, kind: r.kind, blobId: r.blobId, at: r.at as number };
+    if (r.watch !== null && (typeof r.watch !== "string" || !/^[0-9a-f]{64}$/.test(r.watch)))
+      return bad("event.watch is invalid");
+    return {
+      seq: r.seq as number,
+      kind: r.kind,
+      blobId: r.blobId,
+      at: r.at as number,
+      watch: r.watch as string | null,
+    };
   });
+  return { gatewayId: o.gatewayId, events };
 }
