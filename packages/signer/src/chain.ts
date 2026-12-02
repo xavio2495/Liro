@@ -104,12 +104,15 @@ export async function readBalance(
   return BigInt(amount);
 }
 
-/** Registry keys only (no account or balance), for checking a card. */
+/** What the registry says about an account's keys: ML-DSA and KEM, each with its public key when registered. */
+export type KeyState = Pick<ChainState, "pqc" | "kem">;
+
+/** Registry keys only (no account or balance), for checking a card or answering the sponsor's `keysOf`. */
 export async function readKeyState(
   net: Network,
   address: string,
   f: FetchLike = safeFetch,
-): Promise<Pick<ChainState, "pqc" | "kem">> {
+): Promise<KeyState> {
   assertQorAddress(address);
   // The SDK caches registration answers; a fresh read is the whole point here.
   clearPqcStatusCache();

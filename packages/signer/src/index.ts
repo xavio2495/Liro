@@ -4,7 +4,13 @@
 // from readMnemonic. A test fails if this list gains a key-handling name.
 export const PACKAGE = "@liro/signer";
 
-export { assertAllowancePays, type FeeAllowance, readFeeAllowance } from "./chain.js";
+export {
+  assertAllowancePays,
+  type FeeAllowance,
+  type KeyState,
+  readFeeAllowance,
+  readKeyState,
+} from "./chain.js";
 export { evmPublicClient } from "./clients.js";
 export {
   assertSendAllowed,
