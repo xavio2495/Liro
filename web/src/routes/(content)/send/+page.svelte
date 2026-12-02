@@ -74,7 +74,7 @@
 				modified: Math.floor(f.lastModified / 1000),
 				// read a slice at a time when sealing, not when chosen: the file is never held whole
 				stream: filePieces(f),
-				// a small preview of an image for the recipient, made here; other files have none
+				// a small preview of an image or of a PDF's first page for the recipient, made here; other files have none
 				preview: async () => {
 					const platform = browserPlatform();
 					return platform ? makePreview(f, f.type, platform) : null;

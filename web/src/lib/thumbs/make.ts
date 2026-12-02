@@ -2,6 +2,7 @@
 // longer side, re-encode. Re-encoding from decoded pixels removes the original's metadata (location, camera, edit history) by
 // construction. The platform (decoder, canvas) is injected so the logic is tested without a browser.
 import { v2 } from '@liro/envelope';
+import { drawFirstPage, pdfAvailable, startPdfWorker } from './pdf.ts';
 
 export const PREVIEW_TYPES = new Set([
 	'image/jpeg',
@@ -15,8 +16,19 @@ export const PREVIEW_TYPES = new Set([
 export const MAX_SOURCE_BYTES = 64 * 1024 * 1024;
 export const MAX_SOURCE_PIXELS = 100_000_000;
 
+export const PDF_TYPE = 'application/pdf';
+
+export interface Decoded {
+	width: number;
+	height: number;
+	close(): void;
+	handle: unknown;
+}
+
 export interface Platform {
-	decode(file: Blob): Promise<{ width: number; height: number; close(): void; handle: unknown }>;
+	decode(file: Blob): Promise<Decoded>;
+	/** The first page of a PDF, drawn in a worker; null when this browser cannot or the file will not draw. */
+	decodePdf?(file: Blob): Promise<Decoded | null>;
 	/** Draws the decoded image at `width` x `height` and encodes it; the returned type is what the browser really produced. */
 	render(
 		image: { handle: unknown },
@@ -34,13 +46,18 @@ const FORMAT_OF: Record<string, v2.ThumbFormat> = {
 };
 const LIMIT = v2.THUMB_CLASSES[v2.THUMB_CLASSES.length - 1] as number;
 
-/** A preview for an image, or null (not an image we preview, too large to decode, or it does not fit the biggest class). */
+/** A preview for an image or a PDF, or null (not a type we preview, too large to decode, or it does not fit the biggest class). */
 export async function makePreview(file: Blob, type: string, p: Platform): Promise<v2.Thumb | null> {
-	if (!PREVIEW_TYPES.has(type.toLowerCase()) || file.size === 0 || file.size > MAX_SOURCE_BYTES)
-		return null;
-	let img: Awaited<ReturnType<Platform['decode']>> | undefined;
+	const t = type.toLowerCase();
+	const isPdf = t === PDF_TYPE;
+	if (!(isPdf ? p.decodePdf !== undefined : PREVIEW_TYPES.has(t))) return null;
+	if (file.size === 0 || file.size > MAX_SOURCE_BYTES) return null;
+	let img: Decoded | null | undefined;
 	try {
-		img = await p.decode(file);
+		img = isPdf
+			? await (p.decodePdf as NonNullable<Platform['decodePdf']>)(file)
+			: await p.decode(file);
+		if (!img) return null;
 		const { width, height } = img;
 		if (!(width > 0 && height > 0) || width * height > MAX_SOURCE_PIXELS) return null;
 		const scale = Math.min(1, v2.THUMB_MAX_SIDE / Math.max(width, height));
@@ -80,6 +97,21 @@ export function browserPlatform(): Platform | null {
 			const bmp = await createImageBitmap(file);
 			return { width: bmp.width, height: bmp.height, close: () => bmp.close(), handle: bmp };
 		},
+		...(pdfAvailable()
+			? {
+					async decodePdf(file: Blob) {
+						const page = await drawFirstPage(file, startPdfWorker);
+						if (!page) return null;
+						const { bitmap } = page;
+						return {
+							width: bitmap.width,
+							height: bitmap.height,
+							close: () => bitmap.close(),
+							handle: bitmap
+						};
+					}
+				}
+			: {}),
 		async render(image, width, height, mime, quality) {
 			const c = canvas(width, height);
 			const ctx = c.getContext('2d') as
