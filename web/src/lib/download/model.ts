@@ -64,6 +64,8 @@ export interface DocSource {
 	/** Opens the contents (file names, message). Throws WrongPassword when the password is not right. */
 	unlock(docId: string, fragment: string, password?: string): Promise<Contents>;
 	/** Optional: fetch and check ONE file of the list, reading only the chunks that cover it. */
+	/** Optional: whether `fetchOne` works for this document (a source can serve some documents and not others). */
+	canFetchOne?(docId: string): boolean;
 	fetchOne?(
 		docId: string,
 		fragment: string,
@@ -236,7 +238,11 @@ export class DownloadFlow {
 
 	/** Whether the source can fetch a single file of the list. */
 	get canFetchOne(): boolean {
-		return this.source.fetchOne !== undefined && (this.s.contents?.files.length ?? 0) > 1;
+		return (
+			this.source.fetchOne !== undefined &&
+			(this.source.canFetchOne?.(this.docId) ?? true) &&
+			(this.s.contents?.files.length ?? 0) > 1
+		);
 	}
 
 	/** Fetches and checks one file of the list; the others are not read. */

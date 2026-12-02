@@ -113,7 +113,20 @@ export function getDocSource(): DocSource {
 	docSource = {
 		lookup: (id, f) => (isMock(id) ? mock.lookup(id, f) : real.lookup(id, f)),
 		unlock: (id, f, p) => (isMock(id) ? mock.unlock(id, f, p) : real.unlock(id, f, p)),
-		fetchFiles: (id, f, o) => (isMock(id) ? mock.fetchFiles(id, f, o) : real.fetchFiles(id, f, o))
+		fetchFiles: (id, f, o) => (isMock(id) ? mock.fetchFiles(id, f, o) : real.fetchFiles(id, f, o)),
+		// what only real documents can do (the demo's canned ones cannot): forwarded, never silently dropped
+		canFetchOne: (id) => !isMock(id),
+		fetchOne: (id, f, i, o) => {
+			if (isMock(id)) return Promise.reject(new Error('not available for a demo document'));
+			return (real.fetchOne as NonNullable<DocSource['fetchOne']>)(id, f, i, o);
+		},
+		previews: (id, f) =>
+			isMock(id)
+				? Promise.resolve(new Map())
+				: (real.previews as NonNullable<DocSource['previews']>)(id, f),
+		release: (id) => {
+			if (!isMock(id)) real.release?.(id);
+		}
 	};
 	return docSource;
 }
