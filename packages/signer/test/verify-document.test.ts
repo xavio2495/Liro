@@ -9,6 +9,7 @@ import { mldsa87 } from "@qorechain/pqc";
 import { recipientOf, sealKeysFromSeed } from "@qorechain/qoreseal";
 import { hexToBech32 } from "@qorechain/sdk";
 import { afterAll, describe, expect, it } from "vitest";
+import { chainReaderV2 } from "../src/bridge/chain-v2.js";
 import type { Network } from "../src/config.js";
 import { v2Addresses } from "../src/v2-addresses.js";
 import {
@@ -103,6 +104,9 @@ function chainFor(
 
 const statusOf = (o: { report: v2.VerifyReportV2 }, id: string) =>
   o.report.checks.find((c) => c.id === id)?.status;
+const detailOf = (o: { report: v2.VerifyReportV2 }, id: string) =>
+  o.report.checks.find((c) => c.id === id)?.detail;
+type GatewayFn = NonNullable<Parameters<typeof verifyDocumentFile>[1]>["gateway"];
 
 describe("verify-document --light", () => {
   it("a real document passes the real verifier over proven state, and the report says what was proven", async () => {
@@ -154,19 +158,90 @@ describe("verify-document --light", () => {
     expect(out.report.checks.some((c) => c.status === "fail")).toBe(true);
   });
 
-  it("an uploader who held no role in the room is never reported authentic (the check does not pass)", async () => {
-    // The verifier reports a reader's "no interval" as "could not be read" (skip, so a partial verdict, exit 3) and not as
-    // "never held upload rights" (fail): a precision gap in the verifier, not an authenticity gap, and the same for every
-    // reader (the gateway one and the web page's too). What must hold, and is pinned here: it is never AUTHENTIC.
+  it("an uploader who held no role in the room FAILS the check (never held upload rights), through the light reader", async () => {
     const doc = await document();
     const out = await verifyDocumentFile(
       { net: NET, envelopeFile: doc.file, light: true },
       { createClient: () => chainFor(doc, { uploaderRole: false }) },
     );
-    expect(statusOf(out, "authorised")).not.toBe("pass");
-    expect(out.report.ok).toBe(false);
-    expect(out.exitCode).not.toBe(0);
+    expect(statusOf(out, "authorised")).toBe("fail");
+    expect(detailOf(out, "authorised")).toBe("this account never held upload rights in this room");
+    expect(out.exitCode).toBe(1);
+    expect(out.verdict).toContain("NOT VERIFIED");
     expect(out.verdict).not.toContain("AUTHENTIC");
+  });
+
+  it("the same through the gateway reader: a role view that succeeds with no role FAILS; one that throws is partial (exit 3)", async () => {
+    const doc = await document();
+    const gatewayWith =
+      (role: () => Promise<unknown>): GatewayFn =>
+      async () => ({
+        reader: chainReaderV2({
+          rooms: {
+            getRoom: async () => ({
+              admin: "0x11",
+              delay: 0n,
+              flags: 0,
+              migratedTo: null,
+              migratedRoomId: null,
+            }),
+            getDocument: async () => ({
+              manifestHash: hex(doc.d.manifestHash),
+              epoch: 0n,
+              formatVersion: 2,
+              status: 17,
+              anchoredAt: 1_800_000_000n,
+              anchoredBlock: 450n,
+              registeredAt: 1n,
+              registeredBlock: 1n,
+            }),
+            anchorAt: async () => ({
+              manifestHash: hex(doc.d.manifestHash),
+              anchoredAt: 1_800_000_000n,
+              anchoredBlock: 450n,
+              status: 1,
+            }),
+            roleIntervalOf: role,
+          } as never,
+          net: { rest: "http://rest.invalid" },
+        }),
+        keys: {
+          resolve: async (ref) => (ref.kind === 3 ? ref.publicKey : uploader.kp.publicKey),
+          account20: () => uploader.a20,
+        },
+        contract: {
+          address: Uint8Array.from(Buffer.from(ROOMS.slice(2), "hex")),
+          codeHash: `0x${hex(CODE)}`,
+          pinnedCodeHashes: [`0x${hex(CODE)}`],
+        },
+        expected: {
+          chainId: LIRO.chainId,
+          evmChainId: 9800,
+          appId: LIRO.appId,
+          purpose: LIRO.purpose,
+        },
+      });
+    const none = { mask: 0, grantedAt: 0n, revokedAt: 0n, compromisedSince: 0n, regranted: false };
+    const never = await verifyDocumentFile(
+      { net: NET, envelopeFile: doc.file },
+      { gateway: gatewayWith(async () => none) },
+    );
+    expect(statusOf(never, "authorised")).toBe("fail");
+    expect(detailOf(never, "authorised")).toBe(
+      "this account never held upload rights in this room",
+    );
+    expect(never.exitCode).toBe(1);
+    const down = await verifyDocumentFile(
+      { net: NET, envelopeFile: doc.file },
+      {
+        gateway: gatewayWith(async () => {
+          throw new Error("node down");
+        }),
+      },
+    );
+    expect(statusOf(down, "authorised")).toBe("skip");
+    expect(detailOf(down, "authorised")).toBe("the signer's rights could not be read");
+    expect(down.exitCode).toBe(3);
   });
 
   it("a light-client failure is a FAILED check with one sentence, and never a fall back to the gateway", async () => {

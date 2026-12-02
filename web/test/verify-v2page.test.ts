@@ -1,5 +1,6 @@
 import { v2 } from '@liro/envelope';
 import { mldsa87 } from '@qorechain/pqc';
+import { addressFromBytes } from '@qorechain/qoresign';
 import { describe, expect, it } from 'vitest';
 import { FakeChain, FLAG } from '../src/lib/chain/fake.ts';
 import { readerFromViews } from '../src/lib/chain/views.ts';
@@ -132,6 +133,77 @@ describe('the Verify page, version-2 files', () => {
 		const r = await runV2(d, w.vctx);
 		expect(r.report.ok).toBe(false);
 		expect(plainVerdictV2(r)).toMatchObject({ cls: 'fail', headline: 'Not verified' });
+	});
+
+	it('an account that never held a role in the room FAILS ("never held upload rights"); a role read that throws is only partial', async () => {
+		const chain = new FakeChain({ start: BigInt(Math.floor(Date.now() / 1000)) });
+		const admin = rnd(20);
+		const roomId = chain.createRoom(admin, rnd(32), { admin, flags: 0, relayers: [admin] });
+		const ctx = {
+			chainId: 'qorechain-diana',
+			evmChainId: 9800,
+			contract: rnd(20),
+			roomId,
+			appId: 'liro',
+			purpose: 'dataroom/doc'
+		};
+		const uploader = { a20: rnd(20), kp: mldsa87.keygen() };
+		const sealed = await v2.sealDocumentV2({
+			ctx,
+			signer: {
+				ref: { kind: 1, account: addressFromBytes(uploader.a20).bech32 },
+				secretKey: uploader.kp.secretKey
+			},
+			privacy: 1,
+			recipients: [],
+			links: [{ mode: 1, secret: rnd(32), expiresAt: 0n }],
+			bodyUris: [],
+			fileIndex: true,
+			bundle: {
+				title: 't',
+				message: '',
+				files: [{ name: 'a.bin', mime: 'x/y', mtime: 1n, data: rnd(100) }]
+			}
+		});
+		chain.anchor(admin, {
+			roomId,
+			docId: sealed.docId,
+			epoch: 0n,
+			manifestHash: sealed.manifestHash,
+			prevManifestHash: new Uint8Array(32),
+			formatVersion: 2
+		});
+		const base = {
+			keys: { resolve: async () => uploader.kp.publicKey, account20: () => uploader.a20 },
+			expected: {
+				chainId: ctx.chainId,
+				evmChainId: ctx.evmChainId,
+				appId: ctx.appId,
+				purpose: ctx.purpose
+			},
+			contract: { address: ctx.contract, codeHash: PIN, pinnedCodeHashes: [PIN] }
+		};
+		const drop = await readV2Drop(file('doc.envelope', sealed.envelopeBytes), 'envelope');
+		const never = await runV2(drop, { ...base, reader: readerFromViews(chain, chain) });
+		const auth = never.report.checks.find((c) => c.id === 'authorised');
+		expect(auth?.status).toBe('fail');
+		expect(auth?.detail).toBe('this account never held upload rights in this room');
+		expect(never.report.ok).toBe(false);
+		expect(never.report.partial).toBe(false);
+		expect(plainVerdictV2(never).cls).not.toBe('pass');
+
+		const broken = Object.create(chain, {
+			roleIntervalOf: {
+				value: async () => {
+					throw new Error('node down');
+				}
+			}
+		});
+		const down = await runV2(drop, { ...base, reader: readerFromViews(broken, chain) });
+		const dAuth = down.report.checks.find((c) => c.id === 'authorised');
+		expect(dAuth?.status).toBe('skip');
+		expect(dAuth?.detail).toBe("the signer's rights could not be read");
+		expect(down.report.partial).toBe(true);
 	});
 
 	it('a document the chain never recorded is not Authentic', async () => {

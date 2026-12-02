@@ -582,14 +582,16 @@ export async function verifyV2(i: VerifyInputV2): Promise<VerifyReportV2> {
       "the signer's rights could not be checked",
     );
   } else {
+    // a read that SUCCEEDS with null means the account never held a role here (a failure); only a read that throws is "unreadable" (a skip)
     let iv: RoleIntervalV2 | null = null;
+    let unreadable = false;
     try {
       iv = await i.reader.uploaderInterval(
         manifest.roomId,
         i.keys.account20(manifest.signer.account),
       );
     } catch {
-      iv = null;
+      unreadable = true;
     }
     const at = anchored.anchoredAt;
     // SPEC-CONTRACT-V2 §8.5b, in this order: never held, compromised, held at the time, before a re-grant, otherwise
@@ -599,8 +601,8 @@ export async function verifyV2(i: VerifyInputV2): Promise<VerifyReportV2> {
       iv.grantedAt <= at &&
       (iv.revokedAt === 0n || at < iv.revokedAt);
     const title = "The signer was allowed to publish here";
-    if (iv === null) add("authorised", title, "skip", "the signer's rights could not be read");
-    else if (iv.grantedAt === 0n)
+    if (unreadable) add("authorised", title, "skip", "the signer's rights could not be read");
+    else if (iv === null || iv.grantedAt === 0n)
       add("authorised", title, "fail", "this account never held upload rights in this room");
     else if (iv.compromisedSince !== 0n && at >= iv.compromisedSince)
       add(

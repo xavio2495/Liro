@@ -465,6 +465,30 @@ describe("the signer's rights are judged when the version was recorded", () => {
       ),
     ).toBe("fail");
   });
+  it("a read that succeeds with null (never held a role) FAILS with a plain sentence; only a read that throws is partial", async () => {
+    const run = async (read: () => Promise<RoleIntervalV2 | null>) => {
+      const chain = new FakeChain();
+      const d = await seal(owner);
+      chain.anchor(d.docId, d.manifestHash, 1_800_000_000n);
+      const reader = Object.create(chain, { uploaderInterval: { value: read } });
+      return verifyV2({ ...input(chain, d), reader });
+    };
+    const never = await run(async () => null);
+    expect(status(never, "authorised")).toBe("fail");
+    expect(never.checks.find((c) => c.id === "authorised")?.detail).toBe(
+      "this account never held upload rights in this room",
+    );
+    expect(never.ok).toBe(false);
+    expect(never.partial).toBe(false);
+    const broken = await run(async () => {
+      throw new Error("the node is down");
+    });
+    expect(status(broken, "authorised")).toBe("skip");
+    expect(broken.checks.find((c) => c.id === "authorised")?.detail).toBe(
+      "the signer's rights could not be read",
+    );
+    expect(broken.partial).toBe(true);
+  });
   it("an unreadable interval is partial, never 'unsigned' and never authentic", async () => {
     const chain = new FakeChain();
     chain.noRoles = true;

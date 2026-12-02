@@ -80,7 +80,7 @@ export function readerFromViews(views: RoomsViews, extra: AccountViews = {}): v2
 		},
 		async uploaderInterval(roomId, account20) {
 			const r = await views.roleIntervalOf(roomId, account20);
-			// never held UPLOADER (a relayer-only or no-role account) is "no interval", which the verifier fails (rule 0)
+			// never held UPLOADER (a relayer-only or no-role account): a successful null, which the verifier reports as a failure ("never held upload rights"); only a view that throws is "could not be read"
 			if (r.uploaderGrantedAt === 0n && (r.mask & UPLOADER) === 0) return null;
 			return {
 				grantedAt: r.uploaderGrantedAt,
