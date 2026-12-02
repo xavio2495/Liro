@@ -16,6 +16,7 @@
     "@liro/abi": "workspace:*",
     "@liro/chain-reader": "workspace:*",
     "@liro/envelope": "workspace:*",
+    "@liro/lightproof": "workspace:*",
     "@noble/hashes": "2.4.0",
     "@qorechain/pqc": "0.2.3",
     "@qorechain/qoreseal": "0.1.0",

@@ -111,6 +111,9 @@ importers:
       '@liro/envelope':
         specifier: workspace:*
         version: link:../envelope
+      '@liro/lightproof':
+        specifier: workspace:*
+        version: link:../lightproof
       '@noble/hashes':
         specifier: 2.4.0
         version: 2.4.0
