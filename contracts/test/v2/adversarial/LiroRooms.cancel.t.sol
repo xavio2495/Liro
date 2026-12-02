@@ -132,26 +132,33 @@ contract LiroRoomsCancelTest is Test {
         assertEq(n, 1);
     }
 
-    function test_aCompromiseDateCanBeCancelledByTheAdminOnlyButARoleAdditionByAGuardianToo() public {
+    function test_aGuardianCancelsACompromiseDateUnlessItIsTheSubject() public {
         // a role addition: the guardian may cancel
         vm.prank(admin);
         bytes32 add = rooms.proposeRoles(roomId, stranger, 1);
         vm.prank(guardian);
         rooms.cancelRoleChange(add);
-        // a compromise date against the uploader (between 30 and 90 days back): the guardian may not, the admin may
+        // a compromise date against the uploader (between 30 and 90 days back): a guardian may cancel it, a stranger not
         vm.prank(admin);
         bytes32 cmp = rooms.proposeCompromised(roomId, uploader, uint64(block.timestamp - 60 days));
-        vm.prank(guardian);
-        vm.expectRevert(ILiroRooms.NotAuthorized.selector);
-        rooms.cancelRoleChange(cmp);
         vm.prank(stranger);
         vm.expectRevert(ILiroRooms.NotAuthorized.selector);
         rooms.cancelRoleChange(cmp);
-        vm.prank(admin);
+        vm.prank(guardian);
         rooms.cancelRoleChange(cmp);
+        // a date that names the guardian itself: the guardian may not cancel it, the admin may
+        vm.prank(admin);
+        bytes32 self = rooms.proposeCompromised(roomId, guardian, uint64(block.timestamp - 60 days));
+        vm.prank(guardian);
+        vm.expectRevert(ILiroRooms.NotAuthorized.selector);
+        rooms.cancelRoleChange(self);
+        vm.prank(admin);
+        rooms.cancelRoleChange(self);
         // once cancelled it cannot be executed
         vm.warp(block.timestamp + 1 days);
         vm.expectRevert(ILiroRooms.NoPending.selector);
         rooms.executeCompromised(cmp);
+        vm.expectRevert(ILiroRooms.NoPending.selector);
+        rooms.executeCompromised(self);
     }
 }

@@ -228,15 +228,26 @@ contract RoomsRolesTest is RoomsBase {
         bytes32 id = rooms.proposeCompromised(room, uploader, uint64(clock - 60 days));
         cancelRoom = room;
         _ingest();
-        vm.prank(guardian); // a guardian may not withdraw a compromise date, least of all one that may name itself
+        vm.prank(stranger);
         vm.expectRevert(ILiroRooms.NotAuthorized.selector);
         rooms.cancelRoleChange(id);
-        vm.prank(admin);
+        vm.prank(guardian); // a guardian is a check on an admin key that proposes a date against an honest uploader
         rooms.cancelRoleChange(id);
         _at(clock + 1 hours);
         vm.expectRevert(ILiroRooms.NoPending.selector);
         rooms.executeCompromised(id);
         _assertLogHead(room);
+    }
+
+    function test_aGuardianCannotCancelADateThatNamesItself() public {
+        _at(t0 + 100 days);
+        vm.prank(admin);
+        bytes32 id = rooms.proposeCompromised(room, guardian, uint64(clock - 60 days));
+        vm.prank(guardian);
+        vm.expectRevert(ILiroRooms.NotAuthorized.selector);
+        rooms.cancelRoleChange(id);
+        vm.prank(admin);
+        rooms.cancelRoleChange(id);
     }
 
     function test_executeRolesRefusesACompromiseRecordAndViceVersa() public {

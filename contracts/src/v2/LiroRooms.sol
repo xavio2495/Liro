@@ -441,15 +441,17 @@ contract LiroRooms is ILiroRooms {
         _commit(p.roomId, w, uint32(w >> 176), RolesChanged.selector, keccak256(abi.encode(p.roomId, account, newMask)));
     }
 
-    /// @notice Withdraw a pending role addition (admin or guardian) or a pending compromise date (admin only: a guardian
-    ///         could otherwise cancel the very proposal that names that guardian).
+    /// @notice Withdraw a pending role addition or compromise date (admin or guardian). A guardian cannot cancel a
+    ///         compromise date that names that guardian itself.
     function cancelRoleChange(bytes32 id) external {
         Pending memory p = pending[id];
         if (p.roomId == 0) revert NoPending();
         uint256 w = s1[p.roomId];
         if (msg.sender != address(uint160(w))) {
-            // mask 0 marks a compromise record
-            if (uint8(p.data >> 160) == 0 || _role(p.roomId, msg.sender) & GUARDIAN == 0) revert NotAuthorized();
+            if (_role(p.roomId, msg.sender) & GUARDIAN == 0) revert NotAuthorized();
+            // mask 0 marks a compromise record; its subject may not cancel it (the other guardians may, as a check on
+            // an admin key that proposes a date against an honest uploader)
+            if (uint8(p.data >> 160) == 0 && address(uint160(p.data)) == msg.sender) revert NotAuthorized();
         }
         delete pending[id];
         delete pendingSince[id];

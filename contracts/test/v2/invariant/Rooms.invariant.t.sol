@@ -326,7 +326,10 @@ contract RoomsHandler is RoomsBase {
         vm.prank(a);
         try rooms.cancelRoleChange(id) {
             ++successes;
-            if (a != ghostAdmin[room] && (pendingIsComp[id] || _roleOf(room, a) & 4 == 0)) ++unauthorisedSuccess;
+            if (a != ghostAdmin[room] && (_roleOf(room, a) & 4 == 0 || (pendingIsComp[id] && pendingAccount[id] == a)))
+            {
+                ++unauthorisedSuccess;
+            }
             pendingRoom[id] = 0;
         } catch {}
         _ingest();
