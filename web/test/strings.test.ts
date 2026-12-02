@@ -14,6 +14,7 @@ const SAMPLE: Record<string, unknown[]> = {
 	expiresOption: [7],
 	sending: [2, '120 MB'],
 	resumeBody: [2, '120 MB'],
+	notifyDone: [2],
 	progress: [58],
 	timeLeft: [40],
 	recordedOn: ['3 Dec 2026, 14:02'],

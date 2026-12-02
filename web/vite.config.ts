@@ -20,7 +20,9 @@ const origin = (url: string | undefined): `${string}://${string}` | undefined =>
 };
 const gateways = [
 	origin(process.env.VITE_EVM_RPC ?? profile.endpoints.evmRpc),
-	origin(process.env.VITE_REST ?? profile.endpoints.rest)
+	origin(process.env.VITE_REST ?? profile.endpoints.rest),
+	// the email relay, when the build names one
+	origin(process.env.VITE_LIRO_RELAY ?? profile.services.relay)
 ].filter((o): o is `${string}://${string}` => o !== undefined);
 
 // The framework stamps every build with the time, which makes two builds of one commit differ in every page. The

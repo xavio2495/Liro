@@ -1,11 +1,13 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import DemoBanner from '#lib/components/DemoBanner.svelte';
+	import NotifySection from '#lib/components/NotifySection.svelte';
 	import ShareDialog from '#lib/components/ShareDialog.svelte';
 	import { ShareModel } from '#lib/share/model.ts';
+	import { NotifyModel } from '#lib/share/notify.ts';
 	import { sendCopy } from '#lib/copy/strings.ts';
 	import { fmtDate, fmtDateTime, fmtSize } from '#lib/format.ts';
-	import { getEngine, getGateway } from '#lib/services.ts';
+	import { getEngine, getGateway, getRelay } from '#lib/services.ts';
 	import { canSend, disabledReason, memoryCursor, SendFlow } from '#lib/send/flow.ts';
 	import { filePieces } from '#lib/send/filePieces.ts';
 	import { browserResumeStore } from '#lib/send/resumeStore.ts';
@@ -19,6 +21,19 @@
 	let origin = $state('');
 	let left = $state<number | null>(null);
 	let share = $state<ShareModel | null>(null);
+	// a fresh notify model per finished send; only a password link can be mailed
+	const notify = $derived(
+		s.result?.passphrase
+			? new NotifyModel({
+					relay: getRelay(),
+					origin,
+					docId: s.result.path.replace(/^\/d\//, '').replace(/#.*$/, ''),
+					bodyBlobId: s.result.bodyBlobId,
+					watchToken: s.result.watchToken,
+					passwordLink: true
+				})
+			: null
+	);
 	let statusHeading: HTMLHeadingElement | undefined = $state();
 
 	onMount(() => {
@@ -139,6 +154,7 @@
 		<p class="note">
 			{sendCopy.soleSender}. <a href="/docs/quickstart/">{sendCopy.createId}</a>: {sendCopy.createIdNote}
 		</p>
+		{#if notify}<NotifySection model={notify} />{/if}
 		<p class="actions">
 			<button type="button" class="btn primary" onclick={openShare}>{sendCopy.shareMore}</button>
 			<button type="button" class="btn" onclick={() => flow.reset()}>Send another</button>

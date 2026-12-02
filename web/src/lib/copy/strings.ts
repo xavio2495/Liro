@@ -75,6 +75,20 @@ export const sendCopy = {
 	stopSharing: 'Stop sharing',
 	notifyByEmail: 'Notify by email',
 	notifyNote: 'We send the link only. The password is never in the email.',
+	notifyOnlyPassword: 'Only links with a password can be sent by email.',
+	notifyEmailLabel: 'Your email address',
+	notifyEmailNote:
+		'We send you a code to check it is yours. Replies and notices come to this address.',
+	notifySendCode: 'Send code',
+	notifyCodeLabel: 'The 6-digit code we emailed you',
+	notifyVerify: 'Check code',
+	notifyRecipientsLabel: 'Who should get the link? (up to 20 email addresses, separated by commas)',
+	notifyWatch: 'Tell me when someone opens it',
+	notifySend: 'Send the link',
+	notifyDone: (n: number) =>
+		`The link was sent to ${n === 1 ? '1 address' : `${n} addresses`}. Send the password separately.`,
+	notifyWatching: 'We will tell you when someone opens it, and before it expires.',
+	notifyDemo: 'Demo: the code is 000000 and nothing is really sent.',
 	soleSender: 'Sender not identified',
 	createId: 'Create your Liro ID',
 	createIdNote: 'Optional. It lets people see who sent this.'

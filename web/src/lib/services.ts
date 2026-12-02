@@ -9,6 +9,7 @@ import { FakeChain, FLAG } from './chain/fake.ts';
 import { readerFromViews } from './chain/views.ts';
 import { browserOutStore, type OutStore } from './download/outStore.ts';
 import { realDocSource } from './download/realSource.ts';
+import { httpRelay, mockRelay, type RelayClient } from './relay/client.ts';
 import { MockLibrary } from './mock/library.ts';
 import { mockEngine, type SendEngine } from './send/engine.ts';
 import { realEngine } from './send/realEngine.ts';
@@ -27,6 +28,7 @@ export const USING_MOCK = !env.VITE_LIRO_GATEWAY || !HAS_ROOMS_DEPLOYMENT;
 let gateway: GatewayClient | undefined;
 const library = new MockLibrary();
 let docSource: DocSource | undefined;
+let relay: RelayClient | undefined;
 let out: Promise<OutStore> | undefined;
 let engine: SendEngine | undefined;
 
@@ -113,4 +115,10 @@ export function getDocSource(): DocSource {
 		fetchFiles: (id, f, o) => (isMock(id) ? mock.fetchFiles(id, f, o) : real.fetchFiles(id, f, o))
 	};
 	return docSource;
+}
+
+/** The email relay: the real one when a build names it (VITE_LIRO_RELAY), else an in-memory demo. */
+export function getRelay(): RelayClient {
+	relay ??= env.VITE_LIRO_RELAY ? httpRelay(env.VITE_LIRO_RELAY) : mockRelay();
+	return relay;
 }
