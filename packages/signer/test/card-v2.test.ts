@@ -215,3 +215,96 @@ describe("keys card", () => {
     expect(f.read().counters.cardSeq).toBe(2);
   });
 });
+
+describe("keys card and the cards watermark", () => {
+  const T0 = new Date("2026-12-02T10:00:00Z");
+  const sec = (d: Date) => Math.floor(d.getTime() / 1000);
+  const base = async (name: string) => {
+    const f = await fixture(name);
+    return { f, common: { io: io(), path: f.path, allowWeakKdf: true, net: NET } };
+  };
+
+  it("not configured: the card is issued and says plainly that the watermark was not checked", async () => {
+    const { f, common } = await base("wm-none");
+    const r = await keysCard({
+      ...common,
+      deps: { readState: async () => f.state(), now: () => T0, readWatermark: async () => null },
+    });
+    expect(r.watermarkChecked).toBe(false);
+    expect(r.notes.join(" ")).toMatch(/NOT checked/);
+  });
+
+  it("a watermark in the past or now lets the card through, and the value is reported", async () => {
+    const { f, common } = await base("wm-ok");
+    const r = await keysCard({
+      ...common,
+      deps: {
+        readState: async () => f.state(),
+        now: () => T0,
+        readWatermark: async () => BigInt(sec(T0) - 100),
+      },
+    });
+    expect(r.watermarkChecked).toBe(true);
+    expect(r.cardsNotBefore).toBe(String(sec(T0) - 100));
+    expect(r.notes).toEqual([]);
+  });
+
+  it("a watermark ahead refuses without --wait and says how long, and burns no card number", async () => {
+    const { f, common } = await base("wm-ahead");
+    const deps = {
+      readState: async () => f.state(),
+      now: () => T0,
+      readWatermark: async () => BigInt(sec(T0) + 120),
+    };
+    await expect(keysCard({ ...common, deps })).rejects.toMatchObject({
+      code: "CARD_BELOW_WATERMARK",
+      message: expect.stringMatching(/about 120 seconds/),
+    });
+    expect(f.read().counters.cardSeq).toBe(0);
+  });
+
+  it("--wait sleeps until the watermark has passed, then issues; the clock the card uses is the later one", async () => {
+    const { f, common } = await base("wm-wait");
+    let t = T0.getTime();
+    let slept = 0;
+    const deps = {
+      readState: async () => f.state(),
+      now: () => new Date(t),
+      readWatermark: async () => BigInt(sec(T0) + 30),
+      sleep: async (ms: number) => {
+        slept = ms;
+        t += ms;
+      },
+    };
+    const r = await keysCard({ ...common, wait: true, deps });
+    expect(slept).toBe(31_000);
+    expect(r.watermarkChecked).toBe(true);
+    expect(BigInt(r.issuedAt)).toBeGreaterThanOrEqual(BigInt(sec(T0) + 30));
+    expect(r.notes.join(" ")).toMatch(/waited 31 seconds/);
+  });
+
+  it("a watermark that keeps rising is reported as such and nothing is issued; a far-future one is a clock problem", async () => {
+    const { f, common } = await base("wm-dos");
+    let t = T0.getTime();
+    let reads = 0;
+    const deps = {
+      readState: async () => f.state(),
+      now: () => new Date(t),
+      readWatermark: async () => BigInt(sec(new Date(t)) + (++reads === 1 ? 20 : 200)),
+      sleep: async (ms: number) => {
+        t += ms;
+      },
+    };
+    await expect(keysCard({ ...common, wait: true, deps })).rejects.toMatchObject({
+      code: "CARD_WATERMARK_RAISED_AGAIN",
+    });
+    expect(f.read().counters.cardSeq).toBe(0);
+    await expect(
+      keysCard({
+        ...common,
+        wait: true,
+        deps: { ...deps, readWatermark: async () => BigInt(sec(new Date(t)) + 4000) },
+      }),
+    ).rejects.toMatchObject({ code: "CARD_BELOW_WATERMARK" });
+  });
+});

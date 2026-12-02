@@ -11,6 +11,7 @@ import { decryptKeystore, encryptKeystore } from "./keystore/crypto.js";
 import { decodeKeystoreData, encodeKeystoreData, zeroiseKeystoreData } from "./keystore/data.js";
 import { defaultKeystorePath, readKeystoreFile, writeKeystoreFile } from "./keystore/file.js";
 import { handleFromData } from "./keystore/handle.js";
+import { ensureAboveWatermark, keyStatusReader, type WatermarkResult } from "./watermark.js";
 
 /**
  * Card v2 (SPEC-KEYS §6): "this account's seal keys are these", signed by the account's ML-DSA key, so a gateway cannot
@@ -128,9 +129,14 @@ export interface KeysCardOptions extends KeysOptions {
   ttlDays?: number;
   displayName?: string;
   out?: string;
+  /** wait (up to five minutes) for a watermark that is a few seconds ahead instead of refusing */
+  wait?: boolean;
   deps?: {
     readState?: (net: Network, address: string) => Promise<Pick<ChainState, "pqc" | "kem">>;
     now?: () => Date;
+    /** reads cardsNotBefore; default: LiroKeyStatus at LIRO_KEY_STATUS_ADDRESS, or "not configured" */
+    readWatermark?: () => Promise<bigint | null>;
+    sleep?: (ms: number) => Promise<void>;
   };
 }
 
@@ -147,7 +153,15 @@ export async function keysCard(o: KeysCardOptions) {
     const state = await (o.deps?.readState ?? readKeyState)(o.net, data.address);
     const handle = await handleFromData(structuredCloneData(data), "keystore");
     let issued: IssuedCardV2;
+    let wm: WatermarkResult;
     try {
+      // a card is never issued below the watermark: it would be void on arrival
+      const clock = o.deps?.now ?? (() => new Date());
+      wm = await ensureAboveWatermark(o.wait ?? false, {
+        read: o.deps?.readWatermark ?? keyStatusReader(o.net, handle.evmAddress),
+        nowSeconds: () => Math.floor(clock().getTime() / 1000),
+        sleep: o.deps?.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))),
+      });
       issued = issueCardV2({
         id: handle.identity(),
         net: o.net,
@@ -179,12 +193,17 @@ export async function keysCard(o: KeysCardOptions) {
       displayName: issued.card.displayName,
       hash: issued.hash,
       card: Buffer.from(issued.bytes).toString("base64"),
-      // readers void a card issued before the account's cardsNotBefore watermark; reading it needs the LiroKeyStatus
-      // contract, which is not wired in yet, so say so instead of implying the card is known to be current
-      watermarkChecked: false,
-      notes: [
-        "the cards watermark (cardsNotBefore) was NOT checked: if it was raised since this card was issued, readers will refuse the card until you issue a newer one",
-      ],
+      // readers void a card issued before the account's cardsNotBefore watermark: always present, so a script cannot
+      // read "absent" as "ok"
+      watermarkChecked: wm.checked,
+      ...(wm.checked ? { cardsNotBefore: String(wm.watermark) } : {}),
+      notes: wm.checked
+        ? wm.waitedSeconds
+          ? [`waited ${wm.waitedSeconds} seconds for the cards watermark to pass`]
+          : []
+        : [
+            "the cards watermark (cardsNotBefore) was NOT checked (set LIRO_KEY_STATUS_ADDRESS to the deployed LiroKeyStatus): if it was raised since this card was issued, readers will refuse the card until you issue a newer one",
+          ],
       ...(o.out ? { out: o.out } : {}),
     };
   } finally {

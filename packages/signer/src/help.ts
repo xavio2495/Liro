@@ -17,10 +17,12 @@ nothing. Add --broadcast to send it live. Unknown or misspelled flags are an err
                         status                public facts only: address, key generations, networks it may send on
                         backup <file>         a verified encrypted copy (mode 600, never over an existing file)
                         allow-send <network>  let this keystore send live transactions on that network
-                        card [--ttl-days <1-30, default 7>] [--display-name <name>] [--out <file>]
+                        card [--ttl-days <1-30, default 7>] [--display-name <name>] [--out <file>] [--wait]
                           issue a card v2 for this keystore's account: your seal key, signed by your ML-DSA key and
                           bound to the height of your KEM registration (so a rotation retires old cards). Refuses when
-                          the chain does not show exactly these keys. Needs a registered ML-DSA and KEM key.
+                          the chain does not show exactly these keys. Needs a registered ML-DSA and KEM key. With
+                          LIRO_KEY_STATUS_ADDRESS set it also reads your cards watermark and refuses to issue a card below
+                          it (--wait waits up to 5 minutes for a watermark that is a few seconds ahead).
                         rotate-mldsa [--reason normal|compromised] [--backup <file>] [--broadcast] [--no-reopen-window] [--reopen-unscoped]
                           replace your ML-DSA signing key on chain (costs about 52k uqor). The chain DELETES your EVM
                           window when the key rotates: this reads it first and opens an equivalent one with the new key

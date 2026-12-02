@@ -369,7 +369,7 @@ async function main(argv: string[]) {
         }
         case "card": {
           const p = parseArgs(rest, {
-            flags: [],
+            flags: ["--wait"],
             options: ["--keystore", "--ttl-days", "--display-name", "--out"],
           });
           const net = networkFromEnv();
@@ -379,6 +379,7 @@ async function main(argv: string[]) {
             await keysCard({
               ...common(p),
               net,
+              wait: p.flags.has("--wait"),
               ...(ttl !== undefined ? { ttlDays: Number(ttl) } : {}),
               ...(p.options.get("--display-name") !== undefined
                 ? { displayName: p.options.get("--display-name") as string }
