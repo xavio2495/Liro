@@ -4,7 +4,15 @@
 // refuses it. There is no unauthenticated mode. Mirrors the signer's reference page client (src/bridge/page-client.ts).
 import { v2 } from '@liro/envelope';
 import { mlkemEncapsulate } from '@qorechain/qoreseal';
-import { b64u, equalCt, requestMac, responseMac, unb64u } from './crypto.ts';
+import {
+	aadResponse,
+	b64u,
+	equalCt,
+	openField,
+	requestMac,
+	responseMac,
+	unb64u
+} from './crypto.ts';
 import {
 	bridgeProof,
 	normaliseCode,
@@ -251,13 +259,26 @@ export class BridgeClient {
 		payload: unknown = {},
 		o: { timeoutMs?: number } = {}
 	): Promise<T> {
+		return this.callRaw<T>(path, payload, o).then((r) => r.result);
+	}
+
+	/** `call`, also returning what is needed to open a sealed field of the answer: its sequence number and request MAC. */
+	callRaw<T = unknown>(
+		path: string,
+		payload: unknown = {},
+		o: { timeoutMs?: number } = {}
+	): Promise<{ result: T; seq: bigint; reqMac: Uint8Array; path: string }> {
 		const run = () => this.send<T>(path, payload, o.timeoutMs ?? SHORT_MS);
 		const p = this.tail.then(run, run);
 		this.tail = p.catch(() => undefined);
 		return p;
 	}
 
-	private async send<T>(path: string, payload: unknown, timeoutMs: number): Promise<T> {
+	private async send<T>(
+		path: string,
+		payload: unknown,
+		timeoutMs: number
+	): Promise<{ result: T; seq: bigint; reqMac: Uint8Array; path: string }> {
 		const key = this.key;
 		if (!key) throw new BridgeError('NOT_PAIRED', 'pair with the bridge first', 0);
 		const body = te.encode(JSON.stringify(payload));
@@ -292,7 +313,28 @@ export class BridgeClient {
 				j.error?.message ?? 'the bridge refused',
 				res.status
 			);
-		return j.result as T;
+		return { result: j.result as T, seq, reqMac: mac, path };
+	}
+
+	/** Opens a sealed field of an answer (key per direction and sequence number, bound to the path and the request MAC). */
+	async openSealed(
+		sealed: unknown,
+		a: { path: string; seq: bigint; reqMac: Uint8Array }
+	): Promise<unknown> {
+		const key = this.key;
+		if (!key) throw new BridgeError('NOT_PAIRED', 'pair with the bridge first', 0);
+		try {
+			const plain = await openField(
+				key,
+				's2c',
+				a.seq,
+				aadResponse(a.path, a.seq, a.reqMac),
+				sealed
+			);
+			return JSON.parse(td.decode(plain));
+		} catch {
+			throw new NotYourBridge('a sealed answer did not open');
+		}
 	}
 
 	// ---- device cards (SPEC-BRIDGE §6.7): each waits for a yes at the signer's terminal ----------------------------------

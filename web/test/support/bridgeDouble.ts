@@ -13,7 +13,18 @@ export interface RouteAnswer {
 	result?: unknown;
 	error?: { code: string; message: string };
 }
-export type Route = (body: Record<string, unknown>) => Promise<RouteAnswer> | RouteAnswer;
+/** What a route may need beyond the request body: its place in the session and a way to seal a field of its answer. */
+export interface RouteMeta {
+	path: string;
+	seq: bigint;
+	reqMac: Uint8Array;
+	/** A sealed field of this answer: key per (s2c, seq), bound to the path and the request MAC. */
+	seal(value: unknown): string;
+}
+export type Route = (
+	body: Record<string, unknown>,
+	meta: RouteMeta
+) => Promise<RouteAnswer> | RouteAnswer;
 
 export function bridgeDouble(o: {
 	address: string;
@@ -93,7 +104,19 @@ export function bridgeDouble(o: {
 			if (!route)
 				return sign(404, { ok: false, error: { code: 'NOT_FOUND', message: 'no such route' } });
 			if (init.signal?.aborted) throw new DOMException('aborted', 'AbortError');
-			const a = await route(JSON.parse(text || '{}'));
+			const a = await route(JSON.parse(text || '{}'), {
+				path,
+				seq,
+				reqMac: mac,
+				seal: (v) =>
+					sc.sealField(
+						k,
+						's2c',
+						seq,
+						sc.aadResponse(path, seq, mac),
+						new TextEncoder().encode(JSON.stringify(v))
+					)
+			});
 			if (a.error) return sign(a.status ?? 400, { ok: false, error: a.error });
 			return sign(a.status ?? 200, { ok: true, result: a.result });
 		} finally {
