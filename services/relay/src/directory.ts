@@ -4,7 +4,7 @@
 // What it checks before storing: the card is in its one canonical form, belongs to the address it is filed under, is for
 // this chain, is not expired, is signed by the account's ML-DSA key as registered on chain, and is newer than the one held.
 import { fromBech32 } from "@cosmjs/encoding";
-import { v2 } from "@liro/envelope";
+import { mldsaKeyFingerprint, v2 } from "@liro/envelope";
 import { ApiError, type ClientId, type Clock, Windows } from "@liro/service-kit";
 import type { RelayStore } from "./store.js";
 
@@ -189,22 +189,42 @@ export class Directory {
         }
         if (!list) outList = have.deviceList;
       }
-      // Certificates are only ever added to: the held ones stay, the new ones join, newest first, at most eight.
-      const merged = new Map<string, bigint>();
-      for (const b of [...have.rotationCerts, ...outCerts]) {
-        const c = v2.decodeRotationCert(new Uint8Array(Buffer.from(b, "base64url")));
-        merged.set(b, c.rotationSeq);
-      }
-      outCerts = [...merged.entries()]
-        .sort((x, y) => (x[1] < y[1] ? 1 : x[1] > y[1] ? -1 : 0))
-        .slice(0, MAX_CERTS)
-        .map(([b]) => b);
+      // Certificates are only ever added to, and only the ones that lead to the key registered now count: a certificate
+      // with a valid pair of signatures but two keys that have nothing to do with this account would otherwise let anyone
+      // fill the list of eight with junk and push the real ones out.
+      const heldCerts = have.rotationCerts.map((b) => ({
+        b,
+        c: v2.decodeRotationCert(new Uint8Array(Buffer.from(b, "base64url"))),
+        fresh: false,
+      }));
+      const all = [
+        ...heldCerts,
+        ...certs.map((x) => ({
+          b: Buffer.from(x.bytes).toString("base64url"),
+          c: x.cert,
+          fresh: true,
+        })),
+      ].sort((x, y) =>
+        x.c.rotationSeq < y.c.rotationSeq ? 1 : x.c.rotationSeq > y.c.rotationSeq ? -1 : 0,
+      );
+      outCerts = this.linked(all, key);
     } else {
       if (this.o.store.directoryCount() >= this.o.maxEntries) {
         throw new ApiError("UNAVAILABLE", "the directory is full", 3600);
       }
       // a new entry is the scarce thing: limit how many one network can add per hour
       this.limit(`dn:${client.key}`, `dna:${client.aggregate}`, this.o.newEntriesPerHour);
+    }
+    if (!have && certs.length > 0) {
+      const all = certs.map((x) => ({
+        b: Buffer.from(x.bytes).toString("base64url"),
+        c: x.cert,
+        fresh: true,
+      }));
+      all.sort((x, y) =>
+        x.c.rotationSeq < y.c.rotationSeq ? 1 : x.c.rotationSeq > y.c.rotationSeq ? -1 : 0,
+      );
+      outCerts = this.linked(all, key);
     }
     const updatedAt = this.o.clock.now();
     this.o.store.directoryPut({
@@ -217,6 +237,32 @@ export class Directory {
       expiresAt: Number(card.expiresAt),
     });
     return { stored: true, updatedAt };
+  }
+
+  /**
+   * Walks the certificates newest first, keeping those whose NEW key is the registered one or the old key of a kept
+   * certificate. A new certificate that does not lead to the registered key is refused outright; a held one that no longer
+   * does is dropped. At most eight remain.
+   */
+  private linked(
+    certs: { b: string; c: v2.RotationCert; fresh: boolean }[],
+    registered: Uint8Array,
+  ): string[] {
+    const hex = (b: Uint8Array) => Buffer.from(b).toString("hex");
+    const known = new Set([mldsaKeyFingerprint(registered).replace(/^0x/, "").toLowerCase()]);
+    const out: string[] = [];
+    for (const { b, c, fresh } of certs) {
+      if (known.has(hex(c.newKeyFp))) {
+        known.add(hex(c.oldKeyFp));
+        if (!out.includes(b)) out.push(b);
+      } else if (fresh) {
+        throw new ApiError(
+          "FORBIDDEN",
+          "a rotation certificate does not lead to this account's registered key",
+        );
+      }
+    }
+    return out.slice(0, MAX_CERTS);
   }
 
   /** Removes entries whose card has expired. */

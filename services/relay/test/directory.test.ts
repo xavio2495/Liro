@@ -1,5 +1,5 @@
 import { toBech32 } from "@cosmjs/encoding";
-import { v2 } from "@liro/envelope";
+import { mldsaKeyFingerprint, v2 } from "@liro/envelope";
 import { ManualClock } from "@liro/service-kit";
 import { generatePqcKeypair } from "@qorechain/sdk";
 import { describe, expect, it } from "vitest";
@@ -159,5 +159,62 @@ describe("card directory", () => {
       503,
     );
     for (const x of [a, b, c, d]) x.store.close();
+  });
+
+  type Kp = { publicKey: Uint8Array; secretKey: Uint8Array };
+  const fpOf = (k: Uint8Array) =>
+    new Uint8Array(Buffer.from(mldsaKeyFingerprint(k).replace(/^0x/, ""), "hex"));
+  const cert = (oldKp: Kp, newKp: Kp, seq: bigint) =>
+    v2.encodeRotationCert(
+      v2.signRotationCert(oldKp.secretKey, newKp.secretKey, {
+        account: ADDR,
+        oldKeyFp: fpOf(oldKp.publicKey),
+        oldKey: oldKp.publicKey,
+        newKeyFp: fpOf(newKp.publicKey),
+        newKey: newKp.publicKey,
+        effectiveTime: 1_799_000_000n,
+        reason: 1,
+        rotationSeq: seq,
+        rotationTxHash: new Uint8Array(32).fill(3),
+        rotationHeight: 10n,
+      }),
+    );
+
+  it("keeps only certificates that lead to the registered key: junk with valid signatures is refused and cannot push real ones out", async () => {
+    const card = signedCard();
+    const older = generatePqcKeypair() as unknown as Kp;
+    const real = cert(older, card.kp as Kp, 1n);
+    const { call, store } = mk({ accountKey: async () => card.kp.publicKey });
+    const ok = await call("PUT", `/v1/directory/${ADDR}`, {
+      cardV2: b64(card.bytes),
+      rotationCerts: [b64(real)],
+    });
+    expect(ok.status).toBe(200);
+    // junk: two unrelated keys, both signatures valid, a higher sequence number
+    const junk = Array.from({ length: 8 }, (_, i) =>
+      b64(
+        cert(
+          generatePqcKeypair() as unknown as Kp,
+          generatePqcKeypair() as unknown as Kp,
+          BigInt(100 + i),
+        ),
+      ),
+    );
+    const r = await call("PUT", `/v1/directory/${ADDR}`, {
+      cardV2: b64(card.bytes),
+      rotationCerts: junk,
+    });
+    expect(r.status).toBe(403);
+    // a mix of the real one and junk is refused as a whole
+    const mixed = await call("PUT", `/v1/directory/${ADDR}`, {
+      cardV2: b64(card.bytes),
+      rotationCerts: [b64(real), junk[0] as string],
+    });
+    expect(mixed.status).toBe(403);
+    const got = (await (await call("GET", `/v1/directory/${ADDR}`)).json()) as {
+      rotationCerts?: string[];
+    };
+    expect(got.rotationCerts).toEqual([b64(real)]);
+    store.close();
   });
 });
