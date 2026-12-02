@@ -149,7 +149,8 @@ export class RelayService {
     }
   }
 
-  async confirm(email: string, code: string): Promise<{ senderToken: string; expiresAt: number }> {
+  /** Checks the code mailed to an address and spends it (a code works once, with a few attempts). Throws when it is wrong. */
+  consumeCode(email: string, code: string): void {
     const now = this.d.clock.now();
     const c = this.d.config.limits;
     const t = this.emailHash(email);
@@ -168,8 +169,13 @@ export class RelayService {
     this.d.store.bumpCode(t);
     if (!safeEqual(this.mac(`code:${code}:${email}`), row.mac)) return fail();
     this.d.store.deleteCode(t); // a code works once
+  }
+
+  async confirm(email: string, code: string): Promise<{ senderToken: string; expiresAt: number }> {
+    const now = this.d.clock.now();
+    this.consumeCode(email, code);
     const token = randomBytesB64u(32);
-    const expiresAt = now + c.senderTokenTtl;
+    const expiresAt = now + this.d.config.limits.senderTokenTtl;
     this.d.store.putSender(hashToken(token) as string, email, now, expiresAt);
     return { senderToken: token, expiresAt };
   }

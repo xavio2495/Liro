@@ -43,6 +43,10 @@ export interface RelayConfig {
     putsPerHour: number;
     getsPerHour: number;
     newEntriesPerHour: number;
+    /** The PUBLIC key of the email index: emailHash = HMAC-SHA-256(salt, normalised email). Clients compute it themselves. */
+    emailSalt: string;
+    /** Email lookups per client (IP/64) per hour. */
+    emailLookupsPerHour: number;
   };
   limits: {
     maxRecipients: number;
@@ -186,6 +190,10 @@ export function parseRelayConfig(env: Env): RelayConfig {
       putsPerHour: int(env, "DIRECTORY_PUTS_PER_HOUR", 6, 1, 1000),
       getsPerHour: int(env, "DIRECTORY_GETS_PER_HOUR", 600, 1, 100_000),
       newEntriesPerHour: int(env, "DIRECTORY_NEW_PER_HOUR", 3, 1, 1000),
+      emailSalt:
+        read(env, "DIRECTORY_EMAIL_SALT") ??
+        `liro-directory-email/v1/${read(env, "NETWORK_ID") ?? "qorechain-diana"}`,
+      emailLookupsPerHour: int(env, "DIRECTORY_EMAIL_LOOKUPS_PER_HOUR", 10, 1, 100_000),
     },
     limits: {
       maxRecipients: int(env, "MAX_RECIPIENTS", 20, 1, 100),

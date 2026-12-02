@@ -38,6 +38,8 @@ export function createRelay(config: RelayConfig, o: RelayOverrides = {}) {
     aggregateMultiplier: config.limits.aggregateMultiplier,
     getsPerHour: config.directory.getsPerHour,
     newEntriesPerHour: config.directory.newEntriesPerHour,
+    emailSalt: config.directory.emailSalt,
+    emailLookupsPerHour: config.directory.emailLookupsPerHour,
   });
   const app = createRelayApp({
     ready: () => store.ping(),

@@ -53,6 +53,8 @@ const MIGRATIONS = [
   // abuse reports (counts only), documents the operator took down, and the tamper-evident audit log of those actions
   `
   ALTER TABLE notices ADD COLUMN detail TEXT;
+  CREATE TABLE email_index(email_hash TEXT PRIMARY KEY, addr TEXT NOT NULL, updated_at INTEGER NOT NULL, expires_at INTEGER NOT NULL);
+  CREATE INDEX email_index_expiry ON email_index(expires_at);
   CREATE TABLE abuse_reports(doc_id TEXT NOT NULL, kind TEXT NOT NULL, day INTEGER NOT NULL, n INTEGER NOT NULL, PRIMARY KEY(doc_id, kind, day));
   CREATE TABLE blocked_docs(doc_id TEXT PRIMARY KEY, kind TEXT NOT NULL, at INTEGER NOT NULL);
   CREATE TABLE audit(
@@ -325,7 +327,26 @@ export class RelayStore {
     return (this.db.prepare("SELECT COUNT(*) AS n FROM directory").get() as { n: number }).n;
   }
   directoryPurge(now: number): number {
+    this.db.prepare("DELETE FROM email_index WHERE expires_at <= ?").run(now);
     return Number(this.db.prepare("DELETE FROM directory WHERE expires_at <= ?").run(now).changes);
+  }
+
+  // ---- the opt-in email index (only a keyed hash of the email, never the address of the mailbox) ----
+  emailIndexPut(emailHash: string, addr: string, now: number, expiresAt: number): void {
+    this.db
+      .prepare(
+        "INSERT OR REPLACE INTO email_index(email_hash, addr, updated_at, expires_at) VALUES(?,?,?,?)",
+      )
+      .run(emailHash, addr, now, expiresAt);
+  }
+  emailIndexGet(emailHash: string): { addr: string; expiresAt: number } | undefined {
+    const r = this.db
+      .prepare("SELECT addr, expires_at FROM email_index WHERE email_hash = ?")
+      .get(emailHash) as Row | undefined;
+    return r ? { addr: r.addr as string, expiresAt: r.expires_at as number } : undefined;
+  }
+  emailIndexCount(): number {
+    return (this.db.prepare("SELECT COUNT(*) AS n FROM email_index").get() as { n: number }).n;
   }
 
   /** A cheap read: throws when the database cannot be used (for the readiness probe). */

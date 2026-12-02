@@ -3,6 +3,7 @@
 // untrusted: the page and the signer judge every card again, so a directory that lies or withholds costs availability only.
 // What it checks before storing: the card is in its one canonical form, belongs to the address it is filed under, is for
 // this chain, is not expired, is signed by the account's ML-DSA key as registered on chain, and is newer than the one held.
+import { createHmac } from "node:crypto";
 import { fromBech32 } from "@cosmjs/encoding";
 import { mldsaKeyFingerprint, v2 } from "@liro/envelope";
 import { ApiError, type ClientId, type Clock, Windows } from "@liro/service-kit";
@@ -38,6 +39,9 @@ export interface DirectoryOptions {
   getsPerHour: number;
   /** New entries per client per hour (the aggregate gets the usual multiple). */
   newEntriesPerHour: number;
+  /** The public salt of the email index, and how many lookups a client may make an hour. */
+  emailSalt?: string;
+  emailLookupsPerHour?: number;
 }
 
 const B64URL = /^[A-Za-z0-9_-]*$/;
@@ -263,6 +267,80 @@ export class Directory {
       }
     }
     return out.slice(0, MAX_CERTS);
+  }
+
+  // ---- the opt-in email index (SPEC-SERVICES §3.2) ----------------------------------------------------------------------------------
+  // A person who wants to be found by email proves BOTH halves: the mailbox (a code mailed to it, checked by the caller) and the
+  // account's consent (a signed statement "this email hash belongs to this account", checked here against the account's registered
+  // key). Only a keyed hash of the email is kept. The hash is public-salted: it stops a casual dump, not a targeted guess.
+
+  /** The public key of the index and the chain it is for, which a client needs to compute a hash. */
+  emailConfig(): { emailSalt: string; chainId: string } {
+    return { emailSalt: this.o.emailSalt ?? "", chainId: this.o.chainId };
+  }
+
+  emailHashOf(email: string): string {
+    return createHmac("sha256", this.o.emailSalt ?? "")
+      .update(email.trim().toLowerCase())
+      .digest("hex");
+  }
+
+  /** Files `emailHash` under `address` once the account's own signed consent says so. The mailbox proof is the caller's. */
+  async bindEmail(
+    address: string,
+    emailHash: string,
+    consent: unknown,
+  ): Promise<{ expiresAt: number }> {
+    assertAddress(address);
+    if (!/^[0-9a-f]{64}$/.test(emailHash))
+      throw bad("emailHash must be 64 lowercase hex characters");
+    const bytes = decode(consent, "consent", 8 * 1024);
+    if (!this.o.keys)
+      throw new ApiError("UNAVAILABLE", "the relay cannot check accounts right now", 60);
+    let key: Uint8Array | null;
+    try {
+      key = await this.o.keys.accountKey(address);
+    } catch {
+      throw new ApiError("UNAVAILABLE", "the chain cannot be read right now", 30);
+    }
+    if (!key) throw new ApiError("FORBIDDEN", "that account has no registered key");
+    const now = this.o.clock.now();
+    const verdict = v2.verifyDirectoryEmailConsent({
+      consent: bytes,
+      accountPublicKey: key,
+      emailHash: new Uint8Array(Buffer.from(emailHash, "hex")),
+      account: address,
+      chainId: this.o.chainId,
+      now: BigInt(now),
+    });
+    if (!verdict.ok) throw new ApiError("FORBIDDEN", `the consent is not valid: ${verdict.reason}`);
+    if (
+      this.o.store.emailIndexGet(emailHash) === undefined &&
+      this.o.store.emailIndexCount() >= this.o.maxEntries
+    )
+      throw new ApiError("UNAVAILABLE", "the email index is full", 3600);
+    const expiresAt = Math.min(Number(verdict.consent.expiresAt), now + 30 * 86_400);
+    this.o.store.emailIndexPut(emailHash, address, now, expiresAt);
+    return { expiresAt };
+  }
+
+  /** The card published under the address an email hash points to; the same 404 for a hash nobody opted in. */
+  byEmail(emailHash: string, client: ClientId): DirectoryEntry & { address: string } {
+    if (!/^[0-9a-f]{64}$/.test(emailHash))
+      throw bad("emailHash must be 64 lowercase hex characters");
+    this.limit(`de:${client.key}`, `dea:${client.aggregate}`, this.o.emailLookupsPerHour ?? 10);
+    const hit = this.o.store.emailIndexGet(emailHash);
+    const row =
+      hit && hit.expiresAt > this.o.clock.now() ? this.o.store.directoryGet(hit.addr) : undefined;
+    if (!hit || !row || row.expiresAt <= this.o.clock.now())
+      throw new ApiError("NOT_FOUND", "no card is published for that email");
+    return {
+      address: hit.addr,
+      cardV2: row.card,
+      ...(row.deviceList ? { deviceList: row.deviceList } : {}),
+      ...(row.rotationCerts.length > 0 ? { rotationCerts: row.rotationCerts } : {}),
+      updatedAt: row.updatedAt,
+    };
   }
 
   /** Removes entries whose card has expired. */

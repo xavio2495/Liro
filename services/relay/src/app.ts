@@ -13,12 +13,13 @@ import {
 import type { Context } from "hono";
 import { Hono } from "hono";
 import type { RelayConfig } from "./config.js";
-import type { Directory } from "./directory.js";
+import { assertAddress, type Directory } from "./directory.js";
 import type { RelayService } from "./service.js";
 import {
   parseAbuse,
   parseAlert,
   parseConfirm,
+  parseEmailBinding,
   parseEvents,
   parseNotify,
   parseVerify,
@@ -138,6 +139,28 @@ export function createRelayApp(d: RelayAppDeps): Hono {
   // The opt-in card directory. Publishing a card is the opt-in; reading is open and never says more than "not found".
   if (d.directory) {
     const dir = d.directory;
+    // Being found by email is opt-in twice over: a code mailed to the address, and the account's own signed consent.
+    app.get("/v1/directory/config", (c) => c.json(dir.emailConfig()));
+    app.post("/v1/directory/email/verify", async (c) => {
+      const { email, address } = parseEmailBinding(await readJsonBody(c.req.raw, 4096), false);
+      assertAddress(address);
+      await service.requestCode(email, clientOf(c));
+      return c.json({ sent: true }, 202);
+    });
+    app.post("/v1/directory/email/confirm", async (c) => {
+      const { email, address, code, consent } = parseEmailBinding(
+        await readJsonBody(c.req.raw, 16 * 1024),
+        true,
+      );
+      assertAddress(address);
+      const emailHash = dir.emailHashOf(email);
+      // the mailbox first (a wrong code spends an attempt), then the account's consent
+      service.consumeCode(email, code as string);
+      return c.json({ emailHash, ...(await dir.bindEmail(address, emailHash, consent)) });
+    });
+    app.get("/v1/directory/by-email/:hash", (c) =>
+      c.json(dir.byEmail(c.req.param("hash"), clientOf(c))),
+    );
     app.get("/v1/directory/:addr", (c) => c.json(dir.get(c.req.param("addr"), clientOf(c))));
     app.put("/v1/directory/:addr", async (c) => {
       const body = await readJsonBody(c.req.raw, 96 * 1024);

@@ -173,3 +173,28 @@ export function parseAbuse(b: unknown): { docId: string; kind: string } {
     return bad(`kind must be one of ${REPORT_KINDS.join(", ")}`);
   return { docId: o.docId, kind: o.kind };
 }
+
+/** A request to be found by email: the address (the account), the email and, once the code arrived, the code and the account's signed consent. */
+export function parseEmailBinding(
+  b: unknown,
+  withCode: boolean,
+): { email: string; address: string; code?: string; consent?: string } {
+  const o = rec(
+    b,
+    "request",
+    withCode ? ["email", "address", "code", "consent"] : ["email", "address"],
+  );
+  if (typeof o.address !== "string" || o.address.length > 90) return bad("address is invalid");
+  const out: { email: string; address: string; code?: string; consent?: string } = {
+    email: normaliseEmail(o.email),
+    address: o.address,
+  };
+  if (withCode) {
+    if (typeof o.code !== "string" || !/^\d{6}$/.test(o.code)) return bad("code is invalid");
+    if (typeof o.consent !== "string" || o.consent.length > 12_000)
+      return bad("consent is invalid");
+    out.code = o.code;
+    out.consent = o.consent;
+  }
+  return out;
+}
