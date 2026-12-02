@@ -11,6 +11,7 @@ import { SignerChainPort, type SignerLib, SignerTxPort } from "./adapters.js";
 import { type AnchorSignerLib, SignerAnchorTx } from "./anchor-tx.js";
 import { parseSponsorConfig } from "./config.js";
 import { EnvelopePrecheck } from "./precheck.js";
+import { restRotationTime } from "./rotation-time.js";
 import { createSponsor } from "./sponsor.js";
 
 const log = (event: string, fields: Record<string, string | number> = {}): void => {
@@ -101,6 +102,7 @@ async function start(): Promise<void> {
               getAnchoredHash: (r, d, e) => reader.getAnchoredHash(r, d, e),
             },
             lookup: reader,
+            rotationTime: restRotationTime(net.rest, signer.safeFetch),
             tx,
             relayer: key.evmAddress,
             accountKey: async (account) => {

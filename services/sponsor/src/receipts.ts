@@ -16,6 +16,7 @@ import type { ReceiptsAnchorCall } from "./anchor-tx.js";
 import type { AnchorChain } from "./precheck.js";
 import { ROLE_RELAYER } from "./precheck.js";
 import { type BatchRow, ReceiptStore } from "./receipts-store.js";
+import type { RotationTime } from "./rotation-time.js";
 
 export { ReceiptStore };
 
@@ -91,8 +92,9 @@ export interface SpendPort {
 
 /** What one request has already verified: each distinct card and list is checked once. */
 interface JudgeCache {
-  card: Map<string, { key: Uint8Array } | { reason: string }>;
-  list: Map<string, { key: Uint8Array } | { reason: string }>;
+  /** Per card / per account: which of the account's keys (by a short id) verified its signature. */
+  card: Map<string, Map<string, boolean>>;
+  list: Map<string, Map<string, boolean>>;
   /** Cards whose first receipt passed the codec's whole check. */
   checked: Set<string>;
 }
@@ -114,6 +116,12 @@ export interface ReceiptDeps {
     getAnchoredHash(roomId: string, docId: string, epoch: number): Promise<string | null>;
   };
   lookup: ReceiptAnchorLookup;
+  /**
+   * The chain's confirmed time of a key rotation. Without it (or when the chain does not confirm the rotation) a key the
+   * account has replaced is not believed at all: the certificate's own dating is a claim, and a receipt is only batched
+   * on what the chain confirms.
+   */
+  rotationTime?: RotationTime;
   tx: ReceiptTxPort;
   spend: SpendPort;
   clock: Clock;
@@ -134,20 +142,29 @@ export interface SubmitResult {
 const bad = (m: string) => new ApiError("BAD_REQUEST", m);
 const unavailable = () => new ApiError("UNAVAILABLE", "the chain cannot be read right now", 30);
 
+/** A key the account has had, with the time its replacement is confirmed (null: the chain does not confirm it). */
+export interface PeriodView {
+  key: Uint8Array;
+  retiredBy: v2.RotationCert | null;
+  /** max(the certificate's own date, the block time of the rotation transaction); null when not confirmed. */
+  rotatedAt: bigint | null;
+}
+
 /**
  * The key an account had that signed something, as of a time. The registered key always counts. A key the account has since
- * replaced counts only when the replacement came after both the time the thing was issued and the time it is judged at (the
- * owner's own dating of the rotation), and never when the replacement reported it as compromised.
+ * replaced counts only when the chain CONFIRMS the replacement (the transaction exists, succeeded, at the claimed height) and
+ * both the time the thing was issued and the time it is judged at are before the later of the certificate's own date and
+ * the confirmed block time; and never when the replacement reported the key as compromised.
  */
 export function keyFor(
-  periods: readonly v2.KeyPeriod[],
+  periods: readonly PeriodView[],
   signedBy: (key: Uint8Array) => boolean,
   at: bigint,
   issuedAt: bigint,
 ): { key: Uint8Array } | { reason: string } {
   let reason = "card_signature";
   for (let i = periods.length - 1; i >= 0; i--) {
-    const p = periods[i] as v2.KeyPeriod;
+    const p = periods[i] as PeriodView;
     if (!signedBy(p.key)) continue;
     const c = p.retiredBy;
     if (c === null) return { key: p.key };
@@ -155,8 +172,11 @@ export function keyFor(
       reason = "key_compromised";
       continue;
     }
-    const j = v2.judgeKeyPeriod(p, { anchoredAt: at, anchoredBlock: 0n }, false);
-    if (j.status === "pass" && issuedAt < c.effectiveTime) return { key: p.key };
+    if (p.rotatedAt === null) {
+      reason = "rotation_unconfirmed";
+      continue;
+    }
+    if (at < p.rotatedAt && issuedAt < p.rotatedAt) return { key: p.key };
     reason = "key_retired";
   }
   return { reason };
@@ -294,9 +314,10 @@ export class ReceiptService {
     if (this.d.store.pendingCount() + raw.length > this.s.maxPending)
       throw new ApiError("UNAVAILABLE", "too many receipts are waiting to be anchored", 600);
 
-    // every key an account has had, newest last: its registered key and the certificates that lead to it
-    const periods = new Map<string, v2.KeyPeriod[] | null>();
-    const periodsOf = async (account: string): Promise<v2.KeyPeriod[] | null> => {
+    // every key an account has had, newest last: its registered key and the certificates that lead to it, each replacement
+    // with the time the chain confirms for it
+    const periods = new Map<string, PeriodView[] | null>();
+    const periodsOf = async (account: string): Promise<PeriodView[] | null> => {
       if (periods.has(account)) return periods.get(account) ?? null;
       let current: Uint8Array | null;
       try {
@@ -304,11 +325,26 @@ export class ReceiptService {
       } catch {
         throw unavailable();
       }
-      let out: v2.KeyPeriod[] | null = null;
+      let out: PeriodView[] | null = null;
       if (current) {
         const chain = v2.keyPeriods(account, current, certs.get(account) ?? []);
         // certificates that do not chain to the registered key are not believed: only the registered key counts then
-        out = chain.ok ? chain.periods : [{ key: current, retiredBy: null }];
+        const base = chain.ok ? chain.periods : [{ key: current, retiredBy: null }];
+        out = [];
+        for (const p of base) {
+          let rotatedAt: bigint | null = null;
+          if (p.retiredBy && this.d.rotationTime) {
+            let when: bigint | null;
+            try {
+              when = await this.d.rotationTime(p.retiredBy);
+            } catch {
+              throw unavailable();
+            }
+            if (when !== null)
+              rotatedAt = when > p.retiredBy.effectiveTime ? when : p.retiredBy.effectiveTime;
+          }
+          out.push({ key: p.key, retiredBy: p.retiredBy, rotatedAt });
+        }
       }
       periods.set(account, out);
       return out;
@@ -321,7 +357,7 @@ export class ReceiptService {
     for (const [account, list] of offered) {
       const ps = await periodsOf(account);
       if (!ps) continue;
-      const current = (ps[ps.length - 1] as v2.KeyPeriod).key;
+      const current = (ps[ps.length - 1] as PeriodView).key;
       const k = keyFor(
         ps,
         (key) => v2.verifyDeviceListSignature(key, list),
@@ -435,7 +471,7 @@ export class ReceiptService {
     cards: Map<string, { bytes: Uint8Array; card: ReturnType<typeof v2.decodeDeviceCard> }>,
     lists: Map<string, ReturnType<typeof v2.decodeDeviceList>>,
     docs: Map<string, boolean>,
-    periodsOf: (account: string) => Promise<v2.KeyPeriod[] | null>,
+    periodsOf: (account: string) => Promise<PeriodView[] | null>,
     now: bigint,
     withinQuota: (card: string, account: string) => Promise<string | null>,
     cache: JudgeCache,
@@ -463,26 +499,39 @@ export class ReceiptService {
     // The card must be signed by a key the account had AT THE RECEIPT'S TIME (a key it has since replaced counts only up to
     // its replacement, and never when it was reported compromised: with that key an attacker can date anything).
     const cardHash = hex(receipt.deviceCardHash);
-    let cardKey = cache.card.get(cardHash);
-    if (!cardKey) {
-      cardKey = keyFor(ps, (k) => v2.verifyDeviceCardSignature(k, card), receipt.ts, card.issuedAt);
-      cache.card.set(cardHash, cardKey);
-    }
+    // Which of the account's keys signed the card or the list is checked once per request (it costs a signature check). WHEN
+    // that key may be believed depends on the receipt, so it is judged for every receipt on its own.
+    const signedBy =
+      (memo: Map<string, boolean>, check: (k: Uint8Array) => boolean) => (k: Uint8Array) => {
+        const id = hex(k.subarray(0, 32)) + hex(k.subarray(k.length - 32));
+        let ok = memo.get(id);
+        if (ok === undefined) {
+          ok = check(k);
+          memo.set(id, ok);
+        }
+        return ok;
+      };
+    const cardMemo = cache.card.get(cardHash) ?? new Map<string, boolean>();
+    cache.card.set(cardHash, cardMemo);
+    const cardKey = keyFor(
+      ps,
+      signedBy(cardMemo, (k) => v2.verifyDeviceCardSignature(k, card)),
+      receipt.ts,
+      card.issuedAt,
+    );
     if ("reason" in cardKey) return cardKey.reason;
-    // the device list: the newest one held, signed by a key the account had when it was issued (verified once per request)
+    // the device list: the newest one held, signed by a key the account had when it was issued
     const list = lists.get(card.account);
     if (!list) return "list_required";
     if (list.account !== card.account) return "list_invalid";
-    let listKey = cache.list.get(card.account);
-    if (!listKey) {
-      listKey = keyFor(
-        ps,
-        (k) => v2.verifyDeviceListSignature(k, list),
-        list.issuedAt,
-        list.issuedAt,
-      );
-      cache.list.set(card.account, listKey);
-    }
+    const listMemo = cache.list.get(card.account) ?? new Map<string, boolean>();
+    cache.list.set(card.account, listMemo);
+    const listKey = keyFor(
+      ps,
+      signedBy(listMemo, (k) => v2.verifyDeviceListSignature(k, list)),
+      list.issuedAt,
+      list.issuedAt,
+    );
     if ("reason" in listKey)
       return listKey.reason === "card_signature" ? "list_invalid" : listKey.reason;
     if (!v2.deviceListCovers(list, receipt.ts, receipt.deviceCardHash)) return "not_listed";
@@ -498,8 +547,9 @@ export class ReceiptService {
         receipt: bytes,
         card: held.bytes,
         accountPublicKey: cardKey.key,
+        list,
+        listPublicKey: listKey.key,
         now,
-        requireList: false,
       });
       // a bad receipt signature is the last check: the card itself passed everything before it
       if (verdict.ok || verdict.reason === "signature_invalid") cache.checked.add(cardHash);

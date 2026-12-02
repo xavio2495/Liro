@@ -37,6 +37,7 @@ export interface SponsorParts {
     receipts?: {
       chain: ReceiptDeps["chain"];
       lookup: ReceiptDeps["lookup"];
+      rotationTime?: ReceiptDeps["rotationTime"];
       tx: ReceiptTxPort;
       relayer: string;
       accountKey(account: string): Promise<Uint8Array | null>;
@@ -88,6 +89,7 @@ export function createSponsor(p: SponsorParts) {
           store: receiptStore,
           chain: p.anchor.receipts.chain,
           lookup: p.anchor.receipts.lookup,
+          rotationTime: p.anchor.receipts.rotationTime,
           tx: p.anchor.receipts.tx,
           spend: { stopped: () => anchor.budget().stopped, record: (f) => anchor.bookSpend(f) },
           clock,

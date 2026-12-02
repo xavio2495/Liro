@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { toBech32 } from "@cosmjs/encoding";
-import { v2 } from "@liro/envelope";
+import { mldsaKeyFingerprint, v2 } from "@liro/envelope";
 import { type ClientId, ManualClock } from "@liro/service-kit";
 import { mldsa87 } from "@qorechain/pqc";
 import { describe, expect, it } from "vitest";
@@ -94,6 +94,7 @@ function rig(
       want: { root: string; count: number; fromTs: bigint; toTs: bigint },
     ) => Promise<{ txHash: string; block: number } | null>;
     key?: Uint8Array | null;
+    rotationTime?: (cert: { rotationTxHash: Uint8Array }) => Promise<bigint | null>;
     keyOf?: () => Uint8Array | null;
   } = {},
 ) {
@@ -107,6 +108,7 @@ function rig(
   const spent: (number | undefined)[] = [];
   const svc = new ReceiptService({
     store,
+    rotationTime: o.rotationTime,
     lookup: {
       latestBlock: async () => 1000n,
       findReceiptsAnchored: async (room, from, want) =>
@@ -398,5 +400,100 @@ describe("a batch that cannot be sent", () => {
     up = true;
     await settle(r, 2, 3601);
     expect(r.svc.stats().anchored).toBe(1);
+  });
+});
+
+describe("a card signed by a key the account has replaced, several receipts in one request", () => {
+  // SPN-R5: the key that signed a card is judged once per card per request, at the FIRST receipt's time, and the answer is
+  // reused for the card's other receipts. A card the old key signed is good for a receipt dated before the rotation; the same
+  // request's receipt dated after it must be refused, and is not.
+  const E = T0 + 5000; // the owner-dated time of the rotation
+  function rotated() {
+    const account = toBech32("qor", randomBytes(20));
+    const oldKp = mldsa87.keygen();
+    const newKp = mldsa87.keygen();
+    const cert = v2.encodeRotationCert(
+      v2.signRotationCert(oldKp.secretKey, newKp.secretKey, {
+        account,
+        oldKeyFp: Buffer.from(mldsaKeyFingerprint(oldKp.publicKey).slice(2), "hex"),
+        oldKey: oldKp.publicKey,
+        newKeyFp: Buffer.from(mldsaKeyFingerprint(newKp.publicKey).slice(2), "hex"),
+        newKey: newKp.publicKey,
+        effectiveTime: BigInt(E),
+        reason: 1,
+        rotationSeq: 1n,
+        rotationTxHash: randomBytes(32),
+        rotationHeight: 100n,
+      }),
+    );
+    const receiptKp = mldsa87.keygen();
+    const card = v2.encodeDeviceCard(
+      v2.signDeviceCard(oldKp.secretKey, {
+        account,
+        deviceId: randomBytes(16),
+        sigAlg: 2,
+        mlsSigKey: mldsa87.keygen().publicKey,
+        receiptKey: receiptKp.publicKey,
+        manifestKey: new Uint8Array(0),
+        caps: v2.CAPS.receipts,
+        issuedAt: BigInt(T0),
+        expiresAt: BigInt(T0 + 86_400),
+        seq: 1n,
+        displayName: "phone",
+      }),
+    );
+    const hash = v2.deviceCardHash(card);
+    const list = v2.encodeDeviceList(
+      v2.signDeviceList(newKp.secretKey, {
+        account,
+        seq: 2n,
+        issuedAt: BigInt(T0),
+        validUntil: BigInt(T0 + 86_400),
+        cards: [hash],
+      }),
+    );
+    const receipt = (ts: number) =>
+      v2.encodeReceipt(
+        v2.signReceipt(receiptKp.secretKey, {
+          roomId: Buffer.from(ROOM, "hex"),
+          docId: Buffer.alloc(32, 1),
+          contentId: Buffer.alloc(16, 7),
+          kind: 1,
+          ts: BigInt(ts),
+          deviceCardHash: hash,
+        }),
+      );
+    return { newKp, cert, card, list, receipt };
+  }
+  const req = (a: ReturnType<typeof rotated>, receipts: Uint8Array[]) => ({
+    roomId: ROOM,
+    receipts: receipts.map((x) => ({ receiptBytes: b64(x) })),
+    cards: [b64(a.card)],
+    lists: [b64(a.list)],
+    rotations: [b64(a.cert)],
+  });
+
+  it("each receipt on its own is judged at its own time (the rule that exists)", async () => {
+    const a = rotated();
+    const before = await rig(device(), {
+      key: a.newKp.publicKey,
+      rotationTime: async () => BigInt(E),
+    }).svc.submit(req(a, [a.receipt(T0 + 3600)]), client);
+    expect(before.accepted).toBe(1);
+    const after = await rig(device(), {
+      key: a.newKp.publicKey,
+      rotationTime: async () => BigInt(E),
+    }).svc.submit(req(a, [a.receipt(T0 + 6000)]), client);
+    expect(after.rejected[0]?.reason).toBe("key_retired");
+  });
+
+  it("a receipt dated after the rotation is refused even when an earlier one of the same card in the request passed", async () => {
+    const a = rotated();
+    const out = await rig(device(), {
+      key: a.newKp.publicKey,
+      rotationTime: async () => BigInt(E),
+    }).svc.submit(req(a, [a.receipt(T0 + 3600), a.receipt(T0 + 6000)]), client);
+    expect(out.accepted).toBe(1);
+    expect(out.rejected.map((x) => x.reason)).toEqual(["key_retired"]);
   });
 });

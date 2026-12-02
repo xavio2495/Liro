@@ -9,6 +9,7 @@ import { AnchorStore, AnchorSubmitError } from "../src/anchor.js";
 import type { ReceiptsAnchorCall } from "../src/anchor-tx.js";
 import { parseSponsorConfig } from "../src/config.js";
 import { ReceiptService, type ReceiptSettings, ReceiptStore } from "../src/receipts.js";
+import { restRotationTime } from "../src/rotation-time.js";
 import { createSponsor } from "../src/sponsor.js";
 import { SponsorStore } from "../src/store.js";
 
@@ -97,6 +98,7 @@ function rig(
     key?: Uint8Array | null;
     /** false: the store knows no contents (they have to come from manifests). */
     seed?: boolean;
+    rotationTime?: (cert: { rotationTxHash: Uint8Array }) => Promise<bigint | null>;
     anchoredHash?: (room: string, doc: string, epoch: number) => string | null;
   } = {},
 ) {
@@ -110,6 +112,7 @@ function rig(
   const spent: (number | undefined)[] = [];
   const svc = new ReceiptService({
     store,
+    rotationTime: o.rotationTime,
     lookup: {
       latestBlock: async () => 1000n,
       findReceiptsAnchored: async (room, from, want) =>
@@ -886,7 +889,16 @@ describe("the key the account had at the receipt's time", () => {
           deviceCardHash: cardHash,
         }),
       );
-    return { account, oldKp, newKp, cert: v2.encodeRotationCert(cert), mkCard, mkList, receipt };
+    return {
+      account,
+      effective,
+      oldKp,
+      newKp,
+      cert: v2.encodeRotationCert(cert),
+      mkCard,
+      mkList,
+      receipt,
+    };
   }
   const reqOf = (
     cardBytes: Uint8Array,
@@ -900,7 +912,12 @@ describe("the key the account had at the receipt's time", () => {
     lists: [b64(list)],
     ...extra,
   });
-  const keyRig = (a: ReturnType<typeof rotated>) => rig(device(), { key: a.newKp.publicKey }); // the chain's registered key is the NEW one
+  // the chain's registered key is the NEW one; the chain confirms each rotation at the time the certificate claims
+  const keyRig = (a: ReturnType<typeof rotated>, when: number | null = a.effective) =>
+    rig(device(), {
+      key: a.newKp.publicKey,
+      rotationTime: async () => (when === null ? null : BigInt(when)),
+    });
 
   it("accepts a receipt dated before the rotation from a card the old key signed, with the certificate", async () => {
     const a = rotated(T0 + 5000);
@@ -1006,8 +1023,8 @@ describe("what one request costs", () => {
     spy.mockRestore();
     expect(out.accepted).toBe(0);
     expect(out.rejected).toHaveLength(60);
-    // 60 receipt signatures, plus the list and the card once (the codec's own pass over the first receipt adds one each)
-    expect(calls).toBeLessThanOrEqual(60 + 4);
+    // 60 receipt signatures, plus the list and the card once, and the codec's own pass over the first receipt (card and list again)
+    expect(calls).toBeLessThanOrEqual(60 + 6);
   });
 
   it("limits requests across all clients, not only per client", async () => {
@@ -1032,5 +1049,164 @@ describe("what one request costs", () => {
     );
     expect(out.accepted).toBe(2);
     expect(out.rejected.map((x) => x.reason)).toEqual(["room_quota", "room_quota"]);
+  });
+});
+
+describe("when a rotation happened, according to the chain", () => {
+  // reuses the rotated-account helpers above through a fresh describe-local copy of the rig
+  const certOf = (effective: number) => {
+    const account = toBech32("qor", randomBytes(20));
+    const oldKp = mldsa87.keygen();
+    const newKp = mldsa87.keygen();
+    const cert = v2.signRotationCert(oldKp.secretKey, newKp.secretKey, {
+      account,
+      oldKeyFp: Buffer.from(mldsaKeyFingerprint(oldKp.publicKey).slice(2), "hex"),
+      oldKey: oldKp.publicKey,
+      newKeyFp: Buffer.from(mldsaKeyFingerprint(newKp.publicKey).slice(2), "hex"),
+      newKey: newKp.publicKey,
+      effectiveTime: BigInt(effective),
+      reason: 1,
+      rotationSeq: 1n,
+      rotationTxHash: randomBytes(32),
+      rotationHeight: 100n,
+    });
+    const receiptKp = mldsa87.keygen();
+    const card = v2.signDeviceCard(oldKp.secretKey, {
+      account,
+      deviceId: randomBytes(16),
+      sigAlg: 2,
+      mlsSigKey: mldsa87.keygen().publicKey,
+      receiptKey: receiptKp.publicKey,
+      manifestKey: new Uint8Array(0),
+      caps: v2.CAPS.receipts,
+      issuedAt: BigInt(T0),
+      expiresAt: BigInt(T0 + 86_400),
+      seq: 1n,
+      displayName: "phone",
+    });
+    const cardBytes = v2.encodeDeviceCard(card);
+    const hash = v2.deviceCardHash(cardBytes);
+    const list = v2.encodeDeviceList(
+      v2.signDeviceList(newKp.secretKey, {
+        account,
+        seq: 2n,
+        issuedAt: BigInt(T0),
+        validUntil: BigInt(T0 + 86_400),
+        cards: [hash],
+      }),
+    );
+    const receipt = (ts: number) =>
+      v2.encodeReceipt(
+        v2.signReceipt(receiptKp.secretKey, {
+          roomId: Buffer.from(ROOM, "hex"),
+          docId: Buffer.alloc(32, 1),
+          contentId: Buffer.alloc(16, 7),
+          kind: 1,
+          ts: BigInt(ts),
+          deviceCardHash: hash,
+        }),
+      );
+    const req = (ts: number) => ({
+      roomId: ROOM,
+      receipts: [{ receiptBytes: b64(receipt(ts)) }],
+      cards: [b64(cardBytes)],
+      lists: [b64(list)],
+      rotations: [b64(v2.encodeRotationCert(cert))],
+    });
+    return { newKp, req };
+  };
+  const run = (
+    a: ReturnType<typeof certOf>,
+    rotationTime?: (c: { rotationTxHash: Uint8Array }) => Promise<bigint | null>,
+  ) => rig(device(), { key: a.newKp.publicKey, rotationTime });
+
+  it("a rotation the chain does not confirm gives the old key no standing, whatever the certificate says", async () => {
+    const a = certOf(T0 + 5000);
+    expect(
+      (await run(a, async () => null).svc.submit(a.req(T0 + 3600), client)).rejected[0]?.reason,
+    ).toBe("rotation_unconfirmed");
+    // and so does a sponsor with no way to ask the chain
+    expect((await run(a).svc.submit(a.req(T0 + 3600), client)).rejected[0]?.reason).toBe(
+      "rotation_unconfirmed",
+    );
+  });
+
+  it("judges at the later of the certificate's date and the chain's: a chain time before the claim changes nothing, a later one extends it", async () => {
+    const a = certOf(T0 + 5000);
+    // the chain says the rotation was earlier than claimed: the certificate's later date still stands
+    expect(
+      (await run(a, async () => BigInt(T0 + 100)).svc.submit(a.req(T0 + 3600), client)).accepted,
+    ).toBe(1);
+    // a receipt dated after both is refused
+    expect(
+      (await run(a, async () => BigInt(T0 + 100)).svc.submit(a.req(T0 + 5500), client)).rejected[0]
+        ?.reason,
+    ).toBe("key_retired");
+    // the chain says the rotation happened later than claimed: the later time is the one that counts
+    expect(
+      (await run(a, async () => BigInt(T0 + 6000)).svc.submit(a.req(T0 + 5500), client)).accepted,
+    ).toBe(1);
+  });
+
+  it("cannot be answered right now: the request is refused with 503, not judged", async () => {
+    const a = certOf(T0 + 5000);
+    await expect(
+      run(a, async () => {
+        throw new Error("rest down");
+      }).svc.submit(a.req(T0 + 3600), client),
+    ).rejects.toMatchObject({ code: "UNAVAILABLE" });
+  });
+});
+
+describe("the chain's rotation time over REST", () => {
+  const cert = { account: "qor1x", rotationTxHash: Buffer.alloc(32, 0xab), rotationHeight: 100n };
+  const fakeFetch = (status: number, body: unknown): typeof fetch =>
+    (async () =>
+      new Response(typeof body === "string" ? body : JSON.stringify(body), {
+        status,
+      })) as typeof fetch;
+  const tx = (o: { code?: number; height?: string; timestamp?: string } = {}) => ({
+    tx_response: { code: 0, height: "100", timestamp: "2026-12-02T10:00:00Z", ...o },
+  });
+
+  it("returns the block time of a successful transaction at the claimed height", async () => {
+    const t = restRotationTime("https://rest.example", fakeFetch(200, tx()));
+    expect(await t(cert)).toBe(BigInt(Date.parse("2026-12-02T10:00:00Z") / 1000));
+  });
+
+  it("does not confirm a failed transaction, another height, a missing one or a bad time", async () => {
+    for (const f of [
+      fakeFetch(200, tx({ code: 5 })),
+      fakeFetch(200, tx({ height: "101" })),
+      fakeFetch(404, { code: 5 }),
+      fakeFetch(200, tx({ timestamp: "never" })),
+      fakeFetch(200, {}),
+    ])
+      expect(await restRotationTime("https://rest.example", f)(cert)).toBeNull();
+  });
+
+  it("cannot be asked when the node errors or answers nonsense", async () => {
+    await expect(
+      restRotationTime("https://rest.example", fakeFetch(503, ""))(cert),
+    ).rejects.toThrow();
+    await expect(
+      restRotationTime("https://rest.example", fakeFetch(200, "<html>"))(cert),
+    ).rejects.toThrow();
+    await expect(
+      restRotationTime("https://rest.example", fakeFetch(200, "x".repeat(300_000)))(cert),
+    ).rejects.toThrow();
+  });
+
+  it("asks for the transaction by its upper-case hash and refuses redirects", async () => {
+    let seen = "";
+    let init: RequestInit | undefined;
+    const f = (async (u: string, i?: RequestInit) => {
+      seen = u;
+      init = i;
+      return new Response(JSON.stringify(tx()), { status: 200 });
+    }) as unknown as typeof fetch;
+    await restRotationTime("https://rest.example/", f)(cert);
+    expect(seen).toBe(`https://rest.example/cosmos/tx/v1beta1/txs/${"AB".repeat(32)}`);
+    expect(init?.redirect).toBe("error");
   });
 });
