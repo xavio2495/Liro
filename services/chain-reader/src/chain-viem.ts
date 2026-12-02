@@ -84,6 +84,7 @@ async function readAcross(
   abi: Abi,
   functionName: string,
   args: readonly unknown[],
+  atBlock?: bigint,
 ): Promise<unknown> {
   const call = (c: PublicClient, blockNumber?: bigint) =>
     c.readContract({
@@ -93,10 +94,19 @@ async function readAcross(
       args: args as never,
       ...(blockNumber !== undefined ? { blockNumber } : {}),
     });
+  if (atBlock !== undefined) {
+    // a read pinned to one block: every endpoint answers for that block and the answers must agree
+    const answers = await Promise.all(clients.map((c) => call(c, atBlock)));
+    return agree(answers, functionName, atBlock);
+  }
   if (clients.length === 1) return call(clients[0] as PublicClient);
   const heights = await Promise.all(clients.map((c) => c.getBlockNumber()));
   const at = heights.reduce((a, b) => (a < b ? a : b));
   const answers = await Promise.all(clients.map((c) => call(c, at)));
+  return agree(answers, functionName, at);
+}
+
+function agree(answers: unknown[], functionName: string, at: bigint): unknown {
   const show = (v: unknown) => JSON.stringify(v, (_k, x) => (typeof x === "bigint" ? `${x}n` : x));
   const first = show(answers[0]);
   for (const a of answers.slice(1)) {
@@ -243,6 +253,19 @@ export class ViemChainReader implements ChainReader {
       [hex32(roomId), account as Address],
     )) as readonly [number, bigint, bigint, bigint, boolean];
     return { mask, grantedAt, revokedAt, compromisedSince, regranted };
+  }
+
+  /** The room's event log head and sequence number, at a block when given (the indexer's check against what it folded). */
+  async logHeadOf(roomId: string, blockNumber?: bigint): Promise<{ head: string; seq: bigint }> {
+    const r = (await readAcross(
+      this.clients,
+      this.address,
+      liroRoomsAbi,
+      "logHeadOf",
+      [hex32(roomId)],
+      blockNumber,
+    )) as readonly [Hex, bigint];
+    return { head: bare(r[0]), seq: r[1] };
   }
 
   async latestBlock(): Promise<bigint> {

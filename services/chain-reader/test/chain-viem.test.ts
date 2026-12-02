@@ -197,6 +197,23 @@ describe("the V2 views beyond the access checks", () => {
     expect(await r.anchorAt(ROOM, DOC, 3n)).toBeNull();
   });
 
+  it("reads a room's log head and sequence, optionally pinned to a block", async () => {
+    const seen: unknown[] = [];
+    const n = node({ logHeadOf: () => [HASH, 9n] });
+    const spy = {
+      transport: custom({
+        async request(req: { method: string; params?: unknown }) {
+          if (req.method === "eth_call") seen.push((req.params as unknown[])[1]);
+          return n.transport({ chain: undefined }).request(req as never);
+        },
+      }),
+    };
+    const r = new ViemChainReader({ address: ADDR, transports: [spy.transport] });
+    expect(await r.logHeadOf(ROOM)).toEqual({ head: "7".repeat(64), seq: 9n });
+    expect(await r.logHeadOf(ROOM, 77n)).toEqual({ head: "7".repeat(64), seq: 9n });
+    expect(seen[1]).toBe("0x4d"); // the second call named block 77
+  });
+
   it("reads a role interval", async () => {
     const n = node({ roleIntervalOf: () => [1, 100n, 0n, 0n, true] });
     const r = new ViemChainReader({ address: ADDR, transports: [n.transport] });

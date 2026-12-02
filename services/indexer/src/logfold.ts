@@ -48,6 +48,9 @@ const SPECIAL_DYNAMIC = new Set(["LeavesRevoked"]);
 export const unsupportedDynamicEvents = (): string[] =>
   [...KNOWN.values()].filter((e) => e.dynamic && !SPECIAL_DYNAMIC.has(e.name)).map((e) => e.name);
 
+/** topic0 of a contract event by name, from the generated ABI. */
+export const topicOf = (name: string): Hex => selector(name);
+
 /** topic0 of the four events whose folding is special, taken from the contract's own generated ABI. */
 export const TOPIC = {
   leavesRevoked: selector("LeavesRevoked"),
@@ -113,7 +116,13 @@ export class LogFold {
   }
 
   /** Folds one log in; returns the room's new head and sequence number. */
-  add(log: RawLog): { roomId: Hex; seq: number; head: Hex } {
+  add(log: RawLog): {
+    roomId: Hex;
+    seq: number;
+    head: Hex;
+    /** Set when this event opened a proposal a later RoleChangeCancelled will name (so a restart can restore it). */
+    proposal?: { id: Hex; roomId: Hex };
+  } {
     const topic0 = log.topics[0];
     if (!topic0) throw new LogFoldError("a log without topics");
     const known = KNOWN.get(topic0.toLowerCase());
@@ -125,8 +134,11 @@ export class LogFold {
       );
     }
     const roomId = this.roomOf(log);
-    if (topic0.toLowerCase() === this.t.roleChangeProposed.toLowerCase() && log.topics[1]) {
+    // both kinds of proposal are cancelled through RoleChangeCancelled(id): remember the room of each
+    let proposal: { id: Hex; roomId: Hex } | undefined;
+    if (this.proposedTopics.has(topic0.toLowerCase()) && log.topics[1]) {
       this.pending.set(log.topics[1].toLowerCase(), roomId);
+      proposal = { id: log.topics[1], roomId };
     }
     let fields: Hex;
     if (topic0.toLowerCase() === this.t.leavesRevoked.toLowerCase()) {
@@ -150,7 +162,15 @@ export class LogFold {
       ),
     );
     this.heads.set(key, { seq, head });
-    return { roomId, seq, head };
+    return { roomId, seq, head, ...(proposal ? { proposal } : {}) };
+  }
+
+  /** Puts back what a restart lost: the head and sequence of a room, and the room of an open proposal. */
+  restore(roomId: string, state: { seq: number; head: Hex }): void {
+    this.heads.set(roomId.toLowerCase(), { seq: state.seq, head: state.head });
+  }
+  restoreProposal(id: string, roomId: Hex): void {
+    this.pending.set(id.toLowerCase(), roomId);
   }
 
   /** Head and sequence of a room (zero head, sequence 0 before its first event). */

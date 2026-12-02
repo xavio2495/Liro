@@ -1,2 +1,6 @@
+export type { ChainLog, HeadSource, IngestOptions, IngestStatus, LogSource } from "./ingest.js";
+export { HistoryChangedError, Ingestor } from "./ingest.js";
 export type { RawLog } from "./logfold.js";
-export { LogFold, LogFoldError, TOPIC } from "./logfold.js";
+export { LogFold, LogFoldError, TOPIC, topicOf } from "./logfold.js";
+export type { RoomState, StoredEvent } from "./store.js";
+export { IndexerStore } from "./store.js";
