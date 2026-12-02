@@ -2,6 +2,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { DOMAIN_ENTRIES, DOMAIN_NAMES, domain } from "../src/domains.js";
+import { kmac } from "../src/v2/crypto.js";
 
 // The registry rules (E-3): one entry per string, a string is never reused for another purpose, and every
 // `liro/v2/…` or `liro/bridge/2/…` literal anywhere in source is registered. A new string without an entry fails.
@@ -43,15 +44,29 @@ describe("the domain registry", () => {
     for (const n of DOMAIN_NAMES) expect(domain(n).length).toBeGreaterThan(0);
   });
 
-  it("no registered string is a prefix of another with the same use (a prefix could be confused for it)", () => {
+  it("no registered KMAC string is a prefix of another (a prefix could be confused for it), except the reviewed pair", () => {
+    // A KMAC customisation string is encoded WITH ITS LENGTH (SP 800-185 encode_string), so one that extends another gives an
+    // unrelated output (proved in the next test). Each such pair is reviewed and listed here; a new one fails until it is.
+    const reviewed = new Set(["liro/bridge/2/pair-key|liro/bridge/2/pair-key-link"]);
     for (const a of DOMAIN_ENTRIES) {
       for (const b of DOMAIN_ENTRIES) {
-        if (a !== b && a.use === b.use && a.id.startsWith(`${b.id}-`)) {
-          // "liro/v2/link" vs "liro/v2/link-kek": different tokens after a separator; allowed, but the shorter one must not be a bare KMAC S that the longer one extends
-          expect(a.use === "kmac", `${b.id} is a prefix of ${a.id}`).toBe(false);
+        if (a !== b && a.use === b.use && a.id.startsWith(`${b.id}-`) && a.use === "kmac") {
+          expect(reviewed.has(`${b.id}|${a.id}`), `${b.id} is a prefix of ${a.id}`).toBe(true);
         }
       }
     }
+  });
+
+  it("a KMAC string that extends another gives an unrelated output (the length is part of the customisation)", () => {
+    const key = new Uint8Array(32).fill(7);
+    const msg = new Uint8Array([1, 2, 3]);
+    const a = kmac("BRIDGE_PAIR_KEY", key, msg, 32);
+    const b = kmac("BRIDGE_PAIR_KEY_LINK", key, msg, 32);
+    expect(Buffer.from(a).toString("hex")).not.toBe(Buffer.from(b).toString("hex"));
+    // and the output length is bound in as well
+    expect(Buffer.from(kmac("BRIDGE_CONFIRM", key, msg, 4)).toString("hex")).not.toBe(
+      Buffer.from(kmac("BRIDGE_CONFIRM", key, msg, 32).subarray(0, 4)).toString("hex"),
+    );
   });
 
   it("every liro/v2 and liro/bridge/2 string used in any package's source is registered", () => {

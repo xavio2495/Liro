@@ -325,6 +325,20 @@
       "purpose": "bridge channel: pairing key"
     },
     {
+      "name": "BRIDGE_PAIR_KEY_LINK",
+      "id": "liro/bridge/2/pair-key-link",
+      "use": "kmac",
+      "owner": "bridge",
+      "purpose": "bridge channel: pairing key of a one-click pairing link"
+    },
+    {
+      "name": "BRIDGE_CONFIRM",
+      "id": "liro/bridge/2/confirm",
+      "use": "kmac",
+      "owner": "bridge",
+      "purpose": "bridge channel: the four digits a link pairing shows on the terminal"
+    },
+    {
       "name": "BRIDGE_PROOF_PAGE",
       "id": "liro/bridge/2/proof-page",
       "use": "kmac",
