@@ -98,3 +98,45 @@ describe("createSponsor with anchoring", () => {
     on.store.close();
   });
 });
+
+describe("anchoring configuration", () => {
+  const base = { LIRO_PROFILE: "dev", ALLOWED_ORIGINS: "https://app.example.eu" };
+  const on = {
+    ...base,
+    ROOMS_ADDRESS: "0x1111111111111111111111111111111111111111",
+    CHAIN_RPC_URLS: "https://rpc.example.eu",
+    CHAIN_ID: "9800",
+    ROOMS_CODE_HASHES: `0x${"AB".repeat(32)}`,
+  };
+
+  it("is off without a rooms address, and parsed and pinned with one", () => {
+    expect(parseSponsorConfig(base).anchor).toBeNull();
+    const a = parseSponsorConfig(on).anchor;
+    expect(a).toMatchObject({ evmChainId: 9800, maxBatch: 50, perClientPerDay: 200 });
+    expect(a?.codeHashes).toEqual([`0x${"ab".repeat(32)}`]);
+  });
+
+  it("refuses to anchor without a pinned chain, contract release or https RPC", () => {
+    const without = (k: string) => {
+      const e: Record<string, string> = { ...on };
+      delete e[k];
+      return e;
+    };
+    expect(() => parseSponsorConfig(without("CHAIN_ID"))).toThrow(/CHAIN_ID/);
+    expect(() => parseSponsorConfig(without("ROOMS_CODE_HASHES"))).toThrow(/ROOMS_CODE_HASHES/);
+    expect(() => parseSponsorConfig(without("CHAIN_RPC_URLS"))).toThrow(/CHAIN_RPC_URLS/);
+    expect(() => parseSponsorConfig({ ...on, ROOMS_ADDRESS: "0x12" })).toThrow(/ROOMS_ADDRESS/);
+    expect(() => parseSponsorConfig({ ...on, ROOMS_CODE_HASHES: "0x12" })).toThrow(/64 hex/);
+    expect(() =>
+      parseSponsorConfig({
+        ...on,
+        LIRO_PROFILE: "production",
+        MAX_SPEND_PER_DAY_UQOR: "1000000",
+        CHAIN_RPC_URLS: "http://x.example",
+      }),
+    ).toThrow(/https/);
+    expect(() =>
+      parseSponsorConfig({ ...on, CHAIN_RPC_URLS: "https://u:p@rpc.example.eu" }),
+    ).toThrow(/credentials/);
+  });
+});

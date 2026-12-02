@@ -19,6 +19,21 @@ export const DEFAULT_ALLOWED_MSGS = [
 /** Measured fees at 0.11 uqor/gas: grant 22k + two registrations 67k + revoke 19k. */
 export const COST_PER_ONBOARDING_UQOR = 108_000;
 
+/** Anchoring: present only when a rooms contract is configured. */
+export interface AnchorConfig {
+  rpcUrls: string[];
+  roomsAddress: string;
+  /** The EVM chain id (9800 on diana): the contract's chain, pinned. */
+  evmChainId: number;
+  /** keccak256 of the runtime code of every release this sponsor may call (a set). */
+  codeHashes: string[];
+  maxBatch: number;
+  maxQueued: number;
+  maxQueueAge: number;
+  maxPerDay: number;
+  perClientPerDay: number;
+}
+
 export interface SponsorConfig {
   profile: "dev" | "production";
   host: string;
@@ -27,6 +42,7 @@ export interface SponsorConfig {
   allowedOrigins: string[];
   trustedCidrs: Cidr[];
   dataDir: string;
+  anchor: AnchorConfig | null;
   onboard: {
     /** restricted: an AllowedMsgAllowance limited to `allowedMsgs`; basic: a plain allowance with the same limit. */
     allowance: "restricted" | "basic";
@@ -93,8 +109,53 @@ export function parseSponsorConfig(env: Env): SponsorConfig {
     );
   }
 
+  let anchor: AnchorConfig | null = null;
+  const roomsAddress = read(env, "ROOMS_ADDRESS");
+  if (roomsAddress) {
+    if (!/^0x[0-9a-fA-F]{40}$/.test(roomsAddress))
+      throw new ConfigError("ROOMS_ADDRESS must be a 0x address");
+    const rpcUrls = list(env, "CHAIN_RPC_URLS");
+    if (rpcUrls.length === 0) throw new ConfigError("CHAIN_RPC_URLS is required to anchor");
+    for (const u of rpcUrls) {
+      let url: URL;
+      try {
+        url = new URL(u);
+      } catch {
+        throw new ConfigError("CHAIN_RPC_URLS has an invalid URL");
+      }
+      if (url.protocol !== "https:" && !(profileRaw === "dev" && url.protocol === "http:"))
+        throw new ConfigError("CHAIN_RPC_URLS must be https (http only in the dev profile)");
+      if (url.username || url.password)
+        throw new ConfigError("CHAIN_RPC_URLS must not carry credentials");
+    }
+    const codeHashes = list(env, "ROOMS_CODE_HASHES").map((h) => {
+      if (!/^0x[0-9a-fA-F]{64}$/.test(h))
+        throw new ConfigError("ROOMS_CODE_HASHES must be 0x + 64 hex, comma separated");
+      return h.toLowerCase();
+    });
+    if (codeHashes.length === 0)
+      throw new ConfigError(
+        "ROOMS_CODE_HASHES is required: the sponsor only calls pinned releases",
+      );
+    const evmChainId = int(env, "CHAIN_ID", 0, 0, 2 ** 31);
+    if (evmChainId === 0)
+      throw new ConfigError("CHAIN_ID (the EVM chain id) is required to anchor");
+    anchor = {
+      rpcUrls,
+      roomsAddress: roomsAddress.toLowerCase(),
+      evmChainId,
+      codeHashes,
+      maxBatch: int(env, "ANCHOR_MAX_BATCH", 50, 1, 250),
+      maxQueued: int(env, "ANCHOR_MAX_QUEUED", 2000, 1, 100_000),
+      maxQueueAge: int(env, "ANCHOR_MAX_QUEUE_AGE", 6 * 3600, 60, 7 * 86_400),
+      maxPerDay: int(env, "ANCHOR_MAX_PER_DAY", 5000, 1, 1_000_000),
+      perClientPerDay: int(env, "ANCHOR_PER_CLIENT_PER_DAY", 200, 1, 100_000),
+    };
+  }
+
   return {
     profile: profileRaw,
+    anchor,
     host: read(env, "HOST") ?? "127.0.0.1",
     port: int(env, "PORT", 8789, 1, 65535),
     metricsAddr: read(env, "METRICS_ADDR") ?? "127.0.0.1:9466",

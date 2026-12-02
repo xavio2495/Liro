@@ -2,11 +2,15 @@
 // The sponsor process. Its key comes from a keystore file whose passphrase is a mounted secret file (never a tty, never a
 // mnemonic in the environment). Nothing here sends QOR; it only grants and revokes fee allowances.
 import { readFileSync, statSync } from "node:fs";
+import { fromBech32 } from "@cosmjs/encoding";
 import { serve } from "@hono/node-server";
+import { ViemChainReader } from "@liro/chain-reader";
 import { ConfigError, read } from "@liro/service-kit";
 import * as signer from "@liro/signer";
 import { SignerChainPort, type SignerLib, SignerTxPort } from "./adapters.js";
+import { type AnchorSignerLib, SignerAnchorTx } from "./anchor-tx.js";
 import { parseSponsorConfig } from "./config.js";
+import { EnvelopePrecheck } from "./precheck.js";
 import { createSponsor } from "./sponsor.js";
 
 const log = (event: string, fields: Record<string, string | number> = {}): void => {
@@ -35,11 +39,55 @@ async function start(): Promise<void> {
   const pinned = read(process.env, "SPONSOR_ADDRESS");
   const granter = pinned ?? key.address;
   const lib = signer as unknown as SignerLib;
+  let anchoring: Parameters<typeof createSponsor>[0]["anchor"];
+  if (config.anchor) {
+    const a = config.anchor;
+    const reader = new ViemChainReader({
+      rpcUrls: a.rpcUrls,
+      address: a.roomsAddress as `0x${string}`,
+      expectedChainId: a.evmChainId,
+      codeHashes: a.codeHashes,
+    });
+    // never anchor on a chain or contract that is not the pinned one
+    await reader.verifyIdentity();
+    const evmOf = (account: string): string =>
+      `0x${Buffer.from(fromBech32(account, 90).data).toString("hex")}`;
+    const tx = new SignerAnchorTx({
+      lib: signer as unknown as AnchorSignerLib,
+      net,
+      key,
+      contract: a.roomsAddress as `0x${string}`,
+      codeHashes: a.codeHashes,
+      anchoredHash: (room, doc, epoch) => reader.getAnchoredHash(room, doc, Number(epoch)),
+    });
+    anchoring = {
+      check: new EnvelopePrecheck({
+        chain: reader,
+        expected: { chainId: net.chainId, evmChainId: a.evmChainId, contract: a.roomsAddress },
+        relayer: key.evmAddress,
+        signerKey: async (account) => {
+          const s = await signer.readKeyState(net, account);
+          return s.pqc.registered ? (s.pqc.publicKey ?? null) : null;
+        },
+        evmOf,
+      }),
+      tx,
+      settings: {
+        maxBatch: a.maxBatch,
+        maxQueued: a.maxQueued,
+        maxQueueAge: a.maxQueueAge,
+        maxPerDay: a.maxPerDay,
+        perClientPerDay: a.perClientPerDay,
+      },
+    };
+    log("anchoring_enabled", { contract: a.roomsAddress, chainId: a.evmChainId });
+  }
   const sponsor = createSponsor({
     config,
     chain: new SignerChainPort({ lib, net, granter }),
     tx: new SignerTxPort({ lib, net, key, granter }),
     granterAddress: granter,
+    anchor: anchoring,
     log,
   });
 
@@ -50,6 +98,11 @@ async function start(): Promise<void> {
   const timer = setInterval(() => {
     sponsor.onboard.sweep().catch(() => log("sweep_error"));
   }, 60_000);
+  const anchorTimer = sponsor.anchor
+    ? setInterval(() => {
+        sponsor.anchor?.drain().catch(() => log("anchor_drain_error"));
+      }, 10_000)
+    : undefined;
 
   const i = config.metricsAddr.lastIndexOf(":");
   const metricsServer = serve(
@@ -68,6 +121,7 @@ async function start(): Promise<void> {
 
   const shutdown = (): void => {
     clearInterval(timer);
+    if (anchorTimer) clearInterval(anchorTimer);
     key.lock();
     metricsServer.close();
     server.close(() => {
