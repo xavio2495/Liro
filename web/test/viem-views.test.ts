@@ -211,10 +211,11 @@ describe('the account views over the REST registry', () => {
 		const ok = (height: string, code = 0) =>
 			views({ '/cosmos/tx/v1beta1/txs/': { body: { tx_response: { height, code } } } }).v;
 		const c = { account: 'qor1x', rotationTxHash: tx, rotationHeight: 500n };
-		expect(await ok('500').rotationConfirmed?.(c)).toBe(true);
-		expect(await ok('501').rotationConfirmed?.(c)).toBe(false);
-		expect(await ok('500', 5).rotationConfirmed?.(c)).toBe(false);
-		expect(await views({}).v.rotationConfirmed?.(c)).toBe(false); // not found
+		expect(await ok('500').rotationConfirmed?.(c)).toBe('confirmed');
+		expect(await ok('501').rotationConfirmed?.(c)).toBe('not-confirmed');
+		expect(await ok('500', 5).rotationConfirmed?.(c)).toBe('not-confirmed');
+		// not found: the node cannot say either way
+		expect(await views({}).v.rotationConfirmed?.(c)).toBe('unverifiable');
 	});
 
 	it('leaves out what it was not given the means to read', () => {

@@ -28,7 +28,7 @@ import {
   verifyRotationCert,
 } from "../src/v2/keys/rotation.js";
 import type { SignerRef } from "../src/v2/manifest.js";
-import { type VerifyInputV2, verifyV2 } from "../src/v2/verify.js";
+import { type RotationConfirmation, type VerifyInputV2, verifyV2 } from "../src/v2/verify.js";
 import { rnd } from "./support/v2-fixtures.js";
 
 const code = (f: () => unknown) => {
@@ -471,7 +471,7 @@ describe("verifyV2 with a rotated account key", () => {
       bodyUris: [],
       trailer: [{ type: TRAILER_TYPE.rotationCertificate, bytes: encodeRotationCert(late) }],
     });
-    const run2 = (confirm: boolean | undefined) =>
+    const run2 = (confirm: RotationConfirmation | undefined) =>
       verifyV2(
         verifyInput(
           d.envelopeBytes,
@@ -485,8 +485,11 @@ describe("verifyV2 with a rotated account key", () => {
         ),
       );
     expect(st(await run2(undefined), "signature")?.status).toBe("pass"); // only a claim: accepted with a warning
-    expect(st(await run2(false), "signature")?.status).toBe("pass");
-    const confirmed = await run2(true);
+    expect(st(await run2("not-confirmed"), "signature")?.status).toBe("fail"); // the chain says no: the claim cannot stand
+    const cannot = await run2("unverifiable");
+    expect(st(cannot, "signature")?.status).toBe("skip"); // cannot be judged: partial, never a pass
+    expect(cannot.partial).toBe(true);
+    const confirmed = await run2("confirmed");
     expect(st(confirmed, "signature")?.status).toBe("fail"); // the chain says it was replaced at block 400, before the anchor at 450
     expect(confirmed.ok).toBe(false);
   });

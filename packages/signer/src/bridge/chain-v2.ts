@@ -83,10 +83,12 @@ export function chainReaderV2(d: ChainV2Deps): v2.ChainReaderV2 {
     },
     async rotationConfirmed(cert) {
       // the transaction named in a rotation certificate must exist, have succeeded, sit at the claimed height and be a
-      // key rotation sent by the certificate's account
+      // key rotation sent by the certificate's account. A node that does not have it (not found: pruned or never there)
+      // cannot say either way, so that is 'unverifiable', and only a transaction it DOES return that is not this rotation is
+      // 'not-confirmed'.
       const hash = hex(cert.rotationTxHash).toUpperCase();
       const r = await getJson(safeFetch, `${d.net.rest}/cosmos/tx/v1beta1/txs/${hash}`);
-      if (r.status === 404) return false;
+      if (r.status === 404) return "unverifiable";
       if (r.status !== 200)
         throw new SignerError("NETWORK_UNAVAILABLE", `transaction lookup answered ${r.status}`);
       const res = r.json as
@@ -96,12 +98,16 @@ export function chainReaderV2(d: ChainV2Deps): v2.ChainReaderV2 {
           }
         | undefined;
       const t = res?.tx_response;
-      if (!t || t.code !== 0 || t.txhash?.toUpperCase() !== hash) return false;
-      if (t.height === undefined || BigInt(t.height) !== cert.rotationHeight) return false;
+      if (!t) return "unverifiable";
+      if (t.code !== 0 || t.txhash?.toUpperCase() !== hash) return "not-confirmed";
+      if (t.height === undefined || BigInt(t.height) !== cert.rotationHeight)
+        return "not-confirmed";
       const msgs = res?.tx?.body?.messages ?? [];
       return msgs.some(
         (m) => String(m["@type"] ?? "").endsWith("MsgRotatePQCKey") && m.sender === cert.account,
-      );
+      )
+        ? "confirmed"
+        : "not-confirmed";
     },
   };
 }

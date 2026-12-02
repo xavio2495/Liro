@@ -143,10 +143,14 @@ export function viemAccountViews(client: ReadClient, o: AccountViewsOptions): Ac
 				.join('')
 				.toUpperCase();
 			const res = await f(`${base}/cosmos/tx/v1beta1/txs/${h}`, { redirect: 'error' });
-			if (!res.ok) return false;
+			// a node that does not have it (or does not answer) cannot say either way: unverifiable, never "not confirmed"
+			if (!res.ok) return 'unverifiable';
 			const j = (await res.json()) as { tx_response?: { height?: string; code?: number } };
+			if (!j.tx_response) return 'unverifiable';
 			// the transaction must exist, have succeeded, and sit at the height the certificate claims
-			return j.tx_response?.code === 0 && BigInt(j.tx_response.height ?? -1) === c.rotationHeight;
+			return j.tx_response.code === 0 && BigInt(j.tx_response.height ?? -1) === c.rotationHeight
+				? 'confirmed'
+				: 'not-confirmed';
 		};
 	}
 	return out;

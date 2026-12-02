@@ -191,7 +191,11 @@ describe('FakeChain: role intervals and the reader derived from the views', () =
 		expect((await chain.kemKeyOf(a))?.registeredHeight).toBe(chain.height);
 		const tx = rnd(32);
 		chain.recordRotation(tx, 777n);
-		expect(await chain.rotationConfirmed({ rotationTxHash: tx, rotationHeight: 777n })).toBe(true);
-		expect(await chain.rotationConfirmed({ rotationTxHash: tx, rotationHeight: 778n })).toBe(false);
+		expect(await chain.rotationConfirmed({ rotationTxHash: tx, rotationHeight: 777n })).toBe(
+			'confirmed'
+		);
+		expect(await chain.rotationConfirmed({ rotationTxHash: tx, rotationHeight: 778n })).toBe(
+			'not-confirmed'
+		);
 	});
 });

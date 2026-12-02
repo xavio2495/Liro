@@ -126,7 +126,12 @@ describe("the light chain reader gives the envelope the same facts a gateway wou
     // with gateway fallbacks the facts are used AND labelled
     const b = await make(
       {},
-      { gateway: { cardsNotBefore: async () => 5n, rotationConfirmed: async () => true } },
+      {
+        gateway: {
+          cardsNotBefore: async () => 5n,
+          rotationConfirmed: async () => "confirmed" as const,
+        },
+      },
     );
     expect(await b.ctx.reader.cardsNotBefore?.(acct)).toBe(5n);
     expect(
@@ -135,7 +140,7 @@ describe("the light chain reader gives the envelope the same facts a gateway wou
         rotationTxHash: rnd(32),
         rotationHeight: 1n,
       }),
-    ).toBe(true);
+    ).toBe("confirmed");
     expect(byName(b.provenance.list())).toMatchObject({
       "card watermark": "gateway",
       "key rotation transaction": "gateway",
@@ -175,7 +180,7 @@ describe("the key-rotation transaction is proven from headers, or honestly repor
       {},
       { rotation: async () => ({ fields: [rnd(2592), newKey, rnd(4627), rnd(4627)] }) },
     );
-    expect(await m.ctx.reader.rotationConfirmed?.(cert)).toBe(true);
+    expect(await m.ctx.reader.rotationConfirmed?.(cert)).toBe("confirmed");
     expect(m.provenance.list().find((f) => f.name === "key rotation transaction")?.source).toBe(
       "proven",
     );
@@ -186,14 +191,14 @@ describe("the key-rotation transaction is proven from headers, or honestly repor
       {},
       { rotation: async () => ({ fields: [rnd(2592), rnd(2592), rnd(4627), rnd(4627)] }) },
     );
-    expect(await other.ctx.reader.rotationConfirmed?.(cert)).toBe(false);
+    expect(await other.ctx.reader.rotationConfirmed?.(cert)).toBe("not-confirmed");
     const noKey = await make({}, { rotation: async () => ({ fields: [newKey, rnd(2592)] }) });
     expect(
       await noKey.ctx.reader.rotationConfirmed?.({
         ...(cert as object),
         newKey: undefined,
       } as never),
-    ).toBe(false);
+    ).toBe("not-confirmed");
     for (const code of [
       "FAILED_TX",
       "NOT_A_ROTATION",
@@ -210,12 +215,12 @@ describe("the key-rotation transaction is proven from headers, or honestly repor
           },
         },
       );
-      expect(await m.ctx.reader.rotationConfirmed?.(cert), code).toBe(false);
+      expect(await m.ctx.reader.rotationConfirmed?.(cert), code).toBe("not-confirmed");
       expect(await source(Promise.resolve(m)), code).toBe("proven"); // the chain itself says it is not that rotation
     }
   });
 
-  it("a rotation too far back is UNVERIFIABLE: never confirmed, and the report says why", async () => {
+  it("a rotation too far back is UNVERIFIABLE (a different answer from not-confirmed): never confirmed, and the report says why", async () => {
     for (const err of [
       new ChainTrustError("TOO_OLD", "below the checkpoint"),
       new ChainTrustError("LIMIT", "too many blocks"),
@@ -229,7 +234,7 @@ describe("the key-rotation transaction is proven from headers, or honestly repor
           },
         },
       );
-      expect(await m.ctx.reader.rotationConfirmed?.(cert), String(err)).toBe(false);
+      expect(await m.ctx.reader.rotationConfirmed?.(cert), String(err)).toBe("unverifiable");
       expect(await source(Promise.resolve(m)), String(err)).toBe("unverifiable");
     }
   });

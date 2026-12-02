@@ -186,18 +186,18 @@ export async function lightChainContext(o: LightContextOptions): Promise<LightCo
             .slice(0, 2)
             .some((f) => Buffer.compare(Buffer.from(f), Buffer.from(wanted)) === 0);
         p.note("key rotation transaction", "proven");
-        return carries;
+        return carries ? "confirmed" : "not-confirmed";
       } catch (err) {
         if (err instanceof ChainTrustError && (err.code === "TOO_OLD" || err.code === "LIMIT")) {
           p.note("key rotation transaction", "unverifiable");
-          return false;
+          return "unverifiable";
         }
         if (err instanceof TxProofError && err.code !== "SOURCE" && err.code !== "MALFORMED") {
           p.note("key rotation transaction", "proven"); // the chain says this transaction is not that rotation
-          return false;
+          return "not-confirmed";
         }
         p.note("key rotation transaction", "unverifiable");
-        return false;
+        return "unverifiable";
       }
     };
   } else if (rot) {

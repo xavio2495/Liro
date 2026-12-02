@@ -395,8 +395,13 @@ export class FakeChain implements RoomsViews, AccountViews {
 	async kemKeyOf(account20: Bytes) {
 		return this.kem.get(hex(account20)) ?? null;
 	}
-	async rotationConfirmed(c: { rotationTxHash: Bytes; rotationHeight: bigint }): Promise<boolean> {
-		return this.rotations.has(`${hex(c.rotationTxHash)}:${c.rotationHeight}`);
+	async rotationConfirmed(c: {
+		rotationTxHash: Bytes;
+		rotationHeight: bigint;
+	}): Promise<v2.RotationConfirmation> {
+		return this.rotations.has(`${hex(c.rotationTxHash)}:${c.rotationHeight}`)
+			? 'confirmed'
+			: 'not-confirmed';
 	}
 }
 

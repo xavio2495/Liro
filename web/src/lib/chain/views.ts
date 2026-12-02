@@ -57,7 +57,7 @@ export interface AccountViews {
 		account: string;
 		rotationTxHash: Bytes;
 		rotationHeight: bigint;
-	}): Promise<boolean>;
+	}): Promise<v2.RotationConfirmation>;
 }
 
 const UPLOADER = 1;

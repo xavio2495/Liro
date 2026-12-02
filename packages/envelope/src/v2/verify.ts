@@ -70,6 +70,18 @@ export interface RoleIntervalV2 {
   compromisedSince: bigint;
   regranted: boolean;
 }
+/**
+ * What the chain says about a key rotation's transaction. 'confirmed': it is there, at the claimed height, doing that.
+ * 'not-confirmed': the chain answered and it is not (a different height, a failed or other transaction): the signature check
+ * FAILS. 'unverifiable': this reader cannot tell (the transaction is too old for it to prove, or the network did not answer):
+ * the check is PARTIAL, never a pass. A reader that throws is read as 'unverifiable'.
+ */
+export type RotationConfirmation = "confirmed" | "not-confirmed" | "unverifiable";
+export const KEY_CHANGE_UNVERIFIABLE =
+  "this key change is too old (or the network couldn't answer) to check";
+export const KEY_CHANGE_NOT_ON_CHAIN =
+  "the chain does not confirm the key change this signature depends on";
+
 export interface ChainReaderV2 {
   room(roomId: Uint8Array): Promise<{ flags: number } | null>;
   getDocument(roomId: Uint8Array, docId: Uint8Array): Promise<DocRecordV2 | null>;
@@ -87,7 +99,7 @@ export interface ChainReaderV2 {
     account: string;
     rotationTxHash: Uint8Array;
     rotationHeight: bigint;
-  }): Promise<boolean>;
+  }): Promise<RotationConfirmation>;
   /** The ML-KEM-1024 key registered for an account and the height it was registered at (`/qorechain/pqc/v1/kem/{address}`). */
   kemKeyOf?(
     account20: Uint8Array,
@@ -420,14 +432,31 @@ export async function verifyV2(i: VerifyInputV2): Promise<VerifyReportV2> {
       if (!chain.ok) add("signature", sigTitle, "fail", chain.reason);
       else {
         // which of the account's keys signs? a manifest names no key, so try each period's key
-        const confirmed = new Set<RotationCert>();
-        if (i.reader.rotationConfirmed) {
+        // what the chain says about each certificate's transaction; no hook at all means the owner's claimed time is used
+        const rotation = new Map<RotationCert, RotationConfirmation>();
+        const hook = i.reader.rotationConfirmed;
+        if (hook) {
           for (const c of certs) {
-            if (await i.reader.rotationConfirmed(c).catch(() => false)) confirmed.add(c);
+            let r: unknown;
+            try {
+              r = await hook.call(i.reader, c);
+            } catch {
+              r = "unverifiable";
+            }
+            // anything but an explicit answer is not a confirmation
+            rotation.set(c, r === "confirmed" || r === "not-confirmed" ? r : "unverifiable");
           }
         }
-        const judge = (p: KeyPeriod, at: { anchoredAt: bigint; anchoredBlock: bigint }) =>
-          judgeKeyPeriod(p, at, p.retiredBy !== null && confirmed.has(p.retiredBy));
+        const judge = (
+          p: KeyPeriod,
+          at: { anchoredAt: bigint; anchoredBlock: bigint },
+        ): { status: CheckStatus; detail: string; warning?: string } => {
+          const c = p.retiredBy;
+          const said = c && hook ? rotation.get(c) : undefined;
+          if (said === "not-confirmed") return { status: "fail", detail: KEY_CHANGE_NOT_ON_CHAIN };
+          if (said === "unverifiable") return { status: "skip", detail: KEY_CHANGE_UNVERIFIABLE };
+          return judgeKeyPeriod(p, at, said === "confirmed");
+        };
         const judgeAt = (p: KeyPeriod) => (sigAt ? judge(p, sigAt) : null);
         if (manifest.signer.kind === 1) {
           const signing = chain.periods.find((p) =>
@@ -483,10 +512,13 @@ export async function verifyV2(i: VerifyInputV2): Promise<VerifyReportV2> {
                   detail: "the device card is not signed by this account",
                 };
               else if (sigAt && !cardKeyPass)
-                result = {
-                  status: "fail",
-                  detail: "the device card was signed with a key the account had already replaced",
-                };
+                result = cardJudged.some((j) => j.status === "skip")
+                  ? { status: "skip", detail: KEY_CHANGE_UNVERIFIABLE }
+                  : {
+                      status: "fail",
+                      detail:
+                        "the device card was signed with a key the account had already replaced",
+                    };
               else if ((card.caps & CAPS.signManifest) === 0)
                 result = { status: "fail", detail: "this device is not allowed to sign documents" };
               else if (!sigAt)
@@ -526,11 +558,24 @@ export async function verifyV2(i: VerifyInputV2): Promise<VerifyReportV2> {
                         verifyDeviceListSignature(p.key, l) && judge(p, sigAt).status === "pass",
                     ),
                 );
+                const listUnverifiable =
+                  !list &&
+                  lists.some(
+                    (l) =>
+                      l.account === account &&
+                      deviceListCovers(l, sigAt.anchoredAt, wantHash) &&
+                      chain.periods.some(
+                        (p) =>
+                          verifyDeviceListSignature(p.key, l) && judge(p, sigAt).status === "skip",
+                      ),
+                  );
                 if (revoked)
                   result = {
                     status: "fail",
                     detail: "the device card was revoked before this version was recorded",
                   };
+                else if (listUnverifiable)
+                  result = { status: "skip", detail: KEY_CHANGE_UNVERIFIABLE };
                 else if (!list)
                   result = {
                     status: "fail",

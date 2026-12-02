@@ -157,19 +157,22 @@ describe("kemKeyOf and rotationConfirmed (REST)", () => {
   });
 
   it("confirms only a successful rotation transaction by that account at the claimed height", async () => {
-    expect(await build({}, tx()).rotationConfirmed?.(cert)).toBe(true);
-    expect(await build({}, tx({ height: "43" })).rotationConfirmed?.(cert)).toBe(false); // another height
-    expect(await build({}, tx({ code: 5 })).rotationConfirmed?.(cert)).toBe(false); // failed in execution
-    expect(await build({}, tx({ txhash: "CD".repeat(32) })).rotationConfirmed?.(cert)).toBe(false); // another transaction
+    expect(await build({}, tx()).rotationConfirmed?.(cert)).toBe("confirmed");
+    expect(await build({}, tx({ height: "43" })).rotationConfirmed?.(cert)).toBe("not-confirmed"); // another height
+    expect(await build({}, tx({ code: 5 })).rotationConfirmed?.(cert)).toBe("not-confirmed"); // failed in execution
+    expect(await build({}, tx({ txhash: "CD".repeat(32) })).rotationConfirmed?.(cert)).toBe(
+      "not-confirmed",
+    ); // another transaction
     expect(
       await build({}, tx({}, { sender: `qor1${"z".repeat(38)}` })).rotationConfirmed?.(cert),
-    ).toBe(false); // someone else's
+    ).toBe("not-confirmed"); // someone else's
     expect(
       await build({}, tx({}, { "@type": "/cosmos.bank.v1beta1.MsgSend" })).rotationConfirmed?.(
         cert,
       ),
-    ).toBe(false); // not a rotation
-    expect(await build({}, { status: 404 }).rotationConfirmed?.(cert)).toBe(false);
+    ).toBe("not-confirmed"); // not a rotation
+    // the node does not have it (too old, pruned, or never there): it cannot say either way
+    expect(await build({}, { status: 404 }).rotationConfirmed?.(cert)).toBe("unverifiable");
     await expect(build({}, { status: 503 }).rotationConfirmed?.(cert)).rejects.toMatchObject({
       code: "NETWORK_UNAVAILABLE",
     });

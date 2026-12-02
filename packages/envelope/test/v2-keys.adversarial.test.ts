@@ -15,7 +15,13 @@ import {
 } from "../src/v2/keys/device.js";
 import { encodeRotationCert, signRotationCert } from "../src/v2/keys/rotation.js";
 import type { SignerRef } from "../src/v2/manifest.js";
-import { type ChainReaderV2, type VerifyInputV2, verifyV2 } from "../src/v2/verify.js";
+import {
+  type ChainReaderV2,
+  KEY_CHANGE_NOT_ON_CHAIN,
+  KEY_CHANGE_UNVERIFIABLE,
+  type VerifyInputV2,
+  verifyV2,
+} from "../src/v2/verify.js";
 import { rnd } from "./support/v2-fixtures.js";
 
 // A device card and list are signed by an ACCOUNT key. After the account rotates, a key that was rotated away (and may be
@@ -64,7 +70,7 @@ function chainFor(
   d: { manifestHash: Uint8Array },
   at: bigint,
   block = 450n,
-  confirm?: (c: unknown) => Promise<boolean>,
+  confirm?: (c: unknown) => Promise<unknown>,
 ): ChainReaderV2 {
   return {
     ...(confirm ? { rotationConfirmed: confirm as never } : {}),
@@ -217,7 +223,7 @@ describe("a rotation's confirmed chain height beats the owner's claimed time", (
   const oldKeyDoc = async (
     at: bigint,
     block: bigint,
-    confirm?: (c: unknown) => Promise<boolean>,
+    confirm?: (c: unknown) => Promise<unknown>,
   ) => {
     const ref: SignerRef = { kind: 1, account: address };
     const d = await sealDocumentV2({
@@ -234,20 +240,42 @@ describe("a rotation's confirmed chain height beats the owner's claimed time", (
   };
 
   it("anchored after the claimed time but BEFORE the confirmed height: with confirmation it verifies, without it fails", async () => {
-    expect(sig(await oldKeyDoc(T0 + 1200n, 450n, async () => true))).toBe("pass");
+    expect(sig(await oldKeyDoc(T0 + 1200n, 450n, async () => "confirmed"))).toBe("pass");
     expect(sig(await oldKeyDoc(T0 + 1200n, 450n))).toBe("fail");
-    expect(sig(await oldKeyDoc(T0 + 1200n, 450n, async () => false))).toBe("fail");
+    expect(sig(await oldKeyDoc(T0 + 1200n, 450n, async () => "not-confirmed"))).toBe("fail");
   }, 120_000);
 
   it("anchored before the claimed time but AFTER the confirmed height: confirmation makes it fail; unconfirmed it passes with the claim warning", async () => {
-    expect(sig(await oldKeyDoc(T0 + 500n, 600n, async () => true))).toBe("fail");
+    expect(sig(await oldKeyDoc(T0 + 500n, 600n, async () => "confirmed"))).toBe("fail");
     expect(sig(await oldKeyDoc(T0 + 500n, 600n))).toBe("pass");
   }, 120_000);
 
-  it("a reader that throws is treated as unconfirmed, never as confirmed", async () => {
+  it("three states: 'not-confirmed' FAILS even where the owner's claim would have passed; 'unverifiable' (or a throw) is partial with the plain sentence, never a pass", async () => {
+    const detail = (r: Awaited<ReturnType<typeof oldKeyDoc>>) =>
+      r.checks.find((c) => c.id === "signature")?.detail;
+    // anchored before the claimed time: the claim alone would pass; the chain saying no must fail it
+    const no = await oldKeyDoc(T0 + 500n, 600n, async () => "not-confirmed");
+    expect(sig(no)).toBe("fail");
+    expect(detail(no)).toBe(KEY_CHANGE_NOT_ON_CHAIN);
+    expect(no.partial).toBe(false);
+    const cannot = await oldKeyDoc(T0 + 500n, 600n, async () => "unverifiable");
+    expect(sig(cannot)).toBe("skip");
+    expect(detail(cannot)).toBe(
+      "this key change is too old (or the network couldn't answer) to check",
+    );
+    expect(cannot.ok).toBe(false);
+    expect(cannot.partial).toBe(true);
     const boom = async () => {
       throw new Error("rpc down");
     };
-    expect(sig(await oldKeyDoc(T0 + 1200n, 450n, boom))).toBe("fail");
+    const thrown = await oldKeyDoc(T0 + 1200n, 450n, boom);
+    expect(sig(thrown)).toBe("skip");
+    expect(detail(thrown)).toBe(KEY_CHANGE_UNVERIFIABLE);
+    expect(thrown.partial).toBe(true);
+    // a stray boolean or any other answer is not a confirmation
+    for (const stray of [true, false, "yes", undefined, null]) {
+      const r = await oldKeyDoc(T0 + 1200n, 450n, async () => stray);
+      expect(sig(r), String(stray)).toBe("skip");
+    }
   }, 120_000);
 });
