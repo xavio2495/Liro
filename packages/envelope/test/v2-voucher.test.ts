@@ -100,7 +100,7 @@ describe("the voucher body and signed bytes", () => {
       expect(code(() => decodeVoucher(wire.subarray(0, wire.length - cut)))).not.toBe("no error");
     expect(code(() => decodeVoucher(new Uint8Array(0)))).not.toBe("no error");
     const other = Uint8Array.from(wire);
-    other[8] ^= 1; // inside the tag
+    other[8] = (other[8] as number) ^ 1; // inside the tag
     expect(code(() => decodeVoucher(other))).toBe("MALFORMED");
   });
 });

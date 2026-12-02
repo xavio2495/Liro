@@ -126,7 +126,7 @@ describe("the receipt body and signed bytes", () => {
       );
     expect(code(() => decodeReceipt(new Uint8Array(0)))).not.toBe("no error");
     const other = Uint8Array.from(signed);
-    other[8] ^= 1; // inside the tag
+    other[8] = (other[8] as number) ^ 1; // inside the tag
     expect(code(() => decodeReceipt(other))).toBe("MALFORMED");
     // a kind byte of 3 inside an otherwise valid frame
     const k3 = Uint8Array.from(signed);
@@ -171,7 +171,7 @@ describe("the receipt tree", () => {
     expect(domain("RECEIPT_LEAF")).toBe("liro/v2/receipt-leaf");
     // the signature is inside the leaf
     const other = Uint8Array.from(signed);
-    other[other.length - 1] ^= 1;
+    other[other.length - 1] = (other[other.length - 1] as number) ^ 1;
     expect(toHex(receiptLeaf(other))).not.toBe(toHex(receiptLeaf(signed)));
   });
 
@@ -214,7 +214,8 @@ describe("the receipt tree", () => {
     expect(ok(i, n, [])).toBe(false);
     for (let k = 0; k < path.length; k++) {
       const bad = path.map((p) => Uint8Array.from(p));
-      (bad[k] as Uint8Array)[0] ^= 1;
+      const flipped = bad[k] as Uint8Array;
+      flipped[0] = (flipped[0] as number) ^ 1;
       expect(ok(i, n, bad), `step ${k}`).toBe(false);
     }
     expect(
@@ -333,7 +334,7 @@ describe("a batch", () => {
     expect(reason(proof, { ...anchor, fromTs: e.ts - 9n, toTs: e.ts - 1n })).toBe("outside_window");
     for (const at of [10, 40, proof.length - 5, proof.length - 40]) {
       const bad = Uint8Array.from(proof);
-      bad[at] ^= 1;
+      bad[at] = (bad[at] as number) ^ 1;
       expect(reason(bad), `byte ${at}`).not.toBe("ok");
     }
     expect(reason(proof.subarray(0, proof.length - 1))).toBe("malformed");
@@ -457,7 +458,7 @@ describe("what a batcher checks before a receipt may enter a batch", () => {
     ).toBe("card_signature");
     // the card junk is not canonical
     const junk = Uint8Array.from(cardBytes);
-    junk[junk.length - 1] ^= 1;
+    junk[junk.length - 1] = (junk[junk.length - 1] as number) ^ 1;
     expect(
       verdict({
         card: junk,

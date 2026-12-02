@@ -156,7 +156,10 @@ describe("the audit path cannot be played with index, count or depth", () => {
     for (let k = 0; k < 2000; k++) {
       const m = Uint8Array.from(good);
       const flips = 1 + (next() % 3);
-      for (let f = 0; f < flips; f++) m[next() % m.length] ^= 1 << (next() % 8);
+      for (let f = 0; f < flips; f++) {
+        const at = next() % m.length;
+        m[at] = (m[at] as number) ^ (1 << (next() % 8));
+      }
       let out: ReturnType<typeof verifyInclusion> | undefined;
       try {
         out = verifyInclusion(m, anchor);

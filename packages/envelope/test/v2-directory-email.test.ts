@@ -81,7 +81,7 @@ describe("the directory email consent: bytes and limits", () => {
       "no error",
     );
     const other = Uint8Array.from(wire);
-    other[8] ^= 1;
+    other[8] = (other[8] as number) ^ 1;
     expect(code(() => decodeDirectoryEmailConsent(other))).toBe("MALFORMED");
   });
 });
