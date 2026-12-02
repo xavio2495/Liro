@@ -1,0 +1,148 @@
+import { createInterface, type Interface } from "node:readline";
+import type { Readable, Writable } from "node:stream";
+import { escapeControl } from "../redact.js";
+import type { BridgeUi } from "./server.js";
+
+/**
+ * The bridge's terminal (SPEC-BRIDGE §4.3). Confirmations are asked HERE, never in the page, and the page cannot answer
+ * them. A prompt is y/N with a timeout that means "no"; there is no auto-confirm. Prompts are asked one at a time, in
+ * order; lines typed while no prompt is open are commands (`s` sessions, `k <n>` end one, `l` lock, `u` unlock, `q`
+ * quit). Input and output are injected so the tests can play the user.
+ */
+export const PROMPT_TIMEOUT_MS = 120_000;
+
+export interface TerminalCommands {
+  sessions(): Array<{ id: string; origin: string; createdAt: number; expiresAt: number }>;
+  kill(index: number): boolean;
+  lock(): void;
+  unlock(): Promise<void>;
+  quit(): void;
+}
+
+interface Waiting {
+  resolve: (answer: boolean) => void;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+export class Terminal implements BridgeUi {
+  private rl: Interface;
+  private waiting: Waiting | undefined;
+  private queue: Promise<unknown> = Promise.resolve();
+  commands: TerminalCommands | undefined;
+
+  constructor(
+    private readonly io: { input: Readable; output: Writable },
+    private readonly promptTimeoutMs = PROMPT_TIMEOUT_MS,
+  ) {
+    this.rl = createInterface({ input: io.input, output: io.output, terminal: false });
+    this.rl.on("line", (line) => this.onLine(line));
+  }
+
+  private print(line: string): void {
+    this.io.output.write(`${line}\n`);
+  }
+
+  private onLine(raw: string): void {
+    const line = raw.trim();
+    if (this.waiting) {
+      const w = this.waiting;
+      this.waiting = undefined;
+      clearTimeout(w.timer);
+      w.resolve(/^(y|yes)$/i.test(line)); // anything but an explicit yes is a no
+      return;
+    }
+    void this.command(line);
+  }
+
+  private async command(line: string): Promise<void> {
+    const c = this.commands;
+    if (!c || line === "") return;
+    const [cmd, arg] = line.split(/\s+/u);
+    if (cmd === "s") {
+      const list = c.sessions();
+      if (list.length === 0) return this.print("no open sessions");
+      list.forEach((s, i) =>
+        this.print(
+          `${i + 1}. ${escapeControl(s.origin)}  since ${new Date(s.createdAt).toISOString()}  until ${new Date(s.expiresAt).toISOString()}`,
+        ),
+      );
+    } else if (cmd === "k") {
+      const n = Number(arg);
+      this.print(Number.isInteger(n) && c.kill(n - 1) ? `session ${n} ended` : "no such session");
+    } else if (cmd === "l") {
+      c.lock();
+      this.print("locked: every key is wiped and every session ended; u to unlock");
+    } else if (cmd === "u") {
+      try {
+        await c.unlock();
+        this.print("unlocked");
+      } catch (err) {
+        this.print(
+          `could not unlock: ${err instanceof Error ? escapeControl(err.message) : "failed"}`,
+        );
+      }
+    } else if (cmd === "q") {
+      c.quit();
+    } else {
+      this.print("commands: s (sessions)  k <n> (end session n)  l (lock)  u (unlock)  q (quit)");
+    }
+  }
+
+  /** y/N with a timeout; the timeout is a refusal. Prompts queue: only one is open at a time. */
+  ask(question: string): Promise<boolean> {
+    const run = () =>
+      new Promise<boolean>((resolve) => {
+        this.print(question);
+        const timer = setTimeout(() => {
+          this.waiting = undefined;
+          this.print("no answer: refused");
+          resolve(false);
+        }, this.promptTimeoutMs);
+        this.waiting = { resolve, timer };
+      });
+    const next = this.queue.then(run, run);
+    this.queue = next.catch(() => undefined);
+    return next;
+  }
+
+  confirmShowCode(origin: string): Promise<boolean> {
+    return this.ask(`pairing request from ${escapeControl(origin)}: show a code? [y/N]`);
+  }
+
+  showCode(i: { code: string; origin: string; bridgeId: string }): void {
+    this.print("");
+    this.print(`  pairing code for ${escapeControl(i.origin)} (bridge ${i.bridgeId}):`);
+    this.print(`    ${i.code}`);
+    this.print("  type it into the page. It is valid for 2 minutes and works once.");
+    this.print("");
+  }
+
+  confirmAccept(origin: string): Promise<boolean> {
+    return this.ask(`the code was right. Accept the pairing with ${escapeControl(origin)}? [y/N]`);
+  }
+
+  note(message: string): void {
+    this.print(escapeControl(message));
+  }
+
+  log(line: string): void {
+    this.print(escapeControl(line));
+  }
+
+  /** Pause reading (a passphrase prompt owns the terminal) and resume afterwards. */
+  suspend(): void {
+    this.rl.pause();
+  }
+  resume(): void {
+    this.rl.resume();
+  }
+
+  close(): void {
+    if (this.waiting) {
+      clearTimeout(this.waiting.timer);
+      this.waiting.resolve(false);
+      this.waiting = undefined;
+    }
+    this.rl.close();
+  }
+}

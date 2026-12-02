@@ -53,6 +53,8 @@ export interface RunningBridge {
   bridgeId: string;
   sessions: SessionTable;
   pairings: Pairings;
+  /** the last time an authenticated request or a completed pairing was seen (ms, the bridge clock) */
+  lastActivityAt(): number;
   close(): Promise<void>;
 }
 
@@ -170,6 +172,7 @@ export async function startBridge(o: BridgeOptions): Promise<RunningBridge> {
     now,
   });
   const recent: number[] = [];
+  let activity = now();
 
   const server: Server = createServer(
     // the default checks request timeouts only every 30 s
@@ -353,6 +356,7 @@ export async function startBridge(o: BridgeOptions): Promise<RunningBridge> {
           proofP: unb64u(b.proofP, 32),
         });
         sessions.add(f.reply.sessionId, f.sessionKey, origin, Number(f.reply.expiresAt) * 1000);
+        activity = now();
         return answer(
           200,
           ok({
@@ -386,6 +390,7 @@ export async function startBridge(o: BridgeOptions): Promise<RunningBridge> {
       });
       const { session, reqMac } = auth;
       authed = auth;
+      activity = now();
       const mac = (status: number) => (bytes: Uint8Array) =>
         sessions.respondMac(session, reqMac, status, bytes);
       const handleNow = o.handle();
@@ -443,6 +448,7 @@ export async function startBridge(o: BridgeOptions): Promise<RunningBridge> {
     bridgeId,
     sessions,
     pairings,
+    lastActivityAt: () => activity,
     close: () =>
       new Promise<void>((resolve) => {
         sessions.endAll();

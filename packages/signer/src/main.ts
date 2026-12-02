@@ -6,7 +6,9 @@ import { FILE_LIMITS, LiroError, pinnedContractInfo, qorToEvmAddress } from "@li
 import type { RecipientCard } from "@qorechain/qoreseal";
 import { generateMnemonic } from "@qorechain/sdk";
 import { bytesToHex } from "viem";
-import { type ArgSpec, type Parsed, parseArgs, parseWindow } from "./args.js";
+import { type ArgSpec, type Parsed, parseArgs, parseWindow, positiveInt } from "./args.js";
+import { DEFAULT_PORT, runServe } from "./bridge/serve.js";
+import { Terminal } from "./bridge/terminal.js";
 import { issueCard, parseMaxAgeDays, verifyCardAgainstChain } from "./card.js";
 import { keysCard } from "./card-v2.js";
 import {
@@ -553,6 +555,48 @@ async function main(argv: string[]) {
         throw new SignerError("WINDOW_NOT_READY", check.problems.join("; "));
       }
       json({ ...report, ...(await deployContract(net, id, bytecode, plan)) });
+      return;
+    }
+    case "serve": {
+      // The localhost bridge: foreground, in this terminal. Confirmations are asked here, so a terminal is required.
+      const p = parseArgs(args, {
+        flags: ["--dev"],
+        options: ["--port", "--keystore", "--idle-lock"],
+        repeatable: ["--origin"],
+      });
+      if (!process.stdin.isTTY || !process.stderr.isTTY) {
+        throw new SignerError(
+          "NO_TTY",
+          "the bridge asks for every confirmation in this terminal; there is none here. Run it in an interactive terminal.",
+        );
+      }
+      const port = p.options.has("--port")
+        ? positiveInt("--port", p.options.get("--port") as string, 65_535)
+        : DEFAULT_PORT;
+      const idle = p.options.get("--idle-lock") ?? "15m";
+      const m = /^(\d{1,4})(s|m|h)$/.exec(idle);
+      if (!m) throw new SignerError("INVALID_ARGUMENT", "--idle-lock is like 90s, 15m or 2h");
+      const idleLockMs = Number(m[1]) * { s: 1000, m: 60_000, h: 3_600_000 }[m[2] as "s"];
+      const net = networkFromEnv();
+      await assertDianaEndpoints(net);
+      const terminal = new Terminal({ input: process.stdin, output: process.stderr });
+      const serving = await runServe(
+        {
+          net,
+          origins: p.lists.get("--origin") ?? [],
+          port,
+          dev: p.flags.has("--dev"),
+          idleLockMs,
+          ...(p.options.get("--keystore")
+            ? { keystorePath: resolve(p.options.get("--keystore") as string) }
+            : {}),
+        },
+        { terminal, passphrase: ttyPassphrase },
+      );
+      const quit = () => void serving.stop();
+      process.once("SIGINT", quit);
+      process.once("SIGTERM", quit);
+      await serving.done;
       return;
     }
     case "verify-envelope": {

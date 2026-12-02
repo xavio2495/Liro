@@ -5,12 +5,15 @@ import type { WindowOpts } from "./flow.js";
 export interface ArgSpec {
   flags: readonly string[];
   options: readonly string[];
+  /** options that may be given more than once; their values are collected in `lists` (never in `options`) */
+  repeatable?: readonly string[];
   positionals?: number;
 }
 
 export interface Parsed {
   flags: Set<string>;
   options: Map<string, string>;
+  lists: Map<string, string[]>;
   positionals: string[];
 }
 
@@ -21,7 +24,7 @@ const bad = (m: string) => new SignerError("INVALID_ARGUMENT", m);
  * not silently turn a dry run into a live transaction (or the reverse).
  */
 export function parseArgs(args: readonly string[], spec: ArgSpec): Parsed {
-  const out: Parsed = { flags: new Set(), options: new Map(), positionals: [] };
+  const out: Parsed = { flags: new Set(), options: new Map(), lists: new Map(), positionals: [] };
   for (let i = 0; i < args.length; i++) {
     const a = args[i] as string;
     if (!a.startsWith("-")) {
@@ -29,6 +32,11 @@ export function parseArgs(args: readonly string[], spec: ArgSpec): Parsed {
     } else if (spec.flags.includes(a)) {
       if (out.flags.has(a)) throw bad(`${a} given twice`);
       out.flags.add(a);
+    } else if (spec.repeatable?.includes(a)) {
+      const v = args[i + 1];
+      if (v === undefined || v.startsWith("-")) throw bad(`${a} needs a value`);
+      out.lists.set(a, [...(out.lists.get(a) ?? []), v]);
+      i++;
     } else if (spec.options.includes(a)) {
       const v = args[i + 1];
       if (v === undefined || v.startsWith("-")) throw bad(`${a} needs a value`);

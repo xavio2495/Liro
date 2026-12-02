@@ -45,6 +45,10 @@ nothing. Add --broadcast to send it live. Unknown or misspelled flags are an err
                         the window it would close; every EVM tx still allowed under it is lost, and a new window
                         costs another Cosmos tx. Needs the ML-DSA key on chain.
   deploy [--broadcast] [--force] [--fee-mode eip1559|legacy]  deploy LiroDataRoom (needs a live UNSCOPED window sized for it; see the dry run)
+  serve --origin <https origin> [--origin ...] [--port 41763] [--keystore <file>] [--idle-lock 15m] [--dev]
+                        run the localhost bridge in this terminal so a web page can ask this signer for signatures and
+                        keys without ever holding them. Pairing, every confirmation and every key stay here; it locks
+                        itself after the idle time and when you quit (q, or Ctrl-C). --dev allows http://localhost origins.
   deploy --contract LiroRooms|LiroKeyStatus|LiroCouncil [--owners 0x..,0x.. --threshold k --delay seconds] [--broadcast] [--force]
                         deploy a V2 contract. A dry run by default. After a broadcast the code at the new address must equal
                         the build's runtime code and every read-back of its descriptor must agree, or the deploy is reported
@@ -112,6 +116,7 @@ export const COMMANDS = [
   "open-window",
   "close-window",
   "deploy",
+  "serve",
   "window-status",
   "check-access",
   "card",
