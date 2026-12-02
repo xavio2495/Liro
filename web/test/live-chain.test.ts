@@ -4,6 +4,8 @@ import { hexToBytes } from 'viem';
 import { DownloadFlow, verdictOf } from '../src/lib/download/model.ts';
 import { realDocSource } from '../src/lib/download/realSource.ts';
 import { send, world } from './support/world.ts';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { LiveChainError, liveChain } from '../src/lib/chain/live.ts';
 
@@ -133,6 +135,90 @@ describe('the live chain from the profile', () => {
 	});
 });
 
+const OWNER = 'qor15n3jjkmpc86q79cc6xwwxl5xuh9xmqswzvwvwt';
+const fixture = (name: string) =>
+	JSON.parse(readFileSync(join(import.meta.dirname, 'fixtures', name), 'utf8')) as {
+		found: boolean;
+		account?: { public_key: string; created_at_height: string };
+		key?: { public_key: string; registered_height: string };
+	};
+const b64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+
+describe('the registry, with the real answers for the demo owner on diana (fixtures)', () => {
+	const acct = fixture('pqc-account-diana-owner.json');
+	const kem = fixture('pqc-kem-diana-owner.json');
+	const served = (url: string) => {
+		if (url.includes('node_info'))
+			return Response.json({ default_node_info: { network: 'qorechain-diana' } });
+		if (url.endsWith(`/qorechain/pqc/v1/account/${OWNER}`)) return Response.json(acct);
+		if (url.endsWith(`/qorechain/pqc/v1/kem/${OWNER}`)) return Response.json(kem);
+		return Response.json({ found: false });
+	};
+	const live = () =>
+		liveChain({
+			client: client() as never,
+			fetch: (async (u: string) => served(String(u))) as never
+		}) as NonNullable<ReturnType<typeof liveChain>>;
+
+	it('has the shapes the page relies on', () => {
+		expect(acct.found).toBe(true);
+		expect(b64((acct.account as { public_key: string }).public_key).length).toBe(2592);
+		expect(typeof (acct.account as { created_at_height: unknown }).created_at_height).toBe(
+			'string'
+		); // a STRING
+		expect(b64((kem.key as { public_key: string }).public_key).length).toBe(1568);
+		expect(typeof (kem.key as { registered_height: unknown }).registered_height).toBe('string');
+	});
+
+	it('resolves the owner as an account signer, with the registered ML-DSA key', async () => {
+		const key = await live().keys.resolve({ kind: 1, account: OWNER });
+		expect(Array.from(key ?? [])).toEqual(
+			Array.from(b64((acct.account as { public_key: string }).public_key))
+		);
+	});
+
+	it('reads the KEM key of the owner and the height it was registered at', async () => {
+		const l = live();
+		const a20 = l.keys.account20(OWNER);
+		const got = await l.account.kemKeyOf?.(a20);
+		expect(got?.publicKey.length).toBe(1568);
+		expect(Array.from(got?.publicKey ?? [])).toEqual(
+			Array.from(b64((kem.key as { public_key: string }).public_key))
+		);
+		expect(got?.registeredHeight).toBe(
+			BigInt((kem.key as { registered_height: string }).registered_height)
+		);
+	});
+
+	it('an account the registry does not know is "no key", not an error', async () => {
+		const l = live();
+		const other = evmToQorAddress(`0x${'33'.repeat(20)}`);
+		expect(await l.keys.resolve({ kind: 1, account: other })).toBeNull();
+		expect(await l.account.kemKeyOf?.(l.keys.account20(other))).toBeNull();
+	});
+
+	it('refuses a gateway that is not diana, and a key of the wrong size', async () => {
+		const wrongNet = liveChain({
+			client: client() as never,
+			fetch: (async (u: string) =>
+				String(u).includes('node_info')
+					? Response.json({ default_node_info: { network: 'qorechain-vladi' } })
+					: Response.json(acct)) as never
+		}) as NonNullable<ReturnType<typeof liveChain>>;
+		await expect(wrongNet.keys.resolve({ kind: 1, account: OWNER })).rejects.toThrow(
+			/not qorechain-diana/
+		);
+		const short = liveChain({
+			client: client() as never,
+			fetch: (async (u: string) =>
+				String(u).includes('node_info')
+					? Response.json({ default_node_info: { network: 'qorechain-diana' } })
+					: Response.json({ found: true, account: { public_key: btoa('short') } })) as never
+		}) as NonNullable<ReturnType<typeof liveChain>>;
+		await expect(short.keys.resolve({ kind: 1, account: OWNER })).rejects.toThrow(/2592/);
+	});
+});
+
 // A read-only probe of the real chain: eth_call and eth_getCode only, never a transaction. Run it by hand:
 //   LIRO_LIVE=1 npx vitest run web/test/live-chain.test.ts
 describe.skipIf(!process.env.LIRO_LIVE)('the real diana deployment (read-only)', () => {
@@ -186,4 +272,16 @@ describe.skipIf(!process.env.LIRO_LIVE)('the real diana deployment (read-only)',
 		});
 		expect(f.state.phase).not.toBe('ready');
 	}, 120_000);
+
+	it('the registry on diana still answers the demo owner as the fixtures say', async () => {
+		const live = liveChain() as NonNullable<ReturnType<typeof liveChain>>;
+		const key = await live.keys.resolve({ kind: 1, account: OWNER });
+		const want = b64(
+			(fixture('pqc-account-diana-owner.json').account as { public_key: string }).public_key
+		);
+		expect(Array.from(key ?? [])).toEqual(Array.from(want));
+		const kem = await live.account.kemKeyOf?.(live.keys.account20(OWNER));
+		expect(kem?.publicKey.length).toBe(1568);
+		expect(kem?.registeredHeight).toBe(11102423n);
+	}, 60_000);
 });
