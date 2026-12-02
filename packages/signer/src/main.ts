@@ -7,7 +7,13 @@ import { generateMnemonic } from "@qorechain/sdk";
 import { bytesToHex } from "viem";
 import { type ArgSpec, type Parsed, parseArgs, parseWindow } from "./args.js";
 import { issueCard, parseMaxAgeDays, verifyCardAgainstChain } from "./card.js";
-import { assertQorAddress, readChainState, readKeyState } from "./chain.js";
+import {
+  assertAllowancePays,
+  assertQorAddress,
+  readChainState,
+  readFeeAllowance,
+  readKeyState,
+} from "./chain.js";
 import {
   assertSendAllowed,
   networkFromEnv,
@@ -66,10 +72,10 @@ import { readEvmWindow } from "./window.js";
 const PACKAGE_DIR = fileURLToPath(new URL("../", import.meta.url));
 
 const json = (v: unknown) => console.log(safeJson(v));
-const TX_SPEC: ArgSpec = { flags: ["--broadcast"], options: [] };
+const TX_SPEC: ArgSpec = { flags: ["--broadcast"], options: ["--fee-granter"] };
 const WINDOW_SPEC: ArgSpec = {
   flags: ["--broadcast", "--unscoped"],
-  options: ["--blocks", "--max-txs", "--max-value-uqor", "--targets"],
+  options: ["--blocks", "--max-txs", "--max-value-uqor", "--targets", "--fee-granter"],
 };
 
 /** One path for every LiroDataRoom write: pin the contract's code, plan, then send only on --broadcast. */
@@ -103,8 +109,11 @@ async function signingIdentity(live: boolean) {
   return id;
 }
 
-async function txStep(step: Step, p: Parsed, extra: ExtraOpts = {}) {
+async function txStep(step: Step, p: Parsed, extraIn: ExtraOpts = {}) {
   const net = networkFromEnv();
+  // --fee-granter <qor1>: the fee is paid by that account's x/feegrant allowance; the tx is still signed by the sender
+  const granterOpt = p.options.get("--fee-granter");
+  const extra: ExtraOpts = { ...extraIn, ...(granterOpt ? { feeGranter: granterOpt } : {}) };
   // The mnemonic is read BEFORE any network call: a missing one is a usage error (exit 2), not "the chain is down".
   const live = p.flags.has("--broadcast");
   const id = await signingIdentity(live);
@@ -132,6 +141,19 @@ async function txStep(step: Step, p: Parsed, extra: ExtraOpts = {}) {
     }
   }
   const plan = await buildPlan(step, id, net, state, safeFetch, extra);
+  // With a granter, its allowance must exist and cover THIS fee and THESE message types, or nothing is signed for send.
+  if (extra.feeGranter) {
+    try {
+      assertAllowancePays(
+        await readFeeAllowance(net, extra.feeGranter, id.address),
+        BigInt(plan.fee.amount[0]?.amount ?? "0"),
+        plan.messages.map((m) => m.typeUrl),
+      );
+    } catch (err) {
+      if (live || !(err instanceof SignerError)) throw err;
+      wouldRefuse = wouldRefuse ?? `${err.code}: ${err.message}`;
+    }
+  }
   if (plan.simulation.status === "refused") {
     // The node judged this tx and said no: never broadcast it. A dry run reports it like any other refusal.
     const why = `TX_WOULD_FAIL: ${plan.simulation.message}`;
@@ -153,7 +175,8 @@ async function txStep(step: Step, p: Parsed, extra: ExtraOpts = {}) {
       `${id.address} does not exist on chain yet. Fund it from the faucet first.`,
     );
   }
-  const fee = BigInt(plan.fee.amount[0]?.amount ?? "0");
+  // the granter pays the fee: the sender's own balance only has to cover the value it moves
+  const fee = extra.feeGranter ? 0n : BigInt(plan.fee.amount[0]?.amount ?? "0");
   if (state.balanceUqor < fee + plan.valueUqor) {
     throw new SignerError(
       "INSUFFICIENT_FUNDS",
@@ -267,7 +290,10 @@ async function main(argv: string[]) {
     case "register-kem":
       return txStep("register-kem", parseArgs(args, TX_SPEC));
     case "send": {
-      const p = parseArgs(args, { flags: ["--broadcast"], options: ["--to", "--amount-uqor"] });
+      const p = parseArgs(args, {
+        flags: ["--broadcast"],
+        options: ["--to", "--amount-uqor", "--fee-granter"],
+      });
       const to = p.options.get("--to");
       const amount = p.options.get("--amount-uqor");
       if (!to || !amount) {

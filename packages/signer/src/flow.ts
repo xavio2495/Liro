@@ -9,7 +9,7 @@ import {
   openEvmWindowMsg,
   signProofOfPossession,
 } from "@qorechain/sdk";
-import type { ChainState, FetchLike } from "./chain.js";
+import { assertQorAddress, type ChainState, type FetchLike } from "./chain.js";
 import { type Network, SignerError } from "./config.js";
 import { COSMOS_GAS_PRICE, exactHybridGas } from "./gas.js";
 import { safeFetch } from "./http.js";
@@ -24,6 +24,8 @@ export type Step = "register-pqc" | "register-kem" | "open-window" | "close-wind
 export interface ExtraOpts {
   window?: WindowOpts;
   send?: SendOpts;
+  /** qor1 account that pays the fee through x/feegrant (the tx is still signed by the sender) */
+  feeGranter?: string;
 }
 
 export interface WindowOpts {
@@ -101,7 +103,7 @@ export interface TxPlan {
   messages: ReturnType<typeof buildMessages>;
   gas: bigint;
   gasSource: "simulated" | "fixed-cap";
-  fee: { amount: { denom: "uqor"; amount: string }[]; gas: string };
+  fee: { amount: { denom: "uqor"; amount: string }[]; gas: string; granter?: string };
   accountNumber: bigint;
   sequence: bigint;
   accountOnChain: boolean;
@@ -257,11 +259,15 @@ function buildMessages(step: Step, id: Identity, net: Network, extra: ExtraOpts)
   ];
 }
 
-function feeFor(gas: bigint): TxPlan["fee"] {
+function feeFor(gas: bigint, granter?: string): TxPlan["fee"] {
   const amount =
     (gas * COSMOS_GAS_PRICE.numerator + COSMOS_GAS_PRICE.denominator - 1n) /
     COSMOS_GAS_PRICE.denominator; // ceil
-  return { amount: [{ denom: "uqor", amount: amount.toString() }], gas: gas.toString() };
+  return {
+    amount: [{ denom: "uqor", amount: amount.toString() }],
+    gas: gas.toString(),
+    ...(granter ? { granter } : {}),
+  };
 }
 
 function signerFor(id: Identity, net: Network, signMode: TxPlan["signMode"]) {
@@ -277,6 +283,15 @@ export async function buildPlan(
   extra: ExtraOpts = {},
   sleep?: (ms: number) => Promise<void>,
 ): Promise<TxPlan> {
+  if (extra.feeGranter !== undefined) {
+    assertQorAddress(extra.feeGranter);
+    if (extra.feeGranter === id.address) {
+      throw new SignerError(
+        "INVALID_ARGUMENT",
+        "the fee granter is the sender itself: omit --fee-granter",
+      );
+    }
+  }
   const signMode = step === "register-pqc" ? "classical" : "hybrid";
   const messages = buildMessages(step, id, net, extra);
   const base = {
@@ -298,7 +313,13 @@ export async function buildPlan(
     reason: "the account does not exist on chain yet, so there is nothing to simulate against",
   };
   if (state.account) {
-    const outcome = await simulateGas({ ...base, fee: feeFor(gas) }, id, net, f, sleep);
+    const outcome = await simulateGas(
+      { ...base, fee: feeFor(gas, extra.feeGranter) },
+      id,
+      net,
+      f,
+      sleep,
+    );
     if (outcome.status === "ok") {
       if (outcome.gasUsed < GAS_FLOOR || outcome.gasUsed > GAS_CEILING[step]) {
         throw new SignerError(
@@ -323,10 +344,10 @@ export async function buildPlan(
       );
     }
   }
-  return { ...base, gas, gasSource, fee: feeFor(gas), simulation };
+  return { ...base, gas, gasSource, fee: feeFor(gas, extra.feeGranter), simulation };
 }
 
-async function signPlan(
+export async function signPlan(
   plan: Pick<TxPlan, "signMode" | "messages" | "fee" | "accountNumber" | "sequence">,
   id: Identity,
   net: Network,

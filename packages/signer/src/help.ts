@@ -52,6 +52,9 @@ price +12.5% in full (about 27% more) and is the fallback if a node refuses type
                         LiroDataRoom.getDocument (--contract or LIRO_DATAROOM_ADDRESS), never from the
                         envelope. Writes the plaintext (mode 600) and prints a summary. Sends NO transaction.
 Flags on register-pqc, register-kem, send, open-window, close-window, deploy: [--broadcast]
+--fee-granter <qor1> (register-pqc, register-kem, send, open-window, close-window): the fee is paid by that account's
+x/feegrant allowance (the tx is still signed by you). The signer reads the allowance first and refuses, with the reason,
+when there is none, it expired, it is smaller than the fee, or it is restricted to other message types (exact URLs).
 Network: --network diana|vladi (or LIRO_NETWORK; default diana). vladi is mainnet: selecting it needs
 LIRO_I_UNDERSTAND_MAINNET=1 and its endpoints from QORE_REST/QORE_RPC/QORE_EVM_RPC; it has no pinned Liro deployment, so
 every --broadcast on it is refused (NETWORK_REFUSED) whatever else is set.

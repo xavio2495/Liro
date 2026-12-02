@@ -43,7 +43,6 @@ const make = (over: { passphrase?: string } = {}): KeystoreFile =>
 const open = (f: KeystoreFile, pass = "correct horse") =>
   decryptKeystore(f, pass, { allowWeakKdf: true });
 
-// biome-ignore lint/suspicious/noExplicitAny: argon2Sync is missing from the pinned @types/node
 const argon2Sync = (nodeCrypto as any).argon2Sync as (
   a: string,
   p: Record<string, unknown>,

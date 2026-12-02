@@ -131,3 +131,111 @@ export async function readChainState(
   ]);
   return { ...keys, account, balanceUqor };
 }
+
+/** What a fee grant lets the grantee do, as far as the signer cares. */
+export interface FeeAllowance {
+  /** uqor still spendable, or null when the allowance has no spend limit */
+  spendLimitUqor: bigint | null;
+  /** ISO time after which the grant is void, if any */
+  expiration?: string;
+  /** exact message type URLs the grant is restricted to (AllowedMsgAllowance), or null when unrestricted */
+  allowedMessages: string[] | null;
+}
+
+/** Read a fee-grant allowance JSON (BasicAllowance, optionally wrapped in AllowedMsgAllowance). Pure. */
+export function summariseAllowance(json: unknown): FeeAllowance | null {
+  const top = (json as { allowance?: { allowance?: Record<string, unknown> } } | undefined)
+    ?.allowance;
+  let a = top?.allowance;
+  if (!a || typeof a !== "object") return null;
+  let allowed: string[] | null = null;
+  const typeOf = (x: Record<string, unknown>) => String(x["@type"] ?? "");
+  if (typeOf(a).endsWith("AllowedMsgAllowance")) {
+    const msgs = a.allowed_messages;
+    allowed = Array.isArray(msgs) ? msgs.map(String) : [];
+    a = (a.allowance as Record<string, unknown> | undefined) ?? {};
+  }
+  const inner = a as {
+    spend_limit?: Array<{ denom?: string; amount?: string }>;
+    expiration?: string | null;
+  };
+  const limits = Array.isArray(inner.spend_limit)
+    ? inner.spend_limit.filter((c) => c.denom === "uqor")
+    : [];
+  let spend: bigint | null = null;
+  if (Array.isArray(inner.spend_limit) && inner.spend_limit.length > 0) {
+    const amt = limits[0]?.amount;
+    spend = typeof amt === "string" && /^\d+$/.test(amt) ? BigInt(amt) : 0n;
+  }
+  return {
+    spendLimitUqor: spend,
+    ...(typeof inner.expiration === "string" ? { expiration: inner.expiration } : {}),
+    allowedMessages: allowed,
+  };
+}
+
+/** The allowance `granter` gave `grantee`, or null when there is none (404). Any other failure is NETWORK_UNAVAILABLE. */
+export async function readFeeAllowance(
+  net: Network,
+  granter: string,
+  grantee: string,
+  f: FetchLike = safeFetch,
+): Promise<FeeAllowance | null> {
+  assertQorAddress(granter);
+  assertQorAddress(grantee);
+  const { status, json, text } = await fetchJson(
+    f,
+    `${net.rest}/cosmos/feegrant/v1beta1/allowance/${granter}/${grantee}`,
+  );
+  if (
+    status === 404 ||
+    (status >= 400 && status < 500 && /not found|no allowance|fee-grant not found/i.test(text))
+  ) {
+    return null;
+  }
+  if (status !== 200) {
+    throw new SignerError("NETWORK_UNAVAILABLE", `fee allowance lookup gave HTTP ${status}`);
+  }
+  const summary = summariseAllowance(json);
+  if (!summary) throw new SignerError("NETWORK_UNAVAILABLE", "unreadable fee allowance response");
+  return summary;
+}
+
+/**
+ * Decide whether a grant can pay this tx's fee. Fails closed with a precise reason: no grant, expired, too small, or
+ * restricted to message types this tx does not carry (the chain matches exact type URLs).
+ */
+export function assertAllowancePays(
+  allowance: FeeAllowance | null,
+  feeUqor: bigint,
+  typeUrls: readonly string[],
+  now: Date = new Date(),
+): void {
+  if (!allowance) {
+    throw new SignerError(
+      "NO_FEE_ALLOWANCE",
+      "the fee granter has not granted this account an allowance",
+    );
+  }
+  if (allowance.expiration && Date.parse(allowance.expiration) <= now.getTime()) {
+    throw new SignerError(
+      "FEE_ALLOWANCE_EXPIRED",
+      `the fee allowance expired at ${allowance.expiration}`,
+    );
+  }
+  if (allowance.spendLimitUqor !== null && allowance.spendLimitUqor < feeUqor) {
+    throw new SignerError(
+      "FEE_ALLOWANCE_TOO_SMALL",
+      `the fee allowance (${allowance.spendLimitUqor} uqor) is below this transaction's fee (${feeUqor} uqor)`,
+    );
+  }
+  if (allowance.allowedMessages) {
+    const missing = typeUrls.filter((u) => !allowance.allowedMessages?.includes(u));
+    if (missing.length > 0) {
+      throw new SignerError(
+        "FEE_ALLOWANCE_MESSAGE_NOT_ALLOWED",
+        `the fee allowance does not cover ${missing.join(", ")} (it matches exact type URLs; allowed: ${allowance.allowedMessages.join(", ")})`,
+      );
+    }
+  }
+}
