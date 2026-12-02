@@ -60,10 +60,14 @@ jobs:
       - run: pnpm build
       - name: unit and integration tests (every package)
         if: matrix.node == '24'
+        env:
+          FUZZ_N: "20000" # mutations per decoder in the v2 envelope fuzz (about 20 s)
         run: pnpm exec vitest run --maxWorkers=2
       # services/* use node:sqlite, so they need Node 22.5 or newer (engines of @liro/gateway is 24): older legs skip them
       - name: unit and integration tests (client packages, without services)
         if: matrix.node != '24'
+        env:
+          FUZZ_N: "20000"
         run: pnpm exec vitest run --maxWorkers=2 --exclude 'services/**'
       - name: the attack demo exits 0 on this Node version
         run: pnpm run demo
