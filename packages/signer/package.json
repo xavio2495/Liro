@@ -15,6 +15,7 @@
     "@cosmjs/stargate": "^0.39.0",
     "@liro/abi": "workspace:*",
     "@liro/envelope": "workspace:*",
+    "@noble/hashes": "2.4.0",
     "@qorechain/pqc": "0.2.3",
     "@qorechain/qoreseal": "0.1.0",
     "@qorechain/sdk": "0.14.0",

@@ -1,0 +1,217 @@
+import { randomBytes, randomInt } from "node:crypto";
+import { mlkemDecapsulate, sealKeysFromSeed } from "@qorechain/qoreseal";
+import { BIP39_ENGLISH } from "../bip39-words.js";
+import { SignerError } from "../config.js";
+import { b64u, equalCt } from "./crypto.js";
+import {
+  bridgeProof,
+  CODE_WORDS,
+  type PairReply,
+  pageProof,
+  pairKey,
+  sessionKeyOf,
+} from "./transcript.js";
+
+/**
+ * The bridge's side of pairing (SPEC-BRIDGE §4.1). Nothing is generated or printed until the user says yes in the
+ * terminal; one pairing is pending at a time and a second `start` cannot replace it; a wrong proof counts toward five
+ * attempts and then the pairing is closed; the code is single use and the pairing expires after two minutes. The terminal
+ * (`PairingUi`) is injected so tests can play the user.
+ */
+export interface PairingUi {
+  /** "pairing request from <origin>: show a code? [y/N]" */
+  confirmShowCode(origin: string): Promise<boolean>;
+  /** prints the code, the origin that asked and the short bridge id */
+  showCode(info: { code: string; origin: string; bridgeId: string }): void;
+  /** "accept this pairing from <origin>? [y/N]", asked only after a valid proof */
+  confirmAccept(origin: string): Promise<boolean>;
+  note(message: string): void;
+}
+
+export interface PairingOptions {
+  bridgeId: string;
+  network: string;
+  address: () => string;
+  ui: PairingUi;
+  now?: () => number;
+  /** session lifetime in ms (default 12 h) */
+  sessionTtlMs?: number;
+  /** tests only: fixed randomness for known-answer vectors */
+  fixed?: {
+    nb?: Uint8Array;
+    kemSeed?: Uint8Array;
+    code?: string;
+    pairingId?: string;
+    sessionId?: string;
+  };
+}
+
+export const PAIRING_TTL_MS = 120_000;
+export const MAX_PAIRING_FAILURES = 5;
+const START_GAP_MS = 10_000;
+const START_PER_MINUTE = 3;
+const WORDLIST = [...BIP39_ENGLISH];
+
+interface Pending {
+  pairingId: string;
+  origin: string;
+  np: Uint8Array;
+  nb: Uint8Array;
+  pk: Uint8Array;
+  sk: Uint8Array;
+  code: string;
+  startedAt: number;
+  failures: number;
+  /** a valid proof was seen and the user is being asked: nothing else may use this pairing */
+  consumed: boolean;
+}
+
+export interface StartReply {
+  pairingId: string;
+  nb: Uint8Array;
+  pk: Uint8Array;
+  bridgeId: string;
+}
+
+export interface FinishResult {
+  reply: PairReply;
+  proofB: Uint8Array;
+  sessionKey: Uint8Array;
+}
+
+const fail = (code: string, message: string): never => {
+  throw new SignerError(code, message);
+};
+
+export function randomCode(): string {
+  return Array.from({ length: CODE_WORDS }, () => WORDLIST[randomInt(WORDLIST.length)]).join(" ");
+}
+
+export class Pairings {
+  private pending: Pending | undefined;
+  private starting = false;
+  private starts: number[] = [];
+  private readonly now: () => number;
+
+  constructor(private readonly o: PairingOptions) {
+    this.now = o.now ?? Date.now;
+  }
+
+  get isPending(): boolean {
+    return this.live() !== undefined || this.starting;
+  }
+
+  private live(): Pending | undefined {
+    const p = this.pending;
+    if (p && this.now() - p.startedAt > PAIRING_TTL_MS) this.close("expired");
+    return this.pending;
+  }
+
+  private close(why: string): void {
+    const p = this.pending;
+    if (!p) return;
+    p.sk.fill(0);
+    this.pending = undefined;
+    this.o.ui.note(`pairing closed: ${why}`);
+  }
+
+  async start(origin: string, np: Uint8Array): Promise<StartReply> {
+    if (np.length !== 32) fail("BAD_REQUEST", "Np must be 32 bytes");
+    if (this.live() || this.starting) fail("PAIRING_PENDING", "a pairing is already in progress");
+    const t = this.now();
+    this.starts = this.starts.filter((x) => t - x < 60_000);
+    const last = this.starts[this.starts.length - 1];
+    if ((last !== undefined && t - last < START_GAP_MS) || this.starts.length >= START_PER_MINUTE) {
+      fail("RATE_LIMITED", "pairing was requested too often: wait a few seconds");
+    }
+    this.starts.push(t);
+    this.starting = true;
+    try {
+      // B-4: the origin is only a claim; nothing is generated or printed without the user saying yes
+      if (!(await this.o.ui.confirmShowCode(origin)))
+        fail("CONFIRM_REFUSED", "pairing was refused in the terminal");
+      const fx = this.o.fixed ?? {};
+      const nb = fx.nb ?? new Uint8Array(randomBytes(32));
+      const keys = sealKeysFromSeed(fx.kemSeed ?? new Uint8Array(randomBytes(32)));
+      const code = fx.code ?? randomCode();
+      const pairingId = fx.pairingId ?? b64u(randomBytes(16));
+      this.pending = {
+        pairingId,
+        origin,
+        np: new Uint8Array(np),
+        nb,
+        pk: keys.mlkemPublicKey,
+        sk: keys.mlkemSecretKey,
+        code,
+        startedAt: this.now(),
+        failures: 0,
+        consumed: false,
+      };
+      this.o.ui.showCode({ code, origin, bridgeId: this.o.bridgeId });
+      return { pairingId, nb, pk: keys.mlkemPublicKey, bridgeId: this.o.bridgeId };
+    } finally {
+      this.starting = false;
+    }
+  }
+
+  async finish(
+    origin: string,
+    req: { pairingId: string; ct: Uint8Array; proofP: Uint8Array },
+  ): Promise<FinishResult> {
+    const p = this.live();
+    // an unknown pairing id is not an attempt on the real pairing: it neither succeeds nor burns its tries
+    if (!p || p.pairingId !== req.pairingId)
+      fail("PAIRING_FAILED", "no such pairing (it may have expired)");
+    const pending = p as Pending;
+    if (pending.consumed) fail("PAIRING_FAILED", "this pairing is already being completed");
+    if (req.ct.length !== 1568 || req.proofP.length !== 32) {
+      return this.wrong(pending, "malformed proof");
+    }
+    if (origin !== pending.origin) return this.wrong(pending, "a different origin answered");
+    const ss = mlkemDecapsulate(pending.sk, req.ct); // implicit rejection: a bad ct gives an unrelated secret, no throw
+    const k0 = pairKey(pending.code, pending.np, pending.nb, pending.pk, pending.origin);
+    const expected = pageProof(k0, req.ct, pending.np, pending.nb);
+    if (!equalCt(expected, req.proofP)) {
+      k0.fill(0);
+      ss.fill(0);
+      return this.wrong(pending, "wrong code");
+    }
+    pending.consumed = true;
+    const sessionKey = sessionKeyOf(k0, ss, req.ct, pending.np, pending.nb);
+    k0.fill(0);
+    ss.fill(0);
+    let accepted = false;
+    try {
+      accepted = await this.o.ui.confirmAccept(pending.origin);
+    } finally {
+      if (this.pending === pending) {
+        pending.sk.fill(0);
+        this.pending = undefined; // single use, accepted or not
+      }
+    }
+    if (!accepted) {
+      sessionKey.fill(0);
+      return fail("CONFIRM_REFUSED", "the pairing was not accepted in the terminal");
+    }
+    const t = this.now();
+    const fx = this.o.fixed ?? {};
+    const reply: PairReply = {
+      sessionId: fx.sessionId ?? b64u(randomBytes(16)),
+      expiresAt: BigInt(Math.floor((t + (this.o.sessionTtlMs ?? 12 * 3_600_000)) / 1000)),
+      network: this.o.network,
+      address: this.o.address(),
+      bridgeId: this.o.bridgeId,
+    };
+    return {
+      reply,
+      proofB: bridgeProof(sessionKey, reply, req.proofP, pending.np, pending.nb),
+      sessionKey,
+    };
+  }
+
+  private wrong(p: Pending, why: string): never {
+    p.failures += 1;
+    if (p.failures >= MAX_PAIRING_FAILURES) this.close(`${MAX_PAIRING_FAILURES} wrong attempts`);
+    return fail("PAIRING_FAILED", `the pairing proof did not verify (${why})`);
+  }
+}

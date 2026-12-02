@@ -1,0 +1,20 @@
+{
+  "note": "SPEC-BRIDGE 4.1. Inputs: Np = 32 x 0x01, Nb = 32 x 0x02, ML-KEM seed = sealKeysFromSeed(32 x 0x03), encaps m = 32 x 0x04, code, origin. Byte fields are base64url.",
+  "origin": "https://app.example",
+  "code": "abandon ability able about above absent absorb abstract",
+  "network": "diana",
+  "address": "qor1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+  "bridgeId": "bridge-1",
+  "sessionId": "session-fixed",
+  "sessionTtlSeconds": 43200,
+  "kemSeed": "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM",
+  "Np": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE",
+  "Nb": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI",
+  "pkSha256": "a375aa4bd5bf6b1766abe5ad13bfad05f1fdcd76e33d09121259811a263f5264",
+  "pairingId": "pairing-fixed",
+  "ct": "Mjw0mQ7szek1b9x6sKCiZFK6P83IvbLp6PavxucEO4gBM4kYNRE82-xumlYvta3E1jg6yZ-a9W92fFxPWx2H5Ax-HBLQ0-gqkolqqn4uYA3S-15aMy79ADnBnvi12ItcbDJlLEHc8Qkzrgy1C0EJjEscBUeuR7W0csACT7jjv99aUhA4TDEBWvJdvbKA_vVFQkXHTM1BgNB536Bu2xZXGXZtCVpP44LjjNMY2PY59e3bfop6FLZx4LAA6IhjI4O698R4lMn0TAqqHPcniaGBqVqK09S7mi4nLWcxvnR6cJAHnfGI0Cj3L4FsqOPcGf6Urwnje3lyciJU8XTV1WZrjijiLloTZgaD9esT0uU-sRUFNGT2XDLl5ZETlIV_6Yr8SbdktTlUrr9o8t35ORcYgM1dBFJUv68MKOBX9PZgvK-X42U7wYP5MkYWPVs1Ld0NLAHNiyMt3-W3fuNGUOwQAa7_Ibd0oYkr-zB_ioclVxIGJndsDpnxDyaC-7p1sBYEKIMzgV-CeX_qQzEB8ouf3jzdLkPTVXvdUsc_XrG9BaNBEMgoHNNptsz0iA9KIvKccrDz0sdgzgxZg5BSdguHpaYAlGaMSeorohLnjdiMp58mlmR-WVGEcxa4WCh02XEJLStKMikwFn3LUZNytpNFZowq-Rb4ilvvVQJfblooJFcv_6vA5tvgO_vPnQurspbtle7YOuccexpW8DNdHljRcB_KUnTVMEqCELUK-_VnBSZZn4mu0CsElkYv72ID5GF_5Rveu1OuSlsNucUwq3tN0coOiRAaY78C1IgzWRERNP52AUrhegRIxwq9UM4rglypScNPt3RX5s-_75R5X2v_8CTpncAhYd8Aop2oGzdvM_EtAxKK7aSBq_GonkLtUkip0WRCc0H2ceWEVbz1wd2HnbP4URmjFm4LHPUXZv-cCa6OvASKLy6D_VX-UHsvjE56Rg0Ybg6-VjZdk0SSbiSOr9jDZfrlSgGiZHsrqrLWoNQvfXc4ssA-Qz2978GM9c_NDrKhFUkkjXC9-oDaAnH1Gb2Y5BaYB2uyk2QNUTpVkNej7kzy3az-AM76dQ0PnzvTPUe64g4YmzIGrA3K83GlUocqQx_qQ1c4nB8xaTDqU79KAUi0j82s8yae9gvG3wdMHhzHf3OHPhZr9Xdq3aM-8xs0-xwxyCEy375fDV5yKno2M8ypgjmkwwQvoXab4ZqPOd8XxRN2btl_BzTfTQFt7OtNDFsUlzf_9zdE1PsIhqvhaUfA_Qmgom6fmwEEsrDpJnS_xxGqMcFnDPmorDh127PBzjogayNJEUHLaW7BKcmv2DYXzc-ohtJ8eoq-DFIqJu56VmwMvwSNjTVtABcDU6cGYoZ6pBMB8qPa_nl9dIu06abf2x006n7KobId8l1cKcISETtmVeQBtDyqxS6S_LX1I5yOaIcY8FEUL0JI017uhkRe_EEu60nOOl87K78d9HOb1KZvq2xGI5jkFlyyCugFU7WqmTYnOyg7u89V10f-h5haoiYisXAY-8Vh6X3lnxusBoayi3CoNM5IZuF2ckr1ioA1ujfYvtPsHWw5iN4n_OEM7SExSfAguNbbrRoYdlzQVWFvWEvx_f5tzBGX402yqMIKKaQ536u0Tey8jKbWPxp1Tn8O-3_WY8nKwHojDdsN2lkuomhL58j9KucO8me-0hK5MFzMSWQPlLF5i4RSF9lInKczj-b67w5luKQ1MBBpJkUqLYw_OlQilmHpV50SYG-y8oO-0XQpacvVEFA2_E4JDSnt89tK4dv1TP5K_10PIVl9FcCK_eS_XmN76mU5nN-uh6SYUgrCjKrpIOSd2KwDBHTM9OyLymtPyhdIIwe1QsRzNV1kmhpT1dmB37KPqvToPbAeBAKxTD-8uwKeFktLnQF_pa5--mumcWmBuhw2hXjp_O0pEpliO60FsoLehSllgY6Tpgrm0AJMgSQR-YwbYyAN1X3eEe5CvEp94uGFQck1TPhrHA_ZXRnGEYStGRzIysatZrnNW-IHRANoBKntXmUOA6xAH5iiZNN0qDWNCP5bDoIktCFbG2J5PFRUBiOSvITad0Z_gnNzivE",
+  "proofP": "97fMwvPTBi-_k0qug4HUuX6PfDiI3-R6azQaIRyeqP4",
+  "sessionKey": "DitQLMRVKHKNaoX1nes-E1GwMUfMhgVQLQC-RlyeRZE",
+  "proofB": "Ukdi13yTKky9al0HLouZgWJ-hgqWL98kQo9H6L0bCBg",
+  "expiresAt": "44200"
+}

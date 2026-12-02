@@ -1,0 +1,453 @@
+import { randomBytes } from "node:crypto";
+import {
+  createServer,
+  type IncomingMessage,
+  type Server,
+  type ServerOptions,
+  type ServerResponse,
+} from "node:http";
+import type { AddressInfo } from "node:net";
+import { SignerError } from "../config.js";
+import type { KeyHandle } from "../keystore/handle.js";
+import { escapeControl, redact } from "../redact.js";
+import { b64u, unb64u } from "./crypto.js";
+import { Pairings, type PairingUi } from "./pairing.js";
+import { type BridgeSession, SessionTable } from "./session.js";
+
+/**
+ * The localhost bridge's HTTP surface (SPEC-BRIDGE §3-§6). Every transport rule is enforced before routing and in the
+ * order of the spec; anything that fails T1-T4 gets a bare refusal and is NOT counted against any session or pairing (so
+ * a hostile website cannot lock the real user out). The bridge adds no new way to sign: handlers use the key handle the
+ * CLI uses, and every key operation needs a terminal confirmation (later routes).
+ */
+export const MAX_BODY_BYTES = 8 * 1024 * 1024;
+export const MAX_HEADER_BYTES = 16 * 1024;
+export const MAX_HEADERS = 100;
+export const BODY_TIMEOUT_MS = 10_000;
+export const GLOBAL_RPS = 20;
+const VERSION = "2.0";
+
+export interface BridgeUi extends PairingUi {
+  /** one line per request: method, path, origin, outcome. Never bodies, tokens or keys. */
+  log(line: string): void;
+}
+
+export interface BridgeOptions {
+  /** 0 picks a free port (tests); the default of the CLI is 41763 */
+  port: number;
+  /** exact origins; https only, or http://localhost:<p> / http://127.0.0.1:<p> when `dev` */
+  origins: string[];
+  dev?: boolean;
+  network: string;
+  profile: string;
+  ui: BridgeUi;
+  /** the unlocked key handle, or undefined while locked */
+  handle: () => KeyHandle | undefined;
+  now?: () => number;
+  /** read timeout for headers and body (default 10 s); tests shorten it */
+  bodyTimeoutMs?: number;
+}
+
+export interface RunningBridge {
+  port: number;
+  bridgeId: string;
+  sessions: SessionTable;
+  pairings: Pairings;
+  close(): Promise<void>;
+}
+
+const STATUS: Record<string, number> = {
+  BAD_REQUEST: 400,
+  UNKNOWN_FIELD: 400,
+  BAD_PARAMS: 400,
+  BAD_TOKEN: 401,
+  TOKEN_ORIGIN: 401,
+  TOKEN_EXPIRED: 401,
+  PAIRING_FAILED: 401,
+  NOT_YOUR_BRIDGE: 401,
+  ORIGIN_NOT_ALLOWED: 403,
+  CONFIRM_REFUSED: 403,
+  CONFIRM_TIMEOUT: 403,
+  LOCKED: 409,
+  PAIRING_PENDING: 409,
+  TOO_MANY_SESSIONS: 409,
+  NETWORK_MISMATCH: 409,
+  NOT_FOUND: 404,
+  METHOD_NOT_ALLOWED: 405,
+  TOO_LARGE: 413,
+  BAD_HOST: 421,
+  RATE_LIMITED: 429,
+  NETWORK_UNAVAILABLE: 502,
+};
+
+/** The page-visible error: the CLI's redaction and terminal escaping applied, internal failures reduced to an id. */
+function errorBody(err: unknown): {
+  status: number;
+  body: { ok: false; error: { code: string; message: string } };
+} {
+  if (err instanceof SignerError && STATUS[err.code] !== undefined) {
+    return {
+      status: STATUS[err.code] as number,
+      body: { ok: false, error: { code: err.code, message: escapeControl(redact(err.message)) } },
+    };
+  }
+  const id = b64u(randomBytes(6));
+  return {
+    status: 500,
+    body: {
+      ok: false,
+      error: { code: "INTERNAL_ERROR", message: `internal error (request ${id})` },
+    },
+  };
+}
+
+/** Strict request bodies: a JSON object, and no field the route does not name (T8). */
+export function parseObject(
+  bytes: Uint8Array,
+  allowed: readonly string[],
+): Record<string, unknown> {
+  let v: unknown;
+  try {
+    v = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes) || "{}");
+  } catch {
+    throw new SignerError("BAD_REQUEST", "the body is not JSON");
+  }
+  if (v === null || typeof v !== "object" || Array.isArray(v)) {
+    throw new SignerError("BAD_REQUEST", "the body must be a JSON object");
+  }
+  for (const k of Object.keys(v)) {
+    if (!allowed.includes(k))
+      throw new SignerError("UNKNOWN_FIELD", `unknown field ${JSON.stringify(k).slice(0, 40)}`);
+  }
+  return v as Record<string, unknown>;
+}
+
+function checkOrigins(origins: string[], dev: boolean): void {
+  if (origins.length === 0)
+    throw new SignerError("INVALID_ARGUMENT", "at least one --origin is required");
+  for (const o of origins) {
+    let u: URL;
+    try {
+      u = new URL(o);
+    } catch {
+      throw new SignerError("INVALID_ARGUMENT", `origin ${JSON.stringify(o)} is not a URL`);
+    }
+    const exact = `${u.protocol}//${u.host}`;
+    // a host is letters, digits, dots and hyphens (and a port): no wildcard can be written as an origin
+    if (!/^[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:\d{1,5})?$/.test(u.host)) {
+      throw new SignerError(
+        "INVALID_ARGUMENT",
+        `origin ${o} must name one exact host: no wildcards`,
+      );
+    }
+    const loopbackDev =
+      dev && u.protocol === "http:" && (u.hostname === "localhost" || u.hostname === "127.0.0.1");
+    if (o !== exact || (u.protocol !== "https:" && !loopbackDev)) {
+      throw new SignerError(
+        "INVALID_ARGUMENT",
+        `origin ${o} must be an exact https:// origin (http://localhost or 127.0.0.1 only with --dev), with no path, wildcard or trailing slash`,
+      );
+    }
+  }
+}
+
+export async function startBridge(o: BridgeOptions): Promise<RunningBridge> {
+  checkOrigins(o.origins, o.dev ?? false);
+  const now = o.now ?? Date.now;
+  const origins = new Set(o.origins);
+  const bridgeId = b64u(randomBytes(4));
+  const sessions = new SessionTable(now);
+  let boundPort = 0;
+  const pairings = new Pairings({
+    bridgeId,
+    network: o.network,
+    address: () => {
+      const h = o.handle();
+      if (!h) throw new SignerError("LOCKED", "the bridge is locked");
+      return h.address;
+    },
+    ui: o.ui,
+    now,
+  });
+  const recent: number[] = [];
+
+  const server: Server = createServer(
+    // the default checks request timeouts only every 30 s
+    { maxHeaderSize: MAX_HEADER_BYTES, connectionsCheckingInterval: 250 } as ServerOptions,
+    (req, res) => {
+      void handle(req, res).catch((err) => {
+        const e = errorBody(err);
+        if (!res.headersSent) send(res, e.status, e.body, {});
+        o.ui.log(`${req.method} ${req.url} -> 500 (internal)`);
+      });
+    },
+  );
+  server.maxHeadersCount = MAX_HEADERS + 1; // one more than allowed, so "too many" is detectable instead of silently trimmed
+  server.headersTimeout = o.bodyTimeoutMs ?? BODY_TIMEOUT_MS;
+  server.requestTimeout = o.bodyTimeoutMs ?? BODY_TIMEOUT_MS;
+  server.keepAliveTimeout = 5_000;
+
+  function send(
+    res: ServerResponse,
+    status: number,
+    body: unknown,
+    headers: Record<string, string>,
+  ): Uint8Array {
+    const bytes = new TextEncoder().encode(JSON.stringify(body));
+    res.writeHead(status, {
+      "content-type": "application/json",
+      "content-length": String(bytes.length),
+      "cache-control": "no-store",
+      ...headers,
+    });
+    res.end(bytes);
+    return bytes;
+  }
+
+  const bare = (res: ServerResponse, status: number): void => {
+    res.writeHead(status, { "cache-control": "no-store", "content-length": "0" });
+    res.end();
+  };
+
+  async function readBody(req: IncomingMessage): Promise<Uint8Array> {
+    const declared = req.headers["content-length"];
+    if (declared !== undefined && Number(declared) > MAX_BODY_BYTES) {
+      throw new SignerError("TOO_LARGE", "the request body is above 8 MiB");
+    }
+    const chunks: Buffer[] = [];
+    let total = 0;
+    // an explicit deadline for the whole body: a client that trickles one byte at a time cannot hold the connection
+    const timer = setTimeout(() => req.destroy(), o.bodyTimeoutMs ?? BODY_TIMEOUT_MS);
+    try {
+      for await (const c of req) {
+        total += (c as Buffer).length;
+        if (total > MAX_BODY_BYTES)
+          throw new SignerError("TOO_LARGE", "the request body is above 8 MiB");
+        chunks.push(c as Buffer);
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+    return new Uint8Array(Buffer.concat(chunks));
+  }
+
+  async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const method = req.method ?? "";
+    const url = req.url ?? "";
+    const path = url.split("?")[0] ?? "";
+    // T2: only the literal loopback host and the bound port: DNS rebinding and `localhost` are refused, bare
+    if (req.headers.host !== `127.0.0.1:${boundPort}`) return bare(res, 421);
+    if (req.rawHeaders.length / 2 > MAX_HEADERS) return bare(res, 431);
+    // T4: the origin must be one of ours, exactly; no Origin at all is a non-browser caller. Bare refusal, nothing echoed.
+    const origin = req.headers.origin;
+    if (typeof origin !== "string" || !origins.has(origin)) return bare(res, 403);
+    const t = now();
+    while (recent.length > 0 && t - (recent[0] as number) > 1000) recent.shift();
+    if (recent.length >= GLOBAL_RPS) return bare(res, 429);
+    recent.push(t);
+
+    const cors = {
+      "access-control-allow-origin": origin,
+      vary: "Origin",
+      "access-control-expose-headers": "X-Liro-Rmac",
+    };
+    // T5: the preflight, including Chrome's Local Network Access question
+    if (method === "OPTIONS") {
+      res.writeHead(204, {
+        ...cors,
+        "access-control-allow-methods": "GET, POST",
+        "access-control-allow-headers":
+          "Content-Type, X-Liro-Bridge, X-Liro-Session, X-Liro-Seq, X-Liro-Mac",
+        "access-control-max-age": "60",
+        "access-control-allow-private-network": "true",
+        "cache-control": "no-store",
+      });
+      return void res.end();
+    }
+    let authed: { session: BridgeSession; reqMac: Uint8Array } | undefined;
+    const fail = (err: unknown, line: string): void => {
+      const e = errorBody(err);
+      const extra: Record<string, string> = { ...cors };
+      // an error after authentication is MAC'd too: the page rejects any answer without a valid Rmac
+      if (authed && sessions.list().includes(authed.session)) {
+        const bytes = new TextEncoder().encode(JSON.stringify(e.body));
+        extra["x-liro-rmac"] = b64u(
+          sessions.respondMac(authed.session, authed.reqMac, e.status, bytes),
+        );
+      }
+      send(res, e.status, e.body, extra);
+      o.ui.log(`${method} ${path} ${origin} -> ${e.status} ${e.body.error.code}${line}`);
+    };
+    // T3: the custom header forces a CORS preflight and a simple form POST cannot carry it
+    if (req.headers["x-liro-bridge"] !== "2")
+      return fail(new SignerError("BAD_REQUEST", "missing X-Liro-Bridge: 2"), "");
+    if (method !== "GET" && method !== "POST")
+      return fail(new SignerError("METHOD_NOT_ALLOWED", "GET or POST only"), "");
+    if (
+      method === "POST" &&
+      !/^application\/json(;\s*charset=utf-8)?$/i.test(req.headers["content-type"] ?? "")
+    ) {
+      return fail(new SignerError("BAD_REQUEST", "Content-Type must be application/json"), "");
+    }
+    if (url.includes("?") || url.includes("#"))
+      return fail(new SignerError("BAD_REQUEST", "no query strings"), "");
+
+    let bodyBytes: Uint8Array;
+    try {
+      bodyBytes = await readBody(req);
+    } catch (err) {
+      return fail(err, "");
+    }
+
+    const answer = (
+      status: number,
+      body: unknown,
+      macOf?: (bytes: Uint8Array) => Uint8Array,
+    ): void => {
+      const bytes = new TextEncoder().encode(JSON.stringify(body));
+      const extra: Record<string, string> = { ...cors };
+      if (macOf) extra["x-liro-rmac"] = b64u(macOf(bytes));
+      send(res, status, body, extra);
+      o.ui.log(`${method} ${path} ${origin} -> ${status}`);
+    };
+    const ok = (result: unknown) => ({ ok: true, network: o.network, result });
+
+    try {
+      if (method === "GET" && path === "/v2/status") {
+        // no account information while unpaired
+        return answer(
+          200,
+          ok({
+            version: VERSION,
+            network: o.network,
+            profile: o.profile,
+            locked: !o.handle(),
+            paired: sessions.size > 0,
+            bridgeId,
+          }),
+        );
+      }
+      if (method === "POST" && path === "/v2/pair/start") {
+        if (!o.handle())
+          throw new SignerError("LOCKED", "the bridge is locked: unlock it in the terminal first");
+        const b = parseObject(bodyBytes, ["Np"]);
+        const r = await pairings.start(origin, unb64u(b.Np, 32));
+        return answer(
+          200,
+          ok({ pairingId: r.pairingId, Nb: b64u(r.nb), pk: b64u(r.pk), bridgeId: r.bridgeId }),
+        );
+      }
+      if (method === "POST" && path === "/v2/pair/finish") {
+        if (!o.handle()) throw new SignerError("LOCKED", "the bridge is locked");
+        if (!sessions.canAdd())
+          throw new SignerError(
+            "TOO_MANY_SESSIONS",
+            "four sessions are open: end one in the terminal first",
+          );
+        const b = parseObject(bodyBytes, ["pairingId", "ct", "proofP"]);
+        if (typeof b.pairingId !== "string" || b.pairingId.length > 64)
+          throw new SignerError("BAD_REQUEST", "pairingId");
+        const f = await pairings.finish(origin, {
+          pairingId: b.pairingId,
+          ct: unb64u(b.ct, 1568),
+          proofP: unb64u(b.proofP, 32),
+        });
+        sessions.add(f.reply.sessionId, f.sessionKey, origin, Number(f.reply.expiresAt) * 1000);
+        return answer(
+          200,
+          ok({
+            sessionId: f.reply.sessionId,
+            expiresAt: f.reply.expiresAt.toString(),
+            network: f.reply.network,
+            address: f.reply.address,
+            bridgeId: f.reply.bridgeId,
+            proofB: b64u(f.proofB),
+          }),
+        );
+      }
+
+      // everything else needs a session: the MAC is the credential
+      const hdr = (n: string): string | undefined => {
+        const v = req.headers[n];
+        return typeof v === "string" ? v : undefined;
+      };
+      let macBytes: Uint8Array | undefined;
+      try {
+        const m = hdr("x-liro-mac");
+        macBytes = m === undefined ? undefined : unb64u(m, 32);
+      } catch {
+        macBytes = undefined;
+      }
+      const auth = sessions.authenticate(hdr("x-liro-session"), hdr("x-liro-seq"), macBytes, {
+        method,
+        path,
+        body: bodyBytes,
+        origin,
+      });
+      const { session, reqMac } = auth;
+      authed = auth;
+      const mac = (status: number) => (bytes: Uint8Array) =>
+        sessions.respondMac(session, reqMac, status, bytes);
+      const handleNow = o.handle();
+      if (!handleNow) throw new SignerError("LOCKED", "the bridge is locked");
+      if (method === "POST" && path === "/v2/session/end") {
+        parseObject(bodyBytes, []);
+        const body = ok({ ended: true });
+        const bytes = new TextEncoder().encode(JSON.stringify(body));
+        const rmac = b64u(sessions.respondMac(session, reqMac, 200, bytes)); // computed BEFORE the key is wiped
+        sessions.end(session.id);
+        send(res, 200, body, { ...cors, "x-liro-rmac": rmac });
+        o.ui.log(`${method} ${path} ${origin} -> 200`);
+        return;
+      }
+      if (method === "POST" && path === "/v2/identity") {
+        parseObject(bodyBytes, []);
+        const gens = handleNow.generations();
+        return answer(
+          200,
+          ok({
+            address: handleNow.address,
+            evmAddress: handleNow.evmAddress,
+            mldsaKeyFingerprint: handleNow.mldsaFingerprint(),
+            kemKeyId: gens.seal.find((g) => g.status === "active")?.kemKeyId ?? null,
+          }),
+          mac(200),
+        );
+      }
+      throw new SignerError("NOT_FOUND", "no such endpoint");
+    } catch (err) {
+      return fail(err, "");
+    }
+  }
+
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", (err: NodeJS.ErrnoException) => {
+      reject(
+        err.code === "EADDRINUSE"
+          ? new SignerError(
+              "PORT_TAKEN",
+              `another process holds port ${o.port}; do not pair. There is no fallback port.`,
+            )
+          : err,
+      );
+    });
+    // T1: loopback only, never 0.0.0.0 or ::
+    server.listen({ port: o.port, host: "127.0.0.1", exclusive: true }, () => {
+      boundPort = (server.address() as AddressInfo).port;
+      resolve();
+    });
+  });
+
+  return {
+    port: boundPort,
+    bridgeId,
+    sessions,
+    pairings,
+    close: () =>
+      new Promise<void>((resolve) => {
+        sessions.endAll();
+        server.close(() => resolve());
+        server.closeAllConnections();
+      }),
+  };
+}
