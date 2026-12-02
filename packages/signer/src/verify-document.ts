@@ -243,8 +243,8 @@ function lightFailure(err: unknown): Error {
 const SOURCE_TEXT: Record<string, string> = {
   proven: "proven against block headers",
   gateway: "from the gateway (not proven)",
-  unverifiable:
-    "unverifiable: too old for the light client (the certificate's claim is not confirmed by the chain)",
+  // the verifier's own sentence, so the report and the check say the same thing
+  unverifiable: `unverifiable: ${v2.KEY_CHANGE_UNVERIFIABLE}`,
   "not-checked": "not checked",
 };
 
