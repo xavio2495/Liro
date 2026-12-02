@@ -1,10 +1,17 @@
 // Sealing and opening a whole document (SPEC-ENVELOPE-V2): assemble the bundle, the body, the member tree, the entries
 // (real and dummy), the links, the roster and the signed manifest into an envelope; and open one as a member or as a link
 // holder. The order of derivation has no cycle: leaves need only commitments; the root gives docCtx; docCtx gives the wraps.
+import { sha3_256 } from "@noble/hashes/sha3.js";
 import type { SealKeyPair, SealRecipient } from "@qorechain/qoreseal";
 import { qorToEvmAddress } from "../encoding.js";
 import { openBody, sealBody } from "./body.js";
-import { type BundleInput, decodeBundle, encodeBundle } from "./bundle.js";
+import {
+  type BundleInput,
+  decodeBundle,
+  encodeBundle,
+  planBundle,
+  sha3OfStream,
+} from "./bundle.js";
 import { concat, equalCt, fromHex, wipe } from "./bytes.js";
 import {
   dummyEntry,
@@ -51,6 +58,7 @@ import {
   sealRoster,
 } from "./roster.js";
 import { rosterKeyCommit as rkCommit } from "./schedule.js";
+import { sealBodyStreaming } from "./streamSeal.js";
 
 const rnd = (n: number) => crypto.getRandomValues(new Uint8Array(n));
 /** The 20 bytes of an account, derived from its `qor1` address (the same 20 bytes the contract sees); never supplied separately. */
@@ -124,7 +132,118 @@ const bucketFor = (n: number): number => {
   return b;
 };
 
+/** What sealing a body produced, whether it was held in memory or written out chunk by chunk. */
+interface BodyOut {
+  chunkCount: number;
+  sizePadded: number;
+  root: Uint8Array;
+  indexHash: Uint8Array;
+  bodyCommit: Uint8Array;
+  /** Empty when the chunks went to a sink. */
+  chunks: Uint8Array[];
+}
+type BodyMaker = (dek: Uint8Array, bodyCtx: Uint8Array, salt16: Uint8Array) => Promise<BodyOut>;
+
 export async function sealDocumentV2(i: SealDocumentV2Input): Promise<SealedDocumentV2> {
+  return sealCore(i, async (dek, ctx, salt16) => {
+    const { plaintext } = encodeBundle(i.bundle);
+    const b = await sealBody({
+      dek,
+      bodyCtx: ctx,
+      salt16,
+      plaintext,
+      ...(i.chunkSize !== undefined ? { chunkSize: i.chunkSize } : {}),
+    });
+    return {
+      chunkCount: b.chunks.length,
+      sizePadded: b.chunks.reduce((n, c) => n + c.length, 0),
+      root: b.root,
+      indexHash: b.indexHash,
+      bodyCommit: b.bodyCommit,
+      chunks: b.chunks,
+    };
+  });
+}
+
+/** A file that is read when it is needed, not held: `stream()` is called once to hash it and once to seal it. */
+export interface StreamFile {
+  name: string;
+  mime: string;
+  mtime: bigint;
+  size: bigint;
+  stream: () => AsyncIterable<Uint8Array>;
+}
+export interface StreamBundle {
+  title: string;
+  message: string;
+  files: StreamFile[];
+}
+export interface SealDocumentStreamingInput extends Omit<SealDocumentV2Input, "bundle"> {
+  bundle: StreamBundle;
+  /** Receives each ciphertext chunk of the body in order (write it to disk, upload it). A throw stops the seal. */
+  onBodyChunk: (ciphertext: Uint8Array, index: number) => void | Promise<void>;
+}
+
+/**
+ * Seals a document whose files are not in memory: each file is hashed (for the bundle header), then read again while the body
+ * is encrypted one chunk at a time. Memory is a few chunks whatever the size. The returned document has no `bodyChunks`: they
+ * went to `onBodyChunk`. A file that changes between the two reads is refused.
+ */
+export async function sealDocumentV2Streaming(
+  i: SealDocumentStreamingInput,
+): Promise<SealedDocumentV2> {
+  return sealCore(i, async (dek, ctx, salt16) => {
+    const sha3s: Uint8Array[] = [];
+    for (const f of i.bundle.files) sha3s.push(await sha3OfStream(f.stream()));
+    const plan = planBundle({
+      title: i.bundle.title,
+      message: i.bundle.message,
+      files: i.bundle.files.map((f, k) => ({
+        name: f.name,
+        mime: f.mime,
+        mtime: f.mtime,
+        size: f.size,
+        sha3: sha3s[k] as Uint8Array,
+      })),
+    });
+    async function* all() {
+      for (let k = 0; k < i.bundle.files.length; k++) {
+        const f = i.bundle.files[k] as StreamFile;
+        const h = sha3_256.create();
+        for await (const piece of f.stream()) {
+          h.update(piece);
+          yield piece;
+        }
+        if (!equalCt(h.digest(), sha3s[k] as Uint8Array))
+          throw new V2Error("MALFORMED", "a file changed while it was being sealed");
+      }
+    }
+    const r = await sealBodyStreaming({
+      dek,
+      bodyCtx: ctx,
+      salt16,
+      prefix: plan.prefix,
+      files: all(),
+      dataLength: Number(i.bundle.files.reduce((n, f) => n + f.size, 0n)),
+      paddedLength: plan.paddedLength,
+      onChunk: i.onBodyChunk,
+      ...(i.chunkSize !== undefined ? { chunkSize: i.chunkSize } : {}),
+    });
+    return {
+      chunkCount: r.chunkCount,
+      sizePadded: r.sizePadded,
+      root: r.root,
+      indexHash: r.indexHash,
+      bodyCommit: r.bodyCommit,
+      chunks: [],
+    };
+  });
+}
+
+async function sealCore(
+  i: Omit<SealDocumentV2Input, "bundle">,
+  makeBody: BodyMaker,
+): Promise<SealedDocumentV2> {
   // refuse an oversized request before validating each item
   if (i.recipients.length > 1024)
     throw new V2Error("TOO_LARGE", "too many recipients for one document");
@@ -136,14 +255,7 @@ export async function sealDocumentV2(i: SealDocumentV2Input): Promise<SealedDocu
   const contentId = rnd(16);
   const sHash = signerHash(i.signer.ref);
   const ctx = makeBodyCtx({ ...i.ctx, docNonce, contentId, bodyAuthor: sHash });
-  const { plaintext } = encodeBundle(i.bundle);
-  const body = await sealBody({
-    dek,
-    bodyCtx: ctx,
-    salt16: bodySalt,
-    plaintext,
-    ...(i.chunkSize !== undefined ? { chunkSize: i.chunkSize } : {}),
-  });
+  const body = await makeBody(dek, ctx, bodySalt);
 
   // leaves: members, link commitments, dummies
   const recs = i.recipients.map((r) => {
@@ -315,8 +427,8 @@ export async function sealDocumentV2(i: SealDocumentV2Input): Promise<SealedDocu
       bodyAuthor: sHash,
       salt: bodySalt,
       chunkSize: i.chunkSize ?? CHUNK_SIZE,
-      chunkCount: body.chunks.length,
-      sizePadded: BigInt(body.chunks.reduce((n, c) => n + c.length, 0)),
+      chunkCount: body.chunkCount,
+      sizePadded: BigInt(body.sizePadded),
       root: body.root,
       indexHash: body.indexHash,
       uris: i.bodyUris,

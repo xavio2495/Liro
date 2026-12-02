@@ -17,8 +17,12 @@ export {
   openDocumentViaLink,
   type Recipient,
   type RoomContext,
+  type SealDocumentStreamingInput,
   type SealedDocumentV2,
+  type StreamBundle,
+  type StreamFile,
   sealDocumentV2,
+  sealDocumentV2Streaming,
 } from "./document.js";
 export {
   decodeEntryPlaintext,
