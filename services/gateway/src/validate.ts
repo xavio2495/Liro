@@ -8,6 +8,7 @@ import type {
   InitUploadRequest,
   PartsRequest,
   PatchRequest,
+  ReceiptBundle,
   RegisterDocRequest,
   TokenRequest,
 } from "./api.js";
@@ -134,7 +135,7 @@ export function parseComplete(body: unknown): CompleteRequest {
 }
 
 export function parseToken(body: unknown): TokenRequest {
-  const o = rec(body, "request", ["kind", "token", "session", "proof", "receipt"]);
+  const o = rec(body, "request", ["kind", "token", "session", "proof", "receiptBundle"]);
   if (typeof o.token !== "string" || o.token.length > 128) return bad("token is invalid");
   const out: TokenRequest = { kind: oneOf(o.kind, "kind", KINDS), token: o.token };
   if (o.session !== undefined) {
@@ -142,9 +143,24 @@ export function parseToken(body: unknown): TokenRequest {
     out.session = o.session as string;
   }
   if (o.proof !== undefined) out.proof = o.proof;
-  if (o.receipt !== undefined) {
-    if (typeof o.receipt !== "string" || o.receipt.length > 16_384) bad("receipt is invalid");
-    out.receipt = o.receipt as string;
+  if (o.receiptBundle !== undefined) {
+    const b = rec(o.receiptBundle, "receiptBundle", ["receipt", "card", "list", "rotations"]);
+    const b64 = (v: unknown, what: string, max: number): string => {
+      if (typeof v !== "string" || v.length === 0 || v.length > max || !/^[A-Za-z0-9_-]+$/.test(v))
+        return bad(`receiptBundle.${what} is invalid`);
+      return v;
+    };
+    const bundle: ReceiptBundle = {
+      receipt: b64(b.receipt, "receipt", 12_000),
+      card: b64(b.card, "card", 24_000),
+      list: b64(b.list, "list", 90_000),
+    };
+    if (b.rotations !== undefined) {
+      if (!Array.isArray(b.rotations) || b.rotations.length > 4)
+        return bad("receiptBundle.rotations is a list of at most 4");
+      bundle.rotations = b.rotations.map((r, i) => b64(r, `rotations[${i}]`, 24_000));
+    }
+    out.receiptBundle = bundle;
   }
   return out;
 }

@@ -43,6 +43,10 @@ export interface Config {
   /** The V2 contract the gateway reads (anchors, roles, revocations). Without it registrations never anchor. */
   /** `chain`: a token also needs a proof the chain agrees with (member in the current version, not revoked, room live). */
   accessPolicy: "verifier" | "chain";
+  /** The chain's REST endpoint: the account keys and key rotations that decide whether a receipt is believed. */
+  chainRest: string | null;
+  /** Where verified receipts go to be batched (the sponsor's /v1/receipts), and how often the queue is sent. */
+  receiptForward: { url: string; intervalSeconds: number } | null;
   chain: {
     rpcUrls: string[];
     roomsAddress: string;
@@ -208,6 +212,31 @@ export function parseConfig(env: Env): Config {
   const policyRaw = read(env, "ACCESS_POLICY") ?? (chain ? "chain" : "verifier");
   if (policyRaw !== "verifier" && policyRaw !== "chain")
     throw new ConfigError('ACCESS_POLICY must be "verifier" or "chain"');
+  const chainRestRaw = read(env, "QORE_REST") ?? null;
+  if (chainRestRaw) {
+    let u: URL;
+    try {
+      u = new URL(chainRestRaw);
+    } catch {
+      throw new ConfigError("QORE_REST is not a URL");
+    }
+    if (u.protocol !== "https:" && !(profile === "dev" && u.protocol === "http:"))
+      throw new ConfigError("QORE_REST must be https (http only in the dev profile)");
+    if (u.username || u.password) throw new ConfigError("QORE_REST must not carry credentials");
+  }
+  const forwardRaw = read(env, "RECEIPT_FORWARD_URL");
+  if (forwardRaw) {
+    let u: URL;
+    try {
+      u = new URL(forwardRaw);
+    } catch {
+      throw new ConfigError("RECEIPT_FORWARD_URL is not a URL");
+    }
+    if (u.protocol !== "https:" && !(profile === "dev" && u.protocol === "http:"))
+      throw new ConfigError("RECEIPT_FORWARD_URL must be https (http only in the dev profile)");
+    if (u.username || u.password)
+      throw new ConfigError("RECEIPT_FORWARD_URL must not carry credentials");
+  }
   if (policyRaw === "chain" && !chain)
     throw new ConfigError("ACCESS_POLICY=chain needs the chain: CHAIN_RPC_URLS and ROOMS_ADDRESS");
   if (policyRaw === "verifier" && profile === "production" && chain)
@@ -272,6 +301,10 @@ export function parseConfig(env: Env): Config {
     relayWebhook,
     gatewayId: gatewayIdOf(env),
     accessPolicy: policyRaw,
+    chainRest: chainRestRaw,
+    receiptForward: forwardRaw
+      ? { url: forwardRaw, intervalSeconds: int(env, "RECEIPT_FORWARD_INTERVAL", 120, 10, 3600) }
+      : null,
     chain,
     dataDir: read(env, "DATA_DIR") ?? "./data",
     storage,

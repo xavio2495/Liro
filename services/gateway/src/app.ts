@@ -28,6 +28,8 @@ import {
 } from "./validate.js";
 
 const MAX_JSON_BYTES = 64 * 1024;
+/** The token request may carry a receipt bundle (a receipt, a device card, a device list and rotation certificates). */
+const MAX_TOKEN_BYTES = 192 * 1024;
 
 type FsHandler = { handleRequest(req: Request): Promise<Response> };
 const hasFsHandler = (s: BlobStorage): s is BlobStorage & FsHandler =>
@@ -43,13 +45,13 @@ export function storageOrigins(cfg: Config): string[] {
   return [...out];
 }
 
-async function readJson(c: Context): Promise<unknown> {
+async function readJson(c: Context, max = MAX_JSON_BYTES): Promise<unknown> {
   // A cross-origin page can send text/plain without a preflight; only application/json (which needs one) is accepted.
   if (!/^application\/json\s*(;.*)?$/i.test(c.req.header("content-type") ?? "")) {
     throw new ApiError("UNSUPPORTED_MEDIA_TYPE", "Content-Type must be application/json");
   }
   const declared = c.req.header("content-length");
-  if (declared !== undefined && Number(declared) > MAX_JSON_BYTES)
+  if (declared !== undefined && Number(declared) > max)
     throw new ApiError("TOO_LARGE", "request body is too large");
   const body = c.req.raw.body;
   if (!body) throw new ApiError("BAD_REQUEST", "a JSON body is required");
@@ -60,7 +62,7 @@ async function readJson(c: Context): Promise<unknown> {
     const { done, value } = await reader.read();
     if (done) break;
     total += value.length;
-    if (total > MAX_JSON_BYTES) {
+    if (total > max) {
       await reader.cancel();
       throw new ApiError("TOO_LARGE", "request body is too large");
     }
@@ -225,7 +227,12 @@ export function createApp(d: AppDeps): Hono {
   // ---- blobs ----
   app.post("/v1/blobs/:blobId/token", async (c) => {
     throttle(c);
-    return c.json(await service.mintToken(c.req.param("blobId"), parseToken(await readJson(c))));
+    return c.json(
+      await service.mintToken(
+        c.req.param("blobId"),
+        parseToken(await readJson(c, MAX_TOKEN_BYTES)),
+      ),
+    );
   });
   app.get("/v1/blobs/:blobId/meta", async (c) => {
     throttle(c);

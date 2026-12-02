@@ -1,5 +1,6 @@
 // Wires config, store, storage, service and app. Used by main.ts and by tests.
 import { join } from "node:path";
+import { restAccountKey, restRotationTime } from "@liro/receipt-check";
 import { type Clock, Metrics, systemClock } from "@liro/service-kit";
 import { AbuseGuard } from "./abuse.js";
 import { createApp } from "./app.js";
@@ -11,6 +12,8 @@ import { envelopeManifestHash, envelopeSizePolicy } from "./envelope-policy.js";
 import { describeGatewayMetrics } from "./gateway-metrics.js";
 import { deliverOutbox } from "./outbox.js";
 import type { AccessPolicy, RoomPolicy } from "./policy.js";
+import { ReceiptForwarder } from "./receipt-forwarder.js";
+import { ReceiptGate } from "./receipt-gate.js";
 import { GatewayService, type Log } from "./service.js";
 import { FsStorage, loadOrCreateFsKey } from "./storage/fs.js";
 import { S3Storage } from "./storage/s3.js";
@@ -53,6 +56,23 @@ export function createGateway(config: Config, o: GatewayOverrides = {}) {
   describeGatewayMetrics(metrics);
   const guard = new AbuseGuard(config.abuse, store, clock, o.log);
   const chain = o.chain ?? new StubChainReader();
+  // receipts: checked here before a download is minted (needs the chain's REST API for account keys and rotations), then
+  // passed on to the sponsor to be batched
+  const receipts = config.chainRest
+    ? new ReceiptGate({
+        accountKey: restAccountKey(config.chainRest, o.fetch),
+        rotationTime: restRotationTime(config.chainRest, o.fetch),
+        clock,
+      })
+    : undefined;
+  const receiptForwarder = config.receiptForward
+    ? new ReceiptForwarder({
+        url: config.receiptForward.url,
+        fetchImpl: o.fetch,
+        clock,
+        log: o.log,
+      })
+    : undefined;
   const service = new GatewayService({
     store,
     storage,
@@ -61,7 +81,14 @@ export function createGateway(config: Config, o: GatewayOverrides = {}) {
     policy:
       o.policy ??
       (config.accessPolicy === "chain"
-        ? new ChainGatedPolicy({ store, storage, chain, clock })
+        ? new ChainGatedPolicy({
+            store,
+            storage,
+            chain,
+            clock,
+            receipts,
+            forwarder: receiptForwarder,
+          })
         : undefined),
     roomPolicy: o.roomPolicy,
     guard,
@@ -122,5 +149,17 @@ export function createGateway(config: Config, o: GatewayOverrides = {}) {
       delivering = false;
     }
   };
-  return { app, service, docs, store, storage, clock, chain, sweepAll, deliver, metrics };
+  return {
+    app,
+    service,
+    docs,
+    store,
+    storage,
+    clock,
+    chain,
+    sweepAll,
+    deliver,
+    metrics,
+    receiptForwarder,
+  };
 }

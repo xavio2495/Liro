@@ -126,7 +126,18 @@ export interface TokenRequest {
   /** The session id from an earlier mint; re-signs inside a session are free. */
   session?: string;
   proof?: unknown;
-  receipt?: string;
+  /** In a room that requires receipts: the reader's signed receipt and what proves it (all base64url). */
+  receiptBundle?: ReceiptBundle;
+}
+export interface ReceiptBundle {
+  /** The signed access receipt. */
+  receipt: string;
+  /** The device card the receipt names. */
+  card: string;
+  /** The account's signed device list that names the card. */
+  list: string;
+  /** Rotation certificates of the account, when it has rotated since the card was signed. */
+  rotations?: string[];
 }
 export interface TokenResponse {
   url: PresignedRequest;

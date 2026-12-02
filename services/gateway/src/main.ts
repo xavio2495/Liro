@@ -75,6 +75,15 @@ const timer = setInterval(
   60_000 + Math.floor(Math.random() * 5_000),
 );
 
+const forwardTimer = gw.receiptForwarder
+  ? setInterval(
+      () => {
+        gw.receiptForwarder?.flush().catch(() => log("receipt_forward_error"));
+      },
+      (config.receiptForward?.intervalSeconds ?? 120) * 1000,
+    )
+  : undefined;
+
 const outboxTimer = setInterval(() => {
   gw.deliver().catch(() => log("outbox_error"));
 }, 10_000);
@@ -101,6 +110,7 @@ const metricsServer = serve(
 function shutdown(): void {
   clearInterval(timer);
   clearInterval(outboxTimer);
+  if (forwardTimer) clearInterval(forwardTimer);
   metricsServer.close();
   server.close(() => {
     gw.store.close();

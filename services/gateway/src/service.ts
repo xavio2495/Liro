@@ -541,7 +541,7 @@ export class GatewayService {
       blob,
       kind: req.kind,
       proof: req.proof,
-      receipt: req.receipt,
+      receiptBundle: req.receiptBundle,
       token: new Uint8Array(Buffer.from(req.token, "base64url")),
     });
 

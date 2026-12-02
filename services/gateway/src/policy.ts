@@ -1,4 +1,4 @@
-import type { VerifierKind } from "./api.js";
+import type { ReceiptBundle, VerifierKind } from "./api.js";
 import type { BlobRow } from "./store.js";
 
 /** Decides whether a valid fetch token may mint a download right now. Throws ApiError to refuse. */
@@ -7,7 +7,7 @@ export interface AccessPolicy {
     blob: BlobRow;
     kind: VerifierKind;
     proof?: unknown;
-    receipt?: string;
+    receiptBundle?: ReceiptBundle;
     /** The 32-byte fetch token the request presented (already matched to a registered verifier). */
     token?: Uint8Array;
   }): Promise<void>;

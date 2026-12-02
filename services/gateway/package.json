@@ -37,5 +37,8 @@
     "aws4fetch": "1.0.20",
     "hono": "4.13.23",
     "viem": "2.58.8"
+  },
+  "devDependencies": {
+    "@qorechain/pqc": "0.2.3"
   }
 }

@@ -156,6 +156,10 @@ importers:
       viem:
         specifier: 2.58.8
         version: 2.58.8(typescript@6.0.3)
+    devDependencies:
+      '@qorechain/pqc':
+        specifier: 0.2.3
+        version: 0.2.3
 
   services/gateway-client:
     dependencies:

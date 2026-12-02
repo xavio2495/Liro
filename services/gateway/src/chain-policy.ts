@@ -9,11 +9,20 @@
 // Any chain read that fails refuses the request (503): never a mint on a guess. The leaf is the only thing a requester
 // discloses, and it is a salted commitment: the gateway cannot tell members apart by it. The leaf's own expiry is hidden in
 // that commitment, so it is enforced by clients and the contract's attestAccess, not here (stated, not papered over).
-import { v2 } from "@liro/envelope";
-import { decodeEnvelopeV2, decodeManifest, manifestHashOfBytes } from "@liro/envelope/pure";
+import {
+  decodeEnvelopeV2,
+  decodeManifest,
+  LEAF_KIND,
+  leafHash,
+  linkCommit,
+  manifestHashOfBytes,
+} from "@liro/envelope/pure";
 import { ApiError, type Clock } from "@liro/service-kit";
+import type { ReceiptBundle } from "./api.js";
 import { type ChainReader, docState, ROOM_FLAG } from "./chain.js";
 import type { AccessPolicy } from "./policy.js";
+import type { ReceiptForwarder } from "./receipt-forwarder.js";
+import type { ReceiptGate } from "./receipt-gate.js";
 import type { BlobStorage } from "./storage/types.js";
 import type { DocRow, GatewayStore } from "./store.js";
 
@@ -28,6 +37,10 @@ export interface ChainGatedOptions {
   clock: Clock;
   /** Versions whose member lists are kept decoded (they never change once anchored). */
   cacheSize?: number;
+  /** In a room that requires receipts a member's request must carry one; without a gate such a room cannot be served (503). */
+  receipts?: ReceiptGate;
+  /** Where a receipt that passed is sent on (the sponsor, which batches it). */
+  forwarder?: ReceiptForwarder;
 }
 
 interface Proof {
@@ -69,7 +82,10 @@ function parseProof(p: unknown): Proof {
 }
 
 export class ChainGatedPolicy implements AccessPolicy {
-  private readonly cache = new Map<string, { leaves: Set<string>; links: Map<string, bigint> }>();
+  private readonly cache = new Map<
+    string,
+    { leaves: Set<string>; links: Map<string, bigint>; contentId: string; manifest: string | null }
+  >();
   constructor(private readonly o: ChainGatedOptions) {}
 
   async check(ctx: {
@@ -77,6 +93,7 @@ export class ChainGatedPolicy implements AccessPolicy {
     kind: "member" | "link" | "request";
     proof?: unknown;
     token?: Uint8Array;
+    receiptBundle?: ReceiptBundle;
   }): Promise<void> {
     // a file request is an upload slot for someone who is not a member: nothing on chain to ask
     if (ctx.kind === "request") return;
@@ -94,6 +111,7 @@ export class ChainGatedPolicy implements AccessPolicy {
           proof,
           ctx.kind,
           ctx.token,
+          ctx.receiptBundle,
         );
         return;
       } catch (e) {
@@ -112,6 +130,7 @@ export class ChainGatedPolicy implements AccessPolicy {
     proof: Proof,
     kind: "member" | "link",
     token: Uint8Array | undefined,
+    bundle: ReceiptBundle | undefined,
   ): Promise<void> {
     const { chain } = this.o;
     const roomId = (rows[0] as DocRow).roomId;
@@ -148,9 +167,9 @@ export class ChainGatedPolicy implements AccessPolicy {
       if (exp !== 0n && exp <= BigInt(this.o.clock.now()))
         throw new ApiError("GONE", "this link has expired");
       leaf = Buffer.from(
-        v2.leafHash(
-          v2.LEAF_KIND.link,
-          v2.linkCommit(Buffer.from(proof.linkId as string, "hex"), token),
+        leafHash(
+          LEAF_KIND.link,
+          linkCommit(Buffer.from(proof.linkId as string, "hex"), token),
           exp,
         ),
       ).toString("hex");
@@ -163,12 +182,32 @@ export class ChainGatedPolicy implements AccessPolicy {
       throw unavailable();
     }
     if ((revoked[0] ?? 0n) !== 0n) throw denied("access was revoked");
+    // A room that requires receipts serves a member only against the reader's own signed receipt, checked here with the same
+    // rules the sponsor applies, and passed on to the sponsor to be batched. Links have no device and no receipt.
+    if (kind === "member" && (flags & ROOM_FLAG.RECEIPTS_REQUIRED) !== 0) {
+      if (!this.o.receipts)
+        throw new ApiError(
+          "UNAVAILABLE",
+          "this room needs receipts and this gateway cannot check them",
+          60,
+        );
+      if (!bundle) throw denied("this room requires a signed receipt");
+      const ok = await this.o.receipts.verify(bundle, {
+        roomId,
+        docId,
+        contentId: version.contentId,
+      });
+      this.o.forwarder?.add(ok, version.manifest);
+    }
   }
 
   /** The member leaves and link expiries of an anchored version (decoded once; the manifest hash names them for ever). */
-  private async versionOf(
-    row: DocRow,
-  ): Promise<{ leaves: Set<string>; links: Map<string, bigint> }> {
+  private async versionOf(row: DocRow): Promise<{
+    leaves: Set<string>;
+    links: Map<string, bigint>;
+    contentId: string;
+    manifest: string | null;
+  }> {
     const hit = this.cache.get(row.manifestHash);
     if (hit) return hit;
     const blob = await this.o.store.getBlob(row.envelopeBlob);
@@ -196,6 +235,12 @@ export class ChainGatedPolicy implements AccessPolicy {
       links: new Map(
         manifest.links.map((l) => [Buffer.from(l.linkId).toString("hex"), l.expiresAt]),
       ),
+      contentId: Buffer.from(manifest.body.contentId).toString("hex"),
+      // the manifest goes with a forwarded receipt so the sponsor can check the content (small ones only)
+      manifest:
+        env.manifestBytes.length <= 200 * 1024
+          ? Buffer.from(env.manifestBytes).toString("base64url")
+          : null,
     };
     this.cache.set(row.manifestHash, v);
     const max = this.o.cacheSize ?? 128;

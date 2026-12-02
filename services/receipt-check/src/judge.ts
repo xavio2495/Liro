@@ -115,6 +115,9 @@ export interface JudgeInput {
 /** The reason a receipt is refused, or null. Cheap checks first; a junk receipt costs one signature check, not three. */
 export function judgeKeys(i: JudgeInput): string | null {
   const { receipt, card, periods, now, cache } = i;
+  // age first: it costs nothing
+  if (receipt.ts + v2.MAX_RECEIPT_AGE_SECONDS < now) return "too_old";
+  if (receipt.ts > now + v2.MAX_RECEIPT_FUTURE_SECONDS) return "in_the_future";
   const cardHash = hex(receipt.deviceCardHash);
   // Which of the account's keys signed the card or the list is checked once per request (it costs a signature check). WHEN
   // that key may be believed depends on the receipt, so it is judged for every receipt on its own.

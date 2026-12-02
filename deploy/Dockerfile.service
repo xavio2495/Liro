@@ -17,6 +17,7 @@ COPY packages/envelope/package.json packages/envelope/
 COPY packages/signer/package.json packages/signer/
 COPY services/service-kit/package.json services/service-kit/
 COPY services/chain-reader/package.json services/chain-reader/
+COPY services/receipt-check/package.json services/receipt-check/
 COPY services/gateway/package.json services/gateway/
 COPY services/gateway-client/package.json services/gateway-client/
 COPY services/indexer/package.json services/indexer/
@@ -29,6 +30,7 @@ COPY packages/envelope packages/envelope
 COPY packages/signer packages/signer
 COPY services/service-kit services/service-kit
 COPY services/chain-reader services/chain-reader
+COPY services/receipt-check services/receipt-check
 COPY services/gateway services/gateway
 COPY services/indexer services/indexer
 COPY services/relay services/relay
