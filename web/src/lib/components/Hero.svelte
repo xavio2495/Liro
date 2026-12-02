@@ -36,7 +36,7 @@
 			<p class="step">Run the exploit-to-fix demo on your machine (offline)</p>
 			<CopyLine text="pnpm run demo" />
 			<p class="note">
-				Needs Node 20.19 or newer and pnpm. <a href="/docs/quickstart/">CLI quickstart</a>
+				Needs Node 22.13 or newer and pnpm. <a href="/docs/quickstart/">CLI quickstart</a>
 			</p>
 		</div>
 	</div>

@@ -10,7 +10,7 @@
 
 <p class="lede">Clone the repository, run the demo, then check the live testnet room without any key. Everything on this page needs no mnemonic and no funded account.</p>
 
-Needs Node 20.19 or newer and pnpm 11. [Foundry](https://getfoundry.sh) is needed only for the contract tests.
+Needs Node 22.13 or newer and pnpm 11. [Foundry](https://getfoundry.sh) is needed only for the contract tests.
 
 ## Run the demo
 
