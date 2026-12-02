@@ -211,6 +211,11 @@ export class AnchorStore {
       .run(before);
   }
 
+  /** A cheap read: throws when the database cannot be used (for the readiness probe). */
+  ping(): void {
+    this.db.prepare("SELECT 1").get();
+  }
+
   close(): void {
     this.db.close();
   }

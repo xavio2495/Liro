@@ -96,7 +96,7 @@ export function createIndexerApp(d: IndexerAppDeps): Hono {
       w.gc(now, 60);
       lastGc = now;
     }
-    if (c.req.path !== "/health") {
+    if (c.req.path !== "/health" && c.req.path !== "/readyz") {
       const wait = w.wait(`c:${client.key}`, 1, 60, d.perClientPerMinute, now);
       if (wait > 0) throw new ApiError("RATE_LIMITED", "too many requests, slow down", wait);
       w.add(`c:${client.key}`, 1, 60, now);
@@ -147,6 +147,17 @@ export function createIndexerApp(d: IndexerAppDeps): Hono {
       ...(r?.suspect ? { suspect: true } : {}),
     };
   };
+
+  // ready when it is following the chain without a standing error (no detail: that is /health)
+  app.get("/readyz", (c) => {
+    const s = d.status();
+    const k = d.keyStatus?.status();
+    const ok =
+      s.lastError === null &&
+      s.lagBlocks <= d.maxLagBlocks &&
+      (k === undefined || k.lastError === null);
+    return c.body(null, ok ? 204 : 503);
+  });
 
   app.get("/health", (c) => {
     const s = d.status();

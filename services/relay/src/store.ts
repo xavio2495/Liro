@@ -241,6 +241,11 @@ export class RelayStore {
     return Number(this.db.prepare("DELETE FROM directory WHERE expires_at <= ?").run(now).changes);
   }
 
+  /** A cheap read: throws when the database cannot be used (for the readiness probe). */
+  ping(): void {
+    this.db.prepare("SELECT 1").get();
+  }
+
   close(): void {
     this.db.close();
   }

@@ -249,3 +249,12 @@ describe("watcher configuration", () => {
     ).toThrow(/WATCH_ROOMS/);
   });
 });
+
+describe("/readyz", () => {
+  it("is 204 while ingestion is following the chain and 503 when it has stopped or is far behind", async () => {
+    const ok = await loaded();
+    expect((await ok.app.request("/readyz")).status).toBe(204);
+    const behind = await loaded({ maxLagBlocks: -1 });
+    expect((await behind.app.request("/readyz")).status).toBe(503);
+  });
+});

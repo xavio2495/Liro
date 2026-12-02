@@ -106,6 +106,11 @@ export function createSponsor(p: SponsorParts) {
     config: p.config,
     granterAddress: p.granterAddress,
     metrics,
+    ready: () => {
+      store.ping();
+      anchorStore?.ping();
+      receiptStore?.ping();
+    },
     log: p.log,
   });
   return { app, onboard, anchor, receipts, store, anchorStore, receiptStore, metrics };

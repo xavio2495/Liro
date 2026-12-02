@@ -40,6 +40,7 @@ export function createRelay(config: RelayConfig, o: RelayOverrides = {}) {
     newEntriesPerHour: config.directory.newEntriesPerHour,
   });
   const app = createRelayApp({
+    ready: () => store.ping(),
     service,
     directory,
     config,

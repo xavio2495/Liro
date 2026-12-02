@@ -104,6 +104,11 @@ export class SponsorStore {
       .run(now - 30 * 86_400);
   }
 
+  /** A cheap read: throws when the database cannot be used (for the readiness probe). */
+  ping(): void {
+    this.db.prepare("SELECT 1").get();
+  }
+
   close(): void {
     this.db.close();
   }

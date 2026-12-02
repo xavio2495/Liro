@@ -1,5 +1,5 @@
 import { hashToken, hmacHex, ManualClock } from "@liro/service-kit";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { parseRelayConfig } from "../src/config.js";
 import { MemoryMailer } from "../src/mail.js";
 import { createRelay } from "../src/relay.js";
@@ -533,5 +533,17 @@ describe("review fixes (dev-tester, 9712f03)", () => {
     expect((await ask("192.0.2.9")).status).toBe(429);
     h.clock.advance(86_401);
     expect((await ask("192.0.2.9")).status).toBe(202);
+  });
+});
+
+describe("/readyz", () => {
+  it("answers 204 while the store answers and 503 when it does not, with /healthz unchanged", async () => {
+    const h = mk();
+    expect((await h.call("GET", "/readyz")).status).toBe(204);
+    vi.spyOn(h.store, "ping").mockImplementation(() => {
+      throw new Error("database is not open");
+    });
+    expect((await h.call("GET", "/readyz")).status).toBe(503);
+    expect((await h.call("GET", "/healthz")).status).toBe(204);
   });
 });

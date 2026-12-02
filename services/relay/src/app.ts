@@ -29,6 +29,8 @@ export interface RelayAppDeps {
   directory?: Directory;
   config: RelayConfig;
   metrics?: Metrics;
+  /** Readiness (/readyz): throws when the database cannot be used. */
+  ready?: () => void;
   /** Test hook: the caller's socket address. */
   peerAddress?: (c: Context) => string | undefined;
   log?: (event: string, fields?: Record<string, string | number>) => void;
@@ -103,6 +105,14 @@ export function createRelayApp(d: RelayAppDeps): Hono {
   app.notFound((c) => c.json({ error: { code: "NOT_FOUND", message: "not found" } }, 404));
 
   app.get("/healthz", (c) => c.body(null, 204));
+  app.get("/readyz", (c) => {
+    try {
+      d.ready?.();
+      return c.body(null, 204);
+    } catch {
+      return c.body(null, 503);
+    }
+  });
 
   // The same answer whether or not a mail went out, so the endpoint does not confirm which addresses exist.
   app.post("/v1/senders/verify", async (c) => {

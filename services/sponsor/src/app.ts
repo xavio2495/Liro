@@ -18,6 +18,8 @@ export interface SponsorAppDeps {
   /** The sponsor's own address (the `fee.granter` a client must set); shown in /v1/config. */
   granterAddress: string;
   metrics?: Metrics;
+  /** Readiness (/readyz): resolves when what the service needs to do its work (its databases) answers. */
+  ready?: () => void | Promise<void>;
   peerAddress?: (c: Context) => string | undefined;
   log?: (event: string, fields?: Record<string, string | number>) => void;
 }
@@ -89,6 +91,14 @@ export function createSponsorApp(d: SponsorAppDeps): Hono {
   app.notFound((c) => c.json({ error: { code: "NOT_FOUND", message: "not found" } }, 404));
 
   app.get("/healthz", (c) => c.body(null, 204));
+  app.get("/readyz", async (c) => {
+    try {
+      await d.ready?.();
+      return c.body(null, 204);
+    } catch {
+      return c.body(null, 503);
+    }
+  });
 
   app.get("/v1/config", (c) =>
     c.json({
