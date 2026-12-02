@@ -19,9 +19,11 @@
   },
   "dependencies": {
     "@hono/node-server": "2.1.11",
+    "@liro/abi": "workspace:*",
     "@liro/service-kit": "workspace:*",
     "@liro/signer": "workspace:*",
     "cosmjs-types": "0.11.0",
-    "hono": "4.13.23"
+    "hono": "4.13.23",
+    "viem": "2.58.8"
   }
 }
