@@ -60,8 +60,14 @@ const rotation = (reason: 1 | 2 = 1) =>
     }),
   );
 
-function chainFor(d: { manifestHash: Uint8Array }, at: bigint): ChainReaderV2 {
+function chainFor(
+  d: { manifestHash: Uint8Array },
+  at: bigint,
+  block = 450n,
+  confirm?: (c: unknown) => Promise<boolean>,
+): ChainReaderV2 {
   return {
+    ...(confirm ? { rotationConfirmed: confirm as never } : {}),
     room: async () => ({ flags: 0 }),
     getDocument: async () => ({
       manifestHash: d.manifestHash,
@@ -69,9 +75,9 @@ function chainFor(d: { manifestHash: Uint8Array }, at: bigint): ChainReaderV2 {
       formatVersion: 2,
       status: 1,
       anchoredAt: at,
-      anchoredBlock: 450n,
+      anchoredBlock: block,
       registeredAt: at,
-      registeredBlock: 450n,
+      registeredBlock: block,
     }),
     uploaderInterval: async (_r, acct) =>
       toHex(acct) === toHex(a20)
@@ -203,5 +209,45 @@ describe("device cards and lists signed by a key the account has rotated away", 
       "backdating the card must not matter: the document was anchored after the old key was retired",
     ).toBe("fail");
     expect(r.ok).toBe(false);
+  }, 120_000);
+});
+
+describe("a rotation's confirmed chain height beats the owner's claimed time", () => {
+  // the certificate claims the old key was retired at T0 + 1000 and records rotation height 500
+  const oldKeyDoc = async (
+    at: bigint,
+    block: bigint,
+    confirm?: (c: unknown) => Promise<boolean>,
+  ) => {
+    const ref: SignerRef = { kind: 1, account: address };
+    const d = await sealDocumentV2({
+      ctx,
+      signer: { ref, secretKey: k0.secretKey },
+      privacy: 1,
+      bundle,
+      recipients: [],
+      links: [{ mode: 1, secret: rnd(32), expiresAt: 0n }],
+      bodyUris: [],
+      trailer: [{ type: TRAILER_TYPE.rotationCertificate, bytes: rotation() }],
+    });
+    return verifyV2(verifyInput(d.envelopeBytes, d.docId, chainFor(d, at, block, confirm)));
+  };
+
+  it("anchored after the claimed time but BEFORE the confirmed height: with confirmation it verifies, without it fails", async () => {
+    expect(sig(await oldKeyDoc(T0 + 1200n, 450n, async () => true))).toBe("pass");
+    expect(sig(await oldKeyDoc(T0 + 1200n, 450n))).toBe("fail");
+    expect(sig(await oldKeyDoc(T0 + 1200n, 450n, async () => false))).toBe("fail");
+  }, 120_000);
+
+  it("anchored before the claimed time but AFTER the confirmed height: confirmation makes it fail; unconfirmed it passes with the claim warning", async () => {
+    expect(sig(await oldKeyDoc(T0 + 500n, 600n, async () => true))).toBe("fail");
+    expect(sig(await oldKeyDoc(T0 + 500n, 600n))).toBe("pass");
+  }, 120_000);
+
+  it("a reader that throws is treated as unconfirmed, never as confirmed", async () => {
+    const boom = async () => {
+      throw new Error("rpc down");
+    };
+    expect(sig(await oldKeyDoc(T0 + 1200n, 450n, boom))).toBe("fail");
   }, 120_000);
 });
