@@ -17,8 +17,10 @@ import {
   unwrapForPage,
   wipePageKeys,
 } from "../src/v2/document.js";
+import { memberKeyHash } from "../src/v2/entries.js";
 import { isV2Error } from "../src/v2/errors.js";
 import type { SignerRef } from "../src/v2/manifest.js";
+import { leafHash, memberCommit } from "../src/v2/members.js";
 import { openRosterWithKeys } from "../src/v2/roster.js";
 import { memberFetchToken } from "../src/v2/schedule.js";
 import type { ChainReaderV2, VerifyInputV2 } from "../src/v2/verify.js";
@@ -153,6 +155,57 @@ describe("unwrapForPage: the signer opens the entry and hands the page schedules
       for (const part of [s?.encKey, s?.noncePrefix])
         for (const secret of secrets)
           expect(toHex(part ?? new Uint8Array()).includes(secret)).toBe(false);
+  });
+
+  it("returns the member's own leaf: the kind-1 leaf over the entry that was opened, and one of the manifest's leaves", async () => {
+    expect(u.memberLeaf.length).toBe(32);
+    expect(u.manifest.leaves.some((l) => toHex(l) === toHex(u.memberLeaf))).toBe(true);
+    // recomputed here from the roster the sender sealed (salt, expiry) and the member's own keys, card hash and account
+    const roster = await openRosterWithKeys({
+      keys: u.keys.roster as never,
+      chunks: (d.rosterBlob as { chunks: Uint8Array[] }).chunks,
+      bodyCtx: u.bodyCtx,
+      chunkCount: 1,
+      chunkRoot: u.manifest.roster.root,
+      expectedRosterRoot: u.manifest.rosterRoot,
+    });
+    const mine = roster.find((r) => toHex(r.leafHash) === toHex(u.memberLeaf));
+    expect(mine).toBeDefined();
+    const recomputed = leafHash(
+      1,
+      memberCommit(
+        (mine as { salt: Uint8Array }).salt,
+        memberAddr,
+        memberKeyHash(memberKeys.mlkemPublicKey, memberKeys.x25519PublicKey as Uint8Array),
+        member.cardHash,
+      ),
+      (mine as { expiresAt: bigint }).expiresAt,
+      memberA20,
+    );
+    expect(toHex(recomputed)).toBe(toHex(u.memberLeaf));
+    // another account's data gives another leaf: the leaf is bound to this member, not to the document alone
+    expect(
+      toHex(
+        leafHash(
+          1,
+          memberCommit(
+            (mine as { salt: Uint8Array }).salt,
+            memberAddr,
+            memberKeyHash(memberKeys.mlkemPublicKey, memberKeys.x25519PublicKey as Uint8Array),
+            rnd(32),
+          ),
+          0n,
+          memberA20,
+        ),
+      ),
+    ).not.toBe(toHex(u.memberLeaf));
+  });
+
+  it("the leaf is stable and is not a secret: the same member opening twice gets the same value", async () => {
+    const again = await unwrapForPage(input);
+    expect(toHex(again.memberLeaf)).toBe(toHex(u.memberLeaf));
+    wipePageKeys(again.keys);
+    expect(toHex(again.memberLeaf)).toBe(toHex(u.memberLeaf)); // wiping the keys does not touch it
   });
 
   it("hands the page the member fetch token, derived from the DEK and the content id, which is not the DEK", () => {

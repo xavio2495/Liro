@@ -874,7 +874,14 @@ export interface OpenAsMember extends OpenCommon, MemberSearch {}
 async function withMemberDek<T>(
   o: MemberSearch &
     Pick<OpenCommon, "envelopeBytes" | "expected" | "signerKey"> & { trustSignature?: boolean },
-  f: (m: ManifestV2, dek: Uint8Array, rk: Uint8Array, ctx: Uint8Array) => Promise<T>,
+  f: (
+    m: ManifestV2,
+    dek: Uint8Array,
+    rk: Uint8Array,
+    ctx: Uint8Array,
+    /** The leaf of the entry that was opened, already checked to be in the signed member root. */
+    myLeaf: Uint8Array,
+  ) => Promise<T>,
 ): Promise<T> {
   const { manifest: m } = checkEnvelope(o);
   for (const e of m.members) validateEntry(e.entry);
@@ -941,7 +948,7 @@ async function withMemberDek<T>(
     throw new V2Error("MEMBER_BINDING_FAILED", "the roster key does not match its commitment");
   }
   try {
-    return await f(m, p.dek, p.rk, bodyCtxOf(m));
+    return await f(m, p.dek, p.rk, bodyCtxOf(m), myLeaf.slice());
   } finally {
     wipe(p.dek, p.rk, p.roomTagKey);
   }
@@ -1381,6 +1388,12 @@ export interface UnwrappedForPage {
    * only see that it is the one the signed manifest carries. Showing it as more than a consistency check would overclaim.
    */
   bodyCommit: Uint8Array;
+  /**
+   * The member's own leaf (32 bytes) in the manifest's member tree: the leaf of the entry this account opened, whose binding
+   * was verified (not computed from anything the caller supplied). Not a secret: it is in the signed tree. The gateway asks for
+   * it with a member's token request, and only the signer, which unwraps the entry, can say which leaf is the member's.
+   */
+  memberLeaf: Uint8Array;
 }
 
 /**
@@ -1398,6 +1411,7 @@ export async function unwrapForPage(i: UnwrapInput): Promise<UnwrappedForPage> {
     });
   const env = decodeEnvelopeV2(i.envelopeBytes);
   const manifest = decodeManifest(env.manifestBytes);
+  let memberLeaf: Uint8Array | undefined;
   const keys = await withMemberDek(
     {
       envelopeBytes: i.envelopeBytes,
@@ -1408,7 +1422,8 @@ export async function unwrapForPage(i: UnwrapInput): Promise<UnwrappedForPage> {
       generations: i.generations,
       ...(i.roomTagKey ? { roomTagKey: i.roomTagKey } : {}),
     },
-    async (m, dek, rk, ctx) => {
+    async (m, dek, rk, ctx, myLeaf) => {
+      memberLeaf = myLeaf;
       if (!checkBodyCommit(m.bodyCommit, dek, ctx, m.body.salt))
         throw new V2Error(
           "KEY_COMMITMENT_MISMATCH",
@@ -1434,6 +1449,7 @@ export async function unwrapForPage(i: UnwrapInput): Promise<UnwrappedForPage> {
     keys,
     bodyCtx: bodyCtxOf(manifest),
     bodyCommit: manifest.bodyCommit.slice(),
+    memberLeaf: memberLeaf as Uint8Array,
   };
 }
 
