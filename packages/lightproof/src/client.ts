@@ -3,10 +3,21 @@
  * checkpoint and an RPC endpoint, and `trustReport` turns any verified result into the sentence a screen shows. The
  * two labels are the honest ones: either an answer was checked against block headers, or it is what a gateway said.
  */
-import { type Checkpoint, type LightBlockSource, TrustedHeaderChain } from "./chain.js";
+import {
+  type Checkpoint,
+  DEFAULT_TRUSTING_PERIOD_MS,
+  type LightBlockSource,
+  TrustedHeaderChain,
+} from "./chain.js";
 import { nativeCommitVerifier } from "./cometbft.js";
 import type { CommitVerifier } from "./commit.js";
 import type { HeaderWarning } from "./header.js";
+import {
+  type CheckpointStore,
+  chooseCheckpoint,
+  type PinnedCheckpoint,
+  saveProgress,
+} from "./persist.js";
 import { LightReader, type Verified } from "./reader.js";
 import { type ProofSource, rpcLightBlockSource, rpcProofSource } from "./source.js";
 
@@ -23,11 +34,17 @@ export interface LightClientOptions {
    */
   witnessRpcs?: readonly string[];
   verifier?: CommitVerifier;
+  /** keeps the newest verified header between visits (IndexedDB in the web app); see `persist.ts` */
+  store?: CheckpointStore;
   fetch?: typeof fetch;
   now?: () => number;
 }
 
 export interface LightClient {
+  /** where the client started: the pin, or the newest header verified on an earlier visit */
+  startedFrom: "pinned" | "stored";
+  /** keep the newest verified header (call after reads; cheap, and a no-op when there is nothing newer) */
+  persist(): Promise<boolean>;
   chain: TrustedHeaderChain;
   reader: LightReader;
   /** the state height to read at: far enough behind the tip that the header after it and its validators exist */
@@ -36,7 +53,24 @@ export interface LightClient {
   witnessCount: number;
 }
 
-export function createLightClient(o: LightClientOptions): LightClient {
+/**
+ * Build the client. With a `store`, it starts from the header a previous visit verified when that is still inside the
+ * trusting period and newer than the pin; otherwise from the pin.
+ */
+export async function openLightClient(
+  o: Omit<LightClientOptions, "checkpoint"> & { checkpoint: PinnedCheckpoint },
+): Promise<LightClient> {
+  const periodMs = (o.trustingPeriodSeconds ?? DEFAULT_TRUSTING_PERIOD_MS / 1000) * 1000;
+  const stored = o.store ? await o.store.load(o.chainId).catch(() => undefined) : undefined;
+  const nowMs = (o.now ?? Date.now)();
+  const picked = chooseCheckpoint(o.checkpoint, stored, nowMs, periodMs);
+  return createLightClient({ ...o, checkpoint: picked.checkpoint }, picked.from);
+}
+
+export function createLightClient(
+  o: LightClientOptions,
+  startedFrom: "pinned" | "stored" = "pinned",
+): LightClient {
   const rpc = { cometRpc: o.cometRpc, ...(o.fetch ? { fetch: o.fetch } : {}) };
   const source: LightBlockSource = rpcLightBlockSource(rpc);
   const witnesses = (o.witnessRpcs ?? []).map((cometRpc) =>
@@ -55,6 +89,8 @@ export function createLightClient(o: LightClientOptions): LightClient {
   });
   const reader = new LightReader({ chainId: o.chainId, headers: chain, proofs });
   return {
+    startedFrom,
+    persist: async () => (o.store ? saveProgress(chain, o.store) : false),
     chain,
     reader,
     witnessCount: witnesses.length,

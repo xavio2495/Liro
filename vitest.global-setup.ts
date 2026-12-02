@@ -14,6 +14,8 @@ export const BUILT_PACKAGES = [
   { dir: "packages/envelope", marker: "dist/index.js" },
   // the V2 contract descriptors and ABIs the signer's deploy command imports (its dist is what the signer resolves)
   { dir: "packages/abi", marker: "dist/index.js" },
+  // the light client: the checkpoint freshness script reads its build and the envelope's
+  { dir: "packages/lightproof", marker: "dist/index.js" },
   // the shared service library (and its Postgres and in-process test entries) every service and many tests import
   {
     dir: "services/service-kit",

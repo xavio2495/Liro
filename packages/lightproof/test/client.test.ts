@@ -7,6 +7,8 @@ import {
   createLightClient,
   gatewayReport,
   headerHash,
+  memoryCheckpointStore,
+  openLightClient,
   type RpcValidator,
   type SignedHeader,
   timeMs,
@@ -124,5 +126,53 @@ describe("the light client facade", () => {
       warnings: [{ height: 11, kind: "invalid-signatures", count: 1 }],
     });
     expect(r.warnings[0]).toMatch(/invalid signature/);
+  });
+});
+
+describe("starting from the last verified header", () => {
+  const pinned = { ...options().checkpoint, time: signed.header.time };
+
+  it("a stored header newer than the pin and inside the trusting period is the start", async () => {
+    const store = memoryCheckpointStore();
+    await store.save({
+      chainId: capture.chainId,
+      height: capture.header.height + 5,
+      hash: "ab".repeat(32),
+      timeMs: timeMs(signed.header.time) + 5_000,
+    });
+    const lc = await openLightClient({ ...options(), checkpoint: pinned, store });
+    expect(lc.startedFrom).toBe("stored");
+  });
+
+  it("nothing stored, or a stored header past the trusting period, starts from the pin", async () => {
+    const empty = await openLightClient({
+      ...options(),
+      checkpoint: pinned,
+      store: memoryCheckpointStore(),
+    });
+    expect(empty.startedFrom).toBe("pinned");
+    const old = memoryCheckpointStore();
+    await old.save({
+      chainId: capture.chainId,
+      height: capture.header.height + 5,
+      hash: "ab".repeat(32),
+      timeMs: timeMs(signed.header.time) - 30 * 86_400_000,
+    });
+    expect(
+      (await openLightClient({ ...options(), checkpoint: pinned, store: old })).startedFrom,
+    ).toBe("pinned");
+  });
+
+  it("persist() stores what the chain verified, and does it once", async () => {
+    const store = memoryCheckpointStore();
+    const lc = await openLightClient({ ...options(), checkpoint: pinned, store });
+    expect(await lc.persist()).toBe(false); // nothing verified yet
+    await lc.reader.codeHash(
+      "0xad586c2d03d6e077483e208228511a9c1e0a2c7c",
+      await lc.latestStateHeight(),
+    );
+    expect(await lc.persist()).toBe(true);
+    expect((await store.load(capture.chainId))?.height).toBe(capture.header.height);
+    expect(await lc.persist()).toBe(false);
   });
 });

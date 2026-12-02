@@ -43,6 +43,7 @@ export {
   gatewayReport,
   type LightClient,
   type LightClientOptions,
+  openLightClient,
   type ReportLevel,
   type TrustReport,
   trustReport,
@@ -70,6 +71,12 @@ export type {
 export { type StoreProof, verifyStoreProof } from "./commitment.js";
 export { EVM_STORE, evmCodeHashKey, evmStorageKey, storedWord } from "./evm.js";
 export {
+  type CheckpointAge,
+  checkpointFreshness,
+  type Freshness,
+  type FreshnessLimits,
+} from "./freshness.js";
+export {
   fixedHeaders,
   type HeaderSource,
   type HeaderWarning,
@@ -90,6 +97,16 @@ export {
   verifyNonExistence,
 } from "./ics23.js";
 export * as rooms from "./layout.js";
+export {
+  type CheckpointStore,
+  chooseCheckpoint,
+  type IdbFactoryLike,
+  indexedDbCheckpointStore,
+  memoryCheckpointStore,
+  type PinnedCheckpoint,
+  type StoredCheckpoint,
+  saveProgress,
+} from "./persist.js";
 export {
   bech32Encode,
   PQC_STORE,
