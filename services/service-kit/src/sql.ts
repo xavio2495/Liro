@@ -22,6 +22,8 @@ export interface SqlRunner {
 }
 
 export interface Sql extends SqlRunner {
+  /** The Postgres schema every statement runs in (its tables live there); undefined: the connection's default. */
+  readonly schema?: string | undefined;
   /**
    * One transaction on one connection. Transactions take a database-wide advisory lock first, so a read-modify-write
    * (a counter, a "limit reached" check) behaves as it did with one writer: no two such transactions interleave, whichever
@@ -86,8 +88,13 @@ function runner(d: SqlDriver): SqlRunner {
   };
 }
 
-export function makeSql(driver: SqlDriver): Sql {
+const SCHEMA_RE = /^[a-z_][a-z0-9_]{0,40}$/;
+
+export function makeSql(driver: SqlDriver, schema?: string): Sql {
+  if (schema !== undefined && !SCHEMA_RE.test(schema))
+    throw new Error("a schema name is lower-case letters, digits and underscores");
   return {
+    schema,
     ...runner(driver),
     tx: (fn) =>
       driver.begin(async (t) => {
@@ -104,6 +111,8 @@ export function makeSql(driver: SqlDriver): Sql {
  */
 export async function migrate(sql: Sql, name: string, migrations: string[]): Promise<void> {
   await sql.tx(async (t) => {
+    // two services can share one database, each in a schema of its own (search_path is set on the connection)
+    if (sql.schema) await t.run(`CREATE SCHEMA IF NOT EXISTS ${sql.schema}`);
     await t.run(
       "CREATE TABLE IF NOT EXISTS schema_migrations(name TEXT PRIMARY KEY, version BIGINT NOT NULL)",
     );

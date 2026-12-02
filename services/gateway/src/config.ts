@@ -77,6 +77,8 @@ export interface Config {
   dataDir: string;
   /** Postgres connection string (a secret): when set, the gateway keeps its metadata there instead of in a SQLite file. */
   databaseUrl: string | null;
+  /** A Postgres schema for this service's tables, so it can share a database with another service (default: the connection's own). */
+  databaseSchema: string | null;
   /** Signs proof-of-work challenges and salts the client tags. Shared by every instance, so required with DATABASE_URL (a secret). */
   abuseSecret: string | null;
   /** `timers`: this process runs the sweeper, outbox and verifier itself. `tick`: an external scheduler calls the ops service instead (a host that scales to zero). */
@@ -150,6 +152,13 @@ function abuseSecret(env: Env, needed: boolean): string | null {
     return null;
   }
   if (v.length < 32) throw new ConfigError("ABUSE_SECRET must be at least 32 characters");
+  return v;
+}
+
+function databaseSchema(env: Env): string | null {
+  const v = read(env, "DATABASE_SCHEMA") ?? null;
+  if (v !== null && !/^[a-z_][a-z0-9_]{0,40}$/.test(v))
+    throw new ConfigError("DATABASE_SCHEMA is lower-case letters, digits and underscores");
   return v;
 }
 
@@ -405,6 +414,7 @@ export function parseConfig(env: Env): Config {
     chain,
     dataDir: read(env, "DATA_DIR") ?? "./data",
     databaseUrl: databaseUrl(env, profile),
+    databaseSchema: databaseSchema(env),
     abuseSecret: abuseSecret(env, databaseUrl(env, profile) !== null),
     logPeers: int(env, "LOG_PEERS", 0, 0, 100),
     background: ((): "timers" | "tick" => {

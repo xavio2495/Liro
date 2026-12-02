@@ -146,3 +146,23 @@ describe("postgres only", () => {
     expect(await sql.get("SELECT n FROM ctr")).toEqual({ n: 15 });
   });
 });
+
+describe("two services in one database, each in a schema of its own", () => {
+  it("the same table name in two schemas does not collide, and each sees only its own", async () => {
+    const a = await pgliteSql(undefined, { schema: "svc_a" });
+    closers.push(() => a.close());
+    await migrate(a, "x", ["CREATE TABLE docs(id TEXT)"]);
+    await a.run("INSERT INTO docs VALUES('a')");
+    expect(await a.all("SELECT id FROM docs")).toEqual([{ id: "a" }]);
+    expect(a.schema).toBe("svc_a");
+    // the same engine, a second schema: a second connection of the same database
+    await a.run("CREATE SCHEMA IF NOT EXISTS svc_b");
+    await a.run("SET search_path TO svc_b");
+    await migrate(a, "x", ["CREATE TABLE docs(id TEXT)"]); // would be "already exists" in one schema
+    expect(await a.all("SELECT id FROM docs")).toEqual([]);
+  });
+
+  it("refuses a schema name that is not plain", async () => {
+    await expect(pgliteSql(undefined, { schema: 'x"; drop' })).rejects.toThrow();
+  });
+});

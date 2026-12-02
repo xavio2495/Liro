@@ -39,6 +39,8 @@ export interface IndexerConfig {
   maxLagBlocks: number;
   /** Postgres (a secret): when set, everything ingested is copied there and restored from there, so the disk can be ephemeral. */
   databaseUrl: string | null;
+  /** A Postgres schema for this service's tables, so it can share a database with another service. */
+  databaseSchema: string | null;
   /**
    * `serve`: one process ingests continuously and serves (the default). `job`: one catch-up run, then exit (a scheduled job:
    * needs DATABASE_URL). `api`: only serves what the job stored in Postgres (scales to zero; needs DATABASE_URL, reads no chain).
@@ -173,6 +175,9 @@ export function parseIndexerConfig(env: Env): IndexerConfig {
   const databaseUrl = read(env, "DATABASE_URL") ?? null;
   if (databaseUrl !== null && !/^postgres(ql)?:\/\//.test(databaseUrl))
     throw new ConfigError("DATABASE_URL must be a postgres:// URL");
+  const databaseSchema = read(env, "DATABASE_SCHEMA") ?? null;
+  if (databaseSchema !== null && !/^[a-z_][a-z0-9_]{0,40}$/.test(databaseSchema))
+    throw new ConfigError("DATABASE_SCHEMA is lower-case letters, digits and underscores");
   const mode = read(env, "INDEXER_MODE") ?? "serve";
   if (mode !== "serve" && mode !== "job" && mode !== "api")
     throw new ConfigError('INDEXER_MODE must be "serve", "job" or "api"');
@@ -200,6 +205,7 @@ export function parseIndexerConfig(env: Env): IndexerConfig {
     perClientPerMinute: int(env, "PER_CLIENT_PER_MINUTE", 120, 1, 100_000),
     maxLagBlocks: int(env, "MAX_LAG_BLOCKS", 100, 1, 1_000_000),
     databaseUrl,
+    databaseSchema,
     mode,
     jobSeconds: int(env, "JOB_SECONDS", 50, 5, 3000),
   };

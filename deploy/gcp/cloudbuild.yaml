@@ -1,19 +1,16 @@
-# One build recipe for every image: submitted by liro-gcp.sh as
-#   gcloud builds submit --project liro-testnet-2026 --region europe-west1 --config deploy/gcp/cloudbuild.yaml \
-#     --substitutions _DOCKERFILE=...,_IMAGE=...,_BASE=...,_SERVICE=... .
+# One build recipe, run by Cloud Build (no local docker needed): it pins the base image by digest, then builds the one image.
+#   gcloud builds submit --project <id> --region <r> --config deploy/gcp/cloudbuild.yaml --substitutions _IMAGE=<ref> .
 steps:
   - name: gcr.io/cloud-builders/docker
+    entrypoint: bash
     args:
-      - build
-      - -f
-      - ${_DOCKERFILE}
-      - --build-arg
-      - BASE=${_BASE}
-      - --build-arg
-      - SERVICE=${_SERVICE}
-      - -t
-      - ${_IMAGE}
-      - .
+      - -c
+      - |
+        set -euo pipefail
+        docker pull node:24-bookworm-slim >/dev/null
+        base="$$(docker inspect --format '{{index .RepoDigests 0}}' node:24-bookworm-slim)"
+        echo "base image pinned: $$base"
+        docker build -f deploy/Dockerfile.hosted --build-arg "BASE=$$base" -t "${_IMAGE}" .
 images:
   - ${_IMAGE}
 options:

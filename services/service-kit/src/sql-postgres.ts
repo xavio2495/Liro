@@ -6,6 +6,8 @@ import { makeSql, type Sql, type SqlDriver } from "./sql.js";
 export interface PostgresOptions {
   /** Connections in the pool. A small service needs few: Cloud SQL's smallest tier allows about 25 in all. */
   max?: number;
+  /** Keep this service's tables in a schema of its own (so two services can share one database). */
+  schema?: string;
 }
 
 type Conn = postgres.Sql | postgres.TransactionSql;
@@ -33,6 +35,7 @@ export function postgresSql(url: string, o: PostgresOptions = {}): Sql {
     idle_timeout: 30,
     connect_timeout: 15,
     onnotice: () => {},
+    ...(o.schema ? { connection: { search_path: o.schema } } : {}),
     // 64-bit integers come back as numbers (every value stored is far below 2^53); JSON stays text, the services keep their own
     types: {
       bigint: {
@@ -43,5 +46,8 @@ export function postgresSql(url: string, o: PostgresOptions = {}): Sql {
       },
     },
   });
-  return makeSql(wrap(client, () => client.end({ timeout: 5 })));
+  return makeSql(
+    wrap(client, () => client.end({ timeout: 5 })),
+    o.schema,
+  );
 }

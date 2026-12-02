@@ -29,7 +29,10 @@ async function openSql(config: IndexerConfig): Promise<Sql | undefined> {
   if (!config.databaseUrl) return undefined;
   // imported only here: a SQLite-only deployment never loads the driver
   const { postgresSql } = await import("@liro/service-kit/postgres");
-  return postgresSql(config.databaseUrl, { max: 3 });
+  return postgresSql(config.databaseUrl, {
+    max: 3,
+    ...(config.databaseSchema ? { schema: config.databaseSchema } : {}),
+  });
 }
 
 /** The read API on its own: it serves what the job stored in Postgres and reads no chain, so it can scale to zero. */

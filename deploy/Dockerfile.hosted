@@ -1,0 +1,53 @@
+# ONE image for the hosted deployment: the gateway, its ops door and the indexer (job and read API) are the same image started with
+# a different command. Built by Cloud Build (deploy/gcp/cloudbuild.yaml), which also pins the base image by digest.
+#   docker build -f deploy/Dockerfile.hosted -t liro .   (or let `deploy/gcp/liro-gcp.sh up` build it in the cloud)
+ARG BASE=node:24-bookworm-slim
+
+FROM ${BASE} AS build
+ENV NODE_OPTIONS=--max-old-space-size=1536
+WORKDIR /app
+RUN corepack enable
+# manifests first, so the dependency layer is cached until a dependency changes
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY packages/abi/package.json packages/abi/
+COPY packages/envelope/package.json packages/envelope/
+COPY packages/signer/package.json packages/signer/
+COPY services/service-kit/package.json services/service-kit/
+COPY services/chain-reader/package.json services/chain-reader/
+COPY services/receipt-check/package.json services/receipt-check/
+COPY services/gateway/package.json services/gateway/
+COPY services/gateway-client/package.json services/gateway-client/
+COPY services/indexer/package.json services/indexer/
+COPY services/relay/package.json services/relay/
+COPY services/sponsor/package.json services/sponsor/
+RUN pnpm install --frozen-lockfile --filter "@liro/gateway..." --filter "@liro/indexer..."
+COPY tsconfig.base.json ./
+COPY packages/abi packages/abi
+COPY packages/envelope packages/envelope
+COPY packages/signer packages/signer
+COPY services/service-kit services/service-kit
+COPY services/chain-reader services/chain-reader
+COPY services/receipt-check services/receipt-check
+COPY services/gateway services/gateway
+COPY services/indexer services/indexer
+COPY services/gateway-client services/gateway-client
+COPY services/relay services/relay
+COPY services/sponsor services/sponsor
+RUN pnpm --filter "@liro/gateway..." --filter "@liro/indexer..." build
+# pruning dev dependencies is an optimisation: if it fails the image is only larger, so only this step may fail quietly
+RUN pnpm prune --prod --filter "@liro/gateway..." --filter "@liro/indexer..." || true
+# the in-process Postgres used by tests (a dev dependency) must not ship: fail the build if pruning left it
+RUN if ls /app/node_modules/.pnpm | grep -q pglite; then echo 'a test-only dependency is in the production image' >&2; exit 1; fi
+
+FROM ${BASE} AS runtime
+RUN groupadd --gid 10001 liro && useradd --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin liro \
+ && mkdir /data && chown 10001:10001 /data
+WORKDIR /app
+COPY --from=build --chown=0:0 /app/node_modules ./node_modules
+COPY --from=build --chown=0:0 /app/packages ./packages
+COPY --from=build --chown=0:0 /app/services ./services
+WORKDIR /app/services/gateway
+ENV NODE_ENV=production HOST=0.0.0.0 DATA_DIR=/tmp LIRO_PROFILE=production
+USER 10001:10001
+# the command decides what runs: the gateway (default), `gateway ops`, `gateway doctor`, or ../indexer/dist/main.js
+CMD ["node", "dist/main.js"]

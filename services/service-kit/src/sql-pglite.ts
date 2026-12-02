@@ -29,7 +29,7 @@ function wrap(db: Q, begin: SqlDriver["begin"], end: () => Promise<void>): SqlDr
   };
 }
 
-export async function pgliteSql(dataDir?: string): Promise<Sql> {
+export async function pgliteSql(dataDir?: string, o: { schema?: string } = {}): Promise<Sql> {
   const { PGlite } = (await import("@electric-sql/pglite")) as unknown as {
     PGlite: new (dir?: string, o?: unknown) => Pg;
   };
@@ -41,5 +41,9 @@ export async function pgliteSql(dataDir?: string): Promise<Sql> {
     (fn) => db.transaction((tx) => fn(wrap(tx, nested, async () => {}))),
     () => db.close(),
   );
-  return makeSql(driver);
+  if (o.schema) {
+    if (!/^[a-z_][a-z0-9_]{0,40}$/.test(o.schema)) throw new Error("bad schema name");
+    await db.exec(`CREATE SCHEMA IF NOT EXISTS ${o.schema}; SET search_path TO ${o.schema}`);
+  }
+  return makeSql(driver, o.schema);
 }
