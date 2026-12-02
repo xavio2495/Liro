@@ -96,6 +96,29 @@ jobs:
             web/build
           if-no-files-found: error
 
+  hosted-image:
+    name: the hosted image builds (Dockerfile.hosted)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      # a dry run of the deploy script cannot catch a Dockerfile failure: build the real image on every change
+      - name: build the image
+        run: docker build -f deploy/Dockerfile.hosted -t liro-hosted .
+      # typescript may be present: it is an optional peer of viem, installed with it; nothing in the image runs it
+      - name: the image has the gateway and the indexer, and no test-only or build-only dependencies
+        run: |
+          docker run --rm --entrypoint sh liro-hosted -c '
+            set -eu
+            test -f /app/services/gateway/dist/main.js
+            test -f /app/services/indexer/dist/main.js
+            if ls /app/node_modules/.pnpm | grep -E "^(@electric-sql\+pglite|vitest|esbuild)@" ; then
+              echo "a dev-only dependency is in the production image" >&2; exit 1
+            fi
+          '
+      - name: the image runs as an unprivileged user
+        run: test "$(docker run --rm --entrypoint id liro-hosted -u)" = "10001"
+
   contracts:
     name: contracts (foundry)
     runs-on: ubuntu-latest
