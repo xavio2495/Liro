@@ -343,4 +343,30 @@ describe("anchor queue", () => {
     const { svc } = mk();
     expect(svc.budget()).toMatchObject({ limitUqor: 0, ratio: 0, stopped: false });
   });
+
+  it("a clock set back does not refill the day's budget, and the spend survives a restart", async () => {
+    const clock = new ManualClock(1_800_000_000);
+    const store = new AnchorStore(":memory:");
+    const mkSvc = () => {
+      const tx = new FakeTx();
+      const real = tx.submit.bind(tx);
+      tx.submit = async (ops) => ({ ...(await real(ops)), feeUqor: 60_000 });
+      return new AnchorService({
+        store,
+        tx,
+        clock,
+        settings: { maxBatch: 1, maxSpendPerDayUqor: 100_000 },
+        check: { check: async (b) => opOf((b as { n: number }).n) },
+      });
+    };
+    const a = mkSvc();
+    await a.enqueue({ n: 1 }, client());
+    await a.drain();
+    expect(a.budget().spentUqor).toBe(60_000);
+    // a new process over the same store sees the same day's spend
+    const b = mkSvc();
+    expect(b.budget().spentUqor).toBe(60_000);
+    clock.advance(-2 * 86_400);
+    expect(b.budget().spentUqor).toBe(60_000); // not refilled by going back in time
+  });
 });

@@ -149,6 +149,12 @@ export class AnchorStore {
     return (r?.uqor as number | undefined) ?? 0;
   }
 
+  /** The newest UTC day with any spend recorded (a clock that jumps back must not reopen a day that is already spent). */
+  latestSpendDay(): number {
+    const r = this.db.prepare("SELECT MAX(day) AS d FROM spend").get() as R;
+    return (r.d as number | null) ?? 0;
+  }
+
   addSpend(day: number, uqor: number): void {
     this.db
       .prepare(

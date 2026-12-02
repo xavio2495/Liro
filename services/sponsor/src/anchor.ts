@@ -206,8 +206,9 @@ export class AnchorService {
     return publicStatus(row);
   }
 
+  /** Today's UTC day number, never earlier than the newest day that has spend (a clock set back cannot refill the budget). */
   private day(): number {
-    return Math.floor(this.d.clock.now() / DAY);
+    return Math.max(Math.floor(this.d.clock.now() / DAY), this.d.store.latestSpendDay());
   }
 
   /** What the sponsor has spent today against its limit. */
