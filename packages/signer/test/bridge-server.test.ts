@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { request as httpRequest } from "node:http";
 import { connect } from "node:net";
 import { generateMnemonic } from "@qorechain/sdk";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { b64u, requestMac, responseMac, unb64u } from "../src/bridge/crypto.js";
 import { pageBegin, pageFinish } from "../src/bridge/page-client.js";
 import {
@@ -113,6 +113,13 @@ beforeAll(async () => {
     bodyTimeoutMs: 600,
     now: () => clockMs,
   });
+});
+// every test starts a fresh minute on the bridge's clock: its 20-requests-a-second window and the pairing limits are counted on
+// that clock, so without this the tests that share a clock value share a budget, and a shuffled run answers some with 429
+beforeEach(() => {
+  clockMs += 61_000;
+  locked = false;
+  ui.answerShow = true;
 });
 afterAll(async () => {
   await bridge.close();

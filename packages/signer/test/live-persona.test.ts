@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { generateMnemonic } from "@qorechain/sdk";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { exitCodeForError } from "../src/exit.js";
 import {
   assertLivePersona,
@@ -24,8 +24,13 @@ import {
 
 // SIG-S-45 (interim, until the keys-and-custody design): a live broadcast is signed only by a demo persona or one made
 // by init-persona. Reads and dry runs work with any account.
-const dir = mkdtempSync(join(tmpdir(), "liro-personas-"));
-afterAll(() => rmSync(dir, { recursive: true, force: true }));
+const root = mkdtempSync(join(tmpdir(), "liro-personas-"));
+afterAll(() => rmSync(root, { recursive: true, force: true }));
+// every test gets its OWN directory: registering a persona in one test must not allow an account in another, in any order
+let dir: string;
+beforeEach(() => {
+  dir = mkdtempSync(join(root, "t-"));
+});
 const STRANGER = "qor1z87d39cs9eqqh5mkrgw9y0g2a4tcudjx69f5aa";
 
 describe("the persona allow-list", () => {

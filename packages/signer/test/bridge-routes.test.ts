@@ -1,12 +1,12 @@
 import { randomBytes } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { v2 } from "@liro/envelope";
 import { mldsa87 } from "@qorechain/pqc";
 import { generateMnemonic } from "@qorechain/sdk";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
 import { b64u, requestMac, responseMac, unb64u } from "../src/bridge/crypto.js";
 import { pageBegin, pageFinish } from "../src/bridge/page-client.js";
 import { type BridgeUi, type RunningBridge, startBridge } from "../src/bridge/server.js";
@@ -99,9 +99,10 @@ let path: string;
 let clockMs = Date.now();
 let locked = false;
 
-beforeAll(async () => {
-  const dir = join(root, "k");
-  mkdirSync(dir);
+// every test gets its OWN keystore and bridge: the card and list counters only ever go up, so tests that share one only pass in
+// the order they were written in
+beforeEach(async () => {
+  const dir = mkdtempSync(join(root, "k-"));
   path = join(dir, "keystore.json");
   const data = await newKeystoreData({
     mnemonic: generateMnemonic(256),
@@ -128,16 +129,10 @@ beforeAll(async () => {
     now: () => clockMs,
   });
 });
-afterAll(async () => {
+afterEach(async () => {
+  locked = false;
   await bridge.close();
   ks.lock();
-});
-afterEach(() => {
-  ui.shown = [];
-  ui.script = [];
-  ui.fallback = true;
-  ui.maxOpen = 0;
-  bridge.sessions.endAll();
 });
 
 async function pair() {

@@ -225,9 +225,12 @@ describe("keystore file", () => {
   });
 
   it("a symlinked keystore is read through (stat follows), but the link target must itself be private", () => {
-    const real = join(root, "c", "keystore.json");
+    // its own directory, file and link: it must not rely on a keystore another test wrote, nor leave a loosened mode behind
+    const own = mkdtempSync(join(root, "link-"));
+    const real = join(own, "keystore.json");
+    writeKeystoreFile(real, file());
     chmodSync(real, 0o600);
-    const link = join(root, "link.json");
+    const link = join(own, "link.json");
     symlinkSync(real, link);
     expect(readKeystoreFile(link, { allowWeakKdf: true }).address).toBe(ADDR);
     chmodSync(real, 0o644);

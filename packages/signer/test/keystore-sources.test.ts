@@ -30,21 +30,23 @@ const code = async (p: Promise<unknown> | (() => unknown)): Promise<string | und
   return undefined;
 };
 
+/** A keystore of its own (own directory, passphrase "pw"), so no test relies on a file another test wrote. */
+async function ownKeystore(): Promise<string> {
+  const data = await newKeystoreData({ mnemonic: MN24, network: "diana", sendNetworks: ["diana"] });
+  const path = join(mkdtempSync(join(root, "ks-")), "keystore.json");
+  writeKeystoreFile(
+    path,
+    encryptKeystore(encodeKeystoreData(data), "pw", data.network, data.address, {
+      kdf: WEAK,
+      allowWeakKdf: true,
+    }),
+  );
+  return path;
+}
+
 describe("keystore source", () => {
   it("unlocks a keystore with the right passphrase and returns a working handle", async () => {
-    const data = await newKeystoreData({
-      mnemonic: MN24,
-      network: "diana",
-      sendNetworks: ["diana"],
-    });
-    const path = join(root, "ks", "keystore.json");
-    writeKeystoreFile(
-      path,
-      encryptKeystore(encodeKeystoreData(data), "pw", data.network, data.address, {
-        kdf: WEAK,
-        allowWeakKdf: true,
-      }),
-    );
+    const path = await ownKeystore();
     const prompt = vi.fn(async () => "pw");
     const h = await keystoreSource({ path, passphrase: prompt, allowWeakKdf: true }).unlock();
     expect(h.kind).toBe("keystore");
@@ -55,7 +57,7 @@ describe("keystore source", () => {
   });
 
   it("a wrong passphrase is KEYSTORE_DECRYPT_FAILED; a missing keystore is KEYSTORE_MISSING; weak KDF is refused by default", async () => {
-    const path = join(root, "ks", "keystore.json");
+    const path = await ownKeystore();
     expect(
       await code(
         keystoreSource({ path, passphrase: async () => "nope", allowWeakKdf: true }).unlock(),

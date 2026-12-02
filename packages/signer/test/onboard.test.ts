@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -91,7 +91,8 @@ describe("liro-signer init", () => {
 
   it("refuses to overwrite an existing keystore", async () => {
     const r = rig([]);
-    const path = join(root, "gen.json");
+    const path = join(root, "exists.json");
+    writeFileSync(path, "{}"); // a keystore (or anything) already there: its own file, not one another test made
     await expect(
       onboardInit({ io: withWords(r), path, kdf: WEAK, allowWeakKdf: true, generate: true }),
     ).rejects.toMatchObject({ code: "EXISTS" });

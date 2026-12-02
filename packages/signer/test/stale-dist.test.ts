@@ -2,34 +2,43 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync }
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 import { BUILT_PACKAGES, isStale, newestSourceMtime } from "../../../vitest.global-setup.js";
 
 const SEC = 1000;
 const at = (file: string, unixSeconds: number) => utimesSync(file, unixSeconds, unixSeconds);
 
 describe("isStale: a build is only trusted when it is newer than every source file", () => {
-  let pkg: string;
-  beforeAll(() => {
-    pkg = mkdtempSync(join(tmpdir(), "liro-stale-"));
+  // every test makes its OWN package directory, so the order the tests run in (or a shuffled run) cannot matter
+  const made: string[] = [];
+  afterAll(() => {
+    for (const d of made) rmSync(d, { recursive: true, force: true });
+  });
+  /** a package with src/a.ts at 1000 s; `build` writes dist/out.js at the given time */
+  const pkgWith = (o: { build?: number } = {}) => {
+    const pkg = mkdtempSync(join(tmpdir(), "liro-stale-"));
+    made.push(pkg);
     mkdirSync(join(pkg, "src/deep"), { recursive: true });
     mkdirSync(join(pkg, "dist"));
-  });
-  afterAll(() => rmSync(pkg, { recursive: true, force: true }));
+    writeFileSync(join(pkg, "src/a.ts"), "export {}");
+    at(join(pkg, "src/a.ts"), 1_000);
+    if (o.build !== undefined) {
+      writeFileSync(join(pkg, "dist/out.js"), "");
+      at(join(pkg, "dist/out.js"), o.build);
+    }
+    return pkg;
+  };
 
   it("a missing build is stale", () => {
-    writeFileSync(join(pkg, "src/a.ts"), "export {}");
-    expect(isStale(pkg, "dist/out.js")).toBe(true);
+    expect(isStale(pkgWith(), "dist/out.js")).toBe(true);
   });
 
   it("a build newer than all sources is fresh", () => {
-    writeFileSync(join(pkg, "dist/out.js"), "");
-    at(join(pkg, "src/a.ts"), 1_000);
-    at(join(pkg, "dist/out.js"), 2_000);
-    expect(isStale(pkg, "dist/out.js")).toBe(false);
+    expect(isStale(pkgWith({ build: 2_000 }), "dist/out.js")).toBe(false);
   });
 
   it("a source touched after the build makes it stale, however deep it is", () => {
+    const pkg = pkgWith({ build: 2_000 });
     writeFileSync(join(pkg, "src/deep/b.ts"), "export {}");
     at(join(pkg, "src/deep/b.ts"), 3_000);
     expect(newestSourceMtime(join(pkg, "src"))).toBe(3_000 * SEC);
@@ -37,7 +46,7 @@ describe("isStale: a build is only trusted when it is newer than every source fi
   });
 
   it("only .ts files count: a newer notes file does not force a rebuild", () => {
-    at(join(pkg, "src/deep/b.ts"), 1_500);
+    const pkg = pkgWith({ build: 2_000 });
     writeFileSync(join(pkg, "src/notes.txt"), "x");
     at(join(pkg, "src/notes.txt"), 9_000);
     expect(isStale(pkg, "dist/out.js")).toBe(false);
