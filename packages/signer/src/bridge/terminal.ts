@@ -187,7 +187,7 @@ export class Terminal implements BridgeUi {
   confirmAccept(origin: string, confirmation?: string): Promise<boolean> {
     if (confirmation !== undefined) {
       return this.ask(
-        `pairing from ${escapeControl(origin)} (the page shows ${confirmation} too): accept? [y/N]`,
+        `pairing from ${escapeControl(origin)}: type ${confirmation} into the page. Answer y only if you opened this link yourself from this terminal and the page asks for ${confirmation}; anything else, n. Accept? [y/N]`,
       );
     }
     return this.ask(`the code was right. Accept the pairing with ${escapeControl(origin)}? [y/N]`);

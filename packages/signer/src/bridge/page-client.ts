@@ -43,11 +43,28 @@ export function parsePairFragment(hash: string): { secret: Uint8Array; port?: nu
   const secret = unb64u(raw, LINK_SECRET_BYTES);
   const p = params.get("port");
   if (p === null) return { secret };
-  const port = Number(p);
-  if (!Number.isInteger(port) || port < 1024 || port > 65535) {
+  // plain decimal digits only: Number() would also read 0x1000, 1e4 and +41763 as ports
+  const port = /^[1-9][0-9]{3,4}$/.test(p) ? Number(p) : 0;
+  if (port < 1024 || port > 65535) {
     throw new SignerError("BAD_REQUEST", "the link's port is not a port");
   }
   return { secret, port };
+}
+
+/**
+ * The page must not treat a link pairing as usable until the PERSON has typed the four digits the TERMINAL showed (SPEC-BRIDGE
+ * §4.4, LINK-1). A link is a bearer: anyone who can make the person open a link of their own making, with their own secret
+ * and port, would otherwise get the page to pair with THEIR listener. That listener cannot put digits on the person's own
+ * terminal. Compares in constant time after trimming spaces.
+ */
+export function confirmationMatches(typed: string, expected: string): boolean {
+  const a = Buffer.from(typed.trim());
+  const b = Buffer.from(expected);
+  return (
+    /^[0-9]{4}$/.test(expected) &&
+    a.length === b.length &&
+    equalCt(new Uint8Array(a), new Uint8Array(b))
+  );
 }
 
 export interface BridgeStartReply {

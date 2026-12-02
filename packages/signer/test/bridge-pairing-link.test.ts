@@ -282,3 +282,15 @@ describe("one-click pairing", () => {
     }
   });
 });
+
+describe("the page does not use a link pairing until the person types the terminal's digits (LINK-1)", () => {
+  it("only the four digits the terminal showed are accepted", async () => {
+    const { confirmationMatches } = await import("../src/bridge/page-client.js");
+    expect(confirmationMatches("4821", "4821")).toBe(true);
+    expect(confirmationMatches(" 4821 ", "4821")).toBe(true);
+    for (const bad of ["", "4822", "482", "48210", "4821x", "０４８２１"]) {
+      expect(confirmationMatches(bad, "4821"), bad).toBe(false);
+    }
+    expect(confirmationMatches("abcd", "abcd")).toBe(false); // the expected value itself must be four digits
+  });
+});

@@ -104,7 +104,7 @@ describe("the link in the address", () => {
 describe("the port in a link", () => {
   // LINK-3: the port is read with Number(), so hexadecimal, exponent, signed and padded spellings pass as ports ("0x1000" is
   // 4096, "1e4" is 10000). A link that spells the port oddly is not one the bridge prints: refuse anything but plain digits.
-  it.fails("only plain decimal digits are a port", () => {
+  it("only plain decimal digits are a port", () => {
     const good = b64u(randomBytes(16));
     for (const odd of ["0x1000", "1e4", "+41763", "041763", "41763 "])
       expect(() => parsePairFragment(`#liro-pair=${good}&port=${odd}`), odd).toThrow();
@@ -164,7 +164,7 @@ describe("a stranger and the link", () => {
   // minute and the ten-second gap. A local process that sends one such start every few seconds keeps the budget used up, and the
   // person's real start (right after they typed `p`) is then answered "requested too often". Unlike the words mode it makes
   // no prompt, so nothing on the screen says why.
-  it.fails("starts for a link that is not waiting do not use up the budget of the person's real start", async () => {
+  it("starts for a link that is not waiting do not use up the budget of the person's real start", async () => {
     const s = setup();
     for (let i = 0; i < 3; i++) {
       await code(s.p.start(ORIGIN, pageBeginLink().np, "link")); // no link armed: refused

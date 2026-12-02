@@ -113,7 +113,7 @@ describe("one-click pairing through the real server", () => {
     const fin = pageFinishLink(ORIGIN, begin, r, secret);
     const pending = post(x.s.bridge.port, "/v2/pair/finish", ORIGIN, fin.body);
     await sleep(60);
-    expect(x.out()).toContain(`(the page shows ${fin.confirmation} too): accept? [y/N]`);
+    expect(x.out()).toContain(`type ${fin.confirmation} into the page`);
     expect(x.out()).not.toContain("show a code?"); // the only question is the accept
     x.type("y");
     const done = await pending;

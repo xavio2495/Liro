@@ -169,6 +169,17 @@ export class Pairings {
     return { secret: new Uint8Array(secret), expiresAt: at + PAIRING_TTL_MS };
   }
 
+  /** at most one terminal line per ten seconds, so a process that keeps asking cannot flood the screen */
+  private lastRefusedNote = -Infinity;
+  private noteRefusedLink(origin: string): void {
+    const t = this.now();
+    if (t - this.lastRefusedNote < START_GAP_MS) return;
+    this.lastRefusedNote = t;
+    this.o.ui.note(
+      `a page at ${origin} asked for a pairing link that is not waiting (type p to make one)`,
+    );
+  }
+
   private liveArmed(): Armed | undefined {
     const a = this.armed;
     if (a && this.now() - a.at > PAIRING_TTL_MS) {
@@ -191,6 +202,18 @@ export class Pairings {
     if (np.length !== 32) fail("BAD_REQUEST", "Np must be 32 bytes");
     if (this.live() || this.startingNow())
       fail("PAIRING_PENDING", "a pairing is already in progress");
+    if (mode === "link") {
+      // a start for a link that is not waiting is refused BEFORE it is counted against the start budget (LINK-2), so a
+      // process that keeps asking cannot use up the budget of the person's real start; and it says so on the screen
+      const a = this.liveArmed();
+      if (!a || a.origin !== origin) {
+        this.noteRefusedLink(origin);
+        fail(
+          "PAIRING_FAILED",
+          "no link is waiting for this page: type p in the terminal and open the new link",
+        );
+      }
+    }
     const t = this.now();
     this.starts = this.starts.filter((x) => t - x < 60_000);
     const last = this.starts[this.starts.length - 1];
