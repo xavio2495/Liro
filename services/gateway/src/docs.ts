@@ -161,7 +161,10 @@ export class DocService {
         return "dropped";
       }
     }
-    await store.anchorDoc(row);
+    const done = await store.anchorDoc(row);
+    // a candidate another pass already settled, or removed, is not a new anchoring and must not be counted as one
+    if (done === "gone") return "dropped";
+    if (done === "superseded") return "dropped";
     (this.d.metrics ?? nullMetrics).inc("liro_gateway_docs_anchored_total");
     return "anchored";
   }
@@ -213,7 +216,9 @@ export class DocService {
       if (!cur) byEpoch.set(r.epoch, r);
       else if (
         cur.state !== "anchored" &&
-        (r.state === "anchored" || r.createdAt < cur.createdAt)
+        (r.state === "anchored" ||
+          r.createdAt < cur.createdAt ||
+          (r.createdAt === cur.createdAt && r.uploadId < cur.uploadId))
       ) {
         byEpoch.set(r.epoch, r);
       }

@@ -143,8 +143,12 @@ export interface GatewayStore {
   getDocRows(docId: string): Promise<DocRow[]>;
   liveUnanchoredDocs(now: number, limit: number): Promise<DocRow[]>;
   markDocChecked(row: DocRow, now: number): Promise<void>;
-  /** Anchors one candidate and removes every other row for the same (docId, epoch). */
-  anchorDoc(row: DocRow): Promise<void>;
+  /**
+   * Anchors one candidate and removes the other UNANCHORED rows for the same (docId, epoch). An epoch that already has
+   * an anchored row is never touched: the late candidate is dropped (`superseded`), and a candidate that no longer
+   * exists is `gone`. Only `anchored` means this call changed a row.
+   */
+  anchorDoc(row: DocRow): Promise<"anchored" | "superseded" | "gone">;
   deleteDoc(row: DocRow): Promise<void>;
   purgeDocs(now: number): Promise<number>;
   close(): void;
@@ -643,7 +647,7 @@ export class SqliteStore implements GatewayStore {
     return (
       this.db
         .prepare(
-          "SELECT * FROM docs WHERE state = 'unanchored' AND expires_at > ? ORDER BY created_at LIMIT ?",
+          "SELECT * FROM docs WHERE state = 'unanchored' AND expires_at > ? ORDER BY created_at, upload_id LIMIT ?",
         )
         .all(now, limit) as Row[]
     ).map(toDoc);
@@ -657,18 +661,39 @@ export class SqliteStore implements GatewayStore {
       .run(now, row.docId, row.epoch, row.manifestHash, row.uploadId);
   }
 
-  async anchorDoc(row: DocRow): Promise<void> {
-    this.tx(() => {
-      this.db
+  async anchorDoc(row: DocRow): Promise<"anchored" | "superseded" | "gone"> {
+    return this.tx(() => {
+      const key = [row.docId, row.epoch, row.manifestHash, row.uploadId] as const;
+      const mine = this.db
         .prepare(
-          "DELETE FROM docs WHERE doc_id = ? AND epoch = ? AND NOT (manifest_hash = ? AND upload_id = ?)",
+          "SELECT state FROM docs WHERE doc_id = ? AND epoch = ? AND manifest_hash = ? AND upload_id = ?",
         )
-        .run(row.docId, row.epoch, row.manifestHash, row.uploadId);
+        .get(...key) as { state: string } | undefined;
+      if (!mine) return "gone" as const;
+      const held = this.db
+        .prepare("SELECT 1 FROM docs WHERE doc_id = ? AND epoch = ? AND state = 'anchored'")
+        .get(row.docId, row.epoch);
+      if (held) {
+        // the epoch is settled already (this row, or an earlier candidate): a late one changes nothing
+        if (mine.state === "anchored") return "anchored" as const;
+        this.db
+          .prepare(
+            "DELETE FROM docs WHERE doc_id = ? AND epoch = ? AND manifest_hash = ? AND upload_id = ? AND state = 'unanchored'",
+          )
+          .run(...key);
+        return "superseded" as const;
+      }
       this.db
         .prepare(
           "UPDATE docs SET state = 'anchored' WHERE doc_id = ? AND epoch = ? AND manifest_hash = ? AND upload_id = ?",
         )
+        .run(...key);
+      this.db
+        .prepare(
+          "DELETE FROM docs WHERE doc_id = ? AND epoch = ? AND state = 'unanchored' AND NOT (manifest_hash = ? AND upload_id = ?)",
+        )
         .run(row.docId, row.epoch, row.manifestHash, row.uploadId);
+      return "anchored" as const;
     });
   }
 

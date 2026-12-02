@@ -140,10 +140,8 @@ describe("registering the same document twice (a send resumed in two tabs)", () 
       registeredBlock: 1n,
     });
 
-  // KNOWN BUG (reported to dev-3): reconcile walks a snapshot of the pending candidates. Once the first one is anchored,
-  // the other same-epoch rows are deleted, but the snapshot still holds the third; anchoring it deletes the anchored row
-  // and then updates a row that no longer exists, so the document disappears (404) after the chain anchored it.
-  it.fails("a later candidate (another room, or another body) never displaces the first one once the chain anchors", async () => {
+  // GW-1 (fixed): reconcile walks a snapshot, so a later pass over a row the first anchoring already removed must change nothing.
+  it("a later candidate (another room, or another body) never displaces the first one once the chain anchors", async () => {
     const h = make();
     const first = await upload(h, realEnvelope, 3);
     expect((await register(h, first)).status).toBe(201);
