@@ -11,12 +11,13 @@ set -euo pipefail
 
 usage() {
   cat <<'EOF'
-usage: liro-gcp.sh <plan|up|status|down|gate-hash> [options]
+usage: liro-gcp.sh <plan|up|status|down|gate-hash|rotate-db-password SERVICE> [options]
 
   gate-hash  print the hash of the source the image is built from (HEAD); exit 1 if any built file is changed or untracked
   plan     print every resource and the monthly cost; makes no call at all
   up       create what is missing (idempotent), then run the checks and publish: apis, registry, accounts, bucket, hmac,
            [sql], secrets, build, gateway, ops, [indexer], scheduler, doctor, proxies, [web], cors, publish, [exports]
+  rotate-db-password SERVICE   a new password for the database user of gateway or indexer, stored as a new secret version
   status   read-only: which resources exist
   down     delete everything `up` created in the project (prints the list first; you type the project id)
 
@@ -75,6 +76,12 @@ if [[ "$cmd" == "gate-hash" ]]; then
 fi
 if [[ "$cmd" == "-h" || "$cmd" == "--help" || "$cmd" == "help" || -z "$cmd" ]]; then usage; exit 0; fi
 shift
+ROTATE=""
+if [[ "$cmd" == "rotate-db-password" ]]; then
+  ROTATE="${1:-}"
+  [[ "$ROTATE" == gateway || "$ROTATE" == indexer ]] || { echo "rotate-db-password needs a service: gateway or indexer" >&2; exit 2; }
+  shift
+fi
 
 declare -A FROM_FLAGS=()
 while [[ $# -gt 0 ]]; do
@@ -428,6 +435,8 @@ sql_user_set() { # user password
 
 # Where does a service's database URL come from? Cloud SQL: one user and one database per service. External: the one URL you gave.
 db_secret() { if [[ "$DATABASE" == external ]]; then echo "$PREFIX-db-url"; else echo "$PREFIX-db-url-$1"; fi; }
+# The URL a service connects with on Cloud Run: the database's unix socket, no host in the authority.
+db_url() { echo "postgres://$1:$2@/$3?host=/cloudsql/$(sql_conn)"; }   # user password database
 db_env() { if [[ "$DATABASE" == external ]]; then echo "@DATABASE_SCHEMA=liro_$1"; fi; }
 cloudsql_flag() { if [[ "$DATABASE" == cloudsql ]]; then echo "--add-cloudsql-instances=$(sql_conn)"; fi; }
 job_cloudsql_flag() { if [[ "$DATABASE" == cloudsql ]]; then echo "--set-cloudsql-instances=$(sql_conn)"; fi; }
@@ -435,14 +444,13 @@ job_cloudsql_flag() { if [[ "$DATABASE" == cloudsql ]]; then echo "--set-cloudsq
 do_secrets() {
   say "[secrets]"
   if [[ "$DATABASE" == cloudsql ]]; then
-    local conn; conn="$(sql_conn)"
     local pairs=("gateway:liro_gateway"); step_on indexer && pairs+=("indexer:liro_indexer")
     for pair in "${pairs[@]}"; do
       IFS=: read -r user db <<<"$pair"
       if secret_exists "$(db_secret "$user")"; then say "  $(db_secret "$user"): exists"; else
         local pw; pw="$(rand 40)"
         sql_user_set "$user" "$pw"
-        ensure_secret "$(db_secret "$user")" "postgres://${user}:${pw}@/${db}?host=/cloudsql/${conn}"
+        ensure_secret "$(db_secret "$user")" "$(db_url "$user" "$pw" "$db")"
       fi
     done
   else
@@ -753,7 +761,7 @@ prereqs() {
 
 confirm() { # up|down
   if [[ -n "$CONFIRM" ]]; then [[ "$CONFIRM" == "$PROJECT" ]] || { say "--confirm does not match the project"; exit 1; }; return 0; fi
-  if [[ "$1" == up && $YES == 1 ]]; then return 0; fi
+  if [[ "$1" != down && $YES == 1 ]]; then return 0; fi
   local typed; read -r -p "type the project id ($PROJECT) to continue: " typed
   [[ "$typed" == "$PROJECT" ]] || { say "not confirmed"; exit 1; }
 }
@@ -773,6 +781,34 @@ up() {
   say ""
   say "done. gateway: $(service_url "$SVC_GATEWAY")   indexer API: $(if step_on indexer; then service_url "$SVC_INDEXER"; else echo off; fi)"
   say "next: deploy/gcp/liro-gcp.sh status --project $PROJECT"
+}
+
+# ---- rotate -------------------------------------------------------------------------------------------------------------------
+# A new password for one service's database user: set through the Cloud SQL API from private files (never on a command line),
+# then stored as a new version of that service's URL secret, handed over on standard input. Needed when a password may have
+# been seen, for instance in a log. Running it again is safe: it simply makes another password.
+rotate_db_password() {
+  local user="$ROTATE"
+  [[ "$DATABASE" == cloudsql ]] || { say "with --database external the password is yours: change it at your provider, then add a version to the secret $PREFIX-db-url"; exit 2; }
+  [[ "$user" != indexer || "$INDEXER" == on ]] || { say "the indexer is off in this configuration"; exit 2; }
+  prereqs
+  local secret db; secret="$(db_secret "$user")"; db="liro_$user"
+  say "a new password for the database user $user on $SQL_INSTANCE (project $PROJECT), stored as a new version of $secret"
+  confirm rotate
+  if [[ $DRY_RUN == 0 ]]; then
+    found sql instances describe "$SQL_INSTANCE" || { say "  there is no database instance $SQL_INSTANCE: run up first"; exit 1; }
+    secret_exists "$secret" || { say "  there is no secret $secret yet: run up first (it makes the user and the secret)"; exit 1; }
+    local have; have="$(listed sql users list --instance="$SQL_INSTANCE" --filter="name=$user" --format='value(name)')" || exit 1
+    [[ -n "$have" ]] || { say "  there is no database user $user: run up first"; exit 1; }
+  fi
+  local pw; pw="$(rand 40)"
+  sql_user_set "$user" "$pw"
+  if ! printf '%s' "$(db_url "$user" "$pw" "$db")" | g secrets versions add "$secret" --data-file=- >/dev/null; then
+    say "  stopped: the database has the NEW password but the secret still holds the old one. Run this command again."
+    exit 1
+  fi
+  say "  done. The old password no longer works. A service reads the secret when an instance starts, so give $user a new"
+  say "  revision: run  up  again (it redeploys the services and the job). Older secret versions hold only the dead password."
 }
 
 # ---- down -----------------------------------------------------------------------------------------------------------------------
@@ -819,5 +855,6 @@ case "$cmd" in
   status) status ;;
   up) up ;;
   down) down ;;
+  rotate-db-password) rotate_db_password ;;
   *) usage; exit 2 ;;
 esac

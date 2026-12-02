@@ -23,6 +23,7 @@ case "$args" in
   "billing projects describe"*) echo True; exit 0 ;;
   "projects describe"*) echo 123456789012; exit 0 ;;
   "builds submit"*) echo "fake: stop the run here" >&2; exit 1 ;;
+  "secrets versions add"*) cat >>"$FAKE_LOG.stdin"; exit "${FAKE_VERSION_ADD_RC:-0}" ;;
 esac
 verb=""; case " $args " in *" describe "*) verb=describe ;; *" list "*) verb=list ;; esac
 if [[ -n "${FAKE_503:-}" && -n "$verb" ]] && grep -Eq "$FAKE_503" <<<"$args"; then
@@ -34,6 +35,7 @@ if [[ -n "${FAKE_ABSENT:-}" && "$verb" == describe ]] && grep -Eq "$FAKE_ABSENT"
 fi
 case "$args" in
   "sql instances describe"*"--format=value(settings."*) printf '%b\n' "${FAKE_SQL:-True\tTrue\t03:00}"; exit 0 ;;
+  "sql users list"*) for u in gateway indexer; do [[ "$args" == *"--filter=name=$u "* ]] && echo "$u"; done; exit 0 ;;
   "sql instances patch"*)
     # how gcloud's confirmation behaves (core/console/console_io.py, PromptContinue, default yes): --quiet or disabled
     # prompts accept; an empty line or end of input accepts; only a typed "n" refuses
@@ -63,6 +65,15 @@ INDEXER=on
 EXPORTS=off
 ENV
 
+rotate() { # service, then extra environment
+  local svc="$1"; shift
+  : >"$TMP/log"; : >"$TMP/log.stdin"
+  RC=0
+  OUT="$(cd "$WT" && env "$@" PATH="$TMP/bin:$PATH" CLOUDSDK_CONFIG="$TMP/gcloud-config" FAKE_LOG="$TMP/log" \
+    LIRO_GCP_STATE="$TMP/state" timeout 60 deploy/gcp/liro-gcp.sh rotate-db-password "$svc" --config "$TMP/test.env" \
+    --confirm liro-fake-test1 2>&1)" || RC=$?
+  LOG="$(cat "$TMP/log")"; STDIN="$(cat "$TMP/log.stdin")"
+}
 run() { # extra environment as VAR=value arguments
   : >"$TMP/log"
   RC=0
@@ -125,5 +136,22 @@ check "prompts disabled by the caller: the run fails" "$(failed)"
 # 9. a protection is missing and gcloud asks nothing: patched, run goes on
 run FAKE_SQL='False\tTrue\t03:00'
 check "patch without a prompt: applied and the run reaches the build" "$([[ "$(has 'sql instances patch' "$LOG")" == ok ]] && has '^gcloud builds submit' "$LOG" || echo no)"
+
+# 10. rotating a database password: set through the API, stored as a new secret version on standard input
+for svc in gateway indexer; do
+  rotate "$svc"
+  check "rotate $svc: succeeds" "$([[ $RC == 0 ]] && echo ok || echo no)"
+  check "rotate $svc: updates the existing user through the API" "$(has "^curl .*-X PUT .*sqladmin.*users\?name=$svc" "$LOG")"
+  check "rotate $svc: adds a version to its own secret" "$(has "secrets versions add liro-db-url-$svc --data-file=-" "$LOG")"
+  check "rotate $svc: the secret holds the socket URL of that user and database" "$(has "^postgres://$svc:[0-9a-f]{40}@/liro_$svc\?host=/cloudsql/liro-fake-test1:europe-west1:liro-pg$" "$STDIN")"
+  pw="$(sed -E 's#^postgres://[a-z]+:([0-9a-f]+)@.*#\1#' <<<"$STDIN")"
+  check "rotate $svc: the password is on no command line and in no output" "$([[ ${#pw} == 40 ]] && ! grep -q "$pw" <<<"$LOG$OUT" && echo ok || echo no)"
+done
+rotate gateway FAKE_503='sql instances describe|secrets describe|sql users list'
+check "rotate with a cloud that does not answer: no password is changed" "$([[ $RC != 0 ]] && hasnt '^curl .*sqladmin|versions add' "$LOG" || echo no)"
+rotate gateway FAKE_VERSION_ADD_RC=1
+check "rotate when the secret cannot be written: fails and says to run again" "$([[ $RC != 0 ]] && has 'Run this command again' "$OUT" || echo no)"
+rotate relay
+check "rotate an unknown service: refused, nothing called" "$([[ $RC != 0 ]] && hasnt 'curl|versions add' "$LOG" || echo no)"
 
 [[ $fail == 0 ]] && echo "all checks passed" || { echo "some checks FAILED"; exit 1; }
