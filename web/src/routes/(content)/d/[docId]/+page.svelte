@@ -20,7 +20,10 @@
 	onMount(() => {
 		const off = flow.subscribe(() => (s = flow.state));
 		void flow.open();
-		return off;
+		return () => {
+			off();
+			flow.dispose();
+		};
 	});
 
 	// after a result appears, move focus to the heading so a screen reader starts reading the answer
@@ -173,8 +176,20 @@
 	{#if s.contents}
 		{#if s.contents.message}<blockquote><p>{s.contents.message}</p></blockquote>{/if}
 		<ul class="files" aria-label="Files">
-			{#each s.contents.files as f (f.name)}
-				<li><span class="name">{f.name}</span><span class="size">{fmtSize(f.size)}</span></li>
+			{#each s.contents.files as f, i (f.name)}
+				<li>
+					<span class="name">{f.name}</span><span class="size">{fmtSize(f.size)}</span>
+					{#if s.phase === 'ready' && flow.canFetchOne}
+						<button
+							type="button"
+							class="btn small"
+							aria-label="{downloadCopy.saveOne} {f.name}"
+							onclick={() => flow.downloadOne(i)}
+						>
+							{downloadCopy.saveOne}
+						</button>
+					{/if}
+				</li>
 			{/each}
 		</ul>
 	{/if}
@@ -202,7 +217,16 @@
 				Save {s.files.length === 1 ? (s.files[0]?.name ?? '') : 'files'}
 			</button>
 		</p>
-		<p class="note">Your checks passed and the file is ready to save.</p>
+		{#if s.savedOne}
+			<p class="note">{downloadCopy.savedOneNote}</p>
+			<p>
+				<button type="button" class="btn" onclick={() => flow.backToList()}>
+					{downloadCopy.chooseAnother}
+				</button>
+			</p>
+		{:else}
+			<p class="note">Your checks passed and the file is ready to save.</p>
+		{/if}
 	{:else}
 		<p>
 			<button type="button" class="btn primary" onclick={() => flow.download()}>
@@ -254,9 +278,15 @@
 		padding: 0;
 		margin: 0 0 16px;
 	}
+	.files .btn.small {
+		min-height: 44px;
+		min-width: 44px;
+		justify-content: center;
+	}
 	.files li {
 		display: grid;
-		grid-template-columns: minmax(0, 1fr) auto;
+		grid-template-columns: minmax(0, 1fr) auto auto;
+		align-items: center;
 		gap: 12px;
 		padding: 8px 0;
 		border-bottom: 1px solid var(--hairline);

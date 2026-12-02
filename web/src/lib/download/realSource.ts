@@ -101,6 +101,7 @@ export function realDocSource(deps: RealSourceDeps): DocSource {
 		indexChunks?: Uint8Array[];
 		/** The header the index announced; the body's own header must equal it. */
 		indexHeader?: v2.OpenedDocument['header'];
+		indexPrefixLength?: number;
 		contents?: Contents;
 		result?: Opened;
 		indexToken(): string;
@@ -478,6 +479,7 @@ export function realDocSource(deps: RealSourceDeps): DocSource {
 					const list = await listFromIndex(s, idx, split(lead));
 					s.indexChunks = idx;
 					s.indexHeader = list.header;
+					s.indexPrefixLength = list.prefixLength;
 					s.contents = {
 						files: list.header.files.map((f) => ({ name: f.name, size: Number(f.size) })),
 						...(list.header.message ? { message: list.header.message } : {})
@@ -494,6 +496,70 @@ export function realDocSource(deps: RealSourceDeps): DocSource {
 				sessions.delete(docId);
 				throw e;
 			}
+		},
+
+		async fetchOne(docId, fragment, fileIndex, o) {
+			let s = sessions.get(docId);
+			if (!s) {
+				await this.unlock(docId, fragment, o.password);
+				s = sessions.get(docId);
+			}
+			if (!s?.indexHeader || s.indexPrefixLength === undefined || !s.epoch)
+				throw new Error('this document has no file index');
+			const file = s.indexHeader.files[fileIndex];
+			if (!file) throw new Error('no such file');
+			const store = await (deps.outStore?.() ?? Promise.resolve(memoryOutStore()));
+			const r = v2.chunksOfFile(s.indexHeader, s.indexPrefixLength, fileIndex, {
+				chunkCount: s.manifest.body.chunkCount,
+				sizePadded: s.epoch.sizePadded
+			});
+			const out = await store.create(file.name);
+			const total = r.wireEnd - r.wireStart;
+			try {
+				async function* chunks() {
+					const STEP = 8 * 1024 * 1024;
+					let rest = new Uint8Array(0);
+					let done = 0;
+					for (let at = r.wireStart; at < r.wireEnd; at += STEP) {
+						if (o.signal?.aborted) throw o.signal.reason ?? new Error('cancelled');
+						const part = await (s as Session).readRange(
+							(s as Session).epoch.bodyBlobId,
+							at,
+							Math.min(r.wireEnd, at + STEP)
+						);
+						done += part.length;
+						o.onProgress?.(done, total);
+						const buf = new Uint8Array(rest.length + part.length);
+						buf.set(rest);
+						buf.set(part, rest.length);
+						let off = 0;
+						while (buf.length - off >= CHUNK_WIRE) {
+							yield buf.subarray(off, off + CHUNK_WIRE);
+							off += CHUNK_WIRE;
+						}
+						rest = buf.slice(off);
+					}
+					if (rest.length) yield rest;
+				}
+				await v2.openFileViaLink({
+					...linkOpen(s),
+					header: s.indexHeader,
+					prefixLength: s.indexPrefixLength,
+					fileIndex,
+					chunks: chunks(),
+					onData: (p) => out.write(p)
+				});
+				o.onProgress?.(total, total);
+				return { name: file.name, blob: await out.close() };
+			} catch (e) {
+				await out.abort().catch(() => {});
+				return wrongPassword(e);
+			}
+		},
+
+		release(docId) {
+			sessions.get(docId)?.close();
+			sessions.delete(docId);
 		},
 
 		async fetchFiles(docId, fragment, o) {

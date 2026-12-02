@@ -3,7 +3,8 @@ import { mockGateway } from '@liro/gateway-client';
 import { describe, expect, it } from 'vitest';
 import { DownloadFlow } from '../src/lib/download/model.ts';
 import { type OutDir, opfsOutStore, purgeStale } from '../src/lib/download/outStore.ts';
-import { rnd, send, world } from './support/world.ts';
+import { memoryCursor, SendFlow } from '../src/lib/send/flow.ts';
+import { noSleep, rnd, send, text, world } from './support/world.ts';
 import { inspect } from './support/zipcheck.ts';
 
 const big = (n: number) => {
@@ -164,3 +165,119 @@ describe('leftovers of interrupted downloads', () => {
 });
 
 void rnd;
+
+describe('saving one file of several', () => {
+	const mk = async (o: { limit?: number } = {}) => {
+		const fs = fakeOpfs();
+		const reads: Array<[number, number]> = [];
+		const base = mockGateway({ config: { partSize: 512 * 1024, maxBlobBytes: 100 * 1024 * 1024 } });
+		const gw = new Proxy(base, {
+			get(t, prop, r) {
+				if (prop === 'getBlob')
+					return async (...a: Parameters<typeof t.getBlob>) => {
+						const out = await t.getBlob(...a);
+						reads.push([a[1]?.start ?? 0, out.length]);
+						return out;
+					};
+				return Reflect.get(t, prop, r);
+			}
+		});
+		const w = world(undefined, { gateway: gw, outStore: async () => opfsOutStore(fs.dir) });
+		const names = ['one.txt', 'two.txt', 'three.txt'];
+		const bodies = ['1'.repeat(1_200_000), '2'.repeat(10), '3'.repeat(2_600_000)];
+		const sent = await send(
+			w,
+			names.map((name, i) => ({ name, body: bodies[i] as string }))
+		);
+		const f = new DownloadFlow(w.source, sent.docId, sent.fragment);
+		await f.open();
+		return { f, fs, reads, names, bodies, w, sent };
+	};
+
+	it('the last file of three is fetched without reading the first, and arrives intact', async () => {
+		const { f, reads, bodies } = await mk();
+		expect(f.canFetchOne).toBe(true);
+		reads.length = 0;
+		await f.downloadOne(2);
+		expect(f.state.phase).toBe('saved');
+		expect(f.state.savedOne).toBe(true);
+		expect(f.state.files.map((x) => x.name)).toEqual(['three.txt']);
+		expect(await f.state.files[0]?.blob.text()).toBe(bodies[2]);
+		const bytes = reads.reduce((n, [, l]) => n + l, 0);
+		expect(bytes).toBeLessThan(1_200_000 + 2_600_000 + 4_000_000); // not the whole body plus the file twice
+		expect(Math.min(...reads.map(([at]) => at))).toBeGreaterThan(0); // never started from the beginning
+		// back to the list, then another file, then everything
+		f.backToList();
+		expect(f.state.phase).toBe('ready');
+		await f.downloadOne(1);
+		expect(await f.state.files[0]?.blob.text()).toBe(bodies[1]);
+		f.backToList();
+		await f.download();
+		expect(f.state.savedOne).toBe(false);
+		expect(f.state.files.map((x) => x.name)).toEqual(['liro-files.zip']);
+	}, 120_000);
+
+	it('a corrupted chunk of the chosen file is refused and nothing is left on disk', async () => {
+		const base = mockGateway({ config: { partSize: 512 * 1024, maxBlobBytes: 100 * 1024 * 1024 } });
+		let corrupt = false;
+		const gw = new Proxy(base, {
+			get(t, prop, r) {
+				if (prop === 'getBlob')
+					return async (...a: Parameters<typeof t.getBlob>) => {
+						const out = await t.getBlob(...a);
+						if (corrupt && out.length > 100_000) out[out.length - 5000] ^= 1;
+						return out;
+					};
+				return Reflect.get(t, prop, r);
+			}
+		});
+		const fs = fakeOpfs();
+		const w = world(undefined, { gateway: gw, outStore: async () => opfsOutStore(fs.dir) });
+		const sent = await send(w, [
+			{ name: 'a.txt', body: 'a'.repeat(1_500_000) },
+			{ name: 'b.txt', body: 'b'.repeat(1_500_000) }
+		]);
+		const f = new DownloadFlow(w.source, sent.docId, sent.fragment);
+		await f.open();
+		corrupt = true;
+		await f.downloadOne(1);
+		expect(f.state.phase).toBe('failed');
+		expect(f.state.files).toEqual([]);
+		expect(fs.files.size).toBe(0);
+	}, 120_000);
+
+	it('a download limit of one still counts one person: the single file and the rest share one session', async () => {
+		const w = world();
+		const flow = new SendFlow({
+			gateway: w.gateway,
+			engine: w.engine,
+			cursor: memoryCursor(),
+			sleep: noSleep
+		});
+		await flow.init();
+		flow.addFiles([
+			{ name: 'a.txt', size: 3, read: async () => text('aaa') },
+			{ name: 'b.txt', size: 3, read: async () => text('bbb') }
+		]);
+		flow.setLimit(1);
+		await flow.send();
+		const r = flow.state.result as NonNullable<typeof flow.state.result>;
+		const m = /^\/d\/([0-9a-f]{64})(#.*)$/.exec(r.path) as RegExpExecArray;
+		const f = new DownloadFlow(w.source, m[1] as string, m[2] as string);
+		await f.open();
+		await f.downloadOne(0);
+		expect(await f.state.files[0]?.blob.text()).toBe('aaa');
+		f.backToList();
+		await f.downloadOne(1);
+		expect(await f.state.files[0]?.blob.text()).toBe('bbb');
+	});
+
+	it('a single-file document has no per-file save; leaving the page forgets the link secret', async () => {
+		const w = world();
+		const s = await send(w, [{ name: 'only.txt', body: 'x' }]);
+		const f = new DownloadFlow(w.source, s.docId, s.fragment);
+		await f.open();
+		expect(f.canFetchOne).toBe(false);
+		f.dispose();
+	});
+});

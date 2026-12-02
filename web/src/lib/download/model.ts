@@ -63,6 +63,19 @@ export interface DocSource {
 	lookup(docId: string, fragment: string): Promise<DocView>;
 	/** Opens the contents (file names, message). Throws WrongPassword when the password is not right. */
 	unlock(docId: string, fragment: string, password?: string): Promise<Contents>;
+	/** Optional: fetch and check ONE file of the list, reading only the chunks that cover it. */
+	fetchOne?(
+		docId: string,
+		fragment: string,
+		fileIndex: number,
+		opts: {
+			password?: string;
+			onProgress?: (done: number, total: number) => void;
+			signal?: AbortSignal;
+		}
+	): Promise<{ name: string; blob: Blob }>;
+	/** Optional: forget what was kept for this document (the link secret). */
+	release?(docId: string): void;
 	/** Mint access and fetch the body; returns the files ready to save. Reports bytes as it goes. */
 	fetchFiles(
 		docId: string,
@@ -102,6 +115,8 @@ export interface DownloadState {
 	passwordError: string | null;
 	pct: number;
 	files: Array<{ name: string; blob: Blob }>;
+	/** True when only one file of a longer list was fetched: the others were not read. */
+	savedOne: boolean;
 	error: string | null;
 }
 
@@ -113,6 +128,7 @@ export class DownloadFlow {
 		passwordError: null,
 		pct: 0,
 		files: [],
+		savedOne: false,
 		error: null
 	};
 	private listeners = new Set<() => void>();
@@ -211,8 +227,46 @@ export class DownloadFlow {
 		}
 	}
 
+	/** Whether the source can fetch a single file of the list. */
+	get canFetchOne(): boolean {
+		return this.source.fetchOne !== undefined && (this.s.contents?.files.length ?? 0) > 1;
+	}
+
+	/** Fetches and checks one file of the list; the others are not read. */
+	async downloadOne(i: number) {
+		if (this.s.phase !== 'ready' || !this.source.fetchOne) return;
+		const ctl = new AbortController();
+		this.ctl = ctl;
+		this.set({ phase: 'downloading', pct: 0, error: null });
+		try {
+			const file = await this.source.fetchOne(this.docId, this.fragment, i, {
+				...(this.password !== undefined ? { password: this.password } : {}),
+				signal: ctl.signal,
+				onProgress: (done, total) => {
+					const pct = total ? Math.min(99, Math.floor((done / total) * 100)) : 0;
+					this.set({ pct, phase: done >= total ? 'finishing' : 'downloading' });
+				}
+			});
+			this.set({ phase: 'saved', files: [file], savedOne: true, pct: 100 });
+		} catch {
+			if (ctl.signal.aborted) return this.set({ phase: 'ready' });
+			this.set({ phase: 'failed', files: [], error: downloadCopy.downloadFailed });
+		}
+	}
+
+	/** After saving one file: back to the list, to choose another or take everything. */
+	backToList() {
+		if (this.s.phase === 'saved' && this.s.savedOne)
+			this.set({ phase: 'ready', files: [], savedOne: false });
+	}
+
 	cancel() {
 		this.ctl?.abort(new Error('cancelled'));
+	}
+
+	/** The page is going away: forget the link secret held for this document. */
+	dispose() {
+		this.source.release?.(this.docId);
 	}
 }
 
