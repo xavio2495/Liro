@@ -52,6 +52,8 @@ export interface AnchorPrecheck {
   check(body: unknown, client: ClientId): Promise<AnchorOp>;
   /** Gives back what `check` spent (a proof of work) when the request queued nothing new: a retry of an op already held. */
   release?(body: unknown): void;
+  /** The voucher a checked request carried (a room-paid budget), if any. */
+  voucherOf?(op: AnchorOp): { key: string; maxOps: number; expiresAt: number } | undefined;
 }
 
 export type AnchorFailure = "too_large" | "revert" | "unavailable";
@@ -173,17 +175,23 @@ export class AnchorService {
       this.d.check.release?.(body);
       return publicStatus(existing);
     }
+    // a voucher is the room's budget: it replaces the per-client quota (the room's own limit, `maxOps`, is counted below), the
+    // sponsor's total per day still holds
+    const voucher = this.d.check.voucherOf?.(op);
     for (const [key, max] of [
       [`ac:${client.key}`, this.s.perClientPerDay],
       ["day", this.s.maxPerDay],
     ] as const) {
+      if (voucher && key.startsWith("ac:")) continue;
       const wait = this.w.wait(key, 1, DAY, max, now);
       if (wait > 0) throw new ApiError("QUOTA_EXCEEDED", "anchoring limit reached", wait);
     }
     if (store.queuedCount() >= this.s.maxQueued) {
       throw new ApiError("UNAVAILABLE", "the anchor queue is full, try again later", 60);
     }
-    this.w.add(`ac:${client.key}`, 1, DAY, now);
+    if (voucher && !store.takeVoucher(voucher.key, voucher.maxOps, voucher.expiresAt, now))
+      throw new ApiError("QUOTA_EXCEEDED", "this voucher has no operations left");
+    if (!voucher) this.w.add(`ac:${client.key}`, 1, DAY, now);
     this.w.add("day", 1, DAY, now);
     if (existing) {
       // a retry of a failed op (the room's role may have been fixed since): queue it again from scratch

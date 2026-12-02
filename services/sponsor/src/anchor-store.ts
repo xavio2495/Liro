@@ -40,6 +40,8 @@ const MIGRATIONS = [
   "CREATE TABLE spend(day INTEGER PRIMARY KEY, uqor INTEGER NOT NULL);",
   // which budget alerts were told on which UTC day (a restart must not tell them again)
   "CREATE TABLE alerts_told(day INTEGER NOT NULL, level TEXT NOT NULL, PRIMARY KEY(day, level));",
+  // how many operations each room-signed voucher has paid for (keyed by issuer and voucherId)
+  "CREATE TABLE vouchers(id TEXT PRIMARY KEY, used INTEGER NOT NULL, expires_at INTEGER NOT NULL);",
 ];
 
 type R = Record<string, unknown>;
@@ -84,6 +86,40 @@ export class AnchorStore {
         throw e;
       }
     }
+  }
+
+  /**
+   * Counts one operation against a voucher, atomically: false when it has paid for `maxOps` already. A voucher that has
+   * expired for more than a day is forgotten.
+   */
+  takeVoucher(id: string, maxOps: number, expiresAt: number, now: number): boolean {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      this.db.prepare("DELETE FROM vouchers WHERE expires_at < ?").run(now - 86_400);
+      const r = this.db.prepare("SELECT used FROM vouchers WHERE id = ?").get(id) as
+        | { used: number }
+        | undefined;
+      if (r && r.used >= maxOps) {
+        this.db.exec("COMMIT");
+        return false;
+      }
+      if (r) this.db.prepare("UPDATE vouchers SET used = used + 1 WHERE id = ?").run(id);
+      else
+        this.db
+          .prepare("INSERT INTO vouchers(id, used, expires_at) VALUES(?, 1, ?)")
+          .run(id, expiresAt);
+      this.db.exec("COMMIT");
+      return true;
+    } catch (e) {
+      this.db.exec("ROLLBACK");
+      throw e;
+    }
+  }
+  voucherUsed(id: string): number {
+    const r = this.db.prepare("SELECT used FROM vouchers WHERE id = ?").get(id) as
+      | { used: number }
+      | undefined;
+    return r?.used ?? 0;
   }
 
   toldHas(day: number, level: string): boolean {

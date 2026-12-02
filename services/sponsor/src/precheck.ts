@@ -31,6 +31,15 @@ export interface AnchorChain {
   /** Role bits of an account (0x + 40 hex) in a room. */
   roleOf(roomId: string, account: string): Promise<number>;
   getRoomFlags(roomId: string): Promise<number>;
+  /** The room's admin (0x…), for a voucher issued by it; null for no such room. */
+  getRoom?(roomId: string): Promise<{ admin: string } | null>;
+}
+
+/** What a valid voucher gives the request: its counter key (issuer and voucherId) and the budget it carries. */
+export interface VoucherInfo {
+  key: string;
+  maxOps: number;
+  expiresAt: number;
 }
 
 export interface PrecheckOptions {
@@ -45,6 +54,8 @@ export interface PrecheckOptions {
   evmOf(account: string): string;
   /** Admission for anonymous (bare key) signers in a drop room, e.g. proof of work. Absent: they are refused. */
   admitAnonymous?(body: Record<string, unknown>, client: ClientId): void;
+  /** The checker's clock in Unix seconds (default: the system's). */
+  now?: () => number;
   /** Gives back what `admitAnonymous` spent when the request is refused after it (or queues nothing new). */
   releaseAnonymous?(body: unknown): void;
 }
@@ -68,6 +79,57 @@ export class EnvelopePrecheck implements AnchorPrecheck {
 
   release(body: unknown): void {
     this.o.releaseAnonymous?.(body);
+  }
+
+  /** The voucher the request for this op presented, once it checked out (the queue counts its operations). */
+  private readonly vouchers = new WeakMap<AnchorOp, VoucherInfo>();
+  voucherOf(op: AnchorOp): VoucherInfo | undefined {
+    return this.vouchers.get(op);
+  }
+
+  /**
+   * A room-signed budget (SPEC-SERVICES §4): the issuer must be the room's admin or an uploader NOW, its signature must verify
+   * under its registered key, and it must be for this room and unexpired. The counter is the queue's, keyed by issuer and
+   * voucherId (so one issuer cannot use up another's voucher by reusing its id).
+   */
+  private async checkVoucher(raw: unknown, roomId: string): Promise<VoucherInfo> {
+    if (typeof raw !== "string" || raw.length > 12_000 || !B64URL.test(raw))
+      throw bad("voucher must be a base64url string within the size limit");
+    const bytes = new Uint8Array(Buffer.from(raw, "base64url"));
+    let issuer: string;
+    try {
+      issuer = v2.decodeVoucher(bytes).issuer;
+    } catch {
+      throw new ApiError("FORBIDDEN", "the voucher is not valid: malformed");
+    }
+    const key = await swallow(this.o.signerKey(issuer));
+    if (!key) throw new ApiError("FORBIDDEN", "the voucher's issuer has no registered key");
+    const now = BigInt(this.o.now ? this.o.now() : Math.floor(Date.now() / 1000));
+    const verdict = v2.verifyVoucher({
+      voucher: bytes,
+      issuerPublicKey: key,
+      roomId: v2.fromHex(roomId),
+      now,
+    });
+    if (!verdict.ok) throw new ApiError("FORBIDDEN", `the voucher is not valid: ${verdict.reason}`);
+    const evm = this.o.evmOf(issuer).toLowerCase();
+    const [roles, room] = await swallow(
+      Promise.all([
+        this.o.chain.roleOf(roomId, evm),
+        this.o.chain.getRoom ? this.o.chain.getRoom(roomId) : Promise.resolve(null),
+      ]),
+    );
+    if ((roles & ROLE_UPLOADER) === 0 && room?.admin.toLowerCase() !== evm)
+      throw new ApiError(
+        "FORBIDDEN",
+        "the voucher's issuer is not the admin or an uploader of this room",
+      );
+    const v = verdict.voucher;
+    return {
+      key: `${issuer}:${Buffer.from(v.voucherId).toString("hex")}`,
+      maxOps: v.maxOps,
+      expiresAt: Number(v.expiresAt),
+    };
   }
 
   async check(body: unknown, client: ClientId): Promise<AnchorOp> {
@@ -165,6 +227,9 @@ export class EnvelopePrecheck implements AnchorPrecheck {
     if (flags & ROOM_FLAG_PAUSED) throw new ApiError("CONFLICT", "that room is paused");
     if (flags & ROOM_FLAG_MIGRATED)
       throw new ApiError("CONFLICT", "that room has moved to a newer contract");
+    // a voucher is a budget the room pays: checked once, whoever signs the manifest
+    const voucher =
+      req.voucher === undefined ? undefined : await this.checkVoucher(req.voucher, roomId);
     if (ref.kind === 3) {
       if ((flags & ROOM_FLAG_ANON_DROP) === 0 || !this.o.admitAnonymous) {
         throw new ApiError("FORBIDDEN", "this room does not accept anonymous uploads");
@@ -177,8 +242,11 @@ export class EnvelopePrecheck implements AnchorPrecheck {
           "FORBIDDEN",
           "an anonymous drop cannot be changed: sign as an account to update it",
         );
-      this.o.admitAnonymous(req, client);
-      ctx.admitted = true;
+      // the room's own voucher stands in for the proof of work: it is the room paying for this drop
+      if (!voucher) {
+        this.o.admitAnonymous(req, client);
+        ctx.admitted = true;
+      }
     } else {
       const roles = await swallow(this.o.chain.roleOf(roomId, this.o.evmOf(ref.account)));
       if ((roles & ROLE_UPLOADER) === 0) {
@@ -203,7 +271,7 @@ export class EnvelopePrecheck implements AnchorPrecheck {
       throw new ApiError("CONFLICT", "prevManifestHash does not match the anchored epoch");
     }
 
-    return {
+    const op: AnchorOp = {
       roomId,
       docId,
       epoch: manifest.epoch.toString(),
@@ -212,5 +280,7 @@ export class EnvelopePrecheck implements AnchorPrecheck {
       formatVersion: 2,
       memberRoot: v2.toHex(manifest.memberRoot),
     };
+    if (voucher) this.vouchers.set(op, voucher);
+    return op;
   }
 }
