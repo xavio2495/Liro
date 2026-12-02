@@ -20,7 +20,7 @@ export const LIMITS: ReadonlyArray<Limit> = [
 	},
 	{
 		title: 'Some things are visible, and some are permanent',
-		body: 'The chain shows that a room exists, who runs it, who may add documents, roughly how many members it has, how big documents are (rounded up) and when they change. In the default rooms it does not show who the members are or who opened what. Liro’s storage and mail services see network addresses, timing and sizes. Records on a public chain cannot be deleted, so the room’s administrator and the fact that a document was recorded stay public for good.'
+		body: 'The chain shows that a room exists, who runs it, who may add documents, roughly how many members it has, how big documents are (rounded up) and when they change. In the default rooms it does not show who the members are or who opened what. Liro’s storage and mail services see network addresses, timing and sizes. Records on a public chain cannot be deleted, so the room’s administrator and the fact that a document was recorded stay public for good. Proof that someone opened a document goes through signed receipts, which are combined so the chain shows only the room, a combined fingerprint, a count and a time window, never a name. A room with a public member list can also offer an opening record that shows your address, and it is labelled “public: shows your address”.'
 	},
 	{
 		title: 'Authenticity depends on the on-chain record',

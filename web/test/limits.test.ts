@@ -31,6 +31,9 @@ describe('the limits (the Limits page and the README are generated from this lis
 		expect(all).toMatch(/Anything they already downloaded stays readable/);
 		expect(all).toMatch(/cannot tell when a person’s access ends/);
 		expect(all).toMatch(/A link is a secret/);
+		// what each way of showing that something was opened reveals
+		expect(all).toMatch(/signed receipts[^.]*never a name/);
+		expect(all).toMatch(/public: shows your address/);
 	});
 
 	it('no longer says what was true only of version 1', () => {
