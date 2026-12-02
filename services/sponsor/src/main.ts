@@ -21,7 +21,27 @@ const fail = (m: string): never => {
   process.exit(1);
 };
 
+async function doctor(): Promise<void> {
+  const { render, runDoctor, worst } = await import("./doctor.js");
+  const config = parseSponsorConfig(process.env);
+  const verifyChain = config.anchor
+    ? async () => {
+        const a = config.anchor as NonNullable<typeof config.anchor>;
+        await new ViemChainReader({
+          rpcUrls: a.rpcUrls,
+          address: a.roomsAddress as `0x${string}`,
+          expectedChainId: a.evmChainId,
+          codeHashes: a.codeHashes,
+        }).verifyIdentity();
+      }
+    : undefined;
+  const checks = await runDoctor(process.env, { verifyChain });
+  process.stdout.write(`${render(checks)}\n`);
+  process.exit(worst(checks) === "fail" ? 1 : 0);
+}
+
 async function start(): Promise<void> {
+  if (process.argv[2] === "doctor") return doctor();
   const config = parseSponsorConfig(process.env);
   const keystorePath = read(process.env, "SPONSOR_KEYSTORE");
   const passFile = read(process.env, "SPONSOR_PASSPHRASE_FILE");
