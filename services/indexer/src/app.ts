@@ -172,6 +172,8 @@ export function createIndexerApp(d: IndexerAppDeps): Hono {
         ok,
         indexedBlock: s.cursor,
         lagBlocks: s.lagBlocks,
+        // what the store holds, so an operator can tell "nothing happened yet" from "nothing was read"
+        rooms: d.store.rooms().length,
         suspectRooms: s.suspectRooms.length,
         ...(k ? { keyStatus: { indexedBlock: k.cursor, suspectAccounts: k.suspect.length } } : {}),
         ...(s.lastError ? { error: scrubUrls(s.lastError).slice(0, 200) } : {}),
