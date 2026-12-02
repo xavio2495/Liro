@@ -234,6 +234,62 @@ contract RoomsGasTest is RoomsBase {
         }
     }
 
+    /// Removing one member: the old leaf is revoked (once per document) and the next epoch is anchored with the member
+    /// root of the smaller tree. Two transactions today (revokeLeaves, anchor/anchorBatch); the sum is reported.
+    /// The on-chain cost does not depend on the number of members: the root is one word.
+    function test_gas_removeMember() public {
+        uint256[2] memory sizes = [uint256(16), 128]; // member counts are powers of two (a perfect tree of leaves)
+        uint256[2] memory docsPer = [uint256(1), 10];
+        for (uint256 s; s < 2; ++s) {
+            for (uint256 d; d < 2; ++d) {
+                bytes32 r = _newRoom(300 + s * 10 + d, 2, 0);
+                (bytes32 oldRoot,) = _tree(_leafSet(0, sizes[s]), 0);
+                (bytes32 newRoot,) = _tree(_leafSet(1, sizes[s] - 1 + 1), 0); // a re-keyed set of the same shape
+                ILiroRooms.AnchorOp[] memory first = new ILiroRooms.AnchorOp[](docsPer[d]);
+                for (uint256 i; i < docsPer[d]; ++i) {
+                    first[i] = _first(r, bytes32(5000 + i));
+                    first[i].memberRoot = oldRoot;
+                }
+                vm.prank(uploader);
+                rooms.anchorBatch(first);
+                uint256 total;
+                for (uint256 i; i < docsPer[d]; ++i) {
+                    bytes32[] memory one = new bytes32[](1);
+                    one[0] = _leafOf(0);
+                    vm.prank(grantor);
+                    rooms.revokeLeaves(r, first[i].docId, one);
+                    total += _g(
+                        string.concat(
+                            "removeMember revoke (", vm.toString(sizes[s]), " members, doc ", vm.toString(i), ")"
+                        )
+                    );
+                }
+                ILiroRooms.AnchorOp[] memory next = new ILiroRooms.AnchorOp[](docsPer[d]);
+                for (uint256 i; i < docsPer[d]; ++i) {
+                    next[i] = _next(r, first[i].docId, 1, first[i].manifestHash, bytes32(9000 + i));
+                    next[i].memberRoot = newRoot;
+                }
+                vm.prank(uploader);
+                rooms.anchorBatch(next);
+                total += _g(
+                    string.concat(
+                        "removeMember re-key anchorBatch (",
+                        vm.toString(docsPer[d]),
+                        " docs, ",
+                        vm.toString(sizes[s]),
+                        " members)"
+                    )
+                );
+                emit log_named_uint(
+                    string.concat(
+                        "removeMember TOTAL, ", vm.toString(docsPer[d]), " docs, ", vm.toString(sizes[s]), " members"
+                    ),
+                    total
+                );
+            }
+        }
+    }
+
     function test_gas_views() public {
         // a view run as its own call: the cost of an eth_call on a cold node
         rooms.getDocument(room, doc);
