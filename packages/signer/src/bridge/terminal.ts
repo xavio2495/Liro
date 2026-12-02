@@ -40,6 +40,8 @@ export class Terminal implements BridgeUi {
   private waiting: Waiting | undefined;
   private queue: Promise<unknown> = Promise.resolve();
   private quiet = false;
+  /** True while a passphrase prompt owns the input: the reader must not see (or act on) the line it is given. */
+  private suspended = false;
   private lastEnd = 0;
   commands: TerminalCommands | undefined;
 
@@ -58,6 +60,9 @@ export class Terminal implements BridgeUi {
   }
 
   private onLine(raw: string): void {
+    // pause() stops the stream but not this reader's data listener, so a second reader on the same input (the passphrase
+    // prompt) and this one would BOTH get the line: the passphrase would be run as a command
+    if (this.suspended) return;
     if (this.quiet) return; // typed in the gap between two prompts: it answers neither
     const line = raw.trim();
     if (this.waiting) {
@@ -175,9 +180,11 @@ export class Terminal implements BridgeUi {
 
   /** Pause reading (a passphrase prompt owns the terminal) and resume afterwards. */
   suspend(): void {
+    this.suspended = true;
     this.rl.pause();
   }
   resume(): void {
+    this.suspended = false;
     this.rl.resume();
   }
 
