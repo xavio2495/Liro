@@ -424,3 +424,13 @@ def voucher_body(voucher_id: bytes, room_id: bytes, issuer: str, max_bytes: int,
 def voucher_signed(body: bytes, signature: bytes) -> bytes:
     assert len(signature) == MLDSA87_SIG
     return bytes_(body) + bytes_(signature)
+
+
+# ---- directory email consent (spec 7.7) ---------------------------------------------------------------------------------
+DIR_EMAIL_TAG = "LIRO-DIREMAIL/1"
+
+
+def dir_email_body(email_hash: bytes, account: str, chain_id: str, issued_at: int, expires_at: int) -> bytes:
+    assert len(email_hash) == 32 and 0 < len(chain_id) <= 64
+    assert issued_at < expires_at and expires_at - issued_at <= 30 * 86400
+    return str_(DIR_EMAIL_TAG) + email_hash + str_(account) + str_(chain_id) + u64(issued_at) + u64(expires_at)

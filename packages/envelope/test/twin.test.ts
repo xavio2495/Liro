@@ -36,6 +36,7 @@ describe("the vector files", () => {
       [
         "argon2id.json",
         "chunk-tree.json",
+        "dir-email.json",
         "ids.json",
         "kmac.json",
         "leaves.json",

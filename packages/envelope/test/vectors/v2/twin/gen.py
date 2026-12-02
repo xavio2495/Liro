@@ -437,9 +437,29 @@ def topic_voucher():
     return cases
 
 
+def topic_dir_email():
+    cases = []
+    eh = spec.seeded("diremail/hash", 32)
+    account = "qor15n3jjkmpc86q79cc6xwwxl5xuh9xmqswzvwvwt"  # a real canonical address (the diana demo owner)
+    body = spec.dir_email_body(eh, account, "qorechain-diana", 1_800_000_000, 1_800_000_000 + 7 * 86400)
+    sig = bytes((i * 13 + 5) & 0xFF for i in range(spec.MLDSA87_SIG))  # a stand-in: the layout does not look inside
+    signed = spec.voucher_signed(body, sig)  # bytes(body) bytes(signature): the same framing
+    cases.append(case("body", "LIRO-DIREMAIL/1 body: str(tag) emailHash32 str(account) str(chainId) u64 issuedAt u64 expiresAt",
+                      {"emailHash": hx(eh), "account": account, "chainId": "qorechain-diana", "issuedAt": 1_800_000_000, "expiresAt": 1_800_000_000 + 7 * 86400},
+                      {"body": hx(body), "length": len(body)}))
+    cases.append(case("signed", "consent = bytes(body) bytes(signature 4627)",
+                      {"body": hx(body), "signatureSeed": "i*13+5 mod 256"},
+                      {"length": len(signed), "sha256": hashlib.sha256(signed).hexdigest(), "head": hx(signed[:40])}))
+    for name, kw, ok in (("expires-before-issue", {"expiresAt": 1_799_999_999}, False),
+                         ("lifetime-too-long", {"expiresAt": 1_800_000_000 + 31 * 86400}, False),
+                         ("lifetime-exactly-30", {"expiresAt": 1_800_000_000 + 30 * 86400}, True)):
+        cases.append(case(f"limit-{name}", "the lifetime rule", kw, reject=None if ok else "MALFORMED", expected={"accepted": True} if ok else None))
+    return cases
+
+
 TOPICS = {
     "kmac": topic_kmac, "ids": topic_ids, "leaves": topic_leaves, "links": topic_links, "roster": topic_roster, "manifest": topic_manifest, "padme": topic_padme, "stream": topic_stream,
-    "chunk-tree": topic_chunk_tree, "argon2id": topic_argon2id, "thumb": topic_thumb, "receipt": topic_receipt, "voucher": topic_voucher,
+    "chunk-tree": topic_chunk_tree, "argon2id": topic_argon2id, "thumb": topic_thumb, "receipt": topic_receipt, "voucher": topic_voucher, "dir-email": topic_dir_email,
 }
 
 

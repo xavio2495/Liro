@@ -66,6 +66,8 @@ export const DOMAIN_NAMES = [
   "RECEIPT_LEAF",
   "VOUCHER",
   "TAG_VOUCHER",
+  "DIR_EMAIL",
+  "TAG_DIR_EMAIL",
 ] as const;
 
 export type DomainName = (typeof DOMAIN_NAMES)[number];

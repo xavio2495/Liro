@@ -442,6 +442,20 @@
       "use": "structure",
       "owner": "keys",
       "purpose": "Writer tag of a sponsor voucher"
+    },
+    {
+      "name": "DIR_EMAIL",
+      "id": "liro/v2/directory-email",
+      "use": "signature",
+      "owner": "services",
+      "purpose": "directory email consent signature domain (signed by the account that agrees to be found by an email)"
+    },
+    {
+      "name": "TAG_DIR_EMAIL",
+      "id": "LIRO-DIREMAIL/1",
+      "use": "structure",
+      "owner": "services",
+      "purpose": "Writer tag of a directory email consent"
     }
   ]
 }

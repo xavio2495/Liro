@@ -131,6 +131,21 @@ export {
   verifyDeviceListSignature,
 } from "./keys/device.js";
 export {
+  type DirectoryEmailBody,
+  type DirectoryEmailConsent,
+  type DirectoryEmailRefusal,
+  type DirectoryEmailVerdict,
+  decodeDirectoryEmailConsent,
+  encodeDirectoryEmailBody,
+  encodeDirectoryEmailConsent,
+  MAX_EMAIL_CONSENT_LIFETIME_SECONDS,
+  MAX_EMAIL_CONSENT_SKEW_SECONDS,
+  signDirectoryEmailConsent,
+  validateDirectoryEmailBody,
+  verifyDirectoryEmailConsent,
+  verifyDirectoryEmailConsentSignature,
+} from "./keys/directoryEmail.js";
+export {
   type AnchoredReceipts,
   type AnchoredVerdict,
   buildReceiptBatch,

@@ -1,0 +1,60 @@
+{
+  "cases": [
+    {
+      "description": "LIRO-DIREMAIL/1 body: str(tag) emailHash32 str(account) str(chainId) u64 issuedAt u64 expiresAt",
+      "expected": {
+        "body": "0000000f4c49524f2d444952454d41494c2f31927eb0611223413c7beacb04409a5bce6560d17a9767137989a55cd36343706f0000002a716f7231356e336a6a6b6d70633836713739636336787777786c3578756839786d7173777a76777677740000000f716f7265636861696e2d6469616e61000000006b49d200000000006b530c80",
+        "length": 132
+      },
+      "id": "body",
+      "inputs": {
+        "account": "qor15n3jjkmpc86q79cc6xwwxl5xuh9xmqswzvwvwt",
+        "chainId": "qorechain-diana",
+        "emailHash": "927eb0611223413c7beacb04409a5bce6560d17a9767137989a55cd36343706f",
+        "expiresAt": 1800604800,
+        "issuedAt": 1800000000
+      }
+    },
+    {
+      "description": "consent = bytes(body) bytes(signature 4627)",
+      "expected": {
+        "head": "000000840000000f4c49524f2d444952454d41494c2f31927eb0611223413c7beacb04409a5bce65",
+        "length": 4767,
+        "sha256": "0ee0e31774320a4982f12f3a578c831aabd2aa941007db561288a7fa52fcdc1d"
+      },
+      "id": "signed",
+      "inputs": {
+        "body": "0000000f4c49524f2d444952454d41494c2f31927eb0611223413c7beacb04409a5bce6560d17a9767137989a55cd36343706f0000002a716f7231356e336a6a6b6d70633836713739636336787777786c3578756839786d7173777a76777677740000000f716f7265636861696e2d6469616e61000000006b49d200000000006b530c80",
+        "signatureSeed": "i*13+5 mod 256"
+      }
+    },
+    {
+      "description": "the lifetime rule",
+      "id": "limit-expires-before-issue",
+      "inputs": {
+        "expiresAt": 1799999999
+      },
+      "reject": "MALFORMED"
+    },
+    {
+      "description": "the lifetime rule",
+      "id": "limit-lifetime-too-long",
+      "inputs": {
+        "expiresAt": 1802678400
+      },
+      "reject": "MALFORMED"
+    },
+    {
+      "description": "the lifetime rule",
+      "expected": {
+        "accepted": true
+      },
+      "id": "limit-lifetime-exactly-30",
+      "inputs": {
+        "expiresAt": 1802592000
+      }
+    }
+  ],
+  "topic": "dir-email",
+  "version": 1
+}
