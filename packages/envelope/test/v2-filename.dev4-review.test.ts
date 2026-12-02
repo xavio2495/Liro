@@ -21,10 +21,10 @@ const bundles = (a: string, b: string) => () =>
 describe("names people really have", () => {
   // Bengali and Kannada write "ra with ya-phala" with the joiner BEFORE the virama: ra, ZWJ, virama, ya.
   // It changes what is seen, so it belongs to the same family the rule means to keep ("র‍্যাব" is an everyday word).
-  it.fails("a Bengali name with ra, joiner, virama, ya is accepted", () => {
+  it("a Bengali name with ra, joiner, virama, ya is accepted", () => {
     expect(accepts("র‍্যাব.pdf")).toBe(true);
   });
-  it.fails("a Kannada name with ra, joiner, virama, ya is accepted", () => {
+  it("a Kannada name with ra, joiner, virama, ya is accepted", () => {
     expect(accepts("ರ‍್ಯ.pdf")).toBe(true);
   });
   it("the joiner after a virama is kept (Sinhala, Devanagari), as are emoji and Persian uses", () => {
@@ -49,10 +49,10 @@ describe("names people really have", () => {
 
 describe("two names that look the same", () => {
   // Nothing is drawn for these, and none is a control, a format character or default-ignorable.
-  it.fails("a noncharacter does not make a second name in a bundle", () => {
+  it("a noncharacter does not make a second name in a bundle", () => {
     expect(bundles("a.txt", "a￾.txt")).toThrow();
   });
-  it.fails("a blank sign does not make a second name in a bundle", () => {
+  it("a blank sign does not make a second name in a bundle", () => {
     // Khitan small script filler, musical null notehead
     expect(bundles("a.txt", "a\u{16FE4}.txt")).toThrow();
     expect(bundles("b.txt", "b\u{1D159}.txt")).toThrow();
@@ -93,10 +93,10 @@ describe("documents sealed before the rule", () => {
   });
   // The rule runs on open too: a recipient of an earlier document with such a name gets nothing at all, not even the
   // other files. (Names with a zero-width space are common in text copied from web pages.)
-  it.fails("a document holding a name with a zero-width space still opens", () => {
+  it("a document holding a name with a zero-width space still opens", () => {
     expect(decodeBundle(sealedEarlier(["report​.pdf", "b.txt"])).files).toHaveLength(2);
   });
-  it.fails("a document holding two names that differ only by their spacing still opens", () => {
+  it("a document holding two names that differ only by their spacing still opens", () => {
     expect(decodeBundle(sealedEarlier(["a b.txt", "a  b.txt"])).files).toHaveLength(2);
   });
 });

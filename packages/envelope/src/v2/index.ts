@@ -89,7 +89,15 @@ export {
 export { type DecodedEnvelope, decodeAnyEnvelope } from "./envelopeAny.js";
 export { isV2Error, V2_ERROR_CODES, V2Error, type V2ErrorCode } from "./errors.js";
 export { sealFileIndexWithKeys } from "./fileIndex.js";
-export { checkFileName, fileNameKey, showFileName, takeFileName } from "./fileName.js";
+export {
+  checkFileName,
+  checkStoredFileName,
+  fileNameKey,
+  lookAlikeFileNames,
+  showFileName,
+  takeFileName,
+  takeStoredFileName,
+} from "./fileName.js";
 export {
   decodeHandover,
   encodeHandover,

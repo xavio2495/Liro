@@ -19,7 +19,7 @@ describe('a file name is checked when the file is chosen', () => {
 		f.addFiles([file('kept.txt')]);
 		f.addFiles([file('other.txt'), file(`photo${String.fromCodePoint(0x202e)}gpj.exe`)]);
 		expect(names(f)).toEqual(['kept.txt']);
-		expect(f.state.fileError).toBe(sendErrors.badName('photo[U+202E]gpj.exe'));
+		expect(f.state.fileError).toBe(sendErrors.badName('photo⟨U+202E⟩gpj.exe'));
 		f.addFiles([file('other.txt')]);
 		expect(names(f)).toEqual(['kept.txt', 'other.txt']);
 		expect(f.state.fileError).toBeNull();

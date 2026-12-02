@@ -1,11 +1,12 @@
 // The body plaintext, LIRO-BUNDLE/1 (SPEC-ENVELOPE-V2 §6): u32 headerLen ‖ header ‖ file bytes… ‖ zero padding to Padmé.
-// Filenames, title and message exist only here, inside the ciphertext. Names are validated and refused, never sanitised.
+// Filenames, title and message exist only here, inside the ciphertext. Names are validated and refused, never sanitised; a
+// bundle being made is held to a stricter rule than one being opened.
 import { sha3_256 } from "@noble/hashes/sha3.js";
 import { domain } from "../domains.js";
 import { R, W } from "./codec.js";
 import { concat, equalCt, u32 } from "./crypto.js";
 import { V2Error } from "./errors.js";
-import { takeFileName } from "./fileName.js";
+import { takeFileName, takeStoredFileName } from "./fileName.js";
 import { padme } from "./padding.js";
 
 export interface BundleFile {
@@ -106,7 +107,7 @@ export function decodeBundlePrefix(bytes: Uint8Array): {
       offset: hr.u64(),
       sha3: hr.fixed(32),
     };
-    takeFileName(seen, info.name);
+    takeStoredFileName(seen, info.name);
     if (info.offset !== expected)
       throw new V2Error("MALFORMED", "files must be contiguous, in listed order");
     expected += info.size;

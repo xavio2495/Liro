@@ -21,6 +21,8 @@ import { vaultUnwrap } from '../vault/documents.ts';
 import type { BridgeClient } from '../bridge/client.ts';
 import { deriveLinkSecretOffThread } from '../crypto/argon.ts';
 import { memoryOutStore, type OutFile, type OutStore } from './outStore.ts';
+import { listingOf } from './listing.ts';
+import { savedName } from './zip.ts';
 import { ZipStream } from './zipStream.ts';
 
 const CHUNK_WIRE = (1 << 20) + 16;
@@ -446,7 +448,7 @@ export function realDocSource(deps: RealSourceDeps): DocSource {
 				mtime: bigint;
 			};
 			await (zip as ZipStream).begin(
-				f.name,
+				savedName(f.name),
 				f.size,
 				f.mtime ? new Date(Number(f.mtime) * 1000) : undefined
 			);
@@ -465,7 +467,7 @@ export function realDocSource(deps: RealSourceDeps): DocSource {
 			async onHeader(h) {
 				header = h;
 				if (h.files.length === 1) {
-					single = await store.create((h.files[0] as { name: string }).name);
+					single = await store.create(savedName((h.files[0] as { name: string }).name));
 					made.push(single);
 				} else {
 					zipOut = await store.create('liro-files.zip');
@@ -494,7 +496,9 @@ export function realDocSource(deps: RealSourceDeps): DocSource {
 			const h = r.header;
 			let files: Opened['files'];
 			if (single) {
-				files = [{ name: (h.files[0] as { name: string }).name, blob: await single.close() }];
+				files = [
+					{ name: savedName((h.files[0] as { name: string }).name), blob: await single.close() }
+				];
 			} else {
 				if (zip) {
 					// close the last entry, then any empty files after it
@@ -507,13 +511,7 @@ export function realDocSource(deps: RealSourceDeps): DocSource {
 				}
 				files = [{ name: 'liro-files.zip', blob: await (zipOut as OutFile).close() }];
 			}
-			return {
-				files,
-				contents: {
-					files: h.files.map((f) => ({ name: f.name, size: Number(f.size) })),
-					...(h.message ? { message: h.message } : {})
-				}
-			};
+			return { files, contents: listingOf(h) };
 		} catch (e) {
 			await Promise.all(made.map((f) => f.abort().catch(() => {})));
 			return wrongPassword(e);
@@ -639,10 +637,7 @@ export function realDocSource(deps: RealSourceDeps): DocSource {
 					s.indexChunks = idx;
 					s.indexHeader = list.header;
 					s.list = list;
-					s.contents = {
-						files: list.header.files.map((f) => ({ name: f.name, size: Number(f.size) })),
-						...(list.header.message ? { message: list.header.message } : {})
-					};
+					s.contents = listingOf(list.header);
 					return s.contents;
 				}
 				// an older document without an index: the whole body has to be read to list it
@@ -671,7 +666,7 @@ export function realDocSource(deps: RealSourceDeps): DocSource {
 				chunkCount: s.manifest.body.chunkCount,
 				sizePadded: s.epoch.sizePadded
 			});
-			const out = await store.create(file.name);
+			const out = await store.create(savedName(file.name));
 			const total = r.wireEnd - r.wireStart;
 			try {
 				async function* chunks() {
@@ -707,7 +702,7 @@ export function realDocSource(deps: RealSourceDeps): DocSource {
 					onData: (p) => out.write(p)
 				});
 				o.onProgress?.(total, total);
-				return { name: file.name, blob: await out.close() };
+				return { name: savedName(file.name), blob: await out.close() };
 			} catch (e) {
 				await out.abort().catch(() => {});
 				return wrongPassword(e);

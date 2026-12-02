@@ -58,6 +58,10 @@ export type DocView =
 export interface Contents {
 	files: FileEntry[];
 	message?: string;
+	/** Some name holds hidden characters, shown written out. */
+	namesWritten?: boolean;
+	/** Some names looked the same as one another when the sender sealed them. */
+	namesAlike?: boolean;
 }
 
 /** Where the page gets its facts. The real one reads the gateway and the chain; tests and the demo use a double. */

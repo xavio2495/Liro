@@ -236,8 +236,13 @@
 	{#if s.contents}
 		{#if s.contents.message}<blockquote><p>{s.contents.message}</p></blockquote>{/if}
 		{#if Object.keys(previewUrls).length > 0}<p class="note">{downloadCopy.previewNote}</p>{/if}
+		{#if s.contents.namesAlike}
+			<p class="callout warn" role="alert">{downloadCopy.namesAlike}</p>
+		{/if}
+		{#if s.contents.namesWritten}<p class="note">{downloadCopy.namesWritten}</p>{/if}
 		<ul class="files" aria-label="Files">
-			{#each s.contents.files as f, i (f.name)}
+			<!-- by place: two written-out names could still read the same -->
+			{#each s.contents.files as f, i (i)}
 				<li>
 					<span class="name">
 						{#if previewUrls[i]}<img

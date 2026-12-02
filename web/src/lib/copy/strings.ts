@@ -133,6 +133,9 @@ export const downloadCopy = {
 	senderUnknown: 'Sender not identified',
 	recordedOn: (date: string) => `Recorded on QoreChain on ${date}`,
 	recordedDemo: (date: string) => `Recorded by the demo’s stand-in, not on QoreChain, on ${date}`,
+	namesAlike:
+		'Some files here have names that look the same. Check their sizes before you rely on one.',
+	namesWritten: 'Some names hold hidden characters. They are written out, between ⟨ and ⟩.',
 	notChanged: 'Not changed since then',
 	previewNote: 'Small previews, made by the sender. They are not checked against the files.',
 	saveOne: 'Save',

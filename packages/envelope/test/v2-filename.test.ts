@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { checkFileName, decodeBundle, encodeBundle } from "../src/v2/bundle.js";
-import { fileNameKey, showFileName } from "../src/v2/fileName.js";
+import {
+  checkStoredFileName,
+  fileNameKey,
+  lookAlikeFileNames,
+  showFileName,
+} from "../src/v2/fileName.js";
 
 const ok = (n: string) => () => checkFileName(n);
 const cp = (...c: number[]) => String.fromCodePoint(...c);
@@ -68,7 +73,7 @@ describe("a file name carries nothing a person cannot see", () => {
       expect(ok(name), JSON.stringify(name)).toThrow();
   });
 
-  it("a bundle holds only one of two names that look the same, when made and when read", () => {
+  it("a bundle is made with only one of two names that look the same", () => {
     const file = (name: string) => ({
       name,
       mime: "text/plain",
@@ -87,20 +92,78 @@ describe("a file name carries nothing a person cannot see", () => {
     ];
     for (const [a, b] of pairs) expect(make(a, b), JSON.stringify([a, b])).toThrow(/same name/);
     expect(make("a.txt", "b.txt")).not.toThrow();
-    // a reader holds a bundle someone else made to the same rule: same length names, one byte patched
-    const { plaintext } = encodeBundle({
-      title: "",
-      message: "",
-      files: [file("a b"), file("a_b ")],
+  });
+
+  it("opening keeps the older rule: only the very same name twice is refused", () => {
+    const file = (name: string) => ({
+      name,
+      mime: "text/plain",
+      mtime: 0n,
+      data: new Uint8Array([1]),
     });
-    const at = Buffer.from(plaintext).indexOf("a_b ");
-    plaintext[at + 1] = 0x20;
-    expect(() => decodeBundle(plaintext)).toThrow(/same name/);
+    // same length names, one byte patched, as a bundle someone else made
+    const make = (second: string) =>
+      encodeBundle({ title: "", message: "", files: [file("a b"), file(second)] }).plaintext;
+    const patched = (second: string, at: number, byte: number) => {
+      const plaintext = make(second);
+      plaintext[Buffer.from(plaintext).indexOf(second) + at] = byte;
+      return plaintext;
+    };
+    expect(decodeBundle(patched("a_b ", 1, 0x20)).files.map((f) => f.info.name)).toEqual([
+      "a b",
+      "a b ",
+    ]);
+    expect(() => decodeBundle(patched("a_b", 1, 0x20))).toThrow(/same name/);
+    expect(() => decodeBundle(patched("a_b", 1, 0x2f))).toThrow(/not allowed/);
+    expect(() => decodeBundle(patched("a_b", 1, 0x01))).toThrow(/not allowed/);
+    for (const old of [
+      "report" + cp(0x200b) + ".pdf",
+      "photo" + cp(0x202e) + "gpj.exe",
+      " a",
+      ".. ",
+    ])
+      expect(() => checkStoredFileName(old), JSON.stringify(old)).not.toThrow();
+  });
+
+  it("accepts either joiner inside a word of a script that writes it, and refuses them elsewhere", () => {
+    for (const name of [
+      cp(0x9b0, 0x200d, 0x9cd, 0x9af, 0x9be, 0x9ac) + ".pdf", // Bengali "rab"
+      cp(0xcb0, 0x200d, 0xccd, 0xcaf) + ".pdf",
+      cp(0x628, 0x200d, 0x628) + ".txt",
+      cp(0x628, 0x64e, 0x200c, 0x628) + ".txt", // with a vowel mark before the non-joiner
+      cp(0x1019, 0x200c, 0x1019) + ".txt",
+      cp(0x915, 0x200c, 0x915) + ".txt",
+    ]) {
+      expect(ok(name), JSON.stringify(name)).not.toThrow();
+      expect(showFileName(name)).toBe(name);
+    }
+    for (const name of [
+      "a" + cp(0x200d) + "b.txt",
+      cp(0x628, 0x200c) + "b.txt",
+      cp(0x628, 0x200c, 0x915) + ".txt", // two scripts: not inside a word
+      cp(0x200d, 0x9b0) + ".txt",
+      cp(0x628, 0x200c) + ".txt",
+      cp(0x628, 0x200c, 0x200c, 0x628) + ".txt",
+      cp(0x661, 0x200c, 0x662) + ".txt", // digits
+      "a" + cp(0xfffe) + ".txt",
+      "a" + cp(0xfdd0) + ".txt",
+      "a" + cp(0x16fe4) + ".txt",
+      "a" + cp(0x1d159) + ".txt",
+      "a" + cp(0x13441) + ".txt",
+    ])
+      expect(ok(name), JSON.stringify(name)).toThrow();
+  });
+
+  it("finds the names in a list that look the same", () => {
+    expect(
+      [...lookAlikeFileNames(["a.txt", "b.txt", "a" + cp(0x200b) + ".txt", "a.txt "])].sort(),
+    ).toEqual([0, 2, 3]);
+    expect(lookAlikeFileNames(["a.txt", "A.txt"]).size).toBe(0);
   });
 
   it("writes unseen characters out when a name is shown", () => {
-    expect(showFileName("photo" + cp(0x202e) + "gpj.exe")).toBe("photo[U+202E]gpj.exe");
-    expect(showFileName(cp(0xfeff) + "a.txt")).toBe("[U+FEFF]a.txt");
+    expect(showFileName("photo" + cp(0x202e) + "gpj.exe")).toBe("photo⟨U+202E⟩gpj.exe");
+    expect(showFileName(cp(0xfeff) + "a.txt")).toBe("⟨U+FEFF⟩a.txt");
     expect(fileNameKey(" a  " + cp(0x3000) + "b ")).toBe("a b");
   });
 });

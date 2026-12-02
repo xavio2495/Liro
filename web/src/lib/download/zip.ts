@@ -1,6 +1,8 @@
 // A minimal ZIP writer (no compression, "stored" entries) for handing several files to the person as one download.
 // It builds the archive in memory, so it suits the demo and small transfers; the real download streams. File names
 // are written as UTF-8 (general purpose flag bit 11); a name that tries to climb out of the folder is refused.
+import { showFileName } from '@liro/envelope/file-name';
+
 const te = new TextEncoder();
 
 const CRC_TABLE = (() => {
@@ -23,6 +25,20 @@ export const crc32Finish = (state: number): number => (state ^ 0xffffffff) >>> 0
 
 export function crc32(data: Uint8Array): number {
 	return crc32Finish(crc32Update(0xffffffff, data));
+}
+
+/**
+ * A name someone else chose, as it is shown and saved: hidden characters written out, and still no longer than a file system
+ * takes (the stem is shortened, never the extension).
+ */
+export function savedName(name: string): string {
+	const shown = showFileName(name);
+	if (te.encode(shown).length <= 255) return shown;
+	const dot = shown.lastIndexOf('.');
+	const ext = dot > 0 && te.encode(shown.slice(dot)).length <= 32 ? shown.slice(dot) : '';
+	const stem = [...shown.slice(0, shown.length - ext.length)];
+	while (te.encode(`${stem.join('')}…${ext}`).length > 255) stem.pop();
+	return `${stem.join('')}…${ext}`;
 }
 
 export function safeName(name: string): string {
