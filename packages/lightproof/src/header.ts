@@ -11,6 +11,15 @@ export interface TrustedHeader {
   chainId: string;
   height: number;
   appHash: Uint8Array;
+  /** things the verification noticed and passed anyway, e.g. a commit that carried invalid signatures */
+  warnings?: readonly HeaderWarning[];
+}
+
+/** Something a header's verification noticed. A warning never turns a failure into a pass; it explains a pass. */
+export interface HeaderWarning {
+  height: number;
+  kind: "invalid-signatures" | "unknown-validators";
+  count: number;
 }
 
 export interface HeaderSource {

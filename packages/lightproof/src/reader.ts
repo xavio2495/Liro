@@ -1,12 +1,12 @@
 import { bytesToHex, fromHex } from "./bytes.js";
 import { type StoreProof, verifyStoreProof } from "./commitment.js";
 import { EVM_STORE, evmCodeHashKey, evmStorageKey, storedWord } from "./evm.js";
-import type { HeaderSource } from "./header.js";
+import type { HeaderSource, HeaderWarning } from "./header.js";
 import { PQC_STORE, type PqcEntry, parsePqcEntry, pqcAccountKey, pqcKemKey } from "./pqc.js";
 import type { ProofSource } from "./source.js";
 
 export interface LightReaderOptions {
-  /** the chain id the headers must carry, e.g. "qorechain-diana" */
+  /** the chain id the headers must carry (from the network profile) */
   chainId: string;
   /** where verified headers come from (the header verifier plugs in here) */
   headers: HeaderSource;
@@ -16,6 +16,8 @@ export interface LightReaderOptions {
 
 export interface Verified<T> {
   value: T;
+  /** what the header verification noticed but passed (invalid signatures in a commit that still had a quorum) */
+  warnings: readonly HeaderWarning[];
   /** the state height the proof is for (the app hash it was checked against is in the header of height + 1) */
   stateHeight: number;
   appHash: Uint8Array;
@@ -35,7 +37,12 @@ export class LightReader {
     const fetched: StoreProof = await this.opts.proofs.storeProof(store, key, height);
     // what is checked is what was asked for, never what the source says it answered
     verifyStoreProof({ store, key, value: fetched.value, proofs: fetched.proofs }, header.appHash);
-    return { value: fetched.value, stateHeight: height, appHash: header.appHash };
+    return {
+      value: fetched.value,
+      warnings: header.warnings ?? [],
+      stateHeight: height,
+      appHash: header.appHash,
+    };
   }
 
   /** The code hash of an account at a height, or null when it has none. */

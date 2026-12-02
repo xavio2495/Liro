@@ -18,9 +18,43 @@
  * heights (a testnet node prunes old ones).
  */
 export { bytesEqual, bytesToHex, fromHex, toHex0x } from "./bytes.js";
+export {
+  type ChainErrorCode,
+  ChainTrustError,
+  type Checkpoint,
+  type LightBlockSource,
+  TrustedHeaderChain,
+  type TrustedHeaderChainOptions,
+  type TrustLevel,
+} from "./chain.js";
+export {
+  addressOf,
+  headerHash,
+  merkleRoot,
+  nativeCommitVerifier,
+  precommitSignBytes,
+  timeMs,
+  validatorSetHash,
+} from "./cometbft.js";
+export type {
+  CommitFacts,
+  CommitVerifier,
+  RpcBlockId,
+  RpcCommit,
+  RpcCommitSig,
+  RpcHeader,
+  RpcValidator,
+  SignedHeader,
+  ValidatorSet,
+} from "./commit.js";
 export { type StoreProof, verifyStoreProof } from "./commitment.js";
 export { EVM_STORE, evmCodeHashKey, evmStorageKey, storedWord } from "./evm.js";
-export { fixedHeaders, type HeaderSource, type TrustedHeader } from "./header.js";
+export {
+  fixedHeaders,
+  type HeaderSource,
+  type HeaderWarning,
+  type TrustedHeader,
+} from "./header.js";
 export {
   type CommitmentProof,
   type ExistenceProof,
@@ -55,6 +89,7 @@ export {
   latestHeight,
   type ProofSource,
   type RpcOptions,
+  rpcLightBlockSource,
   rpcProofSource,
   storeProofFromEthGetProof,
 } from "./source.js";

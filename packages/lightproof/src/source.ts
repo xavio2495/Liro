@@ -1,4 +1,6 @@
 import { concatBytes, fromHex, toHex0x } from "./bytes.js";
+import type { LightBlockSource } from "./chain.js";
+import type { RpcValidator, SignedHeader, ValidatorSet } from "./commit.js";
 import type { StoreProof } from "./commitment.js";
 
 /** Anything that can fetch a store proof. It is untrusted: the proof it returns is verified against a header. */
@@ -7,7 +9,7 @@ export interface ProofSource {
 }
 
 export interface RpcOptions {
-  /** CometBFT RPC base URL, e.g. https://rpc-testnet.qore.host */
+  /** CometBFT RPC base URL (from the network profile) */
   cometRpc: string;
   fetch?: typeof fetch;
 }
@@ -87,5 +89,36 @@ export function storeProofFromEthGetProof(
     key,
     value: isZero ? null : concatBytes(new Uint8Array(32 - v.length), v),
     proofs: [fromHex(first), fromHex(second)],
+  };
+}
+
+/** A light block source over CometBFT's `/commit`, `/validators` and `/status` (read-only). Untrusted: verify it. */
+export function rpcLightBlockSource(opts: RpcOptions): LightBlockSource {
+  const doFetch = opts.fetch ?? fetch;
+  async function get<T>(path: string): Promise<T> {
+    const res = await doFetch(`${opts.cometRpc}${path}`);
+    if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`);
+    const body = (await res.json()) as { result?: T; error?: { message?: string; data?: string } };
+    if (!body.result)
+      throw new Error(`${path}: ${body.error?.data ?? body.error?.message ?? "no result"}`);
+    return body.result;
+  }
+  return {
+    async signedHeader(height) {
+      const r = await get<{ signed_header: SignedHeader }>(`/commit?height=${height}`);
+      return r.signed_header;
+    },
+    async validatorSet(height): Promise<ValidatorSet> {
+      const validators: RpcValidator[] = [];
+      for (let page = 1; page <= 20; ++page) {
+        const r = await get<{ validators: RpcValidator[]; total: string }>(
+          `/validators?height=${height}&page=${page}&per_page=100`,
+        );
+        validators.push(...r.validators);
+        if (validators.length >= Number(r.total)) return { validators };
+      }
+      throw new Error("validators: too many pages");
+    },
+    latestHeight: () => latestHeight(opts),
   };
 }
