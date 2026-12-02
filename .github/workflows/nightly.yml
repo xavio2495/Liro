@@ -119,3 +119,38 @@ jobs:
           body="A pinned checkpoint is older than the nightly limit (run ${GITHUB_RUN_ID}). Refresh with: node packages/lightproof/scripts/capture-checkpoint.mjs --network <diana|vladi> --rpc <rpc> --rest <rest> --compare <second rpc>. Compare the block hash with a second channel you trust before it goes into a release."
           n="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "$title in:title" --json number --jq '.[0].number // empty')"
           if [ -n "$n" ]; then gh issue comment "$n" --repo "$GITHUB_REPOSITORY" --body "$body"; else gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"; fi
+      # Read-only: GET and eth_getProof calls only, nothing is signed or sent. Exit 1 = something proven differs from what is pinned
+      # (a contract's code, a registry key layout, a storage layout, the council's words): an alert. 3 = the pinned checkpoint is too
+      # old (the freshness step above already says so), 4 = a node did not answer: warnings only, the next night retries.
+      - name: live probe of diana and vladi (read-only)
+        id: probe
+        run: |
+          set +e
+          alert=false
+          : > probe.log
+          for net in diana vladi; do
+            node packages/lightproof/scripts/live-probe.mjs --network "$net" 2>&1 | tee -a probe.log
+            code="${PIPESTATUS[0]}"
+            echo "live probe of $net exited $code"
+            if [ "$code" -eq 1 ]; then alert=true; fi
+          done
+          echo "alert=$alert" >> "$GITHUB_OUTPUT"
+          exit 0
+      - name: 'open or update the "Live probe - on-chain layout changed" issue'
+        if: steps.probe.outputs.alert == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          title="Live probe: on-chain layout changed"
+          {
+            echo "The nightly live probe (run ${GITHUB_RUN_ID}) proved something that differs from what is pinned:"
+            echo
+            grep '^::error::' probe.log | head -20
+            echo
+            echo "Check whether this is intended: a council proposal that changes its threshold or delay shows up here too. If so, update the expectations in packages/lightproof/scripts/live-probe.mjs. Otherwise treat it as a changed contract, key layout or storage layout."
+          } > issue-body.txt
+          n="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "$title in:title" --json number --jq '.[0].number // empty')"
+          if [ -n "$n" ]; then gh issue comment "$n" --repo "$GITHUB_REPOSITORY" --body-file issue-body.txt; else gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file issue-body.txt; fi
+      - name: the nightly is red when the probe found a difference
+        if: steps.probe.outputs.alert == 'true'
+        run: exit 1
