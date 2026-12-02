@@ -7,7 +7,7 @@ import { R, W } from "./codec.js";
 import { concat, equalCt, h } from "./crypto.js";
 import { ENTRY_LEN } from "./entries.js";
 import { V2Error } from "./errors.js";
-import { compareLeaves, memberRoot } from "./members.js";
+import { compareLeaves, memberRootCommitment } from "./members.js";
 import { CHUNK_SIZE } from "./padding.js";
 
 export const FORMAT_VERSION = 2;
@@ -344,7 +344,7 @@ export function validateManifest(m: ManifestV2): void {
     if (compareLeaves(m.leaves[i - 1] as Uint8Array, m.leaves[i] as Uint8Array) >= 0)
       throw bad("NON_CANONICAL", "leaves must be strictly ascending");
   }
-  if (!equalCt(memberRoot(m.leaves), m.memberRoot))
+  if (!equalCt(memberRootCommitment(m.leaves), m.memberRoot))
     throw bad("LEAF_NOT_IN_ROOT", "memberRoot does not match the leaves");
   for (const t of m.members) {
     if (isZero(t.tag)) throw bad("MALFORMED", "a tag must never be all zeros");

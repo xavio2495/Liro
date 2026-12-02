@@ -10,6 +10,7 @@ import {
   memberCommit,
   memberPath,
   memberRoot,
+  memberRootCommitment,
   padLeaves,
   verifyMemberPath,
 } from "../src/v2/members.js";
@@ -39,7 +40,17 @@ describe("leaves.json (the independent vectors)", () => {
         expect(toHex(linkCommit(hx(i.linkId), hx(i.fetchToken)))).toBe(e.commit);
       else if (c.id === "dummy-commit") expect(toHex(dummyCommit(hx(i.random)))).toBe(e.commit);
       else if (c.id.startsWith("leaf-")) {
-        expect(toHex(leafHash(i.kind, hx(i.commit), BigInt(i.expiresAt)))).toBe(e.leaf);
+        expect(
+          toHex(
+            leafHash(
+              i.kind,
+              hx(i.commit),
+              BigInt(i.expiresAt),
+              i.account20 ? hx(i.account20) : undefined,
+            ),
+          ),
+        ).toBe(e.leaf);
+        if (e.differs !== undefined) expect(e.differs).toBe(true);
       } else {
         const padded = padLeaves(
           (i.realLeaves as string[]).map(hx),
@@ -48,6 +59,8 @@ describe("leaves.json (the independent vectors)", () => {
         expect(padded.map(toHex)).toEqual(e.leaves);
         const root = memberRoot(padded);
         expect(toHex(root)).toBe(e.root);
+        expect(toHex(memberRootCommitment(padded))).toBe(e.committedRoot);
+        expect(Math.log2(padded.length)).toBe(e.depth);
         for (const [idx, sibs] of Object.entries(e.paths as Record<string, string[]>)) {
           const path = memberPath(padded, Number(idx));
           expect(path.map(toHex)).toEqual(sibs);

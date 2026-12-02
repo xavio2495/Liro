@@ -16,7 +16,13 @@ import {
   signManifest,
   verifyManifestSignature,
 } from "../src/v2/manifest.js";
-import { dummyCommit, leafHash, memberCommit, memberRoot, padLeaves } from "../src/v2/members.js";
+import {
+  dummyCommit,
+  leafHash,
+  memberCommit,
+  memberRootCommitment,
+  padLeaves,
+} from "../src/v2/members.js";
 import { CHUNK_SIZE } from "../src/v2/padding.js";
 
 const rnd = (n: number) => crypto.getRandomValues(new Uint8Array(n));
@@ -89,7 +95,7 @@ function build(over: { privacy?: 0 | 1; epoch?: bigint } = {}): ManifestV2 {
     prevManifestHash: epoch === 0n ? new Uint8Array(32) : rnd(32),
     privacyMode: privacy,
     signer: { kind: 1, account: ACCOUNT },
-    memberRoot: memberRoot(leaves),
+    memberRoot: memberRootCommitment(leaves),
     bucket,
     leaves,
     members: memberRecords,

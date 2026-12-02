@@ -186,9 +186,11 @@ def dummy_commit(random32: bytes) -> bytes:
     return H("liro/v2/dummy", random32)
 
 
-def member_leaf(kind: int, commit: bytes, expires_at: int) -> bytes:
-    assert kind in (1, 2, 3) and len(commit) == 32
-    return keccak.keccak256(b"\x00" + LEAF_TAG + u8(kind) + commit + u64(expires_at))
+def member_leaf(kind: int, commit: bytes, expires_at: int, account20: bytes = bytes(20)) -> bytes:
+    """leaf = keccak256(0x00 || 'liro/v2/leaf' || kind || commit || u64 expiresAt || account20): 74 bytes of preimage.
+    account20 is the member's 20-byte account (zeros for link and dummy leaves) so attestAccess can bind a proof to msg.sender."""
+    assert kind in (1, 2, 3) and len(commit) == 32 and len(account20) == 20
+    return keccak.keccak256(b"\x00" + LEAF_TAG + u8(kind) + commit + u64(expires_at) + account20)
 
 
 def tree_node(left: bytes, right: bytes) -> bytes:
@@ -215,6 +217,13 @@ def tree_root(leaves: list) -> bytes:
     while len(level) > 1:
         level = [tree_node(level[i], level[i + 1]) for i in range(0, len(level), 2)]
     return level[0]
+
+
+def committed_root(leaves: list) -> bytes:
+    """What is committed on chain and written in the manifest: keccak256(u8(depth) || treeRoot), depth = log2(leaf count).
+    A proof of any other depth cannot reach it, so an interior node can never be presented as a leaf."""
+    depth = len(leaves).bit_length() - 1
+    return keccak.keccak256(u8(depth) + tree_root(leaves))
 
 
 def tree_path(leaves: list, index: int) -> list:

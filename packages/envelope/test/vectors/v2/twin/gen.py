@@ -93,6 +93,7 @@ def topic_ids():
 def topic_leaves():
     salt = spec.seeded("leaves/salt", 16)
     kh, ch = spec.seeded("leaves/keyhash", 32), spec.seeded("leaves/cardhash", 32)
+    acct = spec.seeded("leaves/acct", 20)
     cm = spec.member_commit(salt, "qor1alice0000000000000000000000000000000", kh, ch)
     link_id, tok = spec.seeded("leaves/linkid", 16), spec.seeded("leaves/fetchtoken", 32)
     lc = spec.link_commit(link_id, tok)
@@ -104,16 +105,20 @@ def topic_leaves():
         case("link-commit", "commit = H('liro/v2/link-commit', linkId, H('liro/v2/fetch-hash', fetchToken))",
              {"linkId": hx(link_id), "fetchToken": hx(tok)}, {"commit": hx(lc)}),
         case("dummy-commit", "commit = H('liro/v2/dummy', random32)", {"random": hx(spec.seeded("leaves/dummy0", 32))}, {"commit": hx(dc)}),
-        case("leaf-member", "leaf = keccak256(0x00 || 'liro/v2/leaf' || kind || commit || u64 expiresAt)",
-             {"kind": 1, "commit": hx(cm), "expiresAt": 0}, {"leaf": hx(spec.member_leaf(1, cm, 0))}),
+        case("leaf-member", "leaf = keccak256(0x00 || 'liro/v2/leaf' || kind || commit || u64 expiresAt || account20)",
+             {"kind": 1, "commit": hx(cm), "expiresAt": 0, "account20": hx(acct)}, {"leaf": hx(spec.member_leaf(1, cm, 0, acct))}),
         case("leaf-member-expiring", "the expiry is part of the leaf",
-             {"kind": 1, "commit": hx(cm), "expiresAt": 1_800_000_000}, {"leaf": hx(spec.member_leaf(1, cm, 1_800_000_000))}),
+             {"kind": 1, "commit": hx(cm), "expiresAt": 1_800_000_000, "account20": hx(acct)},
+             {"leaf": hx(spec.member_leaf(1, cm, 1_800_000_000, acct))}),
+        case("leaf-member-other-account", "a different account gives a different leaf (attestAccess binds the proof to msg.sender)",
+             {"kind": 1, "commit": hx(cm), "expiresAt": 0, "account20": hx(spec.seeded("leaves/acct2", 20))},
+             {"leaf": hx(spec.member_leaf(1, cm, 0, spec.seeded("leaves/acct2", 20))), "differs": spec.member_leaf(1, cm, 0, spec.seeded("leaves/acct2", 20)) != spec.member_leaf(1, cm, 0, acct)}),
         case("leaf-link", "link leaf, kind 2", {"kind": 2, "commit": hx(lc), "expiresAt": 0}, {"leaf": hx(spec.member_leaf(2, lc, 0))}),
         case("leaf-dummy", "dummy leaf, kind 3", {"kind": 3, "commit": hx(dc), "expiresAt": 0}, {"leaf": hx(spec.member_leaf(3, dc, 0))}),
     ]
     for n_members, n_links in ((1, 0), (3, 1), (4, 0), (5, 2)):
-        real = [spec.member_leaf(1, spec.member_commit(spec.seeded(f"leaves/t/{n_members}/{i}", 16), f"qor1m{i}", kh, ch), 0)
-                for i in range(n_members)]
+        real = [spec.member_leaf(1, spec.member_commit(spec.seeded(f"leaves/t/{n_members}/{i}", 16), f"qor1m{i}", kh, ch), 0,
+                                 spec.seeded(f"leaves/t/acct/{n_members}/{i}", 20)) for i in range(n_members)]
         real += [spec.member_leaf(2, spec.link_commit(spec.seeded(f"leaves/t/l/{i}", 16), tok), 0) for i in range(n_links)]
         dummies = [spec.member_leaf(3, spec.dummy_commit(spec.seeded(f"leaves/t/d/{n_members}/{i}", 32)), 0) for i in range(8)]
         padded = spec.pad_leaves(real, dummies)
@@ -121,7 +126,8 @@ def topic_leaves():
         paths = {str(i): [hx(x) for x in spec.tree_path(padded, i)] for i in range(len(padded))}
         cases.append(case(f"tree-{n_members}m-{n_links}l", "sorted leaves padded with dummy leaves to a power of two; keccak tree",
                           {"realLeaves": [hx(x) for x in real], "dummyLeaves": [hx(x) for x in dummies]},
-                          {"leaves": [hx(x) for x in padded], "root": hx(root), "paths": paths}))
+                          {"leaves": [hx(x) for x in padded], "root": hx(root), "committedRoot": hx(spec.committed_root(padded)),
+                           "depth": len(padded).bit_length() - 1, "paths": paths}))
     return cases
 
 

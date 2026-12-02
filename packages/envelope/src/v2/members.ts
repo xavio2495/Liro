@@ -31,10 +31,20 @@ export function linkCommit(linkId: Uint8Array, fetchToken: Uint8Array): Uint8Arr
 
 export const dummyCommit = (random32: Uint8Array): Uint8Array => h("DUMMY", random32);
 
-/** leaf = keccak256(0x00 ‖ "liro/v2/leaf" ‖ kind ‖ commit ‖ u64 expiresAt): 54 bytes of preimage. */
-export function leafHash(kind: LeafKind, commit: Uint8Array, expiresAt: bigint): Uint8Array {
+/**
+ * leaf = keccak256(0x00 ‖ "liro/v2/leaf" ‖ kind ‖ commit ‖ u64 expiresAt ‖ account20): 74 bytes of preimage.
+ * `account20` is the member's 20-byte account (zeros for link and dummy leaves), so `attestAccess` can bind a proof to
+ * `msg.sender`; it does not reveal the address in the tree, because `commit` is salted and never published.
+ */
+export function leafHash(
+  kind: LeafKind,
+  commit: Uint8Array,
+  expiresAt: bigint,
+  account20: Uint8Array = new Uint8Array(20),
+): Uint8Array {
   if (commit.length !== 32) throw new RangeError("a commitment is 32 bytes");
-  return keccak256(concat(u8(0x00), LEAF_TAG, u8(kind), commit, u64(expiresAt)));
+  if (account20.length !== 20) throw new RangeError("an account is 20 bytes");
+  return keccak256(concat(u8(0x00), LEAF_TAG, u8(kind), commit, u64(expiresAt), account20));
 }
 
 export const treeNode = (left: Uint8Array, right: Uint8Array): Uint8Array =>
@@ -111,6 +121,14 @@ export function memberPath(leaves: readonly Uint8Array[], index: number): Uint8A
     idx = Math.floor(idx / 2);
   }
   return out;
+}
+
+/**
+ * What the chain stores and the manifest carries as `memberRoot`: keccak256(u8(depth) ‖ treeRoot), depth = log2(leaves).
+ * A proof of any other depth cannot reach it, so an interior node can never be presented as a leaf.
+ */
+export function memberRootCommitment(leaves: readonly Uint8Array[]): Uint8Array {
+  return keccak256(concat(u8(Math.log2(leaves.length)), memberRoot(leaves)));
 }
 
 /** Checks the path by index bits AND by depth (log2 of the leaf count): a shorter or longer path never verifies. */
