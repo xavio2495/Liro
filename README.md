@@ -1,0 +1,150 @@
+# Liro
+
+A confidential, post-quantum document room for [QoreChain](https://qorechain.io). An owner seals a file to a set of people so that only those people can read it, and anyone can check, with no secret, **who** signed it, **for which members** and **at which epoch**. Keys are ML-KEM-1024 (hybridised with X25519) and ML-DSA-87; the room, its members and every document's anchor live in smart contracts on QoreChain's EVM lane.
+
+Why post-quantum matters here: a document copied today can be decrypted later by whoever has a quantum computer. Liro is built so that without ML-KEM and ML-DSA there would be no product. It is a hardened layer over QoreSeal and the chain's key registry. It does not invent any primitive and hand-rolls no key derivation.
+
+> **Status: hackathon prototype on the QoreChain testnet `qorechain-diana` (EVM chain id 9800) only.** The v2 cryptography has been reviewed internally by the team; an external review is pending. Nothing here has been audited by a third party, and nothing runs on mainnet.
+
+## What is in the repository
+
+| Part | Where | What it does |
+| --- | --- | --- |
+| Envelope library | `packages/envelope` | Seal and open (format v2): a signed canonical manifest, a transcript bound into every key wrap, member leaves in a Merkle root, and the attack demo. |
+| Signer | `packages/signer` (`liro-signer`) | The only place secrets live: an encrypted keystore, key registration and rotation, recipient cards, contract deployment, and a localhost **bridge** (`liro-signer serve`) the web page talks to. Dry-run by default. |
+| Contracts | `contracts` (Foundry) | `LiroRooms` (rooms, roles, document anchors, an event log), `LiroKeyStatus` (key and card status), `LiroCouncil` (a multi-owner guard). |
+| Web app | `web` (SvelteKit, static) | The page to create a room, seal and open documents. It never holds a key: it asks the local signer. |
+| Services | `services/*` | `gateway` (stores encrypted blobs and serves them only to members the chain names), `relay` (mailboxes for delivery), `sponsor` (pays gas within a budget), `indexer` (follows the contracts), plus shared libraries. All read the chain; none holds user keys. |
+| ABI and addresses | `packages/abi` | Generated ABIs and the pinned code hashes of the deployed contracts. |
+
+## Deployed on diana
+
+| Contract | Address |
+| --- | --- |
+| `LiroRooms` | `0xad586c2d03d6e077483e208228511a9c1e0a2c7c` |
+| `LiroKeyStatus` | `0x1cd2ff669be522e7594c3bae6a1ea89764bd2500` |
+| `LiroCouncil` (2 of 3 owners, 48 h) | `0x9198aa824f59a5db0ed31aacbd522882706067f2` |
+
+A first demo room (`liro-demo-room-1`, id `0xa668280a5700cc958d8a146ae8747c4682ce53ad90c2fe8ff7d81f74bb17f062`) holds a real anchored document: transaction `0x016e736d764f2077062a79d7951a7f199d995492bd7440934c7f52a79a31a764`, block 11150973. The signer checks each contract's runtime code hash against a pin before it trusts it.
+
+## Why not raw QoreSeal
+
+A QoreSeal envelope encrypts one data key to every recipient. Anyone who opens it holds that key. These are real attacks, most by a legitimate member, reproduced offline by `pnpm run demo`:
+
+| Scene | Attack | Raw QoreSeal | Liro |
+| --- | --- | --- | --- |
+| 1. Co-recipient forgery | bob rebuilds the body around alice's untouched entry | alice opens bob's text with no error | refused: body hash, uploader, signature |
+| 2. Set malleability | bob swaps his slot for an outsider's | opens cleanly; the outsider reads it too | refused: bad signature, manifest not anchored |
+| 3. Context confusion | open on the wrong chain or purpose | a generic decryption failure | `CONTEXT_MISMATCH` naming the field |
+| 4. Outsider | a non-member tries | not a recipient (unsigned hint) | refused, and a key mismatch if posing as a member |
+| 5. Replay | a removed member shows the old envelope | opens, with no signal it is stale | `MANIFEST_NOT_ANCHORED` |
+
+## Run it yourself
+
+You need **Node 24**, **pnpm 11**, and about 1.5 GB of free memory for installing. Optional: [Foundry](https://getfoundry.sh) (only to build or test the contracts), `gcloud` (only for the cloud path). Linux, macOS or WSL.
+
+### Path 1: read-only, no accounts (a few minutes)
+
+```bash
+pnpm install        # about 1 GB of memory at peak. Normal on the first run: one "Failed to create bin ... liro-signer" warning (the signer is not built yet, pnpm builds nothing) and one quiet line about the web app
+pnpm build          # builds every package (about 20 s once the store is warm)
+pnpm run demo       # the five attack scenes above, offline, a few seconds; exit code 1 if any defence fails
+pnpm test           # the core suites (envelope, chain readers), no Foundry needed; builds anything it needs first
+```
+
+`pnpm test` takes about 40 seconds. `pnpm test:all` runs every suite: it needs about 3 GB of memory and about 2 minutes, and it needs Foundry: it builds the V2 contract artifacts itself, or stops with one sentence telling you to install Foundry. Reading the live testnet needs no key:
+
+```bash
+node packages/signer/dist/cli.js status --address qor1lgwn74jvwlqymec04gk2myzqmyl989fz84zx94   # alice, our demo account: which keys it has on chain, read-only
+```
+
+### Path 2: the whole system on your machine (about 5 minutes, about 300 MB of memory, no docker)
+
+Everything here uses our deployed contracts on the QoreChain diana testnet, so you deploy nothing, and you need no wallet or account to read, explore and verify. Chain access is read only.
+
+```bash
+pnpm install
+pnpm -r --workspace-concurrency=1 build      # once, a few minutes
+pnpm --filter @liro/site build               # only to serve the web app too (a plain pnpm -r build also covers it)
+pnpm liro:up                                 # gateway :8787, indexer :8790, web :4173 (if built)
+pnpm liro:status
+pnpm liro:down                               # add --purge to remove the data in .liro-local/
+```
+
+`pnpm liro:up` checks Node 24+, pnpm, installed dependencies and free memory first, and says what to fix. Files are kept on disk and metadata in SQLite.
+
+**To make your own identity and send your first documents** (this is the only part that needs an account; it is optional):
+
+```bash
+node packages/signer/dist/cli.js init --generate-passphrase   # 24 recovery words, a keystore, your qor1 address and the faucet link
+# fund the address at https://dashboard.qorechain.io/faucet (100 QOR per 24 hours), then:
+node packages/signer/dist/cli.js register                      # a dry run; add --broadcast to register both keys
+node packages/signer/dist/cli.js keys backup my-backup.json    # a verified encrypted copy of your keys
+node packages/signer/dist/cli.js serve --origin http://localhost:4173 --dev   # the local bridge the page pairs with
+```
+
+`init` writes only the encrypted keystore (default `~/.config/liro/keystore.json`). The recovery words and any generated passphrase are shown once on the screen and never saved to a file. No `.env` editing is needed.
+
+### Path 3: on Google Cloud (about 15 minutes, about 14 to 22 USD a month; about 4 to 12 with your own Postgres)
+
+You need the gcloud CLI logged in (`gcloud auth login`) and a project with billing linked. No local docker.
+
+```bash
+deploy/gcp/liro-gcp.sh plan   --project YOUR_PROJECT   # what it creates and what it costs; calls nothing
+deploy/gcp/liro-gcp.sh up     --project YOUR_PROJECT   # builds in the cloud, deploys, checks, then publishes
+deploy/gcp/liro-gcp.sh status --project YOUR_PROJECT
+deploy/gcp/liro-gcp.sh down   --project YOUR_PROJECT   # removes everything it created, after you type the project id
+```
+
+`up` deploys everything private, runs a check against the real storage bucket, learns the proxy range, and only then makes the gateway and the indexer's read API public; if the check fails nothing is public. Options (see `--help`): `--database external` to use your own Postgres (set `LIRO_DATABASE_URL`) and skip Cloud SQL, the main cost; `--indexer off`; `--exports on`; `--web-image REF`; `--region`; `--prefix`; `--dry-run` prints every gcloud call without making it. Our own settings are in `deploy/gcp/liro-testnet.env` (`--config`).
+
+**What it does not include:** no mail relay and no gas sponsor are hosted by this setup. The first request after idle takes a few seconds (scale to zero). Prices are estimates.
+
+### Optional: your own contracts
+
+Build them (needs Foundry), deploy them with the signer, then point the services at them.
+
+```bash
+pnpm setup:contracts && pnpm build:contracts          # builds the V1 and V2 contracts
+node packages/signer/dist/cli.js deploy --contract LiroKeyStatus    # a dry run first; --broadcast sends
+```
+
+Deploying needs an unscoped EVM window on your account, which the dry run explains. The signer accepts a deployment only if its runtime code hash matches the pin, and refuses a second `LiroRooms` on the same network. Make your own room afterwards with `create-room --label <text> --admin <qor1>`. To point the services at your contracts, put `CHAIN_RPC_URLS`, `ROOMS_ADDRESS`, `ROOMS_CODE_HASHES` and `START_BLOCK` (and the `KEYSTATUS_*` ones) in the config file, or in the environment for `pnpm liro:up`.
+
+## Honest limitations
+
+<!-- limits:start -->
+Liro makes a room's members and documents unforgeable and attributable. It does not do the following. These are the same 16 items the web app's Limits page shows, taken from one source (`web/src/lib/data/limits.ts`; regenerate this list with `pnpm docs:limits`).
+
+1. **Someone who can read a document can copy it.** Anyone who can open a document can save it, photograph it or pass it on, and Liro cannot stop that. In rooms that require receipts, every download through Liro’s storage is signed by the person who made it, so there is a record of who fetched what. A receipt shows a device fetched it, not that anyone read it.
+2. **Removing someone is not instant, and it does not take back what they saved.** Removing someone takes effect when it is recorded on QoreChain. Until the new version is recorded, someone who still holds the old access token can fetch the old version through Liro. Anything they already downloaded stays readable to them.
+3. **Some things are visible, and some are permanent.** The chain shows that a room exists, who runs it, who may add documents, roughly how many members it has, how big documents are (rounded up) and when they change. In the default rooms it does not show who the members are or who opened what. Liro’s storage and mail services see network addresses, timing and sizes. Records on a public chain cannot be deleted, so the room’s administrator and the fact that a document was recorded stay public for good. Proof that someone opened a document goes through signed receipts, which are combined so the chain shows only the room, a combined fingerprint, a count and a time window, never a name. A room with a public member list can also offer an opening record that shows your address, and it is labelled “public: shows your address”.
+4. **Authenticity depends on the on-chain record.** Who sent a document, which version is current and what it was recorded as all come from the room’s contract on QoreChain, never from the file itself. If the owner’s key or the contract is compromised, so is the room.
+5. **The encryption is standard, not custom.** Liro uses well known encryption and adds checks on top, so a file cannot be quietly swapped for another one under a different key. It does not invent its own encryption.
+   <details><summary>Details</summary>
+
+   The body is AES-256-GCM in 1 MiB chunks under a key derived with KMAC256, and a commitment to that key and the document’s context is checked before any chunk is decrypted, so the ciphertext cannot be presented under two keys. Each recipient’s copy of the key is wrapped with QoreSeal’s ML-KEM-1024 and X25519 hybrid, with Liro’s context bound in. Liro does not use HPKE because no standard HPKE key exchange matches the chain’s ML-KEM-1024 and X25519 keys.
+
+   </details>
+6. **You have to trust the page you load.** Whoever serves the Liro web page could ship a modified page that reads what you open. Keys never live in the page: they stay in your signer or a separate vault. Each release is reproducible, with a published fingerprint you can check, but using the web app means trusting the page you load. The command line, or a copy of the site you run yourself, removes that trust. Whatever displays a document can see it, so a compromised browser or extension can read what you open.
+7. **Recipient cards expire, but a card already used is already used.** A card, which tells a sender how to encrypt for you, expires after 7 days by default (a sender can choose from 1 to 30) and can be revoked straight away. A sender who sealed a document before the revocation was recorded has already encrypted it to the old card.
+8. **Quantum-safe signing, classical write access.** Who wrote a document is proved with a quantum-safe signature. Permission to change a room on the chain still rests on ordinary keys that can only act inside short windows opened by a quantum-safe signature. A stolen ordinary key inside an open window could pause a room or record junk, which readers flag as unsigned. It could not forge a document.
+   <details><summary>Details</summary>
+
+   Authorship rests on the uploader’s ML-DSA-87 key. Write access to the room contract rests on classical secp256k1 keys, usable only inside windows that an ML-DSA-signed transaction opens. Team rooms use a k-of-n council with a timelock. QoreChain mainnet has no post-quantum signature check inside contracts, so none of this is claimed for mainnet.
+
+   </details>
+9. **Facts from the chain come from one place.** Everything the page reads from QoreChain comes through one gateway, with no light client yet to check it against block headers. A compromised gateway could show a matching forged key and record. Pinning the contract’s code and checking more than one source are on the list; until then this is a limit.
+10. **A link is a secret.** Anyone who has a link (and its password, if there is one) can read the file until it expires or the link is stopped. A file sent by link from someone with no account shows “sender unverified”.
+11. **The storage service can withhold a file, not change it.** The storage service holds only encrypted files and never has the keys. It can see sizes, timing and download counts, and it can withhold a file but not change it unnoticed. It cannot tell when a person’s access ends, because that is hidden inside the sealed member list, so the page checks it.
+12. **A host can take a link down.** Whoever runs the storage can remove a link, and can be asked to by anyone who reports it. It cannot read what is in it, and it cannot remove the record of the document on QoreChain.
+13. **Previews are made from the sender’s file, in the sender’s browser.** A preview is a small image of a picture or of a PDF’s first page, sealed for the same people as the document, so anyone who may open the document sees it. A PDF is read by a bundled copy of Mozilla’s pdf.js in a worker; the extra content policy that keeps that worker off the network is a header, which only a host that serves the site’s header file applies. Encrypted PDFs and pages that use JPEG 2000 or JBIG2 images get no preview or a partial one.
+14. **If you lose or leak your keys.** Opening a document needs your seal key, held in your signer’s encrypted keystore. Your recovery phrase is only needed to restore the account and to sign as it. If a key leaks, changing it protects documents sealed afterwards. Documents sealed to the old key before it leaked stay exposed.
+15. **A second copy on a mirror.** A second copy of the encrypted files is kept by the mirror’s provider. Liro deletes it at the same time as the main copy, but the provider may keep encrypted remnants for a period it does not publish. Removing a member re-encrypts files from then on, and the older encrypted copy on a mirror can still be opened by anyone who held the old key.
+   *Applies when: A room has a mirror turned on.*
+16. **Testnet only.** Liro runs on the QoreChain test network until an outside audit is done. Nothing here has been reviewed for the main network, where some of the chain’s features do not exist.
+<!-- limits:end -->
+
+## License
+
+MIT, see [LICENSE](LICENSE).
