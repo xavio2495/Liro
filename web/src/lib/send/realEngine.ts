@@ -91,18 +91,9 @@ export interface RealEngineDeps {
 
 export const DEFAULT_ARGON2 = { mKiB: 64 * 1024, t: 3, p: 1 } as const;
 
-interface Pending {
-	roomId: Bytes;
-	manifestHash: Bytes;
-	docId: Bytes;
-	sizePadded: number;
-	epoch: bigint;
-}
-
 export function realEngine(deps: RealEngineDeps): SendEngine {
 	const now = deps.now ?? (() => Math.floor(Date.now() / 1000));
 	const derive = deps.deriveSecret ?? deriveLinkSecretOffThread;
-	const pending = new Map<string, Pending>();
 	return {
 		async seal(
 			req: SendRequest,
@@ -182,14 +173,14 @@ export function realEngine(deps: RealEngineDeps): SendEngine {
 			const linkRec = sealed.manifest.links[0] as { linkId: Uint8Array };
 			const body = bodyOut.finish();
 			const docId = hex(sealed.docId);
-			pending.set(docId, {
-				roomId: deps.room.ctx.roomId,
-				manifestHash: sealed.manifestHash,
-				docId: sealed.docId,
-				sizePadded: body.size,
-				epoch: sealed.manifest.epoch
-			});
 			return {
+				// everything `record` needs travels with the sealed send, so it survives a closed tab
+				record: {
+					roomId: hex(deps.room.ctx.roomId),
+					manifestHash: hex(sealed.manifestHash),
+					epoch: Number(sealed.manifest.epoch),
+					sizePadded: body.size
+				},
 				blobs: [
 					body,
 					memoryBlob('envelope', sealed.envelopeBytes),
@@ -215,8 +206,15 @@ export function realEngine(deps: RealEngineDeps): SendEngine {
 			ctx?: RecordContext
 		): Promise<Recorded> {
 			if (signal?.aborted) throw signal.reason ?? new Error('cancelled');
-			const p = pending.get(sealed.docId);
-			if (!p || !ctx?.uploadCap) throw new Error('nothing to record');
+			const r = sealed.record;
+			if (!r || !ctx?.uploadCap) throw new Error('nothing to record');
+			const p = {
+				roomId: v2.fromHex(String(r.roomId)),
+				manifestHash: v2.fromHex(String(r.manifestHash)),
+				docId: v2.fromHex(sealed.docId),
+				epoch: BigInt(r.epoch as number),
+				sizePadded: Number(r.sizePadded)
+			};
 			// the service indexes the document by id, so a reader can find the envelope and the body
 			await deps.gateway.registerDoc(sealed.docId, ctx.uploadCap, {
 				roomId: hex(p.roomId),
@@ -235,7 +233,6 @@ export function realEngine(deps: RealEngineDeps): SendEngine {
 				prevManifestHash: new Uint8Array(32),
 				formatVersion: 2
 			});
-			pending.delete(sealed.docId);
 			return { recordedAt: Number(deps.chain.time), block: Number(deps.chain.height) };
 		}
 	};

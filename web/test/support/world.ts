@@ -56,7 +56,16 @@ export function world(
 		deriveSecret: deriveLinkSecretTestProfile,
 		...(o.outStore ? { outStore: o.outStore } : {})
 	});
-	return { chain, gateway, engine, source, ctx, relayer, admin };
+	/** A new engine over the same chain and gateway: what a reopened page has (it remembers nothing). */
+	const freshEngine = () =>
+		realEngine({
+			chain,
+			gateway,
+			room: { ctx, relayer20: relayer },
+			argon2,
+			deriveSecret: deriveLinkSecretTestProfile
+		});
+	return { chain, gateway, engine, freshEngine, source, ctx, relayer, admin };
 }
 
 export async function send(

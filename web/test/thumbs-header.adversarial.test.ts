@@ -174,7 +174,18 @@ describe('the chunk walkers added for THUMB-2 and THUMB-3', () => {
 		return new Uint8Array([...ascii('RIFF'), ...le32(body.length), ...body]);
 	};
 	const vp8x = (w: number, h: number) =>
-		chunk('VP8X', [0, 0, 0, 0, (w - 1) & 255, ((w - 1) >> 8) & 255, 0, (h - 1) & 255, ((h - 1) >> 8) & 255, 0]);
+		chunk('VP8X', [
+			0,
+			0,
+			0,
+			0,
+			(w - 1) & 255,
+			((w - 1) >> 8) & 255,
+			0,
+			(h - 1) & 255,
+			((h - 1) >> 8) & 255,
+			0
+		]);
 	const lossless = (w: number, h: number) => {
 		const bits = ((w - 1) & 0x3fff) | (((h - 1) & 0x3fff) << 14);
 		return chunk('VP8L', [0x2f, ...le32(bits >>> 0), 0, 0, 0, 0]);
@@ -211,7 +222,8 @@ describe('the chunk walkers added for THUMB-2 and THUMB-3', () => {
 		void ok(F.png, 8, 8, a);
 		const tiny = new Uint8Array(33 + 12 * 100_000);
 		tiny.set(base.slice(0, 33));
-		for (let i = 0; i < 100_000; i++) tiny.set([...be32(0), ...ascii('tEXt'), 0, 0, 0, 0], 33 + 12 * i);
+		for (let i = 0; i < 100_000; i++)
+			tiny.set([...be32(0), ...ascii('tEXt'), 0, 0, 0, 0], 33 + 12 * i);
 		void ok(F.png, 8, 8, tiny);
 		expect(performance.now() - t0).toBeLessThan(2000);
 	});

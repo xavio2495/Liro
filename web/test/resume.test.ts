@@ -253,7 +253,7 @@ describe('kill the page mid-upload, reopen it, finish', () => {
 		f.heal();
 		const two = new SendFlow({
 			gateway: w.gateway,
-			engine: w.engine,
+			engine: w.freshEngine(),
 			cursor: memoryCursor(),
 			resume: store,
 			sleep: noSleep
@@ -299,7 +299,7 @@ describe('kill the page mid-upload, reopen it, finish', () => {
 		f.heal();
 		const two = new SendFlow({
 			gateway: w.gateway,
-			engine: w.engine,
+			engine: w.freshEngine(),
 			cursor: memoryCursor(),
 			resume: store,
 			sleep: noSleep
@@ -335,7 +335,7 @@ describe('kill the page mid-upload, reopen it, finish', () => {
 		f.heal();
 		const two = new SendFlow({
 			gateway: w.gateway,
-			engine: w.engine,
+			engine: w.freshEngine(),
 			cursor: memoryCursor(),
 			resume: store,
 			sleep: noSleep
@@ -365,7 +365,7 @@ describe('kill the page mid-upload, reopen it, finish', () => {
 		>['upload'];
 		const two = new SendFlow({
 			gateway: w.gateway,
-			engine: w.engine,
+			engine: w.freshEngine(),
 			cursor: memoryCursor(),
 			resume: store,
 			sleep: noSleep
@@ -511,7 +511,7 @@ describe('the encrypted body goes to storage as it is made, not into memory', ()
 		f.heal();
 		const two = new SendFlow({
 			gateway: w.gateway,
-			engine: w.engine,
+			engine: w.freshEngine(),
 			cursor: memoryCursor(),
 			resume: store,
 			sleep: noSleep

@@ -86,6 +86,11 @@ export interface SealedTransfer {
 	deleteToken: Uint8Array;
 	/** Lets the sender (and only the sender) ask the relay for download notices; the gateway holds only its hash. */
 	watchToken: Uint8Array;
+	/**
+	 * What the engine needs to record this send later, as plain strings and numbers. It travels with the sealed send (and is
+	 * kept with it across a closed tab), so recording never depends on what a particular engine instance remembers.
+	 */
+	record?: Record<string, string | number>;
 	/** `/d/<docId>` (64 lower-case hex, no 0x, as the gateway writes ids) and the fragment that carries the link secret. */
 	docId: string;
 	fragment: string;
