@@ -82,8 +82,7 @@ contract RoomsFuzzTest is RoomsBase {
         grantMask = uint8(bound(grantMask, 1, 15));
         removeMask = uint8(bound(removeMask, 1, 15));
         vm.prank(admin);
-        bytes32 id = rooms.proposeRoles(room, stranger, grantMask);
-        rooms.executeRoles(id);
+        rooms.proposeRoles(room, stranger, grantMask); // the room has no delay: applied at once
         assertEq(rooms.roleOf(room, stranger), grantMask);
         vm.prank(guardian);
         if (grantMask & removeMask == 0) {
@@ -141,6 +140,7 @@ contract RoomsFuzzTest is RoomsBase {
 
     /// A call from anywhere with any calldata never leaves value in the contract.
     function testFuzz_noValueStaysIn(address who, bytes calldata data, uint96 value) public {
+        vm.assume(who != address(rooms)); // dealing to the contract itself is not a payment through its code
         vm.deal(who, value);
         vm.prank(who);
         (bool ok,) = address(rooms).call{value: value}(data);

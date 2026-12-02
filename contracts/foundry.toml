@@ -32,6 +32,7 @@ bytecode_hash = "none"
 # the gas gates run with `forge test --isolate --match-path "test/v2/gas/*"`.
 gas_snapshot_check = false        # CI sets FORGE_SNAPSHOT_CHECK=true
 snapshots = "snapshots-v2"
+fs_permissions = [{ access = "read-write", path = "../packages/abi/test/fixtures" }]
 
 [profile.v2.fuzz]
 runs = 1000

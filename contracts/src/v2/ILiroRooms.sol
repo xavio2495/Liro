@@ -37,6 +37,7 @@ interface ILiroRooms {
     event Unpaused(bytes32 indexed roomId);
     event AdminProposed(bytes32 indexed roomId, address indexed next, uint64 eta);
     event AdminAccepted(bytes32 indexed roomId, address indexed admin);
+    event AdminChangeCancelled(bytes32 indexed roomId, address indexed next);
     event MigrationProposed(bytes32 indexed roomId, address newContract, bytes32 newRoomId, uint64 eta);
     event MigrationExecuted(bytes32 indexed roomId, address newContract, bytes32 newRoomId);
 
@@ -104,6 +105,7 @@ interface ILiroRooms {
     function anchorTranscript(bytes32 roomId, bytes32 channelId, bytes32 root, uint32 count) external;
 
     // ---- governance
+    /// @return id the pending id, or zero when the room has no delay and the change was applied at once
     function proposeRoles(bytes32 roomId, address account, uint8 mask) external returns (bytes32 id);
     function executeRoles(bytes32 id) external;
     function cancelRoleChange(bytes32 id) external;
@@ -112,6 +114,7 @@ interface ILiroRooms {
     function proposeCompromised(bytes32 roomId, address account, uint64 since) external returns (bytes32 id);
     function executeCompromised(bytes32 id) external;
     function proposeAdmin(bytes32 roomId, address next) external;
+    function cancelAdminChange(bytes32 roomId) external;
     function acceptAdmin(bytes32 roomId) external;
     function pause(bytes32 roomId) external;
     function unpause(bytes32 roomId) external;

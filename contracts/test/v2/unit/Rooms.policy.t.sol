@@ -39,9 +39,7 @@ contract RoomsPolicyTest is RoomsBase {
     function test_holderOfBothRolesActsAsAnUploader() public {
         address both = makeAddr("both");
         vm.prank(admin);
-        bytes32 pid = rooms.proposeRoles(room, both, 9);
-        vm.prank(admin);
-        rooms.executeRoles(pid);
+        rooms.proposeRoles(room, both, 9); // a room without a delay applies it at once
         _anchorAs(both, _next(room, id, 1, h0, bytes32(uint256(2))));
         assertEq(_status(), 1);
     }
@@ -77,9 +75,7 @@ contract RoomsPolicyTest is RoomsBase {
 
     function test_adminWhoIsAlsoAnUploaderMaySupersede() public {
         vm.prank(admin);
-        bytes32 pid = rooms.proposeRoles(room, admin, 1);
-        vm.prank(admin);
-        rooms.executeRoles(pid);
+        rooms.proposeRoles(room, admin, 1);
         _anchorAs(relayer, _next(room, id, 1, h0, bytes32(uint256(666))));
         _anchorAs(admin, _next(room, id, 1, bytes32(0), bytes32(uint256(2))));
         (bytes32 mh,,,,,,,) = rooms.getDocument(room, id);

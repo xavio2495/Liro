@@ -272,6 +272,18 @@ contract RoomsHandler is RoomsBase {
         try rooms.proposeRoles(room, target, uint8(1 + mask % 15)) returns (bytes32 id) {
             ++successes;
             if (a != ghostAdmin[room] || ghostPaused[room]) ++unauthorisedSuccess;
+            if (id == bytes32(0)) {
+                // no delay: applied in this call
+                uint8 m = uint8(1 + mask % 15);
+                if (m & 1 != 0 && ghostRole[room][target] & 1 == 0) {
+                    if (ghostFrom[room][target] != 0) ghostRe[room][target] = true;
+                    ghostFrom[room][target] = uint64(clock);
+                    ghostUntil[room][target] = 0;
+                }
+                ghostRole[room][target] |= m;
+                _ingest();
+                return;
+            }
             pendingIds.push(id);
             pendingIsComp[id] = false;
             pendingRoom[id] = room;

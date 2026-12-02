@@ -211,6 +211,8 @@ contract RoomsRolesTest is RoomsBase {
         vm.expectRevert(ILiroRooms.NoPending.selector);
         rooms.executeRoles(id); // not a role change
         _at(clock + 1 hours);
+        vm.expectEmit(true, true, false, true, address(rooms));
+        emit ILiroRooms.AccountCompromised(room, uploader, since, admin); // the proposer, not whoever executes
         vm.prank(stranger);
         rooms.executeCompromised(id);
         (,,, comp,) = _interval(uploader);
@@ -258,8 +260,7 @@ contract RoomsRolesTest is RoomsBase {
         rooms.proposeRoles(drop, newbie, 3); // an UPLOADER bit among others
         // other roles are fine, and the relayer anchors
         vm.prank(admin);
-        bytes32 id = rooms.proposeRoles(drop, newbie, 2);
-        rooms.executeRoles(id);
+        rooms.proposeRoles(drop, newbie, 2); // no delay: applied at once
         _anchorAs(relayer, _first(drop, bytes32(uint256(1))));
     }
 

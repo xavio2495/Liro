@@ -78,7 +78,7 @@ contract LiroRooms is ILiroRooms {
     mapping(bytes32 roomId => mapping(bytes32 docId => mapping(uint64 epoch => mapping(bytes32 leaf => bool)))) internal
         attested; // 13
     uint256 internal roleNonce; // 14
-    mapping(bytes32 id => uint64) internal pendingSince; // 15
+    mapping(bytes32 id => uint256) internal pendingSince; // 15: since 0..63 | proposer 64..223 (a compromise record)
 
     struct Migrate {
         uint256 target; // newContract 0..159 | eta 160..223
@@ -130,7 +130,7 @@ contract LiroRooms is ILiroRooms {
         if (s1[roomId] != 0) revert RoomExists();
         if (admin == address(0)) revert EmptyField();
         // unknown bits, and a drop room that starts with an uploader, are refused; the flags never change afterwards
-        // except PAUSED, MIGRATED and (by the admin) TEAM_EDIT
+        // except PAUSED and MIGRATED (TEAM_EDIT is fixed here too; it has no setter)
         if (uint256(flags) & ~USER_FLAGS != 0 || (uint256(flags) & ANON_DROP != 0 && uploaders.length != 0)) {
             revert BadFlags();
         }
@@ -301,9 +301,10 @@ contract LiroRooms is ILiroRooms {
 
     /// @notice A member proves a leaf of the CURRENT epoch's member tree and records that it opened the document.
     ///         Public-attestation rooms only. The leaf is opaque; nothing here names a member.
-    /// @dev The contract stores only the root, so it cannot check that the proof has the depth of the real tree:
-    ///      a reader that cares about the member count must check the depth itself. A leaf that is revoked, a
-    ///      document that is retired, and an epoch that is not the current one are all refused.
+    /// @dev The anchored `memberRoot` is `keccak256(uint8 depth || treeRoot)`: the builder commits to the depth of the
+    ///      tree, and the proof is hashed up and wrapped with its own length, so only a proof of exactly that depth
+    ///      verifies. A leaf that is revoked, a document that is retired, and an epoch that is not the current one are
+    ///      all refused.
     /// @param index position of the leaf in the sorted, perfect tree; bit i says whether the sibling at level i is
     ///        on the right. The node rule is keccak256(0x01 || left || right) (SPEC-ENVELOPE-V2).
     function attestAccess(
@@ -331,7 +332,9 @@ contract LiroRooms is ILiroRooms {
                 ? keccak256(abi.encodePacked(bytes1(0x01), h, proof[i]))
                 : keccak256(abi.encodePacked(bytes1(0x01), proof[i], h));
         }
-        if (h != memberRoot[roomId][docId]) revert BadProof();
+        // the anchored root commits to the depth: keccak256(uint8 depth || treeRoot), so a node inside the tree cannot pass
+        // for a leaf (its proof would be one level short)
+        if (keccak256(abi.encodePacked(uint8(proof.length), h)) != memberRoot[roomId][docId]) revert BadProof();
 
         attested[roomId][docId][epoch][leaf] = true;
         emit AccessAttested(roomId, docId, epoch, leaf);
@@ -381,7 +384,8 @@ contract LiroRooms is ILiroRooms {
 
     // ------------------------------------------------------------------ governance
 
-    /// @notice Propose giving `account` the roles in `mask`. It can be executed `delay` seconds from now.
+    /// @notice Give `account` the roles in `mask`. A room with a delay records a proposal that `executeRoles` applies
+    ///         `delay` seconds from now and returns its id; a room without a delay applies it at once and returns zero.
     function proposeRoles(bytes32 roomId, address account, uint8 mask) external returns (bytes32 id) {
         uint256 w = s1[roomId];
         address adminAddr = address(uint160(w));
@@ -392,7 +396,15 @@ contract LiroRooms is ILiroRooms {
         if (mask & UPLOADER != 0 && (w >> 160) & ANON_DROP != 0) revert BadFlags();
         if (_role(roomId, account) & mask == mask) revert NoChange();
 
-        uint64 eta = uint64(block.timestamp) + delayOf[roomId];
+        uint64 delay = delayOf[roomId];
+        if (delay == 0) {
+            // a room without a delay applies the change in this call; the returned id is zero (nothing is pending)
+            uint8 newMask = _addRoles(roomId, account, mask);
+            emit RolesChanged(roomId, account, newMask);
+            _commit(roomId, w, uint32(w >> 176), RolesChanged.selector, keccak256(abi.encode(roomId, account, newMask)));
+            return bytes32(0);
+        }
+        uint64 eta = uint64(block.timestamp) + delay;
         id = keccak256(abi.encode(roomId, account, mask, ++roleNonce));
         pending[id] = Pending(roomId, uint256(uint160(account)) | (uint256(mask) << 160) | (uint256(eta) << 168));
         emit RoleChangeProposed(id, roomId, account, mask, eta);
@@ -454,7 +466,7 @@ contract LiroRooms is ILiroRooms {
         if (msg.sender != adminAddr && _role(roomId, msg.sender) & GUARDIAN == 0) revert NotAuthorized();
         // forge-lint: disable-next-line(block-timestamp)  (a bound of days)
         if (since == 0 || since > block.timestamp || since + IMMEDIATE_WINDOW < block.timestamp) revert BadTimestamp();
-        _setCompromised(roomId, w, account, since);
+        _setCompromised(roomId, w, account, since, msg.sender);
     }
 
     /// @notice The admin's route to a date 30 to 90 days back; it waits for the room's delay like a role addition.
@@ -471,7 +483,7 @@ contract LiroRooms is ILiroRooms {
         uint64 eta = uint64(block.timestamp) + delayOf[roomId];
         id = keccak256(abi.encode(roomId, account, since, ++roleNonce));
         pending[id] = Pending(roomId, uint256(uint160(account)) | (uint256(eta) << 168)); // mask 0 = a compromise record
-        pendingSince[id] = since;
+        pendingSince[id] = uint256(since) | (uint256(uint160(msg.sender)) << 64);
         emit CompromiseProposed(id, roomId, account, since, eta);
         _commit(
             roomId,
@@ -489,25 +501,26 @@ contract LiroRooms is ILiroRooms {
         uint256 w = s1[p.roomId];
         // forge-lint: disable-next-line(block-timestamp)  (a delay of hours or days)
         if (block.timestamp < uint64(p.data >> 168)) revert TimelockActive();
-        uint64 since = pendingSince[id];
+        uint256 rec = pendingSince[id];
         delete pending[id];
         delete pendingSince[id];
-        _setCompromised(p.roomId, w, address(uint160(p.data)), since);
+        // the event names the admin who proposed it, not whoever happened to execute it
+        _setCompromised(p.roomId, w, address(uint160(p.data)), uint64(rec), address(uint160(rec >> 64)));
     }
 
-    function _setCompromised(bytes32 roomId, uint256 w, address account, uint64 since) private {
+    function _setCompromised(bytes32 roomId, uint256 w, address account, uint64 since, address caller) private {
         uint256 r = roles[roomId][account];
         if (r == 0) revert NoChange(); // the account never held a role here
         uint64 old = uint64(r >> 136);
         if (old != 0 && old <= since) revert NoChange();
         roles[roomId][account] = (r & ~(MASK64 << 136)) | (uint256(since) << 136);
-        emit AccountCompromised(roomId, account, since, msg.sender);
+        emit AccountCompromised(roomId, account, since, caller);
         _commit(
             roomId,
             w,
             uint32(w >> 176),
             AccountCompromised.selector,
-            keccak256(abi.encode(roomId, account, since, msg.sender))
+            keccak256(abi.encode(roomId, account, since, caller))
         );
     }
 
@@ -521,6 +534,25 @@ contract LiroRooms is ILiroRooms {
         adminNext[roomId] = uint256(uint160(next)) | (uint256(eta) << 160);
         emit AdminProposed(roomId, next, eta);
         _commit(roomId, w, uint32(w >> 176), AdminProposed.selector, keccak256(abi.encode(roomId, next, eta)));
+    }
+
+    /// @notice Withdraw a proposed admin change (admin or guardian).
+    function cancelAdminChange(bytes32 roomId) external {
+        uint256 w = s1[roomId];
+        address adminAddr = address(uint160(w));
+        if (adminAddr == address(0)) revert UnknownRoom();
+        if (msg.sender != adminAddr && _role(roomId, msg.sender) & GUARDIAN == 0) revert NotAuthorized();
+        uint256 n = adminNext[roomId];
+        if (n == 0) revert NoPending();
+        delete adminNext[roomId];
+        emit AdminChangeCancelled(roomId, address(uint160(n)));
+        _commit(
+            roomId,
+            w,
+            uint32(w >> 176),
+            AdminChangeCancelled.selector,
+            keccak256(abi.encode(roomId, address(uint160(n))))
+        );
     }
 
     function acceptAdmin(bytes32 roomId) external {

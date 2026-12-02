@@ -356,6 +356,19 @@ export const liroRoomsAbi = [
   },
   {
     "type": "function",
+    "name": "cancelAdminChange",
+    "inputs": [
+      {
+        "name": "roomId",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
     "name": "cancelRoleChange",
     "inputs": [
       {
@@ -1088,6 +1101,25 @@ export const liroRoomsAbi = [
       },
       {
         "name": "admin",
+        "type": "address",
+        "indexed": true,
+        "internalType": "address"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
+    "name": "AdminChangeCancelled",
+    "inputs": [
+      {
+        "name": "roomId",
+        "type": "bytes32",
+        "indexed": true,
+        "internalType": "bytes32"
+      },
+      {
+        "name": "next",
         "type": "address",
         "indexed": true,
         "internalType": "address"

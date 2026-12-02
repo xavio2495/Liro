@@ -10,6 +10,7 @@
       "!contracts/out-v2",
       "!contracts/cache",
       "!packages/abi/src/generated.ts",
+      "!packages/abi/test/fixtures",
       "!claude-docs",
       "!web"
     ]

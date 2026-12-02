@@ -192,6 +192,19 @@ contract RoomsMarkersTest is RoomsBase {
         rooms.attestAccess(r, d, 0, leaves[2], 2, p2);
     }
 
+    function test_aNodeInsideTheTreeCannotPassForALeaf() public {
+        (bytes32 r, bytes32[] memory leaves, bytes32 d) = _attRoom();
+        // the left child of the root is a node at depth 1; its proof is one level short
+        bytes32 n0 = _node(leaves[0], leaves[1]);
+        bytes32[] memory shortProof = new bytes32[](1);
+        shortProof[0] = _node(leaves[2], leaves[3]);
+        vm.expectRevert(ILiroRooms.BadProof.selector);
+        rooms.attestAccess(r, d, 0, n0, 0, shortProof);
+        // the real leaves still work
+        (, bytes32[] memory p0) = _tree(leaves, 0);
+        rooms.attestAccess(r, d, 0, leaves[0], 0, p0);
+    }
+
     function test_attestNeedsThePublicAttestationFlag() public {
         (, bytes32[] memory proof) = _tree(_leaves(2, 1), 0);
         vm.expectRevert(ILiroRooms.NotEnabled.selector);

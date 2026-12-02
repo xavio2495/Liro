@@ -55,13 +55,51 @@ contract RoomsGovTest is RoomsBase {
         vm.stopPrank();
     }
 
-    function test_delayZeroStillNeedsTwoCalls() public {
+    function test_delayZeroAppliesAtOnce() public {
         bytes32 r0 = _newRoom(2, 0, 0);
         vm.prank(admin);
         bytes32 id = rooms.proposeRoles(r0, newbie, 2);
-        assertEq(rooms.roleOf(r0, newbie), 0);
-        rooms.executeRoles(id);
+        assertEq(id, bytes32(0), "nothing is pending");
         assertEq(rooms.roleOf(r0, newbie), 2);
+        vm.expectRevert(ILiroRooms.NoPending.selector);
+        rooms.executeRoles(id);
+        // the same rules as the delayed path
+        vm.prank(admin);
+        vm.expectRevert(ILiroRooms.NoChange.selector);
+        rooms.proposeRoles(r0, newbie, 2);
+        vm.prank(guardian);
+        vm.expectRevert(ILiroRooms.NotAuthorized.selector);
+        rooms.proposeRoles(r0, newbie, 1);
+        _assertLogHead(r0);
+        // an uploader granted this way gets its interval at once
+        vm.warp(777_000);
+        vm.prank(admin);
+        rooms.proposeRoles(r0, stranger, 1);
+        (uint8 m, uint64 from,,,) = rooms.roleIntervalOf(r0, stranger);
+        assertEq(m, 1);
+        assertEq(from, 777_000);
+    }
+
+    function test_cancelAdminChange() public {
+        vm.prank(admin);
+        rooms.proposeAdmin(room, newbie);
+        vm.prank(stranger);
+        vm.expectRevert(ILiroRooms.NotAuthorized.selector);
+        rooms.cancelAdminChange(room);
+        vm.expectEmit(true, true, false, true, address(rooms));
+        emit ILiroRooms.AdminChangeCancelled(room, newbie);
+        vm.prank(guardian);
+        rooms.cancelAdminChange(room);
+        vm.warp(block.timestamp + 2 days);
+        vm.prank(newbie);
+        vm.expectRevert(ILiroRooms.NoPending.selector);
+        rooms.acceptAdmin(room);
+        vm.prank(admin);
+        vm.expectRevert(ILiroRooms.NoPending.selector);
+        rooms.cancelAdminChange(room);
+        vm.expectRevert(ILiroRooms.UnknownRoom.selector);
+        rooms.cancelAdminChange(bytes32(uint256(3)));
+        _assertLogHead(room);
     }
 
     function test_cancelByAdminOrGuardian() public {

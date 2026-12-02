@@ -148,8 +148,13 @@ contract RoomsGasTest is RoomsBase {
         rooms.unpause(room);
         _g("unpause");
         vm.prank(admin);
-        bytes32 id = rooms.proposeRoles(room, stranger, 1);
-        _g("proposeRoles");
+        rooms.proposeRoles(room, stranger, 1);
+        _g("proposeRoles (room without a delay: applied at once)");
+        bytes32 delayed = _newRoom(91, 0, 1 hours);
+        vm.prank(admin);
+        bytes32 id = rooms.proposeRoles(delayed, stranger, 1);
+        _g("proposeRoles (room with a delay: records a proposal)");
+        vm.warp(block.timestamp + 1 hours);
         rooms.executeRoles(id);
         _g("executeRoles");
         vm.prank(guardian);
@@ -162,6 +167,11 @@ contract RoomsGasTest is RoomsBase {
         vm.prank(admin);
         rooms.proposeAdmin(room, stranger);
         _g("proposeAdmin");
+        vm.prank(admin);
+        rooms.cancelAdminChange(room);
+        _g("cancelAdminChange");
+        vm.prank(admin);
+        rooms.proposeAdmin(room, stranger);
         vm.prank(stranger);
         rooms.acceptAdmin(room);
         _g("acceptAdmin");

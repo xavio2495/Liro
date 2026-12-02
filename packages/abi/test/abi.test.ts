@@ -74,6 +74,7 @@ describe("generated ABIs", () => {
         "anchorTranscript",
         "anchorsPage",
         "attestAccess",
+        "cancelAdminChange",
         "cancelRoleChange",
         "createRoom",
         "docCount",
@@ -223,5 +224,40 @@ describe("deploy descriptors", () => {
     const keys = readFileSync(join(repo, "contracts/src/v2/LiroKeyStatus.sol"), "utf8");
     expect(/MAX_MANY = 256;/.test(keys)).toBe(true);
     expect(rb("LiroKeyStatus", "MAX_BATCH")).toEqual({ value: 256n });
+  });
+});
+
+describe("event fixture", () => {
+  const file = join(repo, "packages/abi/test/fixtures/v2-events.json");
+  const fixture = JSON.parse(readFileSync(file, "utf8")) as {
+    emitter: string;
+    events: {
+      index: number;
+      name: string;
+      roomId: string;
+      topics: string[];
+      seq: number;
+      headAfter: string;
+    }[];
+    finalHeads: { roomId: string; seq: number; head: string }[];
+  };
+
+  it("has every event kind of LiroRooms", () => {
+    const kinds = new Set(fixture.events.map((e) => e.name));
+    for (const e of names(liroRoomsAbi, "event"))
+      expect(kinds.has(e as string), `${e} is in the fixture`).toBe(true);
+  });
+
+  it("numbers the events per room and ends at the heads the contract reported", () => {
+    const last = new Map<string, { seq: number; head: string }>();
+    for (const e of fixture.events) {
+      const prev = last.get(e.roomId)?.seq ?? 0;
+      expect(e.seq, `event ${e.index}`).toBe(prev + 1);
+      last.set(e.roomId, { seq: e.seq, head: e.headAfter });
+    }
+    expect(fixture.finalHeads.length).toBe(last.size);
+    for (const h of fixture.finalHeads) {
+      expect(last.get(h.roomId)).toEqual({ seq: h.seq, head: h.head });
+    }
   });
 });

@@ -92,14 +92,16 @@ abstract contract RoomsBase is Test {
 
     /// Fold every log the contract emitted since the last call into the ghost heads.
     function _ingest() internal {
-        Vm.Log[] memory logs = vm.getRecordedLogs();
+        _fold(vm.getRecordedLogs());
+    }
+
+    /// Fold the given logs (in order) into the ghost heads.
+    function _fold(Vm.Log[] memory logs) internal {
         for (uint256 i; i < logs.length; ++i) {
             Vm.Log memory l = logs[i];
             if (l.emitter != address(rooms)) continue;
             bytes32 topic0 = l.topics[0];
-            bytes32 roomId = l.topics[1];
-            if (topic0 == T_PROPOSED || topic0 == T_COMPROPOSED) roomId = l.topics[2];
-            if (topic0 == T_CANCELLED) roomId = cancelRoom;
+            bytes32 roomId = _roomOf(l);
             bytes32 fields;
             if (topic0 == T_REVOKED) {
                 bytes32[] memory leaves = abi.decode(l.data, (bytes32[]));
@@ -115,6 +117,15 @@ abstract contract RoomsBase is Test {
             ghostSeq[roomId] = seq;
             ghostHead[roomId] = keccak256(abi.encodePacked(ghostHead[roomId], seq, topic0, fields));
         }
+    }
+
+    /// The room an event belongs to: topic 1 for most, topic 2 for the two proposals that lead with an id; a cancelled
+    /// role change names only its id, so the test sets `cancelRoom` before folding it.
+    function _roomOf(Vm.Log memory l) internal view returns (bytes32) {
+        bytes32 topic0 = l.topics[0];
+        if (topic0 == T_PROPOSED || topic0 == T_COMPROPOSED) return l.topics[2];
+        if (topic0 == T_CANCELLED) return cancelRoom;
+        return l.topics[1];
     }
 
     function _assertLogHead(bytes32 roomId) internal {
@@ -153,6 +164,7 @@ abstract contract RoomsBase is Test {
             level = up;
             idx >>= 1;
         }
-        root = level[0];
+        // the anchored root commits to the depth: keccak256(uint8 depth || treeRoot)
+        root = keccak256(abi.encodePacked(uint8(depth), level[0]));
     }
 }
