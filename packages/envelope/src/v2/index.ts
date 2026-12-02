@@ -10,7 +10,7 @@ export {
 export { type BodyDigest, digestBody } from "./chunkDigest.js";
 export { chunkLeaf, indexHash, merklePath, merkleRoot, verifyPath } from "./chunkTree.js";
 export { R, W } from "./codec.js";
-export { equalCt, fromHex, keccak256, toHex, wipe } from "./crypto.js";
+export { equalCt, fromHex, keccak256, kmac, toHex, wipe } from "./crypto.js";
 export {
   type BodySink,
   chunksOfFile,
@@ -74,6 +74,7 @@ export {
   signHandover,
   verifyHandoverSignature,
 } from "./handover.js";
+export { hashPure } from "./hash.js";
 export { bodyCtx, docIdEpoch0 } from "./ids.js";
 export {
   type CardChainFacts,

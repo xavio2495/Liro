@@ -360,6 +360,13 @@
       "purpose": "bridge channel: encryption key"
     },
     {
+      "name": "BRIDGE_HASH",
+      "id": "liro/bridge/2/hash",
+      "use": "hash",
+      "owner": "bridge",
+      "purpose": "bridge channel: H(x), the hash a transcript field is framed with"
+    },
+    {
       "name": "TAG_BUNDLE",
       "id": "LIRO-BUNDLE/1",
       "use": "structure",

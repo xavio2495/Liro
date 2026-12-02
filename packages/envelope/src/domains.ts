@@ -54,6 +54,7 @@ export const DOMAIN_NAMES = [
   "BRIDGE_REQ",
   "BRIDGE_RESP",
   "BRIDGE_ENC",
+  "BRIDGE_HASH",
   "TAG_BUNDLE",
   "TAG_ROSTER",
   "TAG_CARD2",
