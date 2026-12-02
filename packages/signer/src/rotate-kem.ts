@@ -10,7 +10,7 @@ import {
   type TxPlan,
 } from "./flow.js";
 import { safeFetch } from "./http.js";
-import { copyVerifiedBackup, type KeysOptions } from "./keys-cmd.js";
+import { type KeysOptions, writeVerifiedBackup } from "./keys-cmd.js";
 import { decryptKeystore, encryptKeystore } from "./keystore/crypto.js";
 import {
   decodeKeystoreData,
@@ -71,15 +71,17 @@ export async function keysRotateKem(o: RotateKemOptions): Promise<RotateKemResul
   const plain = decryptKeystore(file, pass, { allowWeakKdf: weak });
   const data = decodeKeystoreData(plain);
   plain.fill(0);
-  const save = () =>
-    writeKeystoreFile(
-      path,
-      encryptKeystore(encodeKeystoreData(data), pass, file.network, file.address, {
-        kdf: { alg: "argon2id", m: file.kdf.m, t: file.kdf.t, p: file.kdf.p },
-        ...(weak ? { allowWeakKdf: true } : {}),
-      }),
-      { overwrite: true },
-    );
+  const seal = () =>
+    encryptKeystore(encodeKeystoreData(data), pass, file.network, file.address, {
+      kdf: { alg: "argon2id", m: file.kdf.m, t: file.kdf.t, p: file.kdf.p },
+      ...(weak ? { allowWeakKdf: true } : {}),
+    });
+  const save = () => writeKeystoreFile(path, seal(), { overwrite: true });
+  /** the backup of what is in memory NOW (the pending key included), verified, before anything depends on it */
+  const backupNow = (out: string) => ({
+    out,
+    sha256: writeVerifiedBackup(seal(), out, pass, weak),
+  });
   try {
     if (o.live) {
       assertSendAllowed();
@@ -186,14 +188,19 @@ export async function keysRotateKem(o: RotateKemOptions): Promise<RotateKemResul
         createdAt: Math.floor(Date.now() / 1000),
       };
       data.sealGenerations.push(pending);
+      // the backup that holds the new key is on disk and verified BEFORE the keystore changes: a backup that cannot
+      // be written leaves the keystore exactly as it was
+      backup = backupNow(o.backupOut);
       save(); // recorded BEFORE the chain is touched
-      backup = { out: o.backupOut, sha256: copyVerifiedBackup(path, o.backupOut, pass, weak) };
-    } else if (o.live && o.backupOut) {
-      backup = { out: o.backupOut, sha256: copyVerifiedBackup(path, o.backupOut, pass, weak) };
     } else if (o.live) {
-      notes.push(
-        "no new backup was made on this resume: the one made when the rotation started already holds the new key",
-      );
+      // a resume sends too, so it needs a verified backup of the keystore as it is now, every time
+      if (!o.backupOut) {
+        throw new SignerError(
+          "INVALID_ARGUMENT",
+          "this rotation was started earlier and is still pending: run it again with --backup <file> (a new file). The new key exists only in the keystore, so a verified backup is made before anything is sent",
+        );
+      }
+      backup = backupNow(o.backupOut);
     }
 
     // a COPY: locking the handle wipes what it was given, and `data` is still needed to save the promoted keystore

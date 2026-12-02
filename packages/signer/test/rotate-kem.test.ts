@@ -172,7 +172,7 @@ describe("a live rotation", () => {
   });
 
   it("refuses without --backup, and nothing is written or sent", async () => {
-    const f = await fixture("nobackup");
+    const f = await fixture("backupfail");
     const before = readFileSync(f.path);
     const send = vi.fn();
     expect(
@@ -260,15 +260,24 @@ describe("crash points", () => {
         .sort(),
     ).toEqual(["active", "pending"]);
     const ok = vi.fn(async () => ({ txHash: "CD34", code: 0, height: 11 }));
-    const r = await keysRotateKem({
-      ...base(f),
-      live: true,
-      deps: {
-        readState: async () => f.state(),
-        plan: (async () => fakePlan()) as never,
-        send: ok as never,
-      },
-    });
+    const deps = {
+      readState: async () => f.state(),
+      plan: (async () => fakePlan()) as never,
+      send: ok as never,
+    };
+    // a resume SENDS, so it needs a verified backup of the keystore as it is now: without one nothing is sent
+    expect(await code(keysRotateKem({ ...base(f), live: true, deps }))).toBe("INVALID_ARGUMENT");
+    expect(ok).not.toHaveBeenCalled();
+    const again = join(f.dir, "backup-2.json");
+    const r = await keysRotateKem({ ...base(f), live: true, backupOut: again, deps });
+    expect(r.backup?.out).toBe(again);
+    expect(
+      decodeKeystoreData(
+        decryptKeystore(readKeystoreFile(again, { allowWeakKdf: true }), PASS, {
+          allowWeakKdf: true,
+        }),
+      ).sealGenerations.some((g) => g.status === "pending"),
+    ).toBe(true);
     expect(r.resumed).toBe(true);
     expect(r.promoted).toBe(true);
     expect(
@@ -277,6 +286,30 @@ describe("crash points", () => {
         .sealGenerations.map((g) => g.status)
         .sort(),
     ).toEqual(["active", "retired"]);
+  });
+
+  it("a backup that cannot be written leaves the keystore exactly as it was and sends nothing", async () => {
+    const f = await fixture("nobackup");
+    const before = readFileSync(f.path);
+    const send = vi.fn();
+    const deps = {
+      readState: async () => f.state(),
+      plan: (async () => fakePlan()) as never,
+      send: send as never,
+    };
+    expect(
+      await code(
+        keysRotateKem({
+          ...base(f),
+          live: true,
+          backupOut: join(f.dir, "missing-folder", "b.json"),
+          deps,
+        }),
+      ),
+    ).toBe("INVALID_ARGUMENT");
+    expect(readFileSync(f.path).equals(before)).toBe(true);
+    expect(f.readData().sealGenerations.some((g) => g.status === "pending")).toBe(false);
+    expect(send).not.toHaveBeenCalled();
   });
 
   it("if the transaction landed before the crash, a rerun only PROMOTES: nothing is sent twice", async () => {

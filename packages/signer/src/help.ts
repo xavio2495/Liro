@@ -21,7 +21,7 @@ nothing. Add --broadcast to send it live. Unknown or misspelled flags are an err
                           issue a card v2 for this keystore's account: your seal key, signed by your ML-DSA key and
                           bound to the height of your KEM registration (so a rotation retires old cards). Refuses when
                           the chain does not show exactly these keys. Needs a registered ML-DSA and KEM key.
-                        rotate-mldsa [--reason normal|compromised] [--backup <file>] [--broadcast] [--no-reopen-window]
+                        rotate-mldsa [--reason normal|compromised] [--backup <file>] [--broadcast] [--no-reopen-window] [--reopen-unscoped]
                           replace your ML-DSA signing key on chain (costs about 52k uqor). The chain DELETES your EVM
                           window when the key rotates: this reads it first and opens an equivalent one with the new key
                           afterwards. Same pending/backup/resume safety as rotate-kem, and it issues a rotation

@@ -341,7 +341,7 @@ async function main(argv: string[]) {
         }
         case "rotate-mldsa": {
           const p = parseArgs(rest, {
-            flags: ["--broadcast", "--no-reopen-window"],
+            flags: ["--broadcast", "--no-reopen-window", "--reopen-unscoped"],
             options: ["--keystore", "--backup", "--reason"],
           });
           const reason = p.options.get("--reason") ?? "normal";
@@ -357,6 +357,7 @@ async function main(argv: string[]) {
               live: p.flags.has("--broadcast"),
               reason,
               reopenWindow: !p.flags.has("--no-reopen-window"),
+              reopenUnscoped: p.flags.has("--reopen-unscoped"),
               ...(p.options.get("--backup")
                 ? { backupOut: resolve(p.options.get("--backup") as string) }
                 : {}),

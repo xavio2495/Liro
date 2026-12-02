@@ -13,7 +13,7 @@ import {
   type WindowOpts,
 } from "./flow.js";
 import { safeFetch } from "./http.js";
-import { copyVerifiedBackup, type KeysOptions } from "./keys-cmd.js";
+import { type KeysOptions, writeVerifiedBackup } from "./keys-cmd.js";
 import { decryptKeystore, encryptKeystore } from "./keystore/crypto.js";
 import {
   decodeKeystoreData,
@@ -64,6 +64,8 @@ export interface RotateMldsaOptions extends KeysOptions {
   reason?: "normal" | "compromised";
   /** open an equivalent EVM window afterwards when one was live (default true) */
   reopenWindow?: boolean;
+  /** recreate a window that had no target list (any target, contract creation included); default: refuse and say so */
+  reopenUnscoped?: boolean;
   deps?: RotateMldsaDeps;
 }
 
@@ -109,15 +111,17 @@ export async function keysRotateMldsa(o: RotateMldsaOptions): Promise<RotateMlds
   const plain = decryptKeystore(file, pass, { allowWeakKdf: weak });
   const data = decodeKeystoreData(plain);
   plain.fill(0);
-  const save = () =>
-    writeKeystoreFile(
-      path,
-      encryptKeystore(encodeKeystoreData(data), pass, file.network, file.address, {
-        kdf: { alg: "argon2id", m: file.kdf.m, t: file.kdf.t, p: file.kdf.p },
-        ...(weak ? { allowWeakKdf: true } : {}),
-      }),
-      { overwrite: true },
-    );
+  const seal = () =>
+    encryptKeystore(encodeKeystoreData(data), pass, file.network, file.address, {
+      kdf: { alg: "argon2id", m: file.kdf.m, t: file.kdf.t, p: file.kdf.p },
+      ...(weak ? { allowWeakKdf: true } : {}),
+    });
+  const save = () => writeKeystoreFile(path, seal(), { overwrite: true });
+  /** the backup of what is in memory NOW (the pending key included), verified, before anything depends on it */
+  const backupNow = (out: string) => ({
+    out,
+    sha256: writeVerifiedBackup(seal(), out, pass, weak),
+  });
   const reason = o.reason ?? "normal";
   try {
     if (o.live) {
@@ -175,7 +179,7 @@ export async function keysRotateMldsa(o: RotateMldsaOptions): Promise<RotateMlds
           promoted: true,
           notes: [
             "the chain already registered this key (a previous run was interrupted): promoted it, nothing sent",
-            "no rotation certificate was issued: the transaction hash and height of the interrupted run are unknown. Reopen your EVM window (open-window) before sending anything else.",
+            "no rotation certificate was issued: the transaction hash and height of the interrupted run are unknown, so until one exists readers cannot link your old key to the new one: keep the rotation transaction hash from the chain's history. The chain deleted your EVM window when the key rotated: run open-window before sending anything else.",
           ],
         };
       }
@@ -241,10 +245,19 @@ export async function keysRotateMldsa(o: RotateMldsaOptions): Promise<RotateMlds
       const n = Math.max(...data.mldsaGenerations.map((g) => g.n)) + 1;
       pending = { n, seed, keyFingerprint: newFp, status: "pending", createdAt: now() };
       data.mldsaGenerations.push(pending);
+      // the backup that holds the new key is on disk and verified BEFORE the keystore changes: a backup that cannot
+      // be written leaves the keystore exactly as it was
+      backup = backupNow(o.backupOut);
       save();
-      backup = { out: o.backupOut, sha256: copyVerifiedBackup(path, o.backupOut, pass, weak) };
-    } else if (o.live && o.backupOut) {
-      backup = { out: o.backupOut, sha256: copyVerifiedBackup(path, o.backupOut, pass, weak) };
+    } else if (o.live) {
+      // a resume sends too, so it needs a verified backup of the keystore as it is now, every time
+      if (!o.backupOut) {
+        throw new SignerError(
+          "INVALID_ARGUMENT",
+          "this rotation was started earlier and is still pending: run it again with --backup <file> (a new file). The new key exists only in the keystore, so a verified backup is made before anything is sent",
+        );
+      }
+      backup = backupNow(o.backupOut);
     }
 
     const handle = await handleFromData(clone(data), "keystore");
@@ -287,27 +300,51 @@ export async function keysRotateMldsa(o: RotateMldsaOptions): Promise<RotateMlds
     handle.lock();
 
     promote(data, pending.n);
-    data.counters.rotationSeq += 1;
-    const txHash = res.txHash.toLowerCase().replace(/^0x/, "");
-    const cert = v2.signRotationCert(oldSk, newKp.secretKey, {
-      account: data.address,
-      oldKeyFp: hexBytes(mldsaKeyFingerprint(oldPk)),
-      oldKey: oldPk,
-      newKeyFp: hexBytes(newFp),
-      newKey: newKp.publicKey,
-      effectiveTime: BigInt(now()),
-      reason: reason === "compromised" ? v2.ROTATION_REASON.compromised : v2.ROTATION_REASON.normal,
-      rotationSeq: BigInt(data.counters.rotationSeq),
-      rotationTxHash: hexBytes(txHash.padStart(64, "0")),
-      rotationHeight: BigInt(res.height ?? 0),
-    });
-    const certBytes = v2.encodeRotationCert(cert);
-    data.rotationCerts = [...(data.rotationCerts ?? []), Buffer.from(certBytes).toString("base64")];
+    // A certificate names the chain's own record of the rotation (its transaction and block height); a reader confirms
+    // it against the chain. With no height the certificate could only ever be a claim, so none is issued.
+    let certBytes: Uint8Array | undefined;
+    if (res.height !== undefined && res.height > 0) {
+      data.counters.rotationSeq += 1;
+      const txHash = res.txHash.toLowerCase().replace(/^0x/, "");
+      const cert = v2.signRotationCert(oldSk, newKp.secretKey, {
+        account: data.address,
+        oldKeyFp: hexBytes(mldsaKeyFingerprint(oldPk)),
+        oldKey: oldPk,
+        newKeyFp: hexBytes(newFp),
+        newKey: newKp.publicKey,
+        effectiveTime: BigInt(now()),
+        reason:
+          reason === "compromised" ? v2.ROTATION_REASON.compromised : v2.ROTATION_REASON.normal,
+        rotationSeq: BigInt(data.counters.rotationSeq),
+        rotationTxHash: hexBytes(txHash.padStart(64, "0")),
+        rotationHeight: BigInt(res.height),
+      });
+      certBytes = v2.encodeRotationCert(cert);
+      data.rotationCerts = [
+        ...(data.rotationCerts ?? []),
+        Buffer.from(certBytes).toString("base64"),
+      ];
+    } else {
+      notes.push(
+        `the chain did not report the height of the rotation, so NO rotation certificate was issued: until one exists readers cannot link your old key to the new one. Keep the transaction hash ${res.txHash} and the rotation block height from the chain's history`,
+      );
+    }
     save();
     oldSk.fill(0);
 
     let windowReopened: boolean | undefined;
-    if (hadWindow && o.reopenWindow !== false) {
+    if (
+      hadWindow &&
+      o.reopenWindow !== false &&
+      w.allowedTargets.length === 0 &&
+      !o.reopenUnscoped
+    ) {
+      // an UNSCOPED window (any target, contract creation included) is the widest kind: never recreated silently
+      windowReopened = false;
+      notes.push(
+        "your window was UNSCOPED (it allowed any target, contract creation included), so it was NOT reopened automatically: run open-window with the targets you actually need, or rerun with --reopen-unscoped to recreate it as it was",
+      );
+    } else if (hadWindow && o.reopenWindow !== false) {
       try {
         const nh = await handleFromData(clone(data), "keystore");
         const newId = nh.identity();
@@ -315,7 +352,7 @@ export async function keysRotateMldsa(o: RotateMldsaOptions): Promise<RotateMlds
         const opts: WindowOpts = {
           blocks: Math.max(1, Math.min(17_280, Number(w.remainingBlocks))),
           maxTxs: Math.max(1, Math.min(1_000, Number(w.remainingTxs))),
-          maxValueUqor: w.remainingValue > 0n ? w.remainingValue : 1n,
+          maxValueUqor: w.remainingValue > 0n ? w.remainingValue : 1n, // a window needs at least 1
           allowedTargets: [...w.allowedTargets],
         };
         const wp = await plan("open-window", newId, o.net, state2, safeFetch, { window: opts });
@@ -325,6 +362,11 @@ export async function keysRotateMldsa(o: RotateMldsaOptions): Promise<RotateMlds
         nh.lock();
         windowReopened = true;
         notes.push("an equivalent EVM window was opened with the new key");
+        if (w.remainingValue <= 0n) {
+          notes.push(
+            "the old window had no value left; the new one allows 1 uqor, the smallest a window can carry",
+          );
+        }
       } catch (err) {
         windowReopened = false;
         notes.push(
@@ -353,11 +395,15 @@ export async function keysRotateMldsa(o: RotateMldsaOptions): Promise<RotateMlds
       txHash: res.txHash,
       ...(res.height !== undefined ? { height: res.height } : {}),
       promoted: true,
-      certificate: {
-        base64: Buffer.from(certBytes).toString("base64"),
-        hash: Buffer.from(v2.rotationCertHash(certBytes)).toString("hex"),
-        reason,
-      },
+      ...(certBytes
+        ? {
+            certificate: {
+              base64: Buffer.from(certBytes).toString("base64"),
+              hash: Buffer.from(v2.rotationCertHash(certBytes)).toString("hex"),
+              reason,
+            },
+          }
+        : {}),
       ...(windowReopened !== undefined ? { windowReopened } : {}),
       ...(backup ? { backup } : {}),
       notes,

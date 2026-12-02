@@ -1,5 +1,5 @@
 import { createHash, randomInt } from "node:crypto";
-import { chmodSync, constants, copyFileSync, statSync, unlinkSync } from "node:fs";
+import { chmodSync, constants, copyFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { generateMnemonic } from "@qorechain/sdk";
 import { SignerError } from "./config.js";
@@ -9,6 +9,7 @@ import {
   type EncryptOptions,
   encryptKeystore,
   type KdfParams,
+  type KeystoreFile,
   parseKeystoreFile,
 } from "./keystore/crypto.js";
 import { decodeKeystoreData, encodeKeystoreData, zeroiseKeystoreData } from "./keystore/data.js";
@@ -234,6 +235,53 @@ export async function keysBackup(
   decryptKeystore(file, pass, { allowWeakKdf: o.allowWeakKdf ?? false }).fill(0);
   const sha256 = copyVerifiedBackup(path, o.out, pass, o.allowWeakKdf ?? false);
   return { out: o.out, sha256, address: file.address };
+}
+
+/**
+ * Write an encrypted keystore that is only in MEMORY to `out` (mode 0600, never over an existing file) and prove the
+ * file opens with the passphrase. A rotation uses it to put the backup holding the new key on disk BEFORE the keystore
+ * itself changes, so a backup that cannot be written leaves the keystore exactly as it was.
+ */
+export function writeVerifiedBackup(
+  file: KeystoreFile,
+  out: string,
+  pass: string,
+  allowWeakKdf = false,
+): string {
+  try {
+    statSync(dirname(out));
+  } catch {
+    throw new SignerError("INVALID_ARGUMENT", `the folder of ${out} does not exist`);
+  }
+  const bytes = Buffer.from(`${JSON.stringify(file, null, 2)}\n`, "utf8");
+  try {
+    writeFileSync(out, bytes, { flag: "wx", mode: 0o600 });
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "EEXIST") {
+      throw new SignerError("EXISTS", `${out} already exists; refusing to overwrite it`);
+    }
+    throw new SignerError(
+      "INVALID_ARGUMENT",
+      `the backup could not be written to ${out} (${(err as NodeJS.ErrnoException).code ?? "error"}): nothing was changed`,
+    );
+  }
+  try {
+    const copy = parseKeystoreFile(
+      JSON.parse(readBounded(out, 16 * 1024 * 1024, "backup").toString("utf8")),
+      allowWeakKdf,
+    );
+    decryptKeystore(copy, pass, { allowWeakKdf }).fill(0);
+  } catch (err) {
+    try {
+      unlinkSync(out);
+    } catch {
+      // nothing to clean
+    }
+    throw err instanceof SignerError
+      ? err
+      : new SignerError("KEYSTORE_CORRUPT", "the backup copy could not be verified");
+  }
+  return createHash("sha256").update(bytes).digest("hex");
 }
 
 /** Copy the (already encrypted) keystore to `out`, mode 0600, never over an existing file, and prove the COPY opens. */

@@ -358,6 +358,66 @@ describe("rotate-mldsa refusals and crash points", () => {
     expect(f.read().mldsaGenerations.find((g) => g.n === pending?.n)?.status).toBe("active");
   });
 
+  it("a backup that cannot be written leaves the keystore as it was; a resume without --backup sends nothing", async () => {
+    const f = await fixture("backupgate");
+    const before = readFileSync(f.path);
+    const send = vi.fn(async () => {
+      throw new SignerError("NETWORK_UNAVAILABLE", "timed out");
+    });
+    const deps = {
+      readState: async () => f.state(),
+      readWindow: async () => NOWIN,
+      plan: (async (s: string) => fakePlan(s)) as never,
+      send: send as never,
+    };
+    expect(
+      await code(
+        keysRotateMldsa({
+          ...base(f),
+          live: true,
+          backupOut: join(f.dir, "no-such-folder", "b.json"),
+          deps,
+        }),
+      ),
+    ).toBe("INVALID_ARGUMENT");
+    expect(readFileSync(f.path).equals(before)).toBe(true);
+    expect(send).not.toHaveBeenCalled();
+    // a first run that gets as far as sending, then fails: the key is pending
+    await code(
+      keysRotateMldsa({ ...base(f), live: true, backupOut: join(f.dir, "b1.json"), deps }),
+    );
+    expect(f.read().mldsaGenerations.some((g) => g.status === "pending")).toBe(true);
+    send.mockClear();
+    expect(await code(keysRotateMldsa({ ...base(f), live: true, deps }))).toBe("INVALID_ARGUMENT");
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("no certificate without a chain height; an unscoped window is not recreated silently", async () => {
+    const f = await fixture("heightless");
+    const plan = vi.fn(async (s: string) => fakePlan(s));
+    const send = vi.fn(async () => ({ txHash: "AB".repeat(32), code: 0 }));
+    const unscoped = { ...(WIN as object), allowedTargets: [] } as never;
+    const r = await keysRotateMldsa({
+      ...base(f),
+      live: true,
+      backupOut: join(f.dir, "b.json"),
+      deps: {
+        readState: async () => f.state(),
+        readWindow: async () => unscoped,
+        plan: plan as never,
+        send: send as never,
+      },
+    });
+    expect(r.promoted).toBe(true);
+    expect(r.certificate).toBeUndefined();
+    expect(f.read().rotationCerts).toEqual([]);
+    expect(f.read().counters.rotationSeq).toBe(0);
+    expect(r.notes.join(" ")).toMatch(/NO rotation certificate/);
+    expect(r.windowReopened).toBe(false);
+    expect(r.notes.join(" ")).toMatch(/UNSCOPED/);
+    expect(plan).toHaveBeenCalledTimes(1); // the rotation only: no window was planned
+  });
+
   it("a refused simulation is never sent and the key stays pending", async () => {
     const f = await fixture("sim");
     const send = vi.fn();
