@@ -150,7 +150,7 @@ describe("card directory: attacks on what is published", () => {
   // KNOWN GAP (reported to dev-3): a validly signed card is public, so anyone can send it again. The newer-than-held test lets
   // an IDENTICAL card (same sequence number and issue time) through, and the entry is replaced as a whole, so the sender
   // decides the device list and certificates that go with the account's card. Sending the card alone removes the list.
-  it.fails("someone else sending the same card again cannot remove the account's device list", async () => {
+  it("someone else sending the same card again cannot remove the account's device list", async () => {
     const c = signedCard();
     const { call, store } = mk({ accountKey: async () => c.kp.publicKey });
     const list = dlist(c.kp.secretKey);
@@ -167,7 +167,7 @@ describe("card directory: attacks on what is published", () => {
 
   // KNOWN GAP (reported to dev-3; the known limit "only decoded" has this consequence): the device list is not checked against
   // the account or its key, so the same replay can file a list that another account (or another key) signed.
-  it.fails("a device list signed by another key, or for another account, is refused", async () => {
+  it("a device list signed by another key, or for another account, is refused", async () => {
     const c = signedCard();
     const other = signedCard();
     const { call, store } = mk({ accountKey: async () => c.kp.publicKey });

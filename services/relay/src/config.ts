@@ -38,6 +38,7 @@ export interface RelayConfig {
     maxEntries: number;
     putsPerHour: number;
     getsPerHour: number;
+    newEntriesPerHour: number;
   };
   limits: {
     maxRecipients: number;
@@ -143,6 +144,7 @@ export function parseRelayConfig(env: Env): RelayConfig {
       maxEntries: int(env, "DIRECTORY_MAX_ENTRIES", 20_000, 1, 10_000_000),
       putsPerHour: int(env, "DIRECTORY_PUTS_PER_HOUR", 6, 1, 1000),
       getsPerHour: int(env, "DIRECTORY_GETS_PER_HOUR", 600, 1, 100_000),
+      newEntriesPerHour: int(env, "DIRECTORY_NEW_PER_HOUR", 3, 1, 1000),
     },
     limits: {
       maxRecipients: int(env, "MAX_RECIPIENTS", 20, 1, 100),

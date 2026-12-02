@@ -36,6 +36,8 @@ export interface DirectoryOptions {
   putsPerHour: number;
   aggregateMultiplier: number;
   getsPerHour: number;
+  /** New entries per client per hour (the aggregate gets the usual multiple). */
+  newEntriesPerHour: number;
 }
 
 const B64URL = /^[A-Za-z0-9_-]*$/;
@@ -131,10 +133,12 @@ export class Directory {
       throw new ApiError("TOO_LARGE", "the entry is larger than 64 KiB");
 
     let card: v2.CardV2;
+    let list: v2.DeviceList | null = null;
+    const certs: { bytes: Uint8Array; cert: v2.RotationCert }[] = [];
     try {
       card = v2.decodeCardV2(cardBytes);
-      if (listBytes) v2.decodeDeviceList(listBytes);
-      for (const c of certBytes) v2.decodeRotationCert(c);
+      if (listBytes) list = v2.decodeDeviceList(listBytes);
+      for (const c of certBytes) certs.push({ bytes: c, cert: v2.decodeRotationCert(c) });
     } catch {
       throw bad("a card, device list or certificate is not in its canonical form");
     }
@@ -153,22 +157,61 @@ export class Directory {
     if (!key) throw new ApiError("FORBIDDEN", "that account has no registered key");
     if (!v2.verifyCardV2Signature(key, card))
       throw new ApiError("FORBIDDEN", "the card's signature does not verify");
+    // The device list and the certificates are public too, so each is checked here: a list for another account or signed
+    // by another key must never be filed under this address.
+    if (list && (list.account !== addr || !v2.verifyDeviceListSignature(key, list))) {
+      throw new ApiError("FORBIDDEN", "the device list is not signed by this account's key");
+    }
+    for (const { cert } of certs) {
+      if (cert.account !== addr || !v2.verifyRotationCert(cert)) {
+        throw new ApiError("FORBIDDEN", "a rotation certificate is not this account's");
+      }
+    }
 
     const have = this.o.store.directoryGet(addr);
+    let keepCard = false;
+    let outList: string | null = listBytes ? Buffer.from(listBytes).toString("base64url") : null;
+    let outCerts = certs.map((c) => Buffer.from(c.bytes).toString("base64url"));
     if (have) {
-      const held = v2.decodeCardV2(new Uint8Array(Buffer.from(have.card, "base64url")));
+      const heldBytes = new Uint8Array(Buffer.from(have.card, "base64url"));
+      const held = v2.decodeCardV2(heldBytes);
       if (held.seq > card.seq || (held.seq === card.seq && held.issuedAt > card.issuedAt)) {
         throw new ApiError("CONFLICT", "a newer card is already published");
       }
-    } else if (this.o.store.directoryCount() >= this.o.maxEntries) {
-      throw new ApiError("UNAVAILABLE", "the directory is full", 3600);
+      keepCard = Buffer.from(heldBytes).equals(Buffer.from(cardBytes));
+      // A device list only moves forward, and a publication without one never removes the one that is held.
+      if (have.deviceList) {
+        const heldList = v2.decodeDeviceList(
+          new Uint8Array(Buffer.from(have.deviceList, "base64url")),
+        );
+        if (list && list.seq < heldList.seq) {
+          throw new ApiError("CONFLICT", "a newer device list is already published");
+        }
+        if (!list) outList = have.deviceList;
+      }
+      // Certificates are only ever added to: the held ones stay, the new ones join, newest first, at most eight.
+      const merged = new Map<string, bigint>();
+      for (const b of [...have.rotationCerts, ...outCerts]) {
+        const c = v2.decodeRotationCert(new Uint8Array(Buffer.from(b, "base64url")));
+        merged.set(b, c.rotationSeq);
+      }
+      outCerts = [...merged.entries()]
+        .sort((x, y) => (x[1] < y[1] ? 1 : x[1] > y[1] ? -1 : 0))
+        .slice(0, MAX_CERTS)
+        .map(([b]) => b);
+    } else {
+      if (this.o.store.directoryCount() >= this.o.maxEntries) {
+        throw new ApiError("UNAVAILABLE", "the directory is full", 3600);
+      }
+      // a new entry is the scarce thing: limit how many one network can add per hour
+      this.limit(`dn:${client.key}`, `dna:${client.aggregate}`, this.o.newEntriesPerHour);
     }
     const updatedAt = this.o.clock.now();
     this.o.store.directoryPut({
       addr,
-      card: Buffer.from(cardBytes).toString("base64url"),
-      deviceList: listBytes ? Buffer.from(listBytes).toString("base64url") : null,
-      rotationCerts: certBytes.map((c) => Buffer.from(c).toString("base64url")),
+      card: keepCard && have ? have.card : Buffer.from(cardBytes).toString("base64url"),
+      deviceList: outList,
+      rotationCerts: outCerts,
       seq: Number(card.seq),
       updatedAt,
       expiresAt: Number(card.expiresAt),

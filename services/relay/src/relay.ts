@@ -37,6 +37,7 @@ export function createRelay(config: RelayConfig, o: RelayOverrides = {}) {
     putsPerHour: config.directory.putsPerHour,
     aggregateMultiplier: config.limits.aggregateMultiplier,
     getsPerHour: config.directory.getsPerHour,
+    newEntriesPerHour: config.directory.newEntriesPerHour,
   });
   const app = createRelayApp({
     service,
