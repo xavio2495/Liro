@@ -71,7 +71,8 @@ contract LiroCouncilQuorumTimingTest is Test {
         id = council.propose(address(target), abi.encodeCall(Hit.hit, ()));
     }
 
-    function test_aQuorumThatAppearsWithoutATouchNeedsQueueAndTheDelayRunsFromQueue() public {
+    /// Lowering the threshold makes the older proposals stale: the quorum that appears without a touch is not run.
+    function test_aQuorumThatAppearsByLoweringTheThresholdIsStaleAndMustBeProposedAgain() public {
         address[] memory o = new address[](3);
         o[0] = a;
         o[1] = b;
@@ -91,18 +92,26 @@ contract LiroCouncilQuorumTimingTest is Test {
         vm.warp(vm.getBlockTimestamp() + 1 days);
         vm.prank(a);
         c3.execute(low);
-        // `id` now has a quorum (2 of 2) that nobody touched
+        // `id` now has a quorum (2 of 2) that nobody touched, but it was opened before the threshold fell
         vm.prank(a);
-        vm.expectRevert(LiroCouncil.NotQueued.selector);
+        vm.expectRevert(LiroCouncil.Stale.selector);
         c3.execute(id);
         vm.prank(a);
         c3.queue(id);
-        vm.prank(a);
-        vm.expectRevert(LiroCouncil.NotReady.selector);
-        c3.execute(id);
         vm.warp(vm.getBlockTimestamp() + 1 days);
         vm.prank(a);
+        vm.expectRevert(LiroCouncil.Stale.selector);
         c3.execute(id);
+        assertEq(c3.runnableFrom(id), 0);
+        // proposed again after the lowering, it runs by the normal route
+        vm.warp(vm.getBlockTimestamp() + 1);
+        vm.prank(a);
+        uint256 again = c3.propose(address(target), abi.encodeCall(Hit.hit, ()));
+        vm.prank(b);
+        c3.confirm(again);
+        vm.warp(vm.getBlockTimestamp() + 1 days);
+        vm.prank(a);
+        c3.execute(again);
         assertEq(target.hits(), 1);
     }
 

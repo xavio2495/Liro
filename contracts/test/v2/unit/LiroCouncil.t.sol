@@ -337,7 +337,7 @@ contract LiroCouncilTest is Test {
         dc.execute(id);
     }
 
-    function test_aQuorumThatAppearsWithoutATouchMustBeQueued() public {
+    function test_loweringTheThresholdMakesOpenProposalsStale() public {
         // threshold 3 of 3: two confirmations are not a quorum; then the threshold is lowered by a proposal
         address[] memory o = new address[](3);
         o[0] = a;
@@ -350,22 +350,86 @@ contract LiroCouncilTest is Test {
         dc.confirm(id);
         assertEq(dc.quorumAtOf(id), 0);
 
+        uint256 t = 1_000_000;
+        vm.warp(t);
         vm.prank(address(dc));
-        dc.changeThreshold(2); // the two confirmations are now a quorum, but nobody touched the proposal
-        vm.prank(a);
-        vm.expectRevert(LiroCouncil.NotQueued.selector);
-        dc.execute(id);
+        dc.changeThreshold(2); // the two confirmations are now a quorum, but the proposal was opened before
+        assertEq(dc.lastLoweredAt(), t);
         vm.prank(c);
         dc.queue(id);
-        assertEq(dc.quorumAtOf(id), block.timestamp);
-        vm.warp(block.timestamp + 1 hours);
+        vm.warp(t + 1 hours);
         vm.prank(a);
+        vm.expectRevert(LiroCouncil.Stale.selector);
         dc.execute(id);
+        assertEq(dc.runnableFrom(id), 0);
+        // one proposed after the lowering is not stale
+        vm.warp(t + 1 hours + 1);
+        vm.prank(a);
+        uint256 id2 = dc.propose(address(target), abi.encodeCall(CouncilTarget.poke, (8)));
+        vm.prank(b);
+        dc.confirm(id2);
+        vm.warp(t + 2 hours + 1);
+        vm.prank(a);
+        dc.execute(id2);
         assertEq(target.last(), 8);
     }
 
+    function test_raisingTheThresholdDoesNotMakeAnythingStale() public {
+        uint256 id = _poke(5);
+        vm.prank(address(council));
+        council.changeThreshold(3);
+        assertEq(council.lastLoweredAt(), 0);
+        vm.prank(b);
+        council.confirm(id);
+        vm.prank(c);
+        council.confirm(id);
+        vm.prank(a);
+        council.execute(id);
+        assertEq(target.last(), 5);
+    }
+
+    function test_aStaleProposalFromAnOwnerWhoWasIgnoredStaysDeadAfterALaterLowering() public {
+        // threshold 3 of 3; a compromised owner opens a proposal with its own confirmation only
+        address[] memory o = new address[](3);
+        o[0] = a;
+        o[1] = b;
+        o[2] = c;
+        LiroCouncil dc = new LiroCouncil(o, 3, 0);
+        vm.prank(c);
+        uint256 id = dc.propose(address(target), abi.encodeCall(CouncilTarget.poke, (66)));
+        vm.warp(block.timestamp + 2 days);
+        vm.prank(address(dc));
+        dc.changeThreshold(1); // the honest owners lower it for their own reasons
+        vm.prank(c);
+        vm.expectRevert(LiroCouncil.Stale.selector);
+        dc.execute(id);
+        assertEq(target.last(), 0);
+    }
+
+    function test_runnableFromSaysWhenAProposalCanRun() public {
+        LiroCouncil dc = _delayCouncil(7 days);
+        vm.prank(a);
+        uint256 id = dc.propose(address(target), abi.encodeCall(CouncilTarget.poke, (1)));
+        assertEq(dc.runnableFrom(id), 0); // no quorum
+        vm.prank(b);
+        dc.confirm(id);
+        assertEq(dc.runnableFrom(id), block.timestamp + 7 days);
+        // a quorum reached after day 7 can never run: quorumAt + delay would fall after the 14-day expiry
+        vm.prank(a);
+        uint256 late = dc.propose(address(target), abi.encodeCall(CouncilTarget.poke, (2)));
+        vm.warp(block.timestamp + 8 days);
+        vm.prank(b);
+        dc.confirm(late);
+        assertEq(dc.runnableFrom(late), 0);
+        vm.prank(a);
+        vm.expectRevert(LiroCouncil.NotReady.selector);
+        dc.execute(late);
+        // the first one's delay is over by now: it runs at once
+        assertEq(dc.runnableFrom(id), block.timestamp);
+    }
+
     function test_noDelayNeedsNoQueue() public {
-        // delay 0: a quorum that appeared by a threshold change runs at once
+        // delay 0: a quorum runs at once, with no queue
         address[] memory o = new address[](3);
         o[0] = a;
         o[1] = b;
@@ -375,8 +439,8 @@ contract LiroCouncilTest is Test {
         uint256 id = dc.propose(address(target), abi.encodeCall(CouncilTarget.poke, (9)));
         vm.prank(b);
         dc.confirm(id);
-        vm.prank(address(dc));
-        dc.changeThreshold(2);
+        vm.prank(c);
+        dc.confirm(id);
         vm.prank(a);
         dc.execute(id);
         assertEq(target.last(), 9);
@@ -629,6 +693,21 @@ contract LiroCouncilTest is Test {
         assertEq(target.calls(), 0);
     }
 
+    function test_aRevertOfTheTargetIsPassedOnUpTo1KiB() public {
+        BigRevert big = new BigRevert();
+        uint256 id = _propose(a, address(big), abi.encodeCall(BigRevert.boom, ()));
+        vm.prank(b);
+        council.confirm(id);
+        vm.prank(a);
+        try council.execute(id) {
+            fail();
+        } catch (bytes memory reason) {
+            assertEq(reason.length, 1024);
+            assertEq(bytes4(reason), BigRevert.Big.selector);
+        }
+        assertEq(council.confirmations(id), 2); // not executed: it can be retried
+    }
+
     // ---------------------------------------------------------------- code properties
 
     function test_runtimeCodeHasOnlyOneCallOpcode() public view {
@@ -683,5 +762,13 @@ contract OwnerReentrant {
         catch (bytes memory r) {
             lastReason = r;
         }
+    }
+}
+
+contract BigRevert {
+    error Big(bytes data);
+
+    function boom() external pure {
+        revert Big(new bytes(4000));
     }
 }

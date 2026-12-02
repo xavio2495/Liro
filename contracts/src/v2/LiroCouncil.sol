@@ -22,9 +22,15 @@ pragma solidity 0.8.28;
 ///      or `queue`); a quorum that appears without a touch, for example because the threshold was
 ///      lowered, has to be recorded with `queue` before a proposal with a nonzero `delay` can run.
 ///      `PROPOSAL_TTL` counts from the creation of the proposal: one that has not run in time expires,
-///      so an old, forgotten proposal can never be run after the owner set has changed. `delay` and
-///      `threshold` are read when `execute` runs, so changing either applies to proposals that are
-///      already open.
+///      so an old, forgotten proposal can never be run after the owner set has changed, and a proposal
+///      whose quorum is reached so late that `quorumAt + delay` falls after its expiry can never run
+///      (`runnableFrom` says when, or 0). `delay` and `threshold` are read when `execute` runs, so
+///      changing either applies to proposals that are already open, with one exception: lowering the
+///      threshold makes every proposal created at or before that moment stale (`Stale`), so a proposal
+///      that one owner opened and the others ignored cannot be revived by a later, legitimate lowering.
+///      It has to be proposed again. A quorum timestamp can stay stale-high when a quorum is lost and
+///      regained without anyone touching the proposal: the delay is then counted from the older moment.
+///      This is accepted; call `queue` to refresh it.
 ///
 ///      Only confirmations from the CURRENT owners count. A confirmation is tied to the era in which
 ///      its owner was added; an owner who is removed and later added again starts with no confirmations.
@@ -32,6 +38,10 @@ pragma solidity 0.8.28;
 ///      is still an owner. There is deliberately no veto by other owners: it would let one compromised
 ///      owner block the council for ever. Room safety does not depend on the council's liveness,
 ///      because a room's guardians pause and revoke on their own.
+///
+///      Owner accounts. An owner is an ordinary account: it should open EVM windows scoped to this
+///      council's address only, and short. A quantum attacker who holds an owner's classical key can
+///      still confirm inside a window that is already open, so a window is a risk for as long as it lives.
 contract LiroCouncil {
     /// @notice The most owners a council can have. It bounds the loops below.
     uint256 public constant MAX_OWNERS = 16;
@@ -55,6 +65,8 @@ contract LiroCouncil {
     mapping(address => bool) public isOwner;
     uint256 public threshold;
     uint64 public delay;
+    /// @notice The last time the threshold was lowered; a proposal created at or before it cannot run.
+    uint64 public lastLoweredAt;
     uint256 public proposalCount;
     mapping(uint256 id => Proposal) private _proposals;
     /// @dev era in which each owner confirmed; counts only if it equals the owner's current era
@@ -89,6 +101,7 @@ contract LiroCouncil {
     error Expired();
     error NotReady();
     error NotQueued();
+    error Stale();
     error NoQuorum();
     error Reentrancy();
 
@@ -167,10 +180,12 @@ contract LiroCouncil {
 
     /// @notice Run a proposal that has a quorum of current owners, has waited out `delay` since reaching it,
     ///         and has not expired.
-    /// @dev Reverts with the target's own revert data when the call fails, so error selectors survive.
+    /// @dev Reverts with the target's own revert data (the first 1 KiB of it) when the call fails, so error selectors
+    ///      survive.
     function execute(uint256 id) external onlyOwner {
         if (_locked) revert Reentrancy();
         Proposal storage p = _open(id);
+        if (p.createdAt <= lastLoweredAt) revert Stale();
         if (confirmations(id) < threshold) revert NoQuorum();
         if (delay != 0) {
             if (p.quorumAt == 0) revert NotQueued();
@@ -179,11 +194,21 @@ contract LiroCouncil {
         }
         p.executed = true;
         _locked = true;
-        (bool ok, bytes memory ret) = p.target.call(p.data);
+        address to = p.target;
+        bytes memory data = p.data;
+        bool ok;
+        // the return data of a success is never copied; the revert data of a failure is passed on up to 1 KiB
+        assembly ("memory-safe") {
+            ok := call(gas(), to, 0, add(data, 0x20), mload(data), 0, 0)
+        }
         _locked = false;
         if (!ok) {
             assembly ("memory-safe") {
-                revert(add(ret, 0x20), mload(ret))
+                let n := returndatasize()
+                if gt(n, 1024) { n := 1024 }
+                let m := mload(0x40)
+                returndatacopy(m, 0, n)
+                revert(m, n)
             }
         }
         emit Executed(id, msg.sender);
@@ -212,6 +237,7 @@ contract LiroCouncil {
 
     function changeThreshold(uint256 threshold_) external onlySelf {
         if (threshold_ == 0 || threshold_ > _owners.length) revert BadThreshold();
+        if (threshold_ < threshold) lastLoweredAt = uint64(block.timestamp);
         threshold = threshold_;
         emit ThresholdChanged(threshold_);
     }
@@ -266,6 +292,26 @@ contract LiroCouncil {
     /// @notice When the proposal was last recorded as reaching its quorum, 0 if it is not at quorum.
     function quorumAtOf(uint256 id) external view returns (uint64) {
         return _proposals[id].quorumAt;
+    }
+
+    /// @notice The earliest time `execute` can succeed for this proposal if nothing else changes, or 0 when it cannot:
+    ///         it is closed, stale, expired, short of its quorum, not yet recorded at quorum (needs `queue`), or its
+    ///         delay would end after its expiry.
+    function runnableFrom(uint256 id) external view returns (uint64) {
+        Proposal storage p = _proposals[id];
+        // forge-lint: disable-next-line(block-timestamp)  (deadlines of days)
+        if (p.createdAt == 0 || p.executed || p.cancelled || block.timestamp > uint256(p.createdAt) + PROPOSAL_TTL) {
+            return 0;
+        }
+        if (p.createdAt <= lastLoweredAt || confirmations(id) < threshold) return 0;
+        uint256 at = block.timestamp;
+        if (delay != 0) {
+            if (p.quorumAt == 0) return 0;
+            at = uint256(p.quorumAt) + delay;
+            if (at < block.timestamp) at = block.timestamp;
+        }
+        if (at > uint256(p.createdAt) + PROPOSAL_TTL) return 0;
+        return uint64(at);
     }
 
     /// @notice Confirmations from the current owners only.
