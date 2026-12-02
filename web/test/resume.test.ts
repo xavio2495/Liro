@@ -527,3 +527,26 @@ describe('the encrypted body goes to storage as it is made, not into memory', ()
 		expect(await dl.state.files[0]?.blob.text()).toBe(three);
 	});
 });
+
+describe('a clean-up that was cut short', () => {
+	it('leaves no record that points at missing pieces, and the orphaned pieces are freed on the next visit', async () => {
+		const kv = memoryKV();
+		const st = kvResumeStore(kv);
+		await st.save({ sealed: sealed(), request });
+		// the page died after the record was removed but before the pieces were
+		await kv.delete('send.json');
+		expect((await kv.keys()).length).toBeGreaterThan(0);
+		expect(await st.load()).toBeNull();
+		expect(await kv.keys()).toEqual([]);
+	});
+	it('clear removes the record first', async () => {
+		const order: string[] = [];
+		const inner = memoryKV();
+		const kv: typeof inner = { ...inner, delete: async (k) => (order.push(k), inner.delete(k)) };
+		const st = kvResumeStore(kv);
+		await st.save({ sealed: sealed(), request });
+		order.length = 0;
+		await st.clear();
+		expect(order[0]).toBe('send.json');
+	});
+});

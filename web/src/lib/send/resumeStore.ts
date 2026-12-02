@@ -307,7 +307,11 @@ export function kvResumeStore(kv: KV, o: ResumeStoreOptions = {}): ResumeStore {
 		},
 		async load() {
 			const m = await readMeta();
-			if (!m) return null;
+			if (!m) {
+				// pieces with no record are what an interrupted clean-up leaves behind: nothing can resume them, so free the space
+				if ((await kv.keys()).length > 0) await wipe();
+				return null;
+			}
 			const have = new Set(await kv.keys());
 			const blobs: SealedBlob[] = [];
 			for (let i = 0; i < m.blobs.length; i++) {
@@ -337,6 +341,8 @@ export function kvResumeStore(kv: KV, o: ResumeStoreOptions = {}): ResumeStore {
 		},
 		async clear() {
 			started = null;
+			// the record goes first: an interrupted clean-up must never leave a record that points at missing pieces
+			await kv.delete(META);
 			await wipe();
 		}
 	};
