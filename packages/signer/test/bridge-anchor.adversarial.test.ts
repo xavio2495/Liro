@@ -306,4 +306,37 @@ describe("a window that was opened for a send that then failed", () => {
   });
 });
 
+describe("what the error after a window says about the anchor", () => {
+  const failWith = async (err: () => never) => {
+    const s = setup(may, { window: false, live: true, send: err });
+    s.record();
+    let message = "";
+    try {
+      await s.route.run(s.mk(), { manifestHash: b64(s.manifestHash) });
+    } catch (e) {
+      message = e instanceof Error ? e.message : String(e);
+    }
+    return message;
+  };
+
+  // ANC-2: a transaction that was mined and reverted was SENT and its fee spent. The wrapped message ends "the anchor was not
+  // sent" for every SignerError, so the person is told two things that cannot both be true.
+  it.fails("a mined and reverted anchor is not described as not sent", async () => {
+    const message = await failWith(() => {
+      throw new SignerError("TX_REVERTED", "the transaction reverted in block 12");
+    });
+    expect(message).toContain("WINDOWTX");
+    expect(message).not.toContain("the anchor was not sent");
+  });
+
+  // ANC-3: only a SignerError is wrapped. Any other error after the window was opened (a library throwing, a timeout) goes
+  // out as it is, with nothing about the window that was opened and paid for.
+  it.fails("an error that is not a SignerError still names the window transaction", async () => {
+    const message = await failWith(() => {
+      throw new Error("socket hang up");
+    });
+    expect(message).toContain("WINDOWTX");
+  });
+});
+
 const b64 = (b: Uint8Array) => Buffer.from(b).toString("base64url");
