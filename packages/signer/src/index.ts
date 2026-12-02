@@ -54,3 +54,17 @@ export { assertNetworkEndpoints } from "./net.js";
 export { evmTransport, NETWORK_POLICY } from "./policy.js";
 export { escapeControl, redact, redactShort, safeJson } from "./redact.js";
 export { type EvmWindow, readEvmWindow } from "./window.js";
+export {
+  broadcastWindow,
+  DEFAULT_MIN_BLOCKS_LEFT,
+  DEFAULT_WINDOW_MARGIN_PCT,
+  MAX_WINDOW_BLOCKS,
+  MAX_WINDOW_TXS,
+  planWindowFor,
+  type RotationVerdict,
+  type WindowNeed,
+  type WindowPlan,
+  type WindowPlanRequest,
+  windowNeed,
+  windowNeedsRotation,
+} from "./window-plan.js";
