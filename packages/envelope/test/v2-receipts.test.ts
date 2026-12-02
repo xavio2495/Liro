@@ -740,3 +740,57 @@ describe("the batcher's list must be current, and a page uses the combined check
     expect(later.ok).toBe(true);
   });
 });
+
+describe("a list signed by another key of the account than the card (after a rotation)", () => {
+  const acct = addressFromBytes(rnd(20)).bech32;
+  const oldKp = mldsa87.keygen();
+  const newKp = mldsa87.keygen();
+  const receiptKp = mldsa87.keygen();
+  const card = signDeviceCard(oldKp.secretKey, {
+    account: acct,
+    deviceId: rnd(16),
+    sigAlg: 2,
+    mlsSigKey: mldsa87.keygen().publicKey,
+    receiptKey: receiptKp.publicKey,
+    manifestKey: new Uint8Array(0),
+    caps: CAPS.receipts,
+    issuedAt: T0,
+    expiresAt: T0 + 86_400n,
+    seq: 1n,
+    displayName: "phone",
+  });
+  const cardBytes = encodeDeviceCard(card);
+  const hash = deviceCardHash(cardBytes);
+  // the list was signed after the rotation, by the new key; the card before it, by the old one
+  const list = signDeviceList(newKp.secretKey, {
+    account: acct,
+    seq: 2n,
+    issuedAt: T0,
+    validUntil: T0 + 86_400n,
+    cards: [hash],
+  });
+  const receipt = encodeReceipt(
+    signReceipt(receiptKp.secretKey, body({ deviceCardHash: hash, ts: T0 + 100n })),
+  );
+  const verdict = (over: Record<string, unknown>) => {
+    const v = verifyReceipt({
+      receipt,
+      card: cardBytes,
+      accountPublicKey: oldKp.publicKey,
+      now: T0 + 200n,
+      list,
+      ...over,
+    } as Parameters<typeof verifyReceipt>[0]);
+    return v.ok ? "ok" : v.reason;
+  };
+
+  it("takes the card under one key and the list under another when both are named", () => {
+    expect(verdict({})).toBe("list_invalid"); // one key for both: the list does not verify under the old key
+    expect(verdict({ listPublicKey: newKp.publicKey })).toBe("ok");
+    expect(verdict({ listPublicKey: mldsa87.keygen().publicKey })).toBe("list_invalid");
+    // the card still has to verify under accountPublicKey
+    expect(verdict({ accountPublicKey: newKp.publicKey, listPublicKey: newKp.publicKey })).toBe(
+      "card_signature",
+    );
+  });
+});

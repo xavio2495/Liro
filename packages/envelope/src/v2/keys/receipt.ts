@@ -395,6 +395,8 @@ export interface VerifyReceiptInput {
   accountPublicKey: Uint8Array;
   /** The batcher's clock, Unix seconds. */
   now: bigint;
+  /** The key the device LIST was signed with, when it differs from `accountPublicKey` (after a rotation the card and the list can be signed by different keys of the account). Default: `accountPublicKey`. */
+  listPublicKey?: Uint8Array;
   /** The account's device list; its signature and coverage of the card at `ts` are checked. */
   list?: DeviceList;
   /** Default true: a batcher must not skip the device list. */
@@ -436,7 +438,10 @@ export function verifyReceipt(i: VerifyReceiptInput): ReceiptVerdict {
   if (i.list === undefined) {
     if (i.requireList !== false) return { ok: false, reason: "list_required" };
   } else {
-    if (i.list.account !== card.account || !verifyDeviceListSignature(i.accountPublicKey, i.list))
+    if (
+      i.list.account !== card.account ||
+      !verifyDeviceListSignature(i.listPublicKey ?? i.accountPublicKey, i.list)
+    )
       return { ok: false, reason: "list_invalid" };
     if (!deviceListCovers(i.list, receipt.ts, receipt.deviceCardHash))
       return { ok: false, reason: "not_listed" };
@@ -469,6 +474,8 @@ export function verifyAnchoredReceipt(i: {
   anchoredAt: bigint;
   card: Uint8Array;
   accountPublicKey: Uint8Array;
+  /** As in `verifyReceipt`: the key the list was signed with, if not `accountPublicKey`. */
+  listPublicKey?: Uint8Array;
   list?: DeviceList;
   requireList?: boolean;
 }): AnchoredVerdict {
@@ -483,6 +490,7 @@ export function verifyAnchoredReceipt(i: {
     // the batcher judged at submission, up to a batch delay before the anchor: do not call a receipt that passed then invalid now
     maxAgeSeconds: MAX_RECEIPT_AGE_SECONDS + MAX_BATCH_DELAY_SECONDS,
     listSlackSeconds: MAX_BATCH_DELAY_SECONDS,
+    ...(i.listPublicKey ? { listPublicKey: i.listPublicKey } : {}),
     ...(i.list ? { list: i.list } : {}),
     ...(i.requireList !== undefined ? { requireList: i.requireList } : {}),
   });
