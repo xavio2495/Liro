@@ -48,7 +48,13 @@ describe('the limits (the Limits page and the README are generated from this lis
 		expect(all).not.toMatch(/\bchat\b/i);
 		const mirror = LIMITS.find((l) => /mirror/i.test(l.title));
 		expect(mirror?.when).toMatch(/mirror turned on/i);
-		for (const l of LIMITS.filter((x) => x !== mirror)) expect(l.when).toBeUndefined();
+		const vault = LIMITS.find((l) => /passkey vault/i.test(l.title));
+		expect(vault?.when).toMatch(/passkey vault instead of the signer/i);
+		// every other item applies everywhere
+		for (const l of LIMITS.filter((x) => x !== mirror && x !== vault))
+			expect(l.when).toBeUndefined();
+		expect(vault?.body).toMatch(/same encryption key your signer uses/);
+		expect(vault?.body).toMatch(/read every document sealed to that key/);
 	});
 
 	it('does not claim a light client that does not exist', () => {

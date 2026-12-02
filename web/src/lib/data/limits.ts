@@ -71,6 +71,13 @@ export const LIMITS: ReadonlyArray<Limit> = [
 		body: 'Opening a document needs your seal key, held in your signer’s encrypted keystore. Your recovery phrase is only needed to restore the account and to sign as it. If a key leaks, changing it protects documents sealed afterwards. Documents sealed to the old key before it leaked stay exposed.'
 	},
 	{
+		title: 'The passkey vault shares your encryption key',
+		when: 'You open documents with the passkey vault instead of the signer.',
+		body: 'The vault, a separate page that keeps a key behind your passkey, can open your documents but cannot sign as you. It holds the same encryption key your signer uses, so if the vault is compromised it can read every document sealed to that key. Changing to a new key protects documents sealed afterwards, not the ones already sealed.',
+		details:
+			'The vault holds a decrypt-only copy of the seal seed of the account’s current KEM generation, wrapped by a key that only a WebAuthn PRF passkey assertion releases. x/pqc registers one ML-KEM key per account, so the vault cannot have its own. It holds no mnemonic and no account ML-DSA key, and cannot sign manifests; it signs only receipts, with a device key certified by the account.'
+	},
+	{
 		title: 'A second copy on a mirror',
 		when: 'A room has a mirror turned on.',
 		body: 'A second copy of the encrypted files is kept by the mirror’s provider. Liro deletes it at the same time as the main copy, but the provider may keep encrypted remnants for a period it does not publish. Removing a member re-encrypts files from then on, and the older encrypted copy on a mirror can still be opened by anyone who held the old key.'
