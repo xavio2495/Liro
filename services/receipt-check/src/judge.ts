@@ -5,6 +5,7 @@
 // The card and the device list must be signed by a key the account had AT THE RECEIPT'S TIME: the registered key always
 // counts; a key the account has since replaced counts only when the chain confirms the rotation and the card was issued and
 // the receipt dated before it; and a key reported compromised never counts (with it anyone can date anything).
+import { createHash } from "node:crypto";
 import { v2 } from "@liro/envelope";
 import type { RotationTime } from "./rotation-time.js";
 
@@ -119,7 +120,7 @@ export function judgeKeys(i: JudgeInput): string | null {
   // that key may be believed depends on the receipt, so it is judged for every receipt on its own.
   const signedBy =
     (memo: Map<string, boolean>, check: (k: Uint8Array) => boolean) => (k: Uint8Array) => {
-      const id = hex(k.subarray(0, 32)) + hex(k.subarray(k.length - 32));
+      const id = createHash("sha256").update(k).digest("hex");
       let ok = memo.get(id);
       if (ok === undefined) {
         ok = check(k);
