@@ -175,3 +175,68 @@ describe("metrics", () => {
     expect(text).toContain("liro_gateway_sweep_seconds");
   });
 });
+
+describe("outbox hardening (dev-tester, 58ad729)", () => {
+  it("never follows a redirect with a signed body", async () => {
+    let init: RequestInit | undefined;
+    const h = mk({
+      overrides: {
+        relayFetch: (async (_u: string, i: RequestInit) => {
+          init = i;
+          return new Response(null, { status: 200 });
+        }) as unknown as typeof fetch,
+      },
+    });
+    const u = await uploadOne(h, bytes(100));
+    await download(h, u);
+    await h.gw.deliver();
+    expect(init?.redirect).toBe("error");
+  });
+
+  it("sends a batch once even when two ticks overlap, and frees the relay's socket", async () => {
+    let calls = 0;
+    let cancelled = false;
+    let release!: () => void;
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    const h = mk({
+      overrides: {
+        relayFetch: (async () => {
+          calls++;
+          await gate;
+          return new Response(
+            new ReadableStream({
+              cancel() {
+                cancelled = true;
+              },
+            }),
+            { status: 200 },
+          );
+        }) as unknown as typeof fetch,
+      },
+    });
+    const u = await uploadOne(h, bytes(100));
+    await download(h, u);
+    const first = h.gw.deliver();
+    const second = await h.gw.deliver(); // overlaps the first: must not send again
+    expect(second).toEqual({ delivered: 0, failed: false });
+    release();
+    expect((await first).delivered).toBe(1);
+    expect(calls).toBe(1);
+    expect(cancelled).toBe(true);
+  });
+
+  it("drops undelivered events older than 30 days instead of growing forever", async () => {
+    const h = mk();
+    const u = await uploadOne(h, bytes(100));
+    await download(h, u);
+    expect(await h.gw.store.pendingEvents(10)).toHaveLength(1);
+    h.clock.advance(29 * DAY);
+    await h.gw.store.purge(h.clock.now());
+    expect(await h.gw.store.pendingEvents(10)).toHaveLength(1);
+    h.clock.advance(2 * DAY);
+    await h.gw.store.purge(h.clock.now());
+    expect(await h.gw.store.pendingEvents(10)).toHaveLength(0);
+  });
+});

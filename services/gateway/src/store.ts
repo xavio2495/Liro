@@ -535,6 +535,10 @@ export class SqliteStore implements GatewayStore {
       this.db
         .prepare("DELETE FROM events_outbox WHERE delivered_at IS NOT NULL AND delivered_at <= ?")
         .run(now - 7 * 86_400);
+      // a relay that has been down for a month will not want 30-day-old notices: drop them rather than grow forever
+      this.db
+        .prepare("DELETE FROM events_outbox WHERE delivered_at IS NULL AND at <= ?")
+        .run(now - 30 * 86_400);
       this.db
         .prepare(
           "DELETE FROM uploads WHERE state != 'open' AND expires_at <= ? AND NOT EXISTS (SELECT 1 FROM blobs WHERE blobs.upload_id = uploads.id)",

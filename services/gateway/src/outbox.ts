@@ -34,8 +34,11 @@ export async function deliverOutbox(
         "x-liro-signature": hmacHex(o.secret, `${ts}.${body}`),
       },
       body,
+      // a redirect target must never receive a signed body: fail instead of following it
+      redirect: "error",
       signal: AbortSignal.timeout(10_000),
     });
+    await res.body?.cancel().catch(() => {}); // free the socket
     if (!res.ok) throw new Error("rejected");
   } catch {
     o.metrics?.inc("liro_gateway_outbox_failures_total");

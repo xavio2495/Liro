@@ -94,10 +94,22 @@ export function createGateway(config: Config, o: GatewayOverrides = {}) {
     metrics.set("liro_gateway_stored_bytes", await store.totalBytes("room"), { class: "room" });
     return { blobs, documents };
   };
-  /** Pushes pending events to the relay (no-op when no relay is configured). */
-  const deliver = async () =>
-    config.relayWebhook
-      ? deliverOutbox({ ...config.relayWebhook, store, clock, fetch: o.relayFetch, metrics })
-      : { delivered: 0, failed: false };
+  /** Pushes pending events to the relay (no-op when no relay is configured). One run at a time: a slow relay cannot make two timers send the same batch. */
+  let delivering = false;
+  const deliver = async () => {
+    if (!config.relayWebhook || delivering) return { delivered: 0, failed: false };
+    delivering = true;
+    try {
+      return await deliverOutbox({
+        ...config.relayWebhook,
+        store,
+        clock,
+        fetch: o.relayFetch,
+        metrics,
+      });
+    } finally {
+      delivering = false;
+    }
+  };
   return { app, service, docs, store, storage, clock, chain, sweepAll, deliver, metrics };
 }
