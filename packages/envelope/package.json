@@ -26,9 +26,10 @@
     "demo": "tsc -p tsconfig.json && tsc -p demo/tsconfig.json && node demo/dist/exploit-fix.js"
   },
   "dependencies": {
+    "@noble/ciphers": "2.4.0",
+    "@noble/hashes": "2.4.0",
     "@qorechain/pqc": "0.2.3",
     "@qorechain/qoreseal": "0.1.0",
-    "@noble/ciphers": "2.4.0",
     "@qorechain/qoresign": "0.1.0"
   }
 }
