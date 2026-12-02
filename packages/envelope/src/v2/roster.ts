@@ -107,21 +107,41 @@ export async function openRoster(args: {
   chunkSize?: number;
 }): Promise<RosterRecord[]> {
   const s = rosterSchedule(args.rk, args.bodyCtx);
-  let plain: Uint8Array[];
   try {
-    plain = await openStream(
-      args.chunks,
-      { encKey: s.encKey, noncePrefix: s.noncePrefix, bodyCtx: args.bodyCtx },
-      {
-        chunkCount: args.chunkCount,
-        expectedRoot: args.chunkRoot,
-        ...(args.chunkSize !== undefined ? { chunkSize: args.chunkSize } : {}),
-      },
-    );
+    return await openRosterWithKeys({
+      keys: s,
+      chunks: args.chunks,
+      bodyCtx: args.bodyCtx,
+      chunkCount: args.chunkCount,
+      chunkRoot: args.chunkRoot,
+      expectedRosterRoot: args.expectedRosterRoot,
+      ...(args.chunkSize !== undefined ? { chunkSize: args.chunkSize } : {}),
+    });
   } finally {
     s.encKey.fill(0);
     s.noncePrefix.fill(0);
   }
+}
+
+/** `openRoster` for a holder of the roster's key schedule (a page gets it from the local signer, never RK itself). */
+export async function openRosterWithKeys(args: {
+  keys: { encKey: Uint8Array; noncePrefix: Uint8Array };
+  chunks: Iterable<Uint8Array> | AsyncIterable<Uint8Array>;
+  bodyCtx: Uint8Array;
+  chunkCount: number;
+  chunkRoot: Uint8Array;
+  expectedRosterRoot: Uint8Array;
+  chunkSize?: number;
+}): Promise<RosterRecord[]> {
+  const plain = await openStream(
+    args.chunks,
+    { encKey: args.keys.encKey, noncePrefix: args.keys.noncePrefix, bodyCtx: args.bodyCtx },
+    {
+      chunkCount: args.chunkCount,
+      expectedRoot: args.chunkRoot,
+      ...(args.chunkSize !== undefined ? { chunkSize: args.chunkSize } : {}),
+    },
+  );
   const total = new Uint8Array(plain.reduce((n, p) => n + p.length, 0));
   let o = 0;
   for (const p of plain) {

@@ -4,7 +4,16 @@
 import { sha3_256 } from "@noble/hashes/sha3.js";
 import type { SealKeyPair, SealRecipient } from "@qorechain/qoreseal";
 import { qorToEvmAddress } from "../encoding.js";
-import { openBody, openByteRange, openLeadingChunks, sealBody } from "./body.js";
+import {
+  type KeySchedule,
+  openBody,
+  openBodyWithKeys,
+  openByteRange,
+  openByteRangeWithKeys,
+  openLeadingChunks,
+  openLeadingChunksWithKeys,
+  sealBody,
+} from "./body.js";
 import {
   type BundleInput,
   decodeBundle,
@@ -26,7 +35,12 @@ import {
 } from "./entries.js";
 import { decodeEnvelopeV2, encodeEnvelopeV2, type TrailerItem } from "./envelope.js";
 import { V2Error } from "./errors.js";
-import { checkAgainstBody, openFileIndex, sealFileIndex } from "./fileIndex.js";
+import {
+  checkAgainstBody,
+  openFileIndex,
+  openFileIndexWithKeys,
+  sealFileIndex,
+} from "./fileIndex.js";
 import { docIdEpoch0, bodyCtx as makeBodyCtx, docCtx as makeDocCtx } from "./ids.js";
 import { linkFetchToken, unwrapLink, wrapLink } from "./links.js";
 import {
@@ -59,9 +73,17 @@ import {
   rosterRoot,
   sealRoster,
 } from "./roster.js";
-import { rosterKeyCommit as rkCommit } from "./schedule.js";
+import {
+  bodySchedule,
+  checkBodyCommit,
+  fileIndexSchedule,
+  rosterKeyCommit as rkCommit,
+  rosterSchedule,
+  thumbnailSchedule,
+} from "./schedule.js";
 import { sealBodyStreaming } from "./streamSeal.js";
-import { openThumb, sealThumb, type Thumb } from "./thumbs.js";
+import { openThumb, openThumbWithKeys, sealThumb, type Thumb } from "./thumbs.js";
+import { type VerifyInputV2, type VerifyReportV2, verifyV2 } from "./verify.js";
 
 const rnd = (n: number) => crypto.getRandomValues(new Uint8Array(n));
 /** The 20 bytes of an account, derived from its `qor1` address (the same 20 bytes the contract sees); never supplied separately. */
@@ -567,7 +589,9 @@ export interface OpenedDocument {
   roster?: RosterRecord[];
 }
 
-function checkEnvelope(c: Pick<OpenCommon, "envelopeBytes" | "expected" | "signerKey">): {
+function checkEnvelope(
+  c: Pick<OpenCommon, "envelopeBytes" | "expected" | "signerKey"> & { trustSignature?: boolean },
+): {
   manifest: ManifestV2;
   manifestBytes: Uint8Array;
   env: ReturnType<typeof decodeEnvelopeV2>;
@@ -588,9 +612,12 @@ function checkEnvelope(c: Pick<OpenCommon, "envelopeBytes" | "expected" | "signe
       "the document is for another chain, contract, room or application",
     );
   }
-  const key = c.signerKey(m.signer);
-  if (!key || !verifyManifestSignature(key, env.manifestBytes, env.signature))
-    throw new V2Error("SIGNATURE_INVALID", "the signature does not verify");
+  // a caller that has just run `verifyV2` (which judges the signature, rotated keys and devices included) says so
+  if (!c.trustSignature) {
+    const key = c.signerKey(m.signer);
+    if (!key || !verifyManifestSignature(key, env.manifestBytes, env.signature))
+      throw new V2Error("SIGNATURE_INVALID", "the signature does not verify");
+  }
   return { manifest: m, manifestBytes: env.manifestBytes, env };
 }
 
@@ -677,7 +704,8 @@ export interface OpenAsMember extends OpenCommon, MemberSearch {}
  * by the public verifier): "opened" is never "still allowed".
  */
 async function withMemberDek<T>(
-  o: MemberSearch & Pick<OpenCommon, "envelopeBytes" | "expected" | "signerKey">,
+  o: MemberSearch &
+    Pick<OpenCommon, "envelopeBytes" | "expected" | "signerKey"> & { trustSignature?: boolean },
   f: (m: ManifestV2, dek: Uint8Array, rk: Uint8Array, ctx: Uint8Array) => Promise<T>,
 ): Promise<T> {
   const { manifest: m } = checkEnvelope(o);
@@ -1141,4 +1169,234 @@ export function openThumbnailsViaLink(
     }
     return { thumbs, dropped };
   });
+}
+
+// ---- the page holds keys, not the DEK (SPEC-BRIDGE §6.5) ------------------------------------------------------------------------
+/**
+ * What the local signer hands a page in place of the DEK: the key schedules for exactly one document. Each is `{ encKey,
+ * noncePrefix }` for one stream. The DEK and the roster key stay in the signer.
+ */
+export interface PageKeys {
+  body: KeySchedule;
+  fileIndex?: KeySchedule;
+  /** By the file's index in the bundle, for each preview the manifest lists. */
+  thumbs: Record<number, KeySchedule>;
+  roster?: KeySchedule;
+}
+
+export function wipePageKeys(k: PageKeys): void {
+  const all = [k.body, k.fileIndex, k.roster, ...Object.values(k.thumbs)];
+  for (const s of all) if (s) wipe(s.encKey, s.noncePrefix);
+}
+
+export interface UnwrapInput extends VerifyInputV2 {
+  address: string;
+  /** Active generation first. */
+  generations: readonly SealKeyPair[];
+  roomTagKey?: Uint8Array;
+}
+
+export interface UnwrappedForPage {
+  report: VerifyReportV2;
+  manifest: ManifestV2;
+  keys: PageKeys;
+  /** The body context the streams are bound to (public, derived from the manifest): AAD for every stream. */
+  bodyCtx: Uint8Array;
+  /**
+   * The manifest's key commitment, which the SIGNER checked against the DEK. A page without the DEK cannot recompute it; it can
+   * only see that it is the one the signed manifest carries. Showing it as more than a consistency check would overclaim.
+   */
+  bodyCommit: Uint8Array;
+}
+
+/**
+ * Runs for a member inside the local signer. It (1) runs the public checks and refuses on any failure, (2) finds this
+ * account's entry and checks the member binding, (3) checks the key commitment against the DEK it opened, (4) derives the key
+ * schedules a page needs for this one document and wipes the DEK and the roster key. Nothing it returns can open any other
+ * document, or be turned back into the DEK.
+ */
+export async function unwrapForPage(i: UnwrapInput): Promise<UnwrappedForPage> {
+  const report = await verifyV2(i);
+  const failed = report.checks.filter((c) => c.status === "fail").map((c) => c.id);
+  if (failed.length > 0)
+    throw new V2Error("VERIFY_FAILED", `the document did not pass: ${failed.join(", ")}`, {
+      failed,
+    });
+  const env = decodeEnvelopeV2(i.envelopeBytes);
+  const manifest = decodeManifest(env.manifestBytes);
+  const keys = await withMemberDek(
+    {
+      envelopeBytes: i.envelopeBytes,
+      expected: { ...i.expected, contract: i.contract.address, roomId: manifest.roomId },
+      signerKey: () => null,
+      trustSignature: true,
+      address: i.address,
+      generations: i.generations,
+      ...(i.roomTagKey ? { roomTagKey: i.roomTagKey } : {}),
+    },
+    async (m, dek, rk, ctx) => {
+      if (!checkBodyCommit(m.bodyCommit, dek, ctx, m.body.salt))
+        throw new V2Error(
+          "KEY_COMMITMENT_MISMATCH",
+          "the key does not match the document's key commitment",
+        );
+      const body = bodySchedule(dek, ctx, m.body.salt);
+      const out: PageKeys = {
+        body: { encKey: body.encKey, noncePrefix: body.noncePrefix },
+        thumbs: {},
+      };
+      wipe(body.bodyCommit);
+      if (m.sidecars.some((s) => s.kind === 3)) out.fileIndex = fileIndexSchedule(dek, ctx);
+      for (const s of m.sidecars)
+        if (s.kind === 2) out.thumbs[s.index] = thumbnailSchedule(dek, ctx, s.index);
+      if (m.roster.kind === 2) out.roster = rosterSchedule(rk, ctx);
+      return out;
+    },
+  );
+  return {
+    report,
+    manifest,
+    keys,
+    bodyCtx: bodyCtxOf(manifest),
+    bodyCommit: manifest.bodyCommit.slice(),
+  };
+}
+
+// ---- opening with keys, on the page ---------------------------------------------------------------------------------------------
+/** Streams a body into a sink with a key schedule (the page's worker, with keys from the signer). */
+export async function openBodyStreamingWithKeys(i: {
+  keys: KeySchedule;
+  bodyCtx: Uint8Array;
+  manifest: Pick<ManifestV2, "body">;
+  bodyChunks: Iterable<Uint8Array> | AsyncIterable<Uint8Array>;
+  sink: BodySink;
+  chunkSize?: number;
+}): Promise<{ header: ReturnType<typeof decodeBundle>["header"] }> {
+  const split = bundleSplitter(i.sink);
+  await openBodyWithKeys({
+    keys: i.keys,
+    bodyCtx: i.bodyCtx,
+    chunks: i.bodyChunks,
+    chunkCount: i.manifest.body.chunkCount,
+    expectedRoot: i.manifest.body.root,
+    onChunk: (pt) => split.push(pt),
+    ...(i.chunkSize !== undefined ? { chunkSize: i.chunkSize } : {}),
+  });
+  return { header: split.finish() };
+}
+
+/** The file list from the index with a key schedule, optionally checked against the body's first chunks. */
+export async function openFileListWithKeys(i: {
+  manifest: ManifestV2;
+  bodyCtx: Uint8Array;
+  fileIndexKeys: KeySchedule;
+  fileIndexChunks: Iterable<Uint8Array> | AsyncIterable<Uint8Array>;
+  bodyKeys?: KeySchedule;
+  leadingBodyChunks?: readonly Uint8Array[];
+  chunkSize?: number;
+}): Promise<{
+  header: ReturnType<typeof decodeBundle>["header"];
+  prefixLength: number;
+  checkedAgainstFile: boolean;
+}> {
+  const m = i.manifest;
+  const ref = m.sidecars.find((x) => x.kind === 3);
+  if (!ref) throw new V2Error("MALFORMED", "this document has no file index");
+  const idx = await openFileIndexWithKeys({
+    keys: i.fileIndexKeys,
+    bodyCtx: i.bodyCtx,
+    chunks: i.fileIndexChunks,
+    chunkCount: Math.ceil(Number(ref.sizePadded) / ((i.chunkSize ?? CHUNK_SIZE) + 16)),
+    root: ref.root,
+    ...(i.chunkSize !== undefined ? { chunkSize: i.chunkSize } : {}),
+  });
+  const total = idx.header.files.reduce((n, f) => n + f.size, 0n);
+  if (total > m.body.sizePadded)
+    throw new V2Error("MALFORMED", "the file list is longer than the file");
+  let checkedAgainstFile = false;
+  if (i.leadingBodyChunks && i.bodyKeys) {
+    const start = await openLeadingChunksWithKeys({
+      keys: i.bodyKeys,
+      bodyCtx: i.bodyCtx,
+      chunkCount: m.body.chunkCount,
+      chunks: i.leadingBodyChunks,
+      ...(i.chunkSize !== undefined ? { chunkSize: i.chunkSize } : {}),
+    });
+    checkAgainstBody(idx.prefix, start);
+    checkedAgainstFile = true;
+  }
+  return { header: idx.header, prefixLength: idx.prefix.length, checkedAgainstFile };
+}
+
+/** One file of the body with a key schedule: only its chunks, and its signed hash verified before this resolves. */
+export async function openFileWithKeys(i: {
+  keys: KeySchedule;
+  bodyCtx: Uint8Array;
+  manifest: Pick<ManifestV2, "body">;
+  list: {
+    header: ReturnType<typeof decodeBundle>["header"];
+    prefixLength: number;
+    checkedAgainstFile: boolean;
+  };
+  fileIndex: number;
+  chunks: Iterable<Uint8Array> | AsyncIterable<Uint8Array>;
+  onData: (piece: Uint8Array) => void | Promise<void>;
+  chunkSize?: number;
+}): Promise<void> {
+  if (!i.list.checkedAgainstFile)
+    throw new V2Error("MALFORMED", "the file list was not checked against the file");
+  const f = i.list.header.files[i.fileIndex];
+  if (!f) throw new V2Error("MALFORMED", "no such file");
+  const r = chunksOfFile(i.list.header, i.list.prefixLength, i.fileIndex, {
+    ...(i.chunkSize !== undefined ? { chunkSize: i.chunkSize } : {}),
+    chunkCount: i.manifest.body.chunkCount,
+    sizePadded: Number(i.manifest.body.sizePadded),
+  });
+  const h = sha3_256.create();
+  let delivered = 0n;
+  await openByteRangeWithKeys({
+    keys: i.keys,
+    bodyCtx: i.bodyCtx,
+    chunkCount: i.manifest.body.chunkCount,
+    start: r.start,
+    end: r.end,
+    chunks: i.chunks,
+    onData: async (p) => {
+      h.update(p);
+      delivered += BigInt(p.length);
+      await i.onData(p);
+    },
+    ...(i.chunkSize !== undefined ? { chunkSize: i.chunkSize } : {}),
+  });
+  if (delivered !== f.size)
+    throw new V2Error("MALFORMED", "the file is not the size its list says");
+  if (!equalCt(h.digest(), f.sha3))
+    throw new V2Error("CHUNK_AUTH_FAILED", "the file does not match its recorded hash");
+}
+
+/** Previews with their key schedules; the same drop-never-fail policy as `openThumbnailsViaLink`. */
+export async function openThumbnailsWithKeys(i: {
+  manifest: ManifestV2;
+  bodyCtx: Uint8Array;
+  thumbKeys: Record<number, KeySchedule>;
+  fileCount: number;
+  chunksFor: (index: number) => Promise<Uint8Array[] | null>;
+}): Promise<OpenedThumbs> {
+  const thumbs = new Map<number, Thumb>();
+  const dropped: number[] = [];
+  for (const ref of i.manifest.sidecars) {
+    if (ref.kind !== 2 || ref.index >= i.fileCount) continue;
+    try {
+      const keys = i.thumbKeys[ref.index];
+      const chunks = await i.chunksFor(ref.index);
+      if (!keys || !chunks) throw new V2Error("MALFORMED", "no preview data");
+      thumbs.set(
+        ref.index,
+        await openThumbWithKeys({ keys, bodyCtx: i.bodyCtx, chunks, root: ref.root }),
+      );
+    } catch {
+      dropped.push(ref.index);
+    }
+  }
+  return { thumbs, dropped };
 }

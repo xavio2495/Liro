@@ -20,6 +20,7 @@ export const V2_ERROR_CODES = [
   "CARD_INVALID",
   "LINK_PARAMS_REJECTED",
   "BAD_PASSWORD",
+  "VERIFY_FAILED",
   "INTERNAL_ERROR",
 ] as const;
 
@@ -29,7 +30,7 @@ export class V2Error extends Error {
   constructor(
     readonly code: V2ErrorCode,
     message: string,
-    readonly detail?: { chunk?: number },
+    readonly detail?: { chunk?: number; failed?: string[] },
   ) {
     super(message);
     this.name = "V2Error";

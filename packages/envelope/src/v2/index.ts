@@ -1,8 +1,13 @@
 // The public face of the v2 format. `openStream` and `sealStream` are deliberately not exported: a body is opened only
-// through `openBody`, which checks the key commitment first.
+// through `openBody`, which checks the key commitment first, or through the `…WithKeys` functions, whose callers hold a key
+// schedule from the local signer (which checked the commitment against the DEK it kept): they are for that holder only.
 export {
+  type KeySchedule,
   type OpenBodyInput,
   openBody,
+  openBodyWithKeys,
+  openByteRangeWithKeys,
+  openLeadingChunksWithKeys,
   type SealBodyInput,
   type SealedBody,
   sealBody,
@@ -18,14 +23,19 @@ export {
   type LinkSpec,
   type OpenedDocument,
   type OpenedThumbs,
+  openBodyStreamingWithKeys,
   openDocumentAsMember,
   openDocumentAsMemberStreaming,
   openDocumentViaLink,
   openDocumentViaLinkStreaming,
   openFileIndexAsMember,
   openFileIndexViaLink,
+  openFileListWithKeys,
   openFileViaLink,
+  openFileWithKeys,
   openThumbnailsViaLink,
+  openThumbnailsWithKeys,
+  type PageKeys,
   type Recipient,
   type RoomContext,
   type SealDocumentStreamingInput,
@@ -34,6 +44,10 @@ export {
   type StreamFile,
   sealDocumentV2,
   sealDocumentV2Streaming,
+  type UnwrapInput,
+  type UnwrappedForPage,
+  unwrapForPage,
+  wipePageKeys,
 } from "./document.js";
 export {
   decodeEntryPlaintext,
@@ -175,6 +189,7 @@ export {
   decodeRoster,
   encodeRoster,
   openRoster,
+  openRosterWithKeys,
   type RosterRecord,
   rosterRoot,
   sealRoster,
@@ -185,6 +200,7 @@ export {
   encodeThumb,
   isThumbSize,
   openThumb,
+  openThumbWithKeys,
   sealThumb,
   THUMB_CLASSES,
   THUMB_FORMAT,

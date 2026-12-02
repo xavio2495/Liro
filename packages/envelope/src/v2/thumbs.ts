@@ -98,16 +98,32 @@ export async function openThumb(i: {
   chunkCount?: number;
 }): Promise<Thumb> {
   const s = thumbnailSchedule(i.dek, i.bodyCtx, i.index);
-  let plain: Uint8Array[];
   try {
-    plain = await openStream(
-      i.chunks,
-      { encKey: s.encKey, noncePrefix: s.noncePrefix, bodyCtx: i.bodyCtx },
-      { chunkCount: i.chunkCount ?? 1, expectedRoot: i.root },
-    );
+    return await openThumbWithKeys({
+      keys: s,
+      bodyCtx: i.bodyCtx,
+      chunks: i.chunks,
+      root: i.root,
+      ...(i.chunkCount !== undefined ? { chunkCount: i.chunkCount } : {}),
+    });
   } finally {
     wipe(s.encKey, s.noncePrefix);
   }
+}
+
+/** `openThumb` for a holder of that preview's key schedule. */
+export async function openThumbWithKeys(i: {
+  keys: { encKey: Uint8Array; noncePrefix: Uint8Array };
+  bodyCtx: Uint8Array;
+  chunks: Iterable<Uint8Array> | AsyncIterable<Uint8Array>;
+  root: Uint8Array;
+  chunkCount?: number;
+}): Promise<Thumb> {
+  const plain = await openStream(
+    i.chunks,
+    { encKey: i.keys.encKey, noncePrefix: i.keys.noncePrefix, bodyCtx: i.bodyCtx },
+    { chunkCount: i.chunkCount ?? 1, expectedRoot: i.root },
+  );
   if (plain.length !== 1) throw bad("a preview is one block");
   return decodeThumb(plain[0] as Uint8Array);
 }

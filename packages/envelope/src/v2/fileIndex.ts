@@ -57,20 +57,38 @@ export async function openFileIndex(i: {
   chunkSize?: number;
 }): Promise<OpenedFileIndex> {
   const s = fileIndexSchedule(i.dek, i.bodyCtx);
-  let plain: Uint8Array[];
   try {
-    plain = await openStream(
-      i.chunks,
-      { encKey: s.encKey, noncePrefix: s.noncePrefix, bodyCtx: i.bodyCtx },
-      {
-        chunkCount: i.chunkCount,
-        expectedRoot: i.root,
-        chunkSize: i.chunkSize ?? CHUNK_SIZE,
-      },
-    );
+    return await openFileIndexWithKeys({
+      keys: s,
+      bodyCtx: i.bodyCtx,
+      chunks: i.chunks,
+      chunkCount: i.chunkCount,
+      root: i.root,
+      ...(i.chunkSize !== undefined ? { chunkSize: i.chunkSize } : {}),
+    });
   } finally {
     wipe(s.encKey, s.noncePrefix);
   }
+}
+
+/** `openFileIndex` for a holder of the index's key schedule (what a page gets from the local signer instead of the DEK). */
+export async function openFileIndexWithKeys(i: {
+  keys: { encKey: Uint8Array; noncePrefix: Uint8Array };
+  bodyCtx: Uint8Array;
+  chunks: Iterable<Uint8Array> | AsyncIterable<Uint8Array>;
+  chunkCount: number;
+  root: Uint8Array;
+  chunkSize?: number;
+}): Promise<OpenedFileIndex> {
+  const plain = await openStream(
+    i.chunks,
+    { encKey: i.keys.encKey, noncePrefix: i.keys.noncePrefix, bodyCtx: i.bodyCtx },
+    {
+      chunkCount: i.chunkCount,
+      expectedRoot: i.root,
+      chunkSize: i.chunkSize ?? CHUNK_SIZE,
+    },
+  );
   const all = new Uint8Array(plain.reduce((n, p) => n + p.length, 0));
   let o = 0;
   for (const p of plain) {

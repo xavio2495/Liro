@@ -58,6 +58,40 @@ export interface OpenBodyInput extends Pick<OpenOptions, "onChunk" | "decrypt"> 
   onSchedule?: (s: BodySchedule) => void;
 }
 
+/** The two values a decryptor needs for one stream: what a page receives from the bridge in place of the DEK. */
+export interface KeySchedule {
+  encKey: Uint8Array;
+  noncePrefix: Uint8Array;
+}
+
+/**
+ * Decrypts a body with a key schedule instead of the DEK, for a holder that was handed the schedule by whoever checked the key
+ * commitment (the local signer, which keeps the DEK). The commitment is NOT checked here: it cannot be without the DEK, so the
+ * caller's trust in whoever derived the schedule is exactly its trust in them for the DEK. Everything else is as `openBody`.
+ */
+export async function openBodyWithKeys(i: {
+  keys: KeySchedule;
+  bodyCtx: Uint8Array;
+  chunks: Iterable<Uint8Array> | AsyncIterable<Uint8Array>;
+  chunkCount: number;
+  expectedRoot: Uint8Array;
+  chunkSize?: number;
+  onChunk?: OpenOptions["onChunk"];
+  decrypt?: OpenOptions["decrypt"];
+}): Promise<Uint8Array[]> {
+  return openStream(
+    i.chunks,
+    { encKey: i.keys.encKey, noncePrefix: i.keys.noncePrefix, bodyCtx: i.bodyCtx },
+    {
+      chunkCount: i.chunkCount,
+      expectedRoot: i.expectedRoot,
+      ...(i.chunkSize !== undefined ? { chunkSize: i.chunkSize } : {}),
+      ...(i.onChunk ? { onChunk: i.onChunk } : {}),
+      ...(i.decrypt ? { decrypt: i.decrypt } : {}),
+    },
+  );
+}
+
 /** Commitment first, then the chunks. Returns plaintext chunks only after the last chunk and the root verify (or [] with a sink). */
 export async function openBody(i: OpenBodyInput): Promise<Uint8Array[]> {
   if (!checkBodyCommit(i.bodyCommit, i.dek, i.bodyCtx, i.salt16)) {
@@ -69,17 +103,16 @@ export async function openBody(i: OpenBodyInput): Promise<Uint8Array[]> {
   const s = bodySchedule(i.dek, i.bodyCtx, i.salt16);
   i.onSchedule?.(s);
   try {
-    return await openStream(
-      i.chunks,
-      { encKey: s.encKey, noncePrefix: s.noncePrefix, bodyCtx: i.bodyCtx },
-      {
-        chunkCount: i.chunkCount,
-        expectedRoot: i.expectedRoot,
-        ...(i.chunkSize !== undefined ? { chunkSize: i.chunkSize } : {}),
-        ...(i.onChunk ? { onChunk: i.onChunk } : {}),
-        ...(i.decrypt ? { decrypt: i.decrypt } : {}),
-      },
-    );
+    return await openBodyWithKeys({
+      keys: s,
+      bodyCtx: i.bodyCtx,
+      chunks: i.chunks,
+      chunkCount: i.chunkCount,
+      expectedRoot: i.expectedRoot,
+      ...(i.chunkSize !== undefined ? { chunkSize: i.chunkSize } : {}),
+      ...(i.onChunk ? { onChunk: i.onChunk } : {}),
+      ...(i.decrypt ? { decrypt: i.decrypt } : {}),
+    });
   } finally {
     wipe(s.encKey, s.noncePrefix, s.bodyCommit);
   }
@@ -106,27 +139,46 @@ export async function openLeadingChunks(i: {
       "the key does not match the document's key commitment",
     );
   }
-  if (i.chunks.length < 1 || i.chunks.length > i.chunkCount)
-    throw new V2Error("MALFORMED", "the leading chunks do not fit the announced chunk count");
-  const full = (i.chunkSize ?? CHUNK_SIZE) + GCM_TAG;
   const s = bodySchedule(i.dek, i.bodyCtx, i.salt16);
   try {
-    const out: Uint8Array[] = [];
-    for (let k = 0; k < i.chunks.length; k++) {
-      const ct = i.chunks[k] as Uint8Array;
-      const last = k === i.chunkCount - 1;
-      if (ct.length > full || ct.length <= GCM_TAG || (!last && ct.length !== full))
-        throw new V2Error("MALFORMED", "a chunk has the wrong size", { chunk: k });
-      try {
-        out.push(await gcmDecrypt(s.encKey, streamNonce(s.noncePrefix, k, last), i.bodyCtx, ct));
-      } catch {
-        throw new V2Error("CHUNK_AUTH_FAILED", "a chunk failed authentication", { chunk: k });
-      }
-    }
-    return concat(...out);
+    return await openLeadingChunksWithKeys({
+      keys: s,
+      bodyCtx: i.bodyCtx,
+      chunkCount: i.chunkCount,
+      chunks: i.chunks,
+      ...(i.chunkSize !== undefined ? { chunkSize: i.chunkSize } : {}),
+    });
   } finally {
     wipe(s.encKey, s.noncePrefix, s.bodyCommit);
   }
+}
+
+/** `openLeadingChunks` for a holder of a key schedule (see `openBodyWithKeys`: the commitment is the deriver's to check). */
+export async function openLeadingChunksWithKeys(i: {
+  keys: KeySchedule;
+  bodyCtx: Uint8Array;
+  chunkCount: number;
+  chunks: readonly Uint8Array[];
+  chunkSize?: number;
+}): Promise<Uint8Array> {
+  if (i.chunks.length < 1 || i.chunks.length > i.chunkCount)
+    throw new V2Error("MALFORMED", "the leading chunks do not fit the announced chunk count");
+  const full = (i.chunkSize ?? CHUNK_SIZE) + GCM_TAG;
+  const out: Uint8Array[] = [];
+  for (let k = 0; k < i.chunks.length; k++) {
+    const ct = i.chunks[k] as Uint8Array;
+    const last = k === i.chunkCount - 1;
+    if (ct.length > full || ct.length <= GCM_TAG || (!last && ct.length !== full))
+      throw new V2Error("MALFORMED", "a chunk has the wrong size", { chunk: k });
+    try {
+      out.push(
+        await gcmDecrypt(i.keys.encKey, streamNonce(i.keys.noncePrefix, k, last), i.bodyCtx, ct),
+      );
+    } catch {
+      throw new V2Error("CHUNK_AUTH_FAILED", "a chunk failed authentication", { chunk: k });
+    }
+  }
+  return concat(...out);
 }
 
 /**
@@ -154,6 +206,34 @@ export async function openByteRange(i: {
       "the key does not match the document's key commitment",
     );
   }
+  const s = bodySchedule(i.dek, i.bodyCtx, i.salt16);
+  try {
+    await openByteRangeWithKeys({
+      keys: s,
+      bodyCtx: i.bodyCtx,
+      chunkCount: i.chunkCount,
+      start: i.start,
+      end: i.end,
+      chunks: i.chunks,
+      onData: i.onData,
+      ...(i.chunkSize !== undefined ? { chunkSize: i.chunkSize } : {}),
+    });
+  } finally {
+    wipe(s.encKey, s.noncePrefix, s.bodyCommit);
+  }
+}
+
+/** `openByteRange` for a holder of a key schedule (see `openBodyWithKeys`: the commitment is the deriver's to check). */
+export async function openByteRangeWithKeys(i: {
+  keys: KeySchedule;
+  bodyCtx: Uint8Array;
+  chunkCount: number;
+  start: number;
+  end: number;
+  chunks: Iterable<Uint8Array> | AsyncIterable<Uint8Array>;
+  onData: (piece: Uint8Array) => void | Promise<void>;
+  chunkSize?: number;
+}): Promise<void> {
   const size = i.chunkSize ?? CHUNK_SIZE;
   if (!(i.start >= 0 && i.end >= i.start))
     throw new V2Error("MALFORMED", "the byte range is not valid");
@@ -163,27 +243,22 @@ export async function openByteRange(i: {
   if (lastNeeded >= i.chunkCount)
     throw new V2Error("MALFORMED", "the byte range is past the end of the body");
   const full = size + GCM_TAG;
-  const s = bodySchedule(i.dek, i.bodyCtx, i.salt16);
-  try {
-    let k = first;
-    for await (const ct of i.chunks as AsyncIterable<Uint8Array>) {
-      if (k > lastNeeded) break;
-      const last = k === i.chunkCount - 1;
-      if (ct.length > full || ct.length <= GCM_TAG || (!last && ct.length !== full))
-        throw new V2Error("MALFORMED", "a chunk has the wrong size", { chunk: k });
-      let pt: Uint8Array;
-      try {
-        pt = await gcmDecrypt(s.encKey, streamNonce(s.noncePrefix, k, last), i.bodyCtx, ct);
-      } catch {
-        throw new V2Error("CHUNK_AUTH_FAILED", "a chunk failed authentication", { chunk: k });
-      }
-      const from = Math.max(0, i.start - k * size);
-      const to = Math.min(pt.length, i.end - k * size);
-      if (to > from) await i.onData(pt.subarray(from, to));
-      k++;
+  let k = first;
+  for await (const ct of i.chunks as AsyncIterable<Uint8Array>) {
+    if (k > lastNeeded) break;
+    const last = k === i.chunkCount - 1;
+    if (ct.length > full || ct.length <= GCM_TAG || (!last && ct.length !== full))
+      throw new V2Error("MALFORMED", "a chunk has the wrong size", { chunk: k });
+    let pt: Uint8Array;
+    try {
+      pt = await gcmDecrypt(i.keys.encKey, streamNonce(i.keys.noncePrefix, k, last), i.bodyCtx, ct);
+    } catch {
+      throw new V2Error("CHUNK_AUTH_FAILED", "a chunk failed authentication", { chunk: k });
     }
-    if (k <= lastNeeded) throw new V2Error("TRUNCATED", "the chunks ended before the range did");
-  } finally {
-    wipe(s.encKey, s.noncePrefix, s.bodyCommit);
+    const from = Math.max(0, i.start - k * size);
+    const to = Math.min(pt.length, i.end - k * size);
+    if (to > from) await i.onData(pt.subarray(from, to));
+    k++;
   }
+  if (k <= lastNeeded) throw new V2Error("TRUNCATED", "the chunks ended before the range did");
 }
