@@ -273,3 +273,100 @@ describe("deployV2: never success unless the chain agrees", () => {
     expect(msg.toLowerCase()).toContain(NEW.toLowerCase());
   });
 });
+
+// A copy of the repository's real artifacts with one byte flipped, deployed through the pinned path (dev-1's DEP-5).
+describe("the pinned build: a tampered artifact is refused before anything else happens", () => {
+  const { readFileSync } = require("node:fs") as typeof import("node:fs");
+  const real = new URL("../../../", import.meta.url).pathname;
+  const copy = mkdtempSync(join(tmpdir(), "liro-dv2pin-"));
+  afterAll(() => rmSync(copy, { recursive: true, force: true }));
+  const names = ["LiroRooms", "LiroKeyStatus", "LiroCouncil"] as const;
+  const load = (n: string) =>
+    JSON.parse(readFileSync(join(real, descriptorFor(n).artifactPath), "utf8"));
+  const put = (n: string, a: unknown) => {
+    const p = join(copy, descriptorFor(n).artifactPath);
+    mkdirSync(join(p, ".."), { recursive: true });
+    writeFileSync(p, JSON.stringify(a));
+  };
+  const flip = (hex: string, at: number) => {
+    const i = 2 + at * 2;
+    return `${hex.slice(0, i)}${hex[i] === "0" ? "1" : "0"}${hex.slice(i + 1)}`;
+  };
+  const net = {
+    chainId: "qorechain-diana",
+    evmChainId: 9800,
+    rest: "",
+    rpc: "",
+    evmRpc: "",
+    profile: "diana",
+  } as unknown as Network;
+  const id = { address: `qor1${"a".repeat(38)}`, evmAddress: addr(0xab) } as unknown as Identity;
+  const never = vi.fn();
+  const run = (name: string, extra: object = {}) =>
+    deployV2(
+      {
+        net,
+        id,
+        name,
+        live: true,
+        force: false,
+        feeMode: "eip1559" as const,
+        env: {},
+        ...(name === "LiroCouncil" ? { council: council({}) } : {}),
+      },
+      {
+        root: `${copy}/`,
+        plan: never as never,
+        window: never as never,
+        hasCode: never,
+        send: never,
+        ...extra,
+      },
+    );
+  const { RUNTIME_CODE_HASHES } = require("@liro/abi") as typeof import("@liro/abi");
+
+  it("control: the untouched real artifacts pass the pin check (and then stop at the injected plan)", async () => {
+    for (const n of names) put(n, load(n));
+    for (const n of names) {
+      const r = await codeOf(run(n, { pins: RUNTIME_CODE_HASHES }));
+      expect(r, n).not.toBe("CODE_NOT_PINNED");
+    }
+  });
+
+  it("one flipped byte anywhere in the runtime code is CODE_NOT_PINNED, before any network call", async () => {
+    never.mockClear();
+    for (const n of names) {
+      const a = load(n);
+      const len = (a.deployedBytecode.object.length - 2) / 2;
+      for (const at of [0, 1, Math.floor(len / 2), len - 1]) {
+        put(n, {
+          ...a,
+          deployedBytecode: { ...a.deployedBytecode, object: flip(a.deployedBytecode.object, at) },
+        });
+        expect(await codeOf(run(n, { pins: RUNTIME_CODE_HASHES })), `${n}@${at}`).toBe(
+          "CODE_NOT_PINNED",
+        );
+      }
+    }
+    expect(never).not.toHaveBeenCalled();
+  });
+
+  it("a missing pin and an empty pin table are refusals, not skips", async () => {
+    for (const n of names) put(n, load(n));
+    expect(await codeOf(run("LiroRooms", { pins: {} }))).toBe("CODE_NOT_PINNED");
+    expect(
+      await codeOf(
+        run("LiroRooms", { pins: { LiroKeyStatus: RUNTIME_CODE_HASHES.LiroKeyStatus } }),
+      ),
+    ).toBe("CODE_NOT_PINNED");
+  });
+
+  // KNOWN GAP (reported to dev-1): the pin covers the RUNTIME code only, but the transaction carries the CREATION code. A
+  // tampered constructor that still ends in the genuine runtime passes the pin and the code check, and can set any storage.
+  it.fails("a flipped byte in the creation code (constructor) is refused as well", async () => {
+    for (const n of names) put(n, load(n));
+    const a = load("LiroRooms");
+    put("LiroRooms", { ...a, bytecode: { ...a.bytecode, object: flip(a.bytecode.object, 3) } });
+    expect(await codeOf(run("LiroRooms", { pins: RUNTIME_CODE_HASHES }))).toBe("CODE_NOT_PINNED");
+  });
+});
