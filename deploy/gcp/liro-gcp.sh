@@ -531,9 +531,10 @@ image() { if [[ -s "$(image_file)" ]]; then cat "$(image_file)"; else say "no im
 common_env() {
   echo "LIRO_PROFILE=production@CHAIN_RPC_URLS=$CHAIN_RPC_URLS@CHAIN_ID=$CHAIN_ID@ROOMS_ADDRESS=$ROOMS_ADDRESS@ROOMS_CODE_HASHES=$ROOMS_CODE_HASHES@NETWORK_ID=$NETWORK_ID"
 }
-# the storage and chain settings both gateway doors share
+# the storage, capacity and chain settings EVERY gateway process needs (the public door, the ops door and the doctor all load
+# the same configuration, and production refuses to start without the bucket budget). test-env.sh checks each of them.
 storage_env() {
-  echo "STORAGE=s3@S3_FLAVOR=gcs@S3_ENDPOINT=https://storage.googleapis.com@S3_REGION=auto@S3_BUCKET=$BUCKET@S3_PATH_STYLE=true@ACCESS_POLICY=chain@QORE_REST=$QORE_REST@DATA_DIR=/tmp"
+  echo "MAX_TOTAL_BYTES=$((MAX_TOTAL_GB * 1073741824))@STORAGE=s3@S3_FLAVOR=gcs@S3_ENDPOINT=https://storage.googleapis.com@S3_REGION=auto@S3_BUCKET=$BUCKET@S3_PATH_STYLE=true@ACCESS_POLICY=chain@QORE_REST=$QORE_REST@DATA_DIR=/tmp"
 }
 trusted_env() { # the proxy range being set now, or the one already on the live service (read from the service, not from a local file)
   local t="${TRUSTED_OVERRIDE:-}"
@@ -552,7 +553,7 @@ do_gateway() {
     --no-allow-unauthenticated --ingress=all --port=8080 --cpu=1 --memory=512Mi --cpu-throttling \
     --min-instances=0 --max-instances=3 --concurrency=80 --timeout=300 \
     $(cloudsql_flag) \
-    --set-env-vars="^@^$(common_env)@HOST=0.0.0.0@PUBLIC_BASE_URL=$self@ALLOWED_ORIGINS=$(web_origin)@$(storage_env)@BACKGROUND=tick@METRICS_ADDR=127.0.0.1:9464@MAX_TOTAL_BYTES=$((MAX_TOTAL_GB * 1073741824))@LOG_PEERS=5$(db_env gateway)$(trusted_env)" \
+    --set-env-vars="^@^$(common_env)@HOST=0.0.0.0@PUBLIC_BASE_URL=$self@ALLOWED_ORIGINS=$(web_origin)@$(storage_env)@BACKGROUND=tick@METRICS_ADDR=127.0.0.1:9464@LOG_PEERS=5$(db_env gateway)$(trusted_env)" \
     --set-secrets="$(gateway_secrets)"
 }
 
