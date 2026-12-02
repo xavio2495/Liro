@@ -366,7 +366,7 @@ export class SendFlow {
 			const total = sealed.blobs.reduce((n, b) => n + b.size, 0);
 			this.set({ totalBytes: total });
 			if (!this.upload) {
-				const fetchH = await verifierOf(sealed.fetchToken);
+				const fetchH = sealed.fetchVerifier ?? (await verifierOf(sealed.fetchToken));
 				const delH = await verifierOf(sealed.deleteToken);
 				const watchH = await verifierOf(sealed.watchToken);
 				const kind = this.s.mode === 'link' ? 'link' : 'member';
@@ -487,18 +487,23 @@ export class SendFlow {
 		const pct = this.s.totalBytes
 			? Math.round((this.s.uploadedBytes / this.s.totalBytes) * 100)
 			: 0;
+		// errors that carry a sentence meant for the person (a refusal at the signer's terminal, a version the chain disagrees
+		// with) say it themselves; every other failure gets one of the page's own
+		const said = (e as { userMessage?: unknown }).userMessage;
 		const message =
-			kind === 'tooLarge'
-				? sendErrors.tooLarge(fmtGb(this.s.config?.maxBlobBytes ?? 0))
-				: kind === 'unreachable'
-					? this.s.uploadedBytes > 0
-						? sendErrors.paused(pct)
-						: sendErrors.unreachable
-					: kind === 'tooMany'
-						? sendErrors.tooMany
-						: kind === 'notRecorded'
-							? sendErrors.notRecorded
-							: sendErrors.generic;
+			typeof said === 'string' && said
+				? said
+				: kind === 'tooLarge'
+					? sendErrors.tooLarge(fmtGb(this.s.config?.maxBlobBytes ?? 0))
+					: kind === 'unreachable'
+						? this.s.uploadedBytes > 0
+							? sendErrors.paused(pct)
+							: sendErrors.unreachable
+						: kind === 'tooMany'
+							? sendErrors.tooMany
+							: kind === 'notRecorded'
+								? sendErrors.notRecorded
+								: sendErrors.generic;
 		this.set({ phase: 'error', error: { kind, message } });
 	}
 

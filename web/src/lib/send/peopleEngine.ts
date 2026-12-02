@@ -60,12 +60,29 @@ export interface PeopleEngineDeps {
 }
 
 export class DifferentVersionRecorded extends Error {
+	get userMessage(): string {
+		return this.message;
+	}
 	constructor() {
 		super('A different version was recorded for this document.');
 		this.name = 'DifferentVersionRecorded';
 	}
 }
+export class MemberVerifierMissing extends Error {
+	get userMessage(): string {
+		return this.message;
+	}
+	constructor() {
+		super(
+			'Your signer did not give the storage service what the people you send to need to download this. Update the signer and try again; nothing was sent.'
+		);
+		this.name = 'MemberVerifierMissing';
+	}
+}
 export class NotConfirmed extends Error {
+	get userMessage(): string {
+		return this.message;
+	}
 	constructor() {
 		super('The document was sent but is not confirmed on QoreChain yet. Try again in a moment.');
 		this.name = 'NotConfirmed';
@@ -162,6 +179,9 @@ export function peopleEngine(deps: PeopleEngineDeps): SendEngine {
 				{}
 			);
 			aborted();
+			// the storage service grants a member only with the token's hash registered at upload, and the token comes from the
+			// document key, which only the signer has: without the hash nobody could fetch this document, so it is not sent
+			if (!done.memberFetchVerifier) throw new MemberVerifierMissing();
 			const rb = done.rosterBlob;
 			const body = bodyOut.finish();
 			const docId = hex(done.docId);
@@ -180,9 +200,9 @@ export function peopleEngine(deps: PeopleEngineDeps): SendEngine {
 					...thumbs.map((t) => memoryBlob('sidecar', concat(t.chunks))),
 					memoryBlob('sidecar', concat(index.chunks))
 				],
-				// a member's fetch token is derived from the document key, which the page never has: the gateway grants a member
-				// from the chain (a proof of the member's leaf), so this value only fills the field
-				fetchToken: rnd(32),
+				// a member's fetch token comes from the document key, which the page never has: the signer's verifier is used
+				fetchToken: new Uint8Array(32),
+				fetchVerifier: done.memberFetchVerifier,
 				deleteToken: rnd(32),
 				watchToken: rnd(32),
 				docId,

@@ -27,12 +27,20 @@ export const bridgeUnreachable =
 	'The browser could not reach the signer on this computer. Check that it is running. If your browser asked to allow access to devices on your network, allow it, then try again.';
 
 export class NotYourBridge extends Error {
+	/** A sentence for the person: what the signer's proof or answer got wrong. */
+	get userMessage(): string {
+		return `${this.message}. Do not continue.`;
+	}
 	constructor(message = "the bridge's proof did not verify: this is not your bridge") {
 		super(message);
 		this.name = 'NotYourBridge';
 	}
 }
 export class BridgeError extends Error {
+	/** The signer's own sentence (authenticated), shown as it is. */
+	get userMessage(): string {
+		return this.message;
+	}
 	constructor(
 		readonly code: string,
 		message: string,

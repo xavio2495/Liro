@@ -83,6 +83,11 @@ export interface SealedTransfer {
 	blobs: SealedBlob[];
 	/** The 32-byte secrets the gateway gets only the hashes of. */
 	fetchToken: Uint8Array;
+	/**
+	 * The gateway's verifier for the fetch token, 64 hex (SHA-256 of the token), when the token is not the page's to hash: a
+	 * document's member token comes from the document key, which stays in the signer.
+	 */
+	fetchVerifier?: string;
 	deleteToken: Uint8Array;
 	/** Lets the sender (and only the sender) ask the relay for download notices; the gateway holds only its hash. */
 	watchToken: Uint8Array;

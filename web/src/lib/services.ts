@@ -15,6 +15,9 @@ import { MockLibrary } from './mock/library.ts';
 import { mockEngine, type SendEngine } from './send/engine.ts';
 import { realEngine } from './send/realEngine.ts';
 import { liveChain, type LiveChain } from './chain/live.ts';
+import { peopleEngine } from './send/peopleEngine.ts';
+import { PeopleSetup } from './send/peopleSetup.ts';
+import { SignerSession } from './send/signerSession.ts';
 
 const env = import.meta.env as Record<string, string | undefined>;
 
@@ -42,11 +45,48 @@ let relay: RelayClient | undefined;
 let out: Promise<OutStore> | undefined;
 let engine: SendEngine | undefined;
 
+/** A real storage service is configured for this build (VITE_LIRO_GATEWAY). */
+export const HAS_REAL_GATEWAY = !!env.VITE_LIRO_GATEWAY;
+let realGateway: GatewayClient | undefined;
+const getRealGateway = (): GatewayClient | null => {
+	if (!env.VITE_LIRO_GATEWAY) return null;
+	realGateway ??= httpGateway(env.VITE_LIRO_GATEWAY, policyFetch());
+	return realGateway;
+};
+let sendingForReal = false;
+/** The send page asks for the real storage service while a people send is fully set up; everything else stays on the demo. */
+export function setSendingForReal(on: boolean) {
+	sendingForReal = on && HAS_REAL_GATEWAY;
+}
+
 export function getGateway(): GatewayClient {
-	gateway ??= USING_MOCK
-		? mockGateway({ config: { partSize: 1024 * 1024 } })
-		: httpGateway(env.VITE_LIRO_GATEWAY as string, policyFetch());
+	if (!gateway) {
+		const base = USING_MOCK
+			? mockGateway({ config: { partSize: 1024 * 1024 } })
+			: httpGateway(env.VITE_LIRO_GATEWAY as string, policyFetch());
+		// one object for the whole page: each call goes to the real service only while a real people send is set up
+		gateway = new Proxy(base, {
+			get(target, key) {
+				const real = sendingForReal ? getRealGateway() : null;
+				const g = (real ?? target) as unknown as Record<string | symbol, unknown>;
+				const v = g[key];
+				return typeof v === 'function' ? (v as (...a: unknown[]) => unknown).bind(g) : v;
+			}
+		});
+	}
 	return gateway;
+}
+
+let people: PeopleSetup | undefined;
+/** The signer connection, the room and the recipients' cards for a send to specific people. */
+export function getPeopleSetup(): PeopleSetup {
+	people ??= new PeopleSetup({
+		session: new SignerSession({ origin: location.origin }),
+		chainId: liveChain()?.profile.chainId ?? 'qorechain-diana',
+		hasRealGateway: HAS_REAL_GATEWAY,
+		views: liveChain()?.views ?? null
+	});
+	return people;
 }
 
 const PIN = `0x${'6d'.repeat(32)}`;
@@ -88,13 +128,32 @@ export function getEngine(): SendEngine {
 		room: { ctx: w.ctx, relayer20: w.relayer20 }
 	});
 	// a link goes through the real envelope code; sending to people needs the local signer and stays a demo
+	// a send to people goes through the signer onto the real chain; it is built at the moment of sending, from what the person set up
+	const toPeople = () => {
+		const setup = getPeopleSetup();
+		const bridge = setup.session.bridge;
+		const g = getRealGateway();
+		if (!setup.ready || !bridge || !setup.room || !g || !setup.views)
+			throw new Error(setup.blockers()[0] ?? 'This send is not set up.');
+		return peopleEngine({
+			bridge,
+			room: setup.room,
+			recipients: setup.cards.map((c) => c.bytes),
+			gateway: g,
+			views: setup.views
+		});
+	};
 	engine = {
-		seal: (req, signal) => (req.mode === 'link' ? real.seal(req, signal) : mock.seal(req, signal)),
-		// the mock's links carry `#k=` only; the real engine's carry `#l=`
+		needsRecord: true,
+		seal: (req, signal, spool) =>
+			req.mode === 'link' ? real.seal(req, signal, spool) : toPeople().seal(req, signal, spool),
+		// the mock's links carry `#k=` only; the real engine's carry `#l=`; a send to people has no fragment
 		record: (sealed, signal, ctx) =>
 			sealed.fragment.startsWith('#l=')
 				? real.record(sealed, signal, ctx)
-				: mock.record(sealed, signal, ctx)
+				: sealed.fragment === ''
+					? toPeople().record(sealed, signal, ctx)
+					: mock.record(sealed, signal, ctx)
 	};
 	return engine;
 }

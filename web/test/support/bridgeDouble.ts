@@ -63,7 +63,13 @@ export function bridgeDouble(o: {
 			const ct = unb64u(b.ct, 1568);
 			const k0 = st.pairKey(CODE, np, nb, seal.mlkemPublicKey, origin);
 			if (!sc.equalCt(st.pageProof(k0, ct, np, nb), unb64u(b.proofP, 32)))
-				return json(403, { ok: false, error: { code: 'BAD_PROOF' } });
+				return json(403, {
+					ok: false,
+					error: {
+						code: 'PAIRING_FAILED',
+						message: 'the pairing proof did not verify (wrong code)'
+					}
+				});
 			key = st.sessionKeyOf(k0, mlkemDecapsulate(seal.mlkemSecretKey, ct), ct, np, nb);
 			const reply = {
 				sessionId: 'sess',

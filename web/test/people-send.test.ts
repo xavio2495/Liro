@@ -24,7 +24,12 @@ const T = BigInt(Math.floor(Date.now() / 1000));
 // A sender, a room that lets the sender upload, one recipient with a card, and a signer that does what the real one does with the
 // envelope's own functions: begin gives key schedules, finish builds and signs, anchor sends the sender's anchor.
 function signerWorld(
-	o: { anchorAnswer?: boolean | 'pending'; landAnchor?: boolean; otherHash?: boolean } = {}
+	o: {
+		anchorAnswer?: boolean | 'pending';
+		landAnchor?: boolean;
+		otherHash?: boolean;
+		noVerifier?: boolean;
+	} = {}
 ) {
 	const chain = new FakeChain({ start: T });
 	const admin = rnd(20);
@@ -67,6 +72,7 @@ function signerWorld(
 	const states = new Map<string, v2.SealState>();
 	const signed = new Map<string, { docId: Uint8Array; epoch: bigint; manifestHash: Uint8Array }>();
 	const calls: string[] = [];
+	const verifier = createHash('sha256').update(rnd(32)).digest('hex');
 	const wire = (s: v2.KeySchedule) => ({
 		encKey: b64u(s.encKey),
 		noncePrefix: b64u(s.noncePrefix)
@@ -153,6 +159,7 @@ function signerWorld(
 					epoch: done.manifest.epoch.toString(),
 					memberRoot: hex(done.manifest.memberRoot),
 					recipients: done.manifest.members.length,
+					...(o.noVerifier ? {} : { memberFetchVerifier: verifier }),
 					...(rb && 'chunks' in rb
 						? { rosterBlob: { chunks: rb.chunks.map((c) => b64u(c)) } }
 						: {}),
@@ -188,7 +195,7 @@ function signerWorld(
 			};
 		}
 	};
-	return { chain, room, card, routes, calls, senderAddr, sender, ctx };
+	return { chain, room, card, routes, calls, senderAddr, sender, ctx, verifier };
 }
 
 async function run(
@@ -199,7 +206,15 @@ async function run(
 	const d = bridgeDouble({ address: w.senderAddr, routes: w.routes });
 	const bridge = new BridgeClient({ base: 'http://127.0.0.1:7777', origin: d.origin, fetch: d.f });
 	await bridge.pair(CODE);
-	const gateway = mockGateway({ config: { partSize: 64 * 1024, maxBlobBytes: 100 * 1024 * 1024 } });
+	const inner = mockGateway({ config: { partSize: 64 * 1024, maxBlobBytes: 100 * 1024 * 1024 } });
+	const inits: Array<Parameters<typeof inner.initUpload>[0]> = [];
+	const gateway = {
+		...inner,
+		initUpload: (req: Parameters<typeof inner.initUpload>[0]) => {
+			inits.push(req);
+			return inner.initUpload(req);
+		}
+	} as typeof inner;
 	const waiting: string[] = [];
 	const engine = peopleEngine({
 		bridge,
@@ -225,7 +240,7 @@ async function run(
 	flow.setMode('people');
 	flow.addPerson('Member');
 	await flow.send();
-	return { w, flow, gateway, waiting, d };
+	return { w, flow, gateway, waiting, d, inits };
 }
 
 describe('sending to people through the signer: seal, upload, register, anchor, confirm', () => {
@@ -246,6 +261,22 @@ describe('sending to people through the signer: seal, upload, register, anchor, 
 		expect(hex(onChain.manifestHash)).toBe(
 			(res.epochs[0] as { manifestHash: string }).manifestHash
 		);
+	});
+
+	it('registers the verifier of the signer for the members, not a hash of anything the page made up', async () => {
+		const { w, inits } = await run();
+		expect(inits.length).toBe(1);
+		for (const b of inits[0]?.blobs ?? []) {
+			expect(b.fetchVerifiers).toEqual([{ kind: 'member', id: 'm', h: w.verifier }]);
+		}
+	});
+
+	it('refuses to go on when the signer gives no member verifier: nothing is uploaded and nothing is anchored', async () => {
+		const { w, flow, inits } = await run({ noVerifier: true });
+		expect(flow.state.phase).toBe('error');
+		expect(flow.state.error?.message).toMatch(/did not give the storage service/);
+		expect(inits.length).toBe(0);
+		expect(w.calls).toEqual(['begin', 'finish']); // no anchor
 	});
 
 	it('a link-less result: no fragment, the people it was sent to open it from their own signer', async () => {

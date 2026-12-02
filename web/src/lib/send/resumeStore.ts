@@ -166,6 +166,7 @@ interface Meta {
 	docId: string;
 	fragment: string;
 	fetchToken: string;
+	fetchVerifier?: string;
 	deleteToken: string;
 	watchToken?: string;
 	record?: Record<string, string | number>;
@@ -293,6 +294,7 @@ export function kvResumeStore(kv: KV, o: ResumeStoreOptions = {}): ResumeStore {
 				docId: sealed.docId,
 				fragment: sealed.fragment,
 				fetchToken: toBase64Url(sealed.fetchToken),
+				...(sealed.fetchVerifier ? { fetchVerifier: sealed.fetchVerifier } : {}),
 				deleteToken: toBase64Url(sealed.deleteToken),
 				watchToken: toBase64Url(sealed.watchToken),
 				...(sealed.record ? { record: sealed.record } : {}),
@@ -328,6 +330,7 @@ export function kvResumeStore(kv: KV, o: ResumeStoreOptions = {}): ResumeStore {
 				sealed: {
 					blobs,
 					fetchToken: fromBase64Url(m.fetchToken),
+					...(m.fetchVerifier ? { fetchVerifier: m.fetchVerifier } : {}),
 					deleteToken: fromBase64Url(m.deleteToken),
 					watchToken: m.watchToken ? fromBase64Url(m.watchToken) : new Uint8Array(32),
 					...(m.record ? { record: m.record } : {}),

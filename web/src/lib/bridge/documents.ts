@@ -165,6 +165,8 @@ export interface SealFinishResult {
 	docId: Uint8Array;
 	epoch: bigint;
 	rosterBlob?: { chunks: Uint8Array[] } | { plain: Uint8Array };
+	/** SHA-256 of the member fetch token (64 hex), derived by the signer from the document key; the gateway registers it. */
+	memberFetchVerifier?: string;
 	/** What re-wrapping the document later needs: keep them. */
 	secrets: { roomTagKeys: Record<string, Uint8Array>; linkFetchTokens: Uint8Array[] };
 }
@@ -190,6 +192,7 @@ export async function sealFinish(
 		docId: string;
 		epoch: string;
 		recipients: number;
+		memberFetchVerifier?: unknown;
 		rosterBlob?: { chunks: string[] } | { plain: string };
 		sealed: string;
 	}>(
@@ -260,6 +263,9 @@ export async function sealFinish(
 		linkFetchTokens?: string[];
 	};
 	const rb = r.result.rosterBlob;
+	const mv = r.result.memberFetchVerifier;
+	if (mv !== undefined && (typeof mv !== 'string' || !/^[0-9a-f]{64}$/.test(mv)))
+		throw bad('the signer sent a member fetch verifier that is not 64 hex characters');
 	return {
 		envelope,
 		manifestBytes,
@@ -267,6 +273,7 @@ export async function sealFinish(
 		manifestHash,
 		docId,
 		epoch: manifest.epoch,
+		...(mv ? { memberFetchVerifier: mv as string } : {}),
 		...(rb
 			? {
 					rosterBlob:
