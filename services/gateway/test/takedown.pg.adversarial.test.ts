@@ -38,7 +38,7 @@ const signed = (body: unknown, o: { ts?: number; secret?: string } = {}, now = 1
 };
 let tick = 0;
 const post = async (
-  a: ReturnType<typeof mk>["admin"],
+  a: Awaited<ReturnType<typeof mk>>["admin"],
   body: unknown,
   o: Parameters<typeof signed>[1] = {},
 ) => {
