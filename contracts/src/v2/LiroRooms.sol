@@ -367,7 +367,12 @@ contract LiroRooms is ILiroRooms {
         return keccak256(abi.encodePacked(uint8(0), "liro/v2/leaf", uint8(1), commit, expiresAt, account));
     }
 
-    /// @notice Anchor the Merkle root of a batch of signed access receipts.
+    /// @notice Anchor the Merkle root of a batch of signed access receipts (GRANTOR, UPLOADER or RELAYER).
+    /// @dev The private way to prove access in a room with a hidden roster. Only the room (indexed), the root, the
+    ///      number of receipts and the time window are published: no member address, no leaf, no document id. The
+    ///      transaction sender is public, but it is the grantor, uploader or relayer that sends the batch, never a
+    ///      member. The count and the window do reveal how many receipts a period had. Unlike `attestAccess`, nothing
+    ///      here ties an event to a member.
     function anchorReceipts(bytes32 roomId, bytes32 root, uint32 count, uint64 fromTs, uint64 toTs) external {
         uint256 w = _live(roomId);
         if (_role(roomId, msg.sender) & (GRANTOR | UPLOADER | RELAYER) == 0) revert NotAuthorized();
