@@ -10,9 +10,22 @@ export interface Sender {
 export interface Notice {
   id: number;
   email: string;
-  kind: "download" | "expiring";
+  kind: "download" | "expiring" | "withdrawn" | "restored";
   blobId: string;
   at: number;
+  /** For withdrawn and restored: the kind of report. */
+  detail: string | null;
+}
+
+export interface AuditRow {
+  seq: number;
+  at: number;
+  action: "withdraw" | "restore";
+  docId: string;
+  kind: string;
+  operator: string;
+  prev: string;
+  hash: string;
 }
 
 const MIGRATIONS = [
@@ -36,6 +49,17 @@ const MIGRATIONS = [
     addr TEXT PRIMARY KEY, card TEXT NOT NULL, device_list TEXT, rotation_certs TEXT NOT NULL,
     seq INTEGER NOT NULL, updated_at INTEGER NOT NULL, expires_at INTEGER NOT NULL);
   CREATE INDEX directory_expiry ON directory(expires_at);
+  `,
+  // abuse reports (counts only), documents the operator took down, and the tamper-evident audit log of those actions
+  `
+  ALTER TABLE notices ADD COLUMN detail TEXT;
+  CREATE TABLE abuse_reports(doc_id TEXT NOT NULL, kind TEXT NOT NULL, day INTEGER NOT NULL, n INTEGER NOT NULL, PRIMARY KEY(doc_id, kind, day));
+  CREATE TABLE blocked_docs(doc_id TEXT PRIMARY KEY, kind TEXT NOT NULL, at INTEGER NOT NULL);
+  CREATE TABLE audit(
+    seq INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, action TEXT NOT NULL, doc_id TEXT NOT NULL,
+    kind TEXT NOT NULL, operator TEXT NOT NULL, prev TEXT NOT NULL, hash TEXT NOT NULL);
+  CREATE TRIGGER audit_no_update BEFORE UPDATE ON audit BEGIN SELECT RAISE(ABORT, 'the audit log is append-only'); END;
+  CREATE TRIGGER audit_no_delete BEFORE DELETE ON audit BEGIN SELECT RAISE(ABORT, 'the audit log is append-only'); END;
   `,
 ];
 
@@ -152,16 +176,22 @@ export class RelayStore {
       .run(gatewayId, seq, now);
     return Number(r.changes) > 0;
   }
-  addNotice(email: string, kind: Notice["kind"], blobId: string, at: number): void {
+  addNotice(
+    email: string,
+    kind: Notice["kind"],
+    blobId: string,
+    at: number,
+    detail?: string,
+  ): void {
     this.db
-      .prepare("INSERT INTO notices(email, kind, blob_id, at) VALUES(?,?,?,?)")
-      .run(email, kind, blobId, at);
+      .prepare("INSERT INTO notices(email, kind, blob_id, at, detail) VALUES(?,?,?,?,?)")
+      .run(email, kind, blobId, at, detail ?? null);
   }
   pendingNotices(limit: number): Notice[] {
     return (
       this.db
         .prepare(
-          "SELECT id, email, kind, blob_id, at FROM notices WHERE sent_at IS NULL ORDER BY id LIMIT ?",
+          "SELECT id, email, kind, blob_id, at, detail FROM notices WHERE sent_at IS NULL ORDER BY id LIMIT ?",
         )
         .all(limit) as Row[]
     ).map((r) => ({
@@ -170,12 +200,69 @@ export class RelayStore {
       kind: r.kind as Notice["kind"],
       blobId: r.blob_id as string,
       at: r.at as number,
+      detail: (r.detail as string | null) ?? null,
     }));
   }
   markSent(ids: number[], now: number): void {
     const st = this.db.prepare("UPDATE notices SET sent_at = ? WHERE id = ?");
     for (const id of ids) st.run(now, id);
   }
+  // ---- abuse reports, takedowns, audit ----
+  /** Counts a report (never who sent it): per document, kind and UTC day. */
+  reportAbuse(docId: string, kind: string, day: number): void {
+    this.db
+      .prepare(
+        "INSERT INTO abuse_reports(doc_id, kind, day, n) VALUES(?,?,?,1) ON CONFLICT(doc_id, kind, day) DO UPDATE SET n = n + 1",
+      )
+      .run(docId, kind, day);
+  }
+  /** The documents with the most reports in the last days: where the operator looks first. */
+  topReported(sinceDay: number, limit: number): { docId: string; kind: string; n: number }[] {
+    return (
+      this.db
+        .prepare(
+          "SELECT doc_id, kind, SUM(n) AS n FROM abuse_reports WHERE day >= ? GROUP BY doc_id, kind ORDER BY n DESC LIMIT ?",
+        )
+        .all(sinceDay, limit) as Row[]
+    ).map((r) => ({ docId: r.doc_id as string, kind: r.kind as string, n: r.n as number }));
+  }
+  blockDoc(docId: string, kind: string, at: number): void {
+    this.db
+      .prepare("INSERT OR REPLACE INTO blocked_docs(doc_id, kind, at) VALUES(?,?,?)")
+      .run(docId, kind, at);
+  }
+  unblockDoc(docId: string): void {
+    this.db.prepare("DELETE FROM blocked_docs WHERE doc_id = ?").run(docId);
+  }
+  blockedKind(docId: string): string | undefined {
+    const r = this.db.prepare("SELECT kind FROM blocked_docs WHERE doc_id = ?").get(docId) as
+      | Row
+      | undefined;
+    return r?.kind as string | undefined;
+  }
+  isBlocked(docId: string): boolean {
+    return (
+      this.db.prepare("SELECT 1 AS x FROM blocked_docs WHERE doc_id = ?").get(docId) !== undefined
+    );
+  }
+  auditAppend(r: Omit<AuditRow, "seq">): AuditRow {
+    const res = this.db
+      .prepare(
+        "INSERT INTO audit(at, action, doc_id, kind, operator, prev, hash) VALUES(?,?,?,?,?,?,?)",
+      )
+      .run(r.at, r.action, r.docId, r.kind, r.operator, r.prev, r.hash);
+    return { ...r, seq: Number(res.lastInsertRowid) };
+  }
+  auditLast(): AuditRow | undefined {
+    const r = this.db.prepare("SELECT * FROM audit ORDER BY seq DESC LIMIT 1").get() as
+      | Row
+      | undefined;
+    return r && toAudit(r);
+  }
+  auditAll(): AuditRow[] {
+    return (this.db.prepare("SELECT * FROM audit ORDER BY seq").all() as Row[]).map(toAudit);
+  }
+
   lastMail(email: string, kind: string): number {
     const r = this.db
       .prepare("SELECT at FROM last_mail WHERE email = ? AND kind = ?")
@@ -250,3 +337,14 @@ export class RelayStore {
     this.db.close();
   }
 }
+
+const toAudit = (r: Row): AuditRow => ({
+  seq: r.seq as number,
+  at: r.at as number,
+  action: r.action as AuditRow["action"],
+  docId: r.doc_id as string,
+  kind: r.kind as string,
+  operator: r.operator as string,
+  prev: r.prev as string,
+  hash: r.hash as string,
+});

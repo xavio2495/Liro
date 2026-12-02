@@ -91,6 +91,8 @@ export interface GatewayEvent {
   at: number;
   /** The blob's watch verifier, or null when it has none. */
   watch: string | null;
+  /** For withdrawn and restored: the kind of report. */
+  detail?: string;
 }
 
 export function parseEvents(b: unknown): { gatewayId: string; events: GatewayEvent[] } {
@@ -100,7 +102,7 @@ export function parseEvents(b: unknown): { gatewayId: string; events: GatewayEve
   if (!Array.isArray(o.events) || o.events.length > 500)
     return bad("events must be a list of at most 500");
   const events = o.events.map((e) => {
-    const r = rec(e, "event", ["seq", "kind", "blobId", "at", "watch"]);
+    const r = rec(e, "event", ["seq", "kind", "blobId", "at", "watch", "detail"]);
     if (!Number.isSafeInteger(r.seq) || (r.seq as number) < 1) return bad("event.seq is invalid");
     if (typeof r.kind !== "string" || r.kind.length > 16) return bad("event.kind is invalid");
     if (typeof r.blobId !== "string" || !/^[a-z2-7]{26}$/.test(r.blobId))
@@ -108,12 +110,18 @@ export function parseEvents(b: unknown): { gatewayId: string; events: GatewayEve
     if (!Number.isSafeInteger(r.at)) return bad("event.at is invalid");
     if (r.watch !== null && (typeof r.watch !== "string" || !/^[0-9a-f]{64}$/.test(r.watch)))
       return bad("event.watch is invalid");
+    if (
+      r.detail !== undefined &&
+      (typeof r.detail !== "string" || !REPORT_KINDS.includes(r.detail))
+    )
+      return bad("event.detail is invalid");
     return {
       seq: r.seq as number,
       kind: r.kind,
       blobId: r.blobId,
       at: r.at as number,
       watch: r.watch as string | null,
+      ...(r.detail !== undefined ? { detail: r.detail as string } : {}),
     };
   });
   return { gatewayId: o.gatewayId, events };
@@ -152,4 +160,16 @@ export function parseAlert(b: unknown): AlertIn {
     out[k] = v;
   }
   return out;
+}
+
+export const REPORT_KINDS = ["illegal", "spam", "phishing", "other"];
+
+/** An abuse report is only a document id and a kind: no free text (it would be a phishing vector and a privacy risk). */
+export function parseAbuse(b: unknown): { docId: string; kind: string } {
+  const o = rec(b, "report", ["docId", "kind"]);
+  if (typeof o.docId !== "string" || !/^[0-9a-f]{64}$/.test(o.docId))
+    return bad("docId must be 64 lowercase hex characters");
+  if (typeof o.kind !== "string" || !REPORT_KINDS.includes(o.kind))
+    return bad(`kind must be one of ${REPORT_KINDS.join(", ")}`);
+  return { docId: o.docId, kind: o.kind };
 }

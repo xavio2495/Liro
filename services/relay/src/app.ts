@@ -16,6 +16,7 @@ import type { RelayConfig } from "./config.js";
 import type { Directory } from "./directory.js";
 import type { RelayService } from "./service.js";
 import {
+  parseAbuse,
   parseAlert,
   parseConfirm,
   parseEvents,
@@ -143,6 +144,13 @@ export function createRelayApp(d: RelayAppDeps): Hono {
       return c.json(await dir.put(c.req.param("addr"), body, clientOf(c)));
     });
   }
+
+  // Anyone may report a document: only its id and a kind are taken, and it only counts.
+  app.post("/v1/abuse", async (c) => {
+    const { docId, kind } = parseAbuse(await readJsonBody(c.req.raw, 1024));
+    service.abuse(docId, kind, clientOf(c));
+    return c.json({ received: true }, 202);
+  });
 
   // From the gateway only: signed with the shared secret over "<timestamp>.<raw body>". The body is cut off while it is read.
   app.post("/v1/internal/events", async (c) => {

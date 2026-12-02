@@ -9,6 +9,13 @@ const log = (event: string, fields: Record<string, string | number> = {}): void 
   process.stdout.write(`${JSON.stringify({ t: new Date().toISOString(), event, ...fields })}\n`);
 };
 
+// The operator's commands: `liro-relay takedown|restore|reports|audit-verify|transparency ...` (no server is started)
+const COMMANDS = ["takedown", "restore", "reports", "audit-verify", "transparency"];
+if (COMMANDS.includes(process.argv[2] ?? "")) {
+  const { runCommand } = await import("./commands.js");
+  process.exit(await runCommand(process.argv.slice(2), process.env));
+}
+
 let config: ReturnType<typeof parseRelayConfig>;
 try {
   config = parseRelayConfig(process.env);

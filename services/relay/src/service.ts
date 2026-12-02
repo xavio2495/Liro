@@ -11,7 +11,16 @@ import {
   Windows,
 } from "@liro/service-kit";
 import type { RelayConfig } from "./config.js";
-import { alertMail, codeMail, downloadMail, expiringMail, type Mailer, shareMail } from "./mail.js";
+import {
+  alertMail,
+  codeMail,
+  downloadMail,
+  expiringMail,
+  type Mailer,
+  restoredMail,
+  shareMail,
+  withdrawnMail,
+} from "./mail.js";
 import type { RelayStore } from "./store.js";
 import type { GatewayEvent, NotifyRequest } from "./validate.js";
 
@@ -192,6 +201,9 @@ export class RelayService {
     const { email: sender } = this.senderOf(token);
     const c = this.d.config.limits;
     const docId = this.docIdOf(req.linkUrl);
+    // a document the operator took down is not mailed out again
+    if (this.d.store.isBlocked(docId))
+      throw new ApiError("BAD_REQUEST", "this link cannot be sent");
     if (this.d.config.requireAnchoredLinks) {
       if (!this.d.lookup) throw new ApiError("UNAVAILABLE", "cannot check the document right now");
       if (!(await this.d.lookup.isAnchored(docId))) {
@@ -250,6 +262,30 @@ export class RelayService {
       req.events.includes("expiring"),
       this.d.clock.now(),
     );
+  }
+
+  /**
+   * An abuse report: a document id and a kind, nothing else, from anyone. It only counts: nothing is taken down by a number (that is
+   * the operator's decision), and the answer is the same for a document that exists and one that does not, so a report is no way
+   * to find out which documents exist.
+   */
+  abuse(docId: string, kind: string, client: ClientId): void {
+    const now = this.d.clock.now();
+    for (const [key, max, win] of [
+      [`ab:${client.key}`, 5, HOUR],
+      [`abg:${client.aggregate}`, 40, HOUR],
+      ["ab:all", 2000, DAY],
+    ] as const) {
+      const wait = this.limit(key, 1, win, max);
+      if (wait > 0) throw new ApiError("RATE_LIMITED", "too many reports, try again later", wait);
+    }
+    for (const [key, win] of [
+      [`ab:${client.key}`, HOUR],
+      [`abg:${client.aggregate}`, HOUR],
+      ["ab:all", DAY],
+    ] as const)
+      this.take(key, 1, win);
+    this.d.store.reportAbuse(docId, kind, Math.floor(now / DAY));
   }
 
   private readonly seenAlerts = new Map<string, number>();
@@ -340,10 +376,19 @@ export class RelayService {
     const { gatewayId, events } = parse(json);
     for (const e of events) {
       if (!this.d.store.markSeen(gatewayId, e.seq, now)) continue; // delivered before by this gateway
-      if (e.kind !== "download" && e.kind !== "expiring") continue;
+      if (
+        e.kind !== "download" &&
+        e.kind !== "expiring" &&
+        e.kind !== "withdrawn" &&
+        e.kind !== "restored"
+      )
+        continue;
       if (e.watch === null) continue; // a blob nobody can watch
       for (const w of this.d.store.watchersOf(e.blobId, e.watch)) {
-        if ((e.kind === "download" && w.download) || (e.kind === "expiring" && w.expiring)) {
+        if (e.kind === "withdrawn" || e.kind === "restored") {
+          // the sender is always told when the operator takes a document down or puts it back (with the kind of report only)
+          this.d.store.addNotice(w.email, e.kind, e.blobId, e.at, e.detail ?? "other");
+        } else if ((e.kind === "download" && w.download) || (e.kind === "expiring" && w.expiring)) {
           this.d.store.addNotice(w.email, e.kind, e.blobId, e.at);
         }
       }
@@ -358,8 +403,24 @@ export class RelayService {
     const notices = this.d.store.pendingNotices(500);
     const byEmail = new Map<string, number[]>();
     let sent = 0;
+    const told = new Set<string>();
     for (const n of notices) {
-      if (n.kind === "expiring") {
+      if (n.kind === "withdrawn" || n.kind === "restored") {
+        // one mail per sender and kind of report, however many of the document's files were switched
+        const key = `${n.email}|${n.kind}|${n.detail}`;
+        try {
+          if (!told.has(key)) {
+            await this.d.mailer.send(
+              (n.kind === "withdrawn" ? withdrawnMail : restoredMail)(n.email, n.detail ?? "other"),
+            );
+            told.add(key);
+            sent++;
+          }
+          this.d.store.markSent([n.id], now);
+        } catch {
+          this.d.log?.("mail_failed");
+        }
+      } else if (n.kind === "expiring") {
         try {
           await this.d.mailer.send(expiringMail(n.email));
           this.d.store.markSent([n.id], now);

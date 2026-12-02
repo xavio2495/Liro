@@ -29,6 +29,8 @@ export interface RelayConfig {
   gatewayWebhookSecret: string | null;
   /** Operator alerts from the indexer and the sponsor: signed posts that are mailed to `to`. Null: the endpoint is not served. */
   alerts: { secret: string; to: string[]; perHour: number } | null;
+  /** The gateway's private takedown endpoint and the operator secret that signs requests to it (used by the operator's commands only). */
+  gatewayAdmin: { url: string; secret: string } | null;
   /** Gateway base URL, used to ask whether a docId is anchored. */
   gatewayUrl: string | null;
   requireAnchoredLinks: boolean;
@@ -100,6 +102,28 @@ export function parseRelayConfig(env: Env): RelayConfig {
         throw new ConfigError("ALERT_MAIL_TO has an address that is not valid");
     alerts = { secret: alertSecret, to, perHour: int(env, "ALERT_MAILS_PER_HOUR", 60, 1, 10_000) };
   }
+  const adminUrl = read(env, "GATEWAY_ADMIN_URL");
+  const adminSecret = read(env, "GATEWAY_ADMIN_SECRET");
+  let gatewayAdmin: RelayConfig["gatewayAdmin"] = null;
+  if (adminUrl || adminSecret) {
+    if (!adminUrl || !adminSecret)
+      throw new ConfigError("GATEWAY_ADMIN_URL and GATEWAY_ADMIN_SECRET go together");
+    if (adminSecret.length < 32)
+      throw new ConfigError("GATEWAY_ADMIN_SECRET must be at least 32 characters");
+    let u: URL;
+    try {
+      u = new URL(adminUrl);
+    } catch {
+      throw new ConfigError("GATEWAY_ADMIN_URL is not a URL");
+    }
+    const local =
+      u.hostname === "localhost" || u.hostname === "127.0.0.1" || u.hostname === "[::1]";
+    if (u.protocol !== "https:" && !(u.protocol === "http:" && (local || !prod)))
+      throw new ConfigError("GATEWAY_ADMIN_URL must be https (http only for localhost)");
+    if (u.username || u.password)
+      throw new ConfigError("GATEWAY_ADMIN_URL must not carry credentials");
+    gatewayAdmin = { url: adminUrl.replace(/\/+$/, ""), secret: adminSecret };
+  }
   const gatewayUrl = read(env, "GATEWAY_URL");
   if (gatewayUrl) origin(gatewayUrl, "GATEWAY_URL");
   const requireAnchoredLinks = bool(env, "REQUIRE_ANCHORED_LINKS", prod);
@@ -152,6 +176,7 @@ export function parseRelayConfig(env: Env): RelayConfig {
     mail: { transport: "file", dir: read(env, "MAIL_FILE_DIR") ?? `${dataDir}/outbox`, from },
     gatewayWebhookSecret: webhook,
     alerts,
+    gatewayAdmin,
     gatewayUrl: gatewayUrl ? origin(gatewayUrl, "GATEWAY_URL") : null,
     requireAnchoredLinks,
     directory: {

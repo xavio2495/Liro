@@ -97,3 +97,25 @@ export const alertMail = (
   subject: `[Liro ${a.severity}] ${a.kind}`,
   text: `${a.message}\n${a.roomId ? `\nRoom: ${a.roomId}` : ""}${a.block !== undefined ? `\nBlock: ${a.block}` : ""}${a.seq !== undefined ? `\nEvent number in the room: ${a.seq}` : ""}\n\nThis alert comes from a Liro service. It holds public chain data only.\n`,
 });
+
+const WHY: Record<string, string> = {
+  illegal: "it was reported as illegal",
+  spam: "it was reported as spam",
+  phishing: "it was reported as phishing",
+  other: "it was reported",
+};
+const ANCHOR =
+  "The record of the document on QoreChain cannot be removed: it stays a fingerprint, and the content stays unreadable to anyone who does not hold the key.";
+
+/** To the sender whose document the operator took down: the kind of report only, never who reported. */
+export const withdrawnMail = (to: string, kind: string): Mail => ({
+  to,
+  subject: "A file you shared was taken offline",
+  text: `A file you shared with Liro was taken offline by the service operator: ${WHY[kind] ?? WHY.other}.\nThe operator cannot read your files; the link was switched off, and nothing was deleted yet.\n${ANCHOR}\nIf you think this is a mistake, contact the operator of this service.\n`,
+});
+
+export const restoredMail = (to: string, kind: string): Mail => ({
+  to,
+  subject: "A file you shared is available again",
+  text: `A file you shared with Liro, which was taken offline (${WHY[kind] ?? WHY.other}), is available again.\n`,
+});
