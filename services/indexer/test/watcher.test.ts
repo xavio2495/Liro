@@ -365,3 +365,42 @@ describe("the key-status stream's own alerts", () => {
     expect(r.sent).toEqual([]);
   });
 });
+
+describe("endpoints that disagree", () => {
+  it("are told apart from a plain failure, as critical, and clear when it works again", async () => {
+    const store = new IndexerStore(":memory:");
+    const sent: Alert[] = [];
+    const clock = new ManualClock(1_800_000_000);
+    const w = new Watcher({
+      store,
+      sink: { send: async (a) => void sent.push(a) },
+      rooms: "all",
+      clock,
+    });
+    const st = (lastError: string | null) => ({
+      cursor: 1,
+      latest: 1,
+      lagBlocks: 0,
+      suspectRooms: [] as string[],
+      lastError,
+      verifyErrors: 0,
+      getLogsErrors: 0,
+    });
+    await w.checkHealth(st("chain: endpoints disagree about logHeadOf at block 99"));
+    expect(sent.map((a) => a.kind).sort()).toEqual(["endpoints_disagree", "indexer_stopped"]);
+    expect(sent.find((a) => a.kind === "endpoints_disagree")?.severity).toBe("critical");
+    await w.checkHealth(st(null));
+    await w.checkHealth(st("chain: endpoints disagree about logHeadOf at block 100"));
+    expect(sent.filter((a) => a.kind === "endpoints_disagree")).toHaveLength(2);
+    // a plain failure does not say "disagree"
+    const plain = new Watcher({
+      store: new IndexerStore(":memory:"),
+      sink: { send: async (a) => void sent.push(a) },
+      rooms: "all",
+      clock,
+    });
+    sent.length = 0;
+    await plain.checkHealth(st("HTTP request failed"));
+    expect(sent.map((a) => a.kind)).toEqual(["indexer_stopped"]);
+  });
+});

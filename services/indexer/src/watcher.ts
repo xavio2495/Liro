@@ -297,6 +297,18 @@ export class Watcher {
         },
       ],
     ];
+    // endpoints that give different answers for the same block: one of them is wrong or lying (the chain reader refuses to
+    // pick); told apart from a plain failure so the operator knows which node to look at
+    rules.push([
+      "disagree",
+      /disagree/i.test(s.lastError ?? ""),
+      {
+        kind: "endpoints_disagree",
+        severity: "critical",
+        message:
+          "The RPC endpoints give different answers for the same block: one of them is wrong or lying.",
+      },
+    ]);
     for (const [key, bad, alert] of rules) {
       if (bad) {
         if (await this.operational(key, alert)) sent++;

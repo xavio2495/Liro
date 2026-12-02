@@ -74,6 +74,8 @@ export interface IngestStatus {
   lastError: string | null;
   verifyErrors: number;
   getLogsErrors: number;
+  /** How long the last successful `getLogs` call took (milliseconds); 0 before the first. */
+  getLogsLatencyMs?: number;
 }
 
 const DOC_TOPIC_EVENTS = [
@@ -95,6 +97,7 @@ export class Ingestor {
   private lastError: string | null = null;
   private verifyErrors = 0;
   private getLogsErrors = 0;
+  private getLogsLatencyMs = 0;
   private readonly docTopics: Set<string>;
 
   constructor(private readonly o: IngestOptions) {
@@ -127,13 +130,17 @@ export class Ingestor {
       lastError: this.lastError,
       verifyErrors: this.verifyErrors,
       getLogsErrors: this.getLogsErrors,
+      getLogsLatencyMs: this.getLogsLatencyMs,
     };
   }
 
   /** `getLogs` with the answer to "too large": halve the range and try both halves. */
   private async fetchRange(from: number, to: number): Promise<ChainLog[]> {
     try {
-      return await this.o.source.getLogs(from, to);
+      const t0 = Date.now();
+      const logs = await this.o.source.getLogs(from, to);
+      this.getLogsLatencyMs = Date.now() - t0;
+      return logs;
     } catch (e) {
       this.getLogsErrors++;
       if (from >= to) throw e;

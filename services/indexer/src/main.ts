@@ -78,6 +78,11 @@ async function start(): Promise<void> {
   );
   metrics.describe("indexer_getlogs_errors_total", "gauge", "getLogs calls the node refused");
   metrics.describe(
+    "indexer_getlogs_latency_ms",
+    "gauge",
+    "Milliseconds the last getLogs call took",
+  );
+  metrics.describe(
     "indexer_suspect_rooms",
     "gauge",
     "Rooms whose folded log head differs from the contract's",
@@ -189,6 +194,7 @@ async function start(): Promise<void> {
         await watcher.checkKeyStatus(keyStatus.status()).catch(() => log("watch_error"));
       metrics.set("indexer_head_lag_blocks", s.lagBlocks);
       metrics.set("indexer_getlogs_errors_total", s.getLogsErrors);
+      metrics.set("indexer_getlogs_latency_ms", s.getLogsLatencyMs ?? 0);
       metrics.set("indexer_suspect_rooms", s.suspectRooms.length);
       metrics.set("indexer_verify_errors_total", s.verifyErrors);
       metrics.set("indexer_stopped", s.lastError ? 1 : 0);
