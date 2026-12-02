@@ -32,6 +32,8 @@ options (a --config file can hold the same settings as KEY=value lines; a flag b
   --web-image REF         also serve the static web app from this image (by digest)                               WEB_IMAGE
   --operator EMAIL        who may call the takedown door (default: the gcloud account in use)                     OPERATOR_EMAIL
   --prefix NAME           resource name prefix, so more than one deployment fits in a project. Default liro       PREFIX
+  --commit SHA            build exactly this commit (default: HEAD, fixed once when `up` starts)
+  --source-hash HASH      refuse to start unless the built paths at the commit hash to this (what `gate-hash` printed)
   --dry-run               print every gcloud call instead of making it
   --yes                   do not ask to type the project id (up only; down always asks unless --confirm ID is given)
   --confirm ID            the project id again, for scripts
@@ -46,7 +48,7 @@ EOF
 }
 
 # ---- settings -------------------------------------------------------------------------------------------------------------
-PROJECT="" REGION="" DATABASE="" INDEXER="" EXPORTS="" WEB_IMAGE="" OPERATOR_EMAIL="" PREFIX="" CONFIG="" DRY_RUN=0 YES=0 CONFIRM=""
+PROJECT="" REGION="" DATABASE="" INDEXER="" EXPORTS="" WEB_IMAGE="" OPERATOR_EMAIL="" PREFIX="" CONFIG="" DRY_RUN=0 YES=0 CONFIRM="" PIN_COMMIT="" PIN_HASH=""
 CHAIN_RPC_URLS="" CHAIN_ID="" ROOMS_ADDRESS="" ROOMS_CODE_HASHES="" START_BLOCK="" KEYSTATUS_ADDRESS="" KEYSTATUS_CODE_HASHES=""
 KEYSTATUS_START_BLOCK="" QORE_REST="" NETWORK_ID="" MAX_TOTAL_GB="" TRUSTED_OVERRIDE=""
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -89,6 +91,8 @@ while [[ $# -gt 0 ]]; do
     --dry-run) DRY_RUN=1; shift ;;
     --yes) YES=1; shift ;;
     --confirm) CONFIRM="${2:?--confirm needs the project id}"; shift 2 ;;
+    --commit) PIN_COMMIT="${2:?--commit needs a commit}"; shift 2 ;;
+    --source-hash) PIN_HASH="${2:?--source-hash needs the hash that gate-hash printed}"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) echo "unknown option $1 (see --help)" >&2; exit 2 ;;
   esac
@@ -416,6 +420,24 @@ do_secrets() {
   return 0
 }
 
+# The commit that gets built is fixed ONCE, when `up` starts (before anything is created), so a commit made while the long
+# run is going cannot change what is built. If a source hash is given (the gate's), the commit must hash to it, or nothing runs.
+pin_source() {
+  local c; c="$(git -C "$ROOT" rev-parse --verify "${PIN_COMMIT:-HEAD}^{commit}" 2>/dev/null)" || { say "refused: no such commit ${PIN_COMMIT:-HEAD}; the build needs a pinned commit"; exit 1; }
+  PIN_COMMIT="$c"
+  local h; h="$(source_hash "$PIN_COMMIT")"
+  if [[ -n "$PIN_HASH" && "$PIN_HASH" != "$h" ]]; then
+    say "refused: the source at $PIN_COMMIT hashes to $h, not to the $PIN_HASH that was cleared"; exit 1
+  fi
+  PIN_HASH="$h"
+  local dirty; dirty="$(built_paths_dirty)"
+  if [[ -n "$dirty" ]]; then
+    say "refused: files that go into the image are changed or untracked (commit or remove them, then run again):"
+    printf '%s\n' "$dirty" | head -20 | sed 's/^/    /' >&2
+    exit 1
+  fi
+  say "source pinned: commit $PIN_COMMIT, source hash $PIN_HASH"
+}
 image_file() { echo "$STATE/image"; }
 do_build() {
   say "[build] one image, built by Cloud Build (no local docker)"
@@ -423,16 +445,12 @@ do_build() {
   # What is built is exactly what the commit holds: the source is cut out of git (git archive), never taken from the working
   # tree, so an untracked or edited file cannot ride along. A changed or untracked file in a built path is refused: what is
   # reviewed on disk must be what is deployed.
-  local commit; commit="$(git -C "$ROOT" rev-parse --verify HEAD 2>/dev/null)" || { say "  refused: this is not a git checkout with a commit; the build needs a pinned commit"; exit 1; }
-  local dirty; dirty="$(built_paths_dirty)"
-  if [[ -n "$dirty" ]]; then
-    say "  refused: files that go into the image are changed or untracked (commit or remove them, then run again):"
-    printf '%s\n' "$dirty" | head -20 | sed 's/^/    /' >&2
-    exit 1
-  fi
+  [[ -n "$PIN_COMMIT" && -n "$PIN_HASH" ]] || pin_source
+  local commit="$PIN_COMMIT" srchash="$PIN_HASH"
+  # the pin was checked when `up` started (changed or untracked files were refused then); the archive never reads the working tree
+  [[ "$(source_hash "$commit")" == "$srchash" ]] || { say "  refused: the source at $commit no longer hashes to $srchash"; exit 1; }
   local tag; tag="git-${commit:0:12}"
   local ref="$REGION-docker.pkg.dev/$PROJECT/$REPO/liro:$tag"
-  local srchash; srchash="$(source_hash "$commit")"
   say "  commit $commit (image tag $tag)"
   say "  source hash $srchash (git ls-tree -r of the built paths)"
   local src; src="$(mktemp -d "${TMPDIR:-/tmp}/liro-build-src.XXXXXX")"
@@ -688,6 +706,7 @@ confirm() { # up|down
 
 up() {
   prereqs
+  pin_source
   plan
   say ""
   say "up creates the resources above in project $PROJECT and costs money."
