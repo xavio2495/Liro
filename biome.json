@@ -9,11 +9,16 @@
       "!contracts/out",
       "!contracts/out-v2",
       "!contracts/cache",
+      "!contracts/cache-v2",
       "!packages/abi/src/generated.ts",
       "!packages/abi/test/fixtures",
+      "!packages/envelope/test/vectors",
+      "!contracts/snapshots-v2",
       "!packages/lightproof/test/fixtures/rooms-layout.json",
       "!claude-docs",
-      "!web"
+      "!**/*.md",
+      "!web",
+      "!web-vault"
     ]
   },
   "formatter": { "indentStyle": "space", "indentWidth": 2, "lineWidth": 100 },

@@ -9,8 +9,8 @@ import { bodyCtx, docIdEpoch0 } from "../src/v2/ids.js";
 import { chunkCount, isPaddedSize, isThumbSize, padme, sizePadded } from "../src/v2/padding.js";
 import {
   bodySchedule,
-  memberFetchToken,
   fileIndexSchedule,
+  memberFetchToken,
   rosterKeyCommit,
   rosterSchedule,
   thumbnailSchedule,
