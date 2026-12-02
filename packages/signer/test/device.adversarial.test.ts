@@ -193,13 +193,15 @@ describe("device lists", () => {
     expect(code(() => signDeviceListFor(id, req([mine]), NOW))).toBeUndefined();
   });
 
-  // KNOWN GAP (reported to dev-1): a list holds only card hashes, so only this module can see that two listed cards are
-  // for the same device. An old card (say one that could sign manifests) listed beside its replacement stays valid.
-  it.fails("a device has one card on the list: an older card of the same device is refused or dropped", async () => {
+  it("a device has one card on the list: an older card of the same device is refused or dropped", async () => {
     const id = await account();
     const old = certifyDevice(id, signer(7), 1n, NOW).bytes;
     const replacement = certifyDevice(id, chat(7), 2n, NOW).bytes;
-    const r = signDeviceListFor(id, { cards: [old, replacement], seq: 1n, lastSeq: 0n }, NOW);
-    expect(r.list.cards).toHaveLength(1);
+    // refused, not silently thinned: choosing which card to keep could drop the wrong one
+    expect(() =>
+      signDeviceListFor(id, { cards: [old, replacement], seq: 1n, lastSeq: 0n }, NOW),
+    ).toThrow(/two cards/);
+    const ok = signDeviceListFor(id, { cards: [replacement], seq: 1n, lastSeq: 0n }, NOW);
+    expect(ok.list.cards).toHaveLength(1);
   });
 });

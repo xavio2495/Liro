@@ -61,7 +61,7 @@ export function parseCouncilArgs(o: {
   if (
     owners.length === 0 ||
     owners.length > 16 ||
-    owners.some((a) => !isAddress(a, { strict: false }))
+    owners.some((a) => !isAddress(a, { strict: true }))
   ) {
     throw new SignerError("INVALID_ARGUMENT", "--owners must be 1 to 16 distinct 0x addresses");
   }
@@ -359,7 +359,15 @@ export async function deployV2(o: DeployV2Options, d: DeployV2Deps = {}) {
     windowOk: window.ok,
     windowProblems: window.problems,
     window: window.window,
-    ...(envName ? { alreadyDeployed, singletonEnv: envName } : {}),
+    ...(envName
+      ? {
+          alreadyDeployed,
+          singletonEnv: envName,
+          singletonGuard: existing
+            ? "active"
+            : `NOT ACTIVE: ${envName} is not set, so a second ${build.descriptor.name} on this network cannot be detected`,
+        }
+      : {}),
   };
   if (!o.live) return report;
   if (alreadyDeployed && !o.force) {
@@ -370,7 +378,19 @@ export async function deployV2(o: DeployV2Options, d: DeployV2Deps = {}) {
   }
   if (!window.ok) throw new SignerError("WINDOW_NOT_READY", window.problems.join("; "));
   const out = await (d.send ?? sendAndRead)(o.net, o.id, build.data, plan, build);
-  const verified = await verifyDeployed(build, out.code, out.read);
+  let verified: Awaited<ReturnType<typeof verifyDeployed>>;
+  try {
+    verified = await verifyDeployed(build, out.code, out.read);
+  } catch (err) {
+    if (err instanceof SignerError && err.code === "DEPLOY_UNVERIFIED") {
+      // the gas is spent and a contract exists: say where, so the operator can follow it up and nobody uses it by mistake
+      throw new SignerError(
+        "DEPLOY_UNVERIFIED",
+        `${err.message}. The transaction ${out.txHash} created ${out.contractAddress}; the fee is spent. Do NOT use this address.`,
+      );
+    }
+    throw err;
+  }
   return {
     ...report,
     txHash: out.txHash,

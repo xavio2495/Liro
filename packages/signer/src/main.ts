@@ -479,6 +479,15 @@ async function main(argv: string[]) {
       const contract = p.options.get("--contract");
       if (contract !== undefined) {
         // the V2 contracts (LiroRooms, LiroKeyStatus, LiroCouncil): a dry run unless --broadcast
+        if (
+          contract !== "LiroCouncil" &&
+          (p.options.has("--owners") || p.options.has("--threshold") || p.options.has("--delay"))
+        ) {
+          throw new SignerError(
+            "INVALID_ARGUMENT",
+            `--owners, --threshold and --delay belong to LiroCouncil; ${contract} takes no arguments`,
+          );
+        }
         const council =
           contract === "LiroCouncil"
             ? parseCouncilArgs({

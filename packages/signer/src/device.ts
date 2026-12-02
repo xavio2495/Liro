@@ -202,6 +202,14 @@ export function signDeviceListFor(
     const h = hex(v2.deviceCardHash(bytes));
     if (seen.has(h))
       throw new SignerError("INVALID_ARGUMENT", "the same device card is listed twice");
+    // a device has ONE card on the list: an older card (say one that could sign manifests) listed beside its replacement
+    // would stay valid, and a list of hashes cannot show that two of them are the same device
+    if ([...seen.values()].some((c) => hex(c.deviceId) === hex(card.deviceId))) {
+      throw new SignerError(
+        "INVALID_ARGUMENT",
+        `device ${hex(card.deviceId)} is listed with two cards: list only its current one`,
+      );
+    }
     seen.set(h, card);
   }
   const anySigns = [...seen.values()].some((c) => (c.caps & v2.CAPS.signManifest) !== 0);

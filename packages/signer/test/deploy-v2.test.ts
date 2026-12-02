@@ -243,6 +243,16 @@ describe("deployV2: a dry run changes nothing, a broadcast verifies", () => {
     expect(send).not.toHaveBeenCalled();
   });
 
+  it("says plainly when the singleton guard is not active", async () => {
+    const off = (await deployV2({ ...base, live: false }, deps())) as Record<string, unknown>;
+    expect(String(off.singletonGuard)).toMatch(/NOT ACTIVE: LIRO_KEY_STATUS_ADDRESS is not set/);
+    const on = (await deployV2(
+      { ...base, live: false, env: { LIRO_KEY_STATUS_ADDRESS: `0x${"ee".repeat(20)}` } },
+      deps(),
+    )) as Record<string, unknown>;
+    expect(on.singletonGuard).toBe("active");
+  });
+
   it("broadcast: sends once and returns the verified code hash and read-backs", async () => {
     const send = vi.fn(async () => outcome());
     const r = (await deployV2({ ...base, live: true }, deps({ send }))) as Record<string, unknown>;

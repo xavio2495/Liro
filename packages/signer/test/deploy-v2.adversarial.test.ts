@@ -85,8 +85,7 @@ describe("council arguments", () => {
     expect(council({ threshold: "002" }).threshold).toBe(2);
   });
 
-  // KNOWN GAP (reported to dev-1): `isAddress(.., {strict: false})` skips the checksum, so a mistyped mixed-case owner is accepted.
-  it.fails("an address with a wrong checksum is refused: a mistyped owner decides who controls a room", () => {
+  it("an address with a wrong checksum is refused: a mistyped owner decides who controls a room", () => {
     const good = getAddress(`0x${"ab".repeat(10)}${"cd".repeat(10)}`);
     const flipped = good
       .split("")
@@ -267,8 +266,7 @@ describe("deployV2: never success unless the chain agrees", () => {
     expect(send).not.toHaveBeenCalled();
   });
 
-  // KNOWN GAP (reported to dev-1): DEPLOY_UNVERIFIED carries the code hashes but not the transaction hash or the new address.
-  it.fails("a failed verification tells the operator which transaction and address to look at", async () => {
+  it("a failed verification tells the operator which transaction and address to look at", async () => {
     // the money is spent and a contract exists; an error without them leaves nothing to follow up
     const msg = await messageOf(live(async () => good({ code: "0x6080ff" })));
     expect(msg).toContain(TX);
