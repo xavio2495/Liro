@@ -1,0 +1,285 @@
+// The anchor queue (SPEC-SERVICES §4): checked, signed manifests become contract `anchor`/`anchorBatch` calls, sent one
+// writer at a time. Everything outside this file is a port: the checks (signature, uploader role, epoch, budget) and the
+// transaction itself, so the queue logic is tested with no chain and no key. Rows are persisted before 202, and a
+// batch is persisted as `submitted` before it is sent, so a crash never loses an op or double-sends it unnoticed.
+import { randomBytes } from "node:crypto";
+import { ApiError, type ClientId, type Clock, Windows } from "@liro/service-kit";
+import { type AnchorOp, type AnchorRow, type AnchorState, AnchorStore } from "./anchor-store.js";
+
+export { type AnchorOp, type AnchorRow, type AnchorState, AnchorStore };
+
+export interface AnchorSettings {
+  /** Most ops in one transaction (also bounded by calldata bytes). */
+  maxBatch: number;
+  /** Calldata bytes one transaction may carry (the public gateways refuse a body over 128 KiB; hex doubles it). */
+  maxCalldataBytes: number;
+  /** Ops waiting or in flight at once; more are refused with 503. */
+  maxQueued: number;
+  /** Seconds an op may wait before it is given up on. */
+  maxQueueAge: number;
+  /** Ops accepted per day (all clients), and per client key. */
+  maxPerDay: number;
+  perClientPerDay: number;
+}
+
+export const DEFAULT_ANCHOR_SETTINGS: AnchorSettings = {
+  maxBatch: 50,
+  maxCalldataBytes: 60_000,
+  maxQueued: 2000,
+  maxQueueAge: 6 * 3600,
+  maxPerDay: 5000,
+  perClientPerDay: 200,
+};
+
+/** The checks that need no user key: the manifest's signature, the uploader's role, epoch order, voucher or PoW. */
+export interface AnchorPrecheck {
+  /** Returns the op to anchor, or throws an ApiError with the reason (never a partial answer). */
+  check(body: unknown, client: ClientId): Promise<AnchorOp>;
+}
+
+export type AnchorFailure = "too_large" | "revert" | "unavailable";
+
+export class AnchorSubmitError extends Error {
+  constructor(
+    readonly kind: AnchorFailure,
+    message: string,
+  ) {
+    super(message);
+    this.name = "AnchorSubmitError";
+  }
+}
+
+export interface AnchorTxPort {
+  /** Sends one `anchor` (one op) or `anchorBatch` (several) and returns once it is included. */
+  submit(ops: AnchorOp[]): Promise<{ txHash: string; block: number }>;
+  /** True when the chain already holds this op's manifest at its epoch (a duplicate or a crash-recovery check). */
+  isAnchored(op: AnchorOp): Promise<boolean>;
+}
+
+export interface AnchorDeps {
+  store: AnchorStore;
+  check: AnchorPrecheck;
+  tx: AnchorTxPort;
+  clock: Clock;
+  settings?: Partial<AnchorSettings>;
+  /** Called when an op was included (the gateway learns an anchor happened without waiting for its poll). */
+  onIncluded?: (row: AnchorRow) => void;
+  log?: (event: string, fields?: Record<string, string | number>) => void;
+}
+
+const DAY = 86_400;
+/** Calldata of anchorBatch: selector + offset + length + 7 words per op. */
+export const batchCalldataBytes = (n: number): number =>
+  n === 1 ? 4 + 7 * 32 : 4 + 64 + n * 7 * 32;
+
+export interface AnchorStatus {
+  id: string;
+  state: AnchorState;
+  txHash?: string;
+  block?: number;
+  reason?: string;
+}
+
+const publicStatus = (r: AnchorRow): AnchorStatus => ({
+  id: r.id,
+  state: r.state,
+  ...(r.txHash ? { txHash: r.txHash } : {}),
+  ...(r.block !== null ? { block: r.block } : {}),
+  ...(r.reason ? { reason: r.reason } : {}),
+});
+
+export class AnchorService {
+  private readonly s: AnchorSettings;
+  private readonly w = new Windows();
+  private gate: Promise<void> = Promise.resolve();
+
+  constructor(private readonly d: AnchorDeps) {
+    this.s = { ...DEFAULT_ANCHOR_SETTINGS, ...d.settings };
+  }
+
+  /** One writer: drains never overlap, so the sponsor account's nonces and window are used in order. */
+  private async exclusive<T>(fn: () => Promise<T>): Promise<T> {
+    const prev = this.gate;
+    let done!: () => void;
+    this.gate = new Promise<void>((r) => {
+      done = r;
+    });
+    await prev;
+    try {
+      return await fn();
+    } finally {
+      done();
+    }
+  }
+
+  async enqueue(body: unknown, client: ClientId): Promise<AnchorStatus> {
+    const { store, clock } = this.d;
+    const now = clock.now();
+    const op = await this.d.check.check(body, client);
+    const existing = store.find(op);
+    if (existing && existing.state !== "failed") return publicStatus(existing);
+    for (const [key, max] of [
+      [`ac:${client.key}`, this.s.perClientPerDay],
+      ["day", this.s.maxPerDay],
+    ] as const) {
+      const wait = this.w.wait(key, 1, DAY, max, now);
+      if (wait > 0) throw new ApiError("QUOTA_EXCEEDED", "anchoring limit reached", wait);
+    }
+    if (store.queuedCount() >= this.s.maxQueued) {
+      throw new ApiError("UNAVAILABLE", "the anchor queue is full, try again later", 60);
+    }
+    this.w.add(`ac:${client.key}`, 1, DAY, now);
+    this.w.add("day", 1, DAY, now);
+    if (existing) {
+      // a retry of a failed op (the room's role may have been fixed since): queue it again from scratch
+      store.update(existing.id, {
+        state: "queued",
+        attempts: 0,
+        nextAt: now,
+        reason: null,
+        txHash: null,
+        block: null,
+      });
+      const again = store.get(existing.id) as AnchorRow;
+      return publicStatus(again);
+    }
+    const row: AnchorRow = {
+      id: randomBytes(12).toString("hex"),
+      op,
+      state: "queued",
+      attempts: 0,
+      nextAt: now,
+      createdAt: now,
+      txHash: null,
+      block: null,
+      reason: null,
+    };
+    store.insert(row);
+    return publicStatus(row);
+  }
+
+  status(id: string): AnchorStatus {
+    if (!/^[0-9a-f]{24}$/.test(id)) throw new ApiError("NOT_FOUND", "no such anchor request");
+    const r = this.d.store.get(id);
+    if (!r) throw new ApiError("NOT_FOUND", "no such anchor request");
+    return publicStatus(r);
+  }
+
+  /** Takes due ops in order, cut by count and by calldata bytes. */
+  private takeBatch(rows: AnchorRow[]): AnchorRow[] {
+    const out: AnchorRow[] = [];
+    for (const r of rows) {
+      if (out.length >= this.s.maxBatch) break;
+      if (batchCalldataBytes(out.length + 1) > this.s.maxCalldataBytes) break;
+      out.push(r);
+    }
+    return out;
+  }
+
+  /** One pass: recover what a crash left in flight, then send what is due. */
+  drain(): Promise<{ included: number; failed: number; retried: number }> {
+    return this.exclusive(async () => {
+      const { store, clock, tx } = this.d;
+      const tally = { included: 0, failed: 0, retried: 0 };
+      // a crash between "submitted" and the answer: the chain says whether it landed
+      for (const r of store.submitted()) {
+        let landed = false;
+        try {
+          landed = await tx.isAnchored(r.op);
+        } catch {
+          continue; // cannot tell now: leave it for the next pass, never send it twice blindly
+        }
+        if (landed) this.markIncluded(r, null, null, tally);
+        else store.update(r.id, { state: "queued", nextAt: clock.now() });
+      }
+      for (;;) {
+        const now = clock.now();
+        const batch = this.takeBatch(store.due(now, this.s.maxBatch));
+        if (batch.length === 0) break;
+        const before = tally.included + tally.failed + tally.retried;
+        await this.sendGroup(batch, tally);
+        if (tally.included + tally.failed + tally.retried === before) break;
+        if (tally.retried > 0) break; // the chain is struggling: back off until the next pass
+      }
+      store.purge(clock.now() - 7 * DAY);
+      this.w.gc(clock.now(), DAY);
+      return tally;
+    });
+  }
+
+  private markIncluded(
+    r: AnchorRow,
+    txHash: string | null,
+    block: number | null,
+    tally: { included: number },
+  ): void {
+    this.d.store.update(r.id, { state: "included", txHash, block, reason: null });
+    tally.included++;
+    const done = this.d.store.get(r.id);
+    if (done) {
+      try {
+        this.d.onIncluded?.(done);
+      } catch {
+        this.d.log?.("anchor_hook_error");
+      }
+    }
+  }
+
+  private fail(r: AnchorRow, reason: string, tally: { failed: number }): void {
+    this.d.store.update(r.id, { state: "failed", reason });
+    tally.failed++;
+  }
+
+  private async sendGroup(
+    rows: AnchorRow[],
+    tally: { included: number; failed: number; retried: number },
+  ): Promise<void> {
+    const { store, clock, tx } = this.d;
+    for (const r of rows) store.update(r.id, { state: "submitted" });
+    try {
+      const res = await tx.submit(rows.map((r) => r.op));
+      for (const r of rows) this.markIncluded(r, res.txHash, res.block, tally);
+      return;
+    } catch (e) {
+      const kind: AnchorFailure = e instanceof AnchorSubmitError ? e.kind : "unavailable";
+      const message = e instanceof Error ? e.message.slice(0, 200) : "unknown error";
+      if (kind === "too_large" || kind === "revert") {
+        if (rows.length > 1) {
+          // one bad op must not take the others down: halve and try each half
+          const mid = Math.ceil(rows.length / 2);
+          await this.sendGroup(rows.slice(0, mid), tally);
+          await this.sendGroup(rows.slice(mid), tally);
+          return;
+        }
+        const only = rows[0] as AnchorRow;
+        // a revert may only mean someone else anchored the same thing first
+        if (kind === "revert" && (await tx.isAnchored(only.op).catch(() => false))) {
+          this.markIncluded(only, null, null, tally);
+          return;
+        }
+        this.fail(
+          only,
+          kind === "too_large" ? "the request is too large for one transaction" : message,
+          tally,
+        );
+        return;
+      }
+      // unavailable: keep them, back off, and give up on the very old
+      const now = clock.now();
+      for (const r of rows) {
+        const attempts = r.attempts + 1;
+        if (now - r.createdAt > this.s.maxQueueAge) {
+          this.fail(r, "the chain could not be reached in time", tally);
+        } else {
+          store.update(r.id, {
+            state: "queued",
+            attempts,
+            nextAt: now + Math.min(600, 5 * 2 ** Math.min(attempts, 7)),
+          });
+          tally.retried++;
+        }
+      }
+      this.d.log?.("anchor_unavailable", { ops: rows.length });
+    }
+  }
+}

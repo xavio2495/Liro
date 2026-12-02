@@ -1,0 +1,181 @@
+import { mkdirSync } from "node:fs";
+import { dirname } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+
+/** The contract's AnchorOp, every id as 64 lowercase hex characters (no 0x) and the epoch as a decimal string. */
+export interface AnchorOp {
+  roomId: string;
+  docId: string;
+  epoch: string;
+  manifestHash: string;
+  prevManifestHash: string;
+  formatVersion: number;
+  memberRoot: string;
+}
+
+export type AnchorState = "queued" | "submitted" | "included" | "failed";
+
+export interface AnchorRow {
+  id: string;
+  op: AnchorOp;
+  state: AnchorState;
+  attempts: number;
+  /** Unix seconds: not before this. */
+  nextAt: number;
+  createdAt: number;
+  txHash: string | null;
+  block: number | null;
+  reason: string | null;
+}
+
+const MIGRATIONS = [
+  `CREATE TABLE anchors(
+    id TEXT PRIMARY KEY, room TEXT NOT NULL, doc TEXT NOT NULL, epoch TEXT NOT NULL, manifest_hash TEXT NOT NULL,
+    prev_hash TEXT NOT NULL, format_version INTEGER NOT NULL, member_root TEXT NOT NULL,
+    state TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, next_at INTEGER NOT NULL, created_at INTEGER NOT NULL,
+    tx_hash TEXT, block INTEGER, reason TEXT,
+    UNIQUE(room, doc, epoch, manifest_hash));
+   CREATE INDEX anchors_due ON anchors(state, next_at, created_at);`,
+];
+
+type R = Record<string, unknown>;
+const toRow = (r: R): AnchorRow => ({
+  id: r.id as string,
+  op: {
+    roomId: r.room as string,
+    docId: r.doc as string,
+    epoch: r.epoch as string,
+    manifestHash: r.manifest_hash as string,
+    prevManifestHash: r.prev_hash as string,
+    formatVersion: r.format_version as number,
+    memberRoot: r.member_root as string,
+  },
+  state: r.state as AnchorState,
+  attempts: r.attempts as number,
+  nextAt: r.next_at as number,
+  createdAt: r.created_at as number,
+  txHash: (r.tx_hash as string | null) ?? null,
+  block: (r.block as number | null) ?? null,
+  reason: (r.reason as string | null) ?? null,
+});
+
+export class AnchorStore {
+  private readonly db: DatabaseSync;
+  constructor(path: string) {
+    if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+    this.db = new DatabaseSync(path);
+    this.db.exec(
+      "PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000; PRAGMA synchronous = FULL;",
+    );
+    const v = (this.db.prepare("PRAGMA user_version").get() as { user_version: number })
+      .user_version;
+    for (let i = v; i < MIGRATIONS.length; i++) {
+      this.db.exec("BEGIN");
+      try {
+        this.db.exec(MIGRATIONS[i] as string);
+        this.db.exec(`PRAGMA user_version = ${i + 1}`);
+        this.db.exec("COMMIT");
+      } catch (e) {
+        this.db.exec("ROLLBACK");
+        throw e;
+      }
+    }
+  }
+
+  get(id: string): AnchorRow | undefined {
+    const r = this.db.prepare("SELECT * FROM anchors WHERE id = ?").get(id) as R | undefined;
+    return r && toRow(r);
+  }
+
+  /** The row for an idempotency key (room, doc, epoch, manifest hash). */
+  find(op: AnchorOp): AnchorRow | undefined {
+    const r = this.db
+      .prepare(
+        "SELECT * FROM anchors WHERE room = ? AND doc = ? AND epoch = ? AND manifest_hash = ?",
+      )
+      .get(op.roomId, op.docId, op.epoch, op.manifestHash) as R | undefined;
+    return r && toRow(r);
+  }
+
+  insert(row: AnchorRow): void {
+    this.db
+      .prepare(
+        `INSERT INTO anchors(id, room, doc, epoch, manifest_hash, prev_hash, format_version, member_root, state,
+           attempts, next_at, created_at, tx_hash, block, reason) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      )
+      .run(
+        row.id,
+        row.op.roomId,
+        row.op.docId,
+        row.op.epoch,
+        row.op.manifestHash,
+        row.op.prevManifestHash,
+        row.op.formatVersion,
+        row.op.memberRoot,
+        row.state,
+        row.attempts,
+        row.nextAt,
+        row.createdAt,
+        row.txHash,
+        row.block,
+        row.reason,
+      );
+  }
+
+  /** Oldest queued rows that are due, up to `limit`. */
+  due(now: number, limit: number): AnchorRow[] {
+    return (
+      this.db
+        .prepare(
+          "SELECT * FROM anchors WHERE state = 'queued' AND next_at <= ? ORDER BY created_at, id LIMIT ?",
+        )
+        .all(now, limit) as R[]
+    ).map(toRow);
+  }
+
+  /** Rows that were handed to the chain and not yet seen included (after a crash). */
+  submitted(): AnchorRow[] {
+    return (
+      this.db
+        .prepare("SELECT * FROM anchors WHERE state = 'submitted' ORDER BY created_at")
+        .all() as R[]
+    ).map(toRow);
+  }
+
+  queuedCount(): number {
+    return (
+      this.db
+        .prepare("SELECT COUNT(*) AS n FROM anchors WHERE state IN ('queued','submitted')")
+        .get() as {
+        n: number;
+      }
+    ).n;
+  }
+
+  update(
+    id: string,
+    patch: Partial<
+      Pick<AnchorRow, "state" | "attempts" | "nextAt" | "txHash" | "block" | "reason">
+    >,
+  ): void {
+    const cur = this.get(id);
+    if (!cur) return;
+    const m = { ...cur, ...patch };
+    this.db
+      .prepare(
+        "UPDATE anchors SET state=?, attempts=?, next_at=?, tx_hash=?, block=?, reason=? WHERE id=?",
+      )
+      .run(m.state, m.attempts, m.nextAt, m.txHash, m.block, m.reason, id);
+  }
+
+  /** Finished rows older than `before` are deleted. */
+  purge(before: number): void {
+    this.db
+      .prepare("DELETE FROM anchors WHERE state IN ('included','failed') AND created_at < ?")
+      .run(before);
+  }
+
+  close(): void {
+    this.db.close();
+  }
+}
