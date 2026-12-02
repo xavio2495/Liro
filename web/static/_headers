@@ -10,3 +10,11 @@
 
 /_app/immutable/*
   Cache-Control: public, max-age=31536000, immutable
+
+# A <meta> policy does not reach a worker: a worker takes the policy of the response that served its script. So the workers
+# carry their own. Ours may fetch the reader's files from this origin and start the reader's parser; the reader's parser
+# needs no network at all (the files it wants are handed to it).
+/_app/immutable/workers/*
+  Content-Security-Policy: default-src 'none'; script-src 'self'; connect-src 'self'; worker-src 'self'
+/pdfjs/*
+  Content-Security-Policy: default-src 'none'; script-src 'self'; connect-src 'none'

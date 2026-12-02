@@ -1,4 +1,4 @@
-// What Liro does not do. Shown verbatim on the Limits page; the README lists the same nine items.
+// What Liro does not do. Shown verbatim on the Limits page; the README lists the same ten items.
 export const LIMITS: ReadonlyArray<{ title: string; body: string }> = [
 	{
 		title: 'Someone who can read a document can leak it',
@@ -31,6 +31,10 @@ export const LIMITS: ReadonlyArray<{ title: string; body: string }> = [
 	{
 		title: 'One gateway, no light client',
 		body: "Every on-chain fact (the contract record, the key registry, the contract's code hash) comes from one HTTPS gateway, with no light client and no second source. A compromised gateway could serve a matching forged key and record. Pinning the contract's code hash and the owner's key fingerprint stops a different contract or a different owner key being substituted; it does not make the gateway's answers independent."
+	},
+	{
+		title: "Previews are made from the sender's file, in the sender's browser",
+		body: "A preview is a small image of a picture or of a PDF's first page, sealed for the same people as the document, so anyone who may open the document sees it. A PDF is read by a bundled copy of Mozilla's pdf.js in a worker; the extra content policy that keeps that worker off the network is a header, which only a host that serves the site's header file applies. Encrypted PDFs and pages that use JPEG 2000 or JBIG2 images get no preview or a partial one."
 	},
 	{
 		title: 'Testnet only',

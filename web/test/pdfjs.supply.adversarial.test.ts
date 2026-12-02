@@ -47,7 +47,7 @@ describe('the policy of the workers', () => {
 		return m?.[1] ?? '';
 	};
 
-	it.fails('the worker scripts are served with a policy of their own', () => {
+	it('the worker scripts are served with a policy of their own', () => {
 		const ours = block('/_app/immutable/workers/*');
 		const reader = block('/pdfjs/*');
 		for (const b of [ours, reader]) {
