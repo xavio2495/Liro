@@ -63,6 +63,7 @@ describe("the packages the setup builds", () => {
     expect(BUILT_PACKAGES.map((p) => p.dir)).toEqual([
       "packages/envelope",
       "packages/abi",
+      "services/chain-reader",
       "packages/signer",
     ]);
   });
@@ -96,5 +97,6 @@ describe("a build is also stale when a package it was built from was rebuilt (SI
     const deps = signer && "dependsOnDist" in signer ? signer.dependsOnDist : [];
     expect(deps).toContain("packages/envelope/dist");
     expect(deps).toContain("packages/abi/dist");
+    expect(deps).toContain("services/chain-reader/dist");
   });
 });

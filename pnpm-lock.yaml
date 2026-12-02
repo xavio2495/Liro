@@ -92,6 +92,9 @@ importers:
       '@liro/abi':
         specifier: workspace:*
         version: link:../abi
+      '@liro/chain-reader':
+        specifier: workspace:*
+        version: link:../../services/chain-reader
       '@liro/envelope':
         specifier: workspace:*
         version: link:../envelope

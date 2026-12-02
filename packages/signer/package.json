@@ -14,6 +14,7 @@
   "dependencies": {
     "@cosmjs/stargate": "^0.39.0",
     "@liro/abi": "workspace:*",
+    "@liro/chain-reader": "workspace:*",
     "@liro/envelope": "workspace:*",
     "@noble/hashes": "2.4.0",
     "@qorechain/pqc": "0.2.3",
