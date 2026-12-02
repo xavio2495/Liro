@@ -169,6 +169,42 @@ describe("the light chain reader gives the envelope the same facts a gateway wou
   });
 });
 
+describe("each fact is read once, and the ones the caller knows it needs are started together", () => {
+  it("asking again for a fact shares the first answer; a prefetched fact is already read when the verifier asks", async () => {
+    let reads = 0;
+    const count = (t: SlotTable) => {
+      const r = t.read;
+      t.read = async (slot) => {
+        reads += 1;
+        return r(slot);
+      };
+    };
+    const m = await make(
+      {},
+      { prefetch: { roomId, docId, signerAccount: hexToBech32(hex(acct)) } },
+      count,
+    );
+    expect(reads).toBeGreaterThan(0); // the reads were started by the prefetch, before anyone asked
+    await m.ctx.reader.room(roomId);
+    await m.ctx.reader.getDocument(roomId, docId);
+    await m.ctx.reader.uploaderInterval?.(roomId, acct);
+    const afterFirstAsks = reads;
+    await m.ctx.reader.room(roomId);
+    await m.ctx.reader.getDocument(roomId, docId);
+    await m.ctx.reader.uploaderInterval?.(roomId, acct);
+    expect(reads).toBe(afterFirstAsks); // the second asks read nothing new
+  });
+
+  it("a prefetched read that fails is reported to the verifier when it asks, never swallowed", async () => {
+    const m = await make({}, { prefetch: { roomId, docId } }, (t) => {
+      t.read = async () => {
+        throw new Error("the node would not answer");
+      };
+    });
+    await expect(m.ctx.reader.room(roomId)).rejects.toThrow(/would not answer/);
+  });
+});
+
 describe("the key-rotation transaction is proven from headers, or honestly reported as out of reach", () => {
   const newKey = rnd(2592);
   const cert = { account: "qor1x", rotationTxHash: rnd(32), rotationHeight: 5n, newKey } as never;

@@ -87,9 +87,11 @@ export async function verifyDocumentFile(
   );
   let docId: Uint8Array;
   let signer: string | null;
+  let roomId: Uint8Array;
   try {
     const env = v2.decodeEnvelopeV2(envelopeBytes);
     const m = v2.decodeManifest(env.manifestBytes);
+    roomId = m.roomId;
     docId =
       m.epoch === 0n
         ? v2.docIdEpoch0(m.roomId, v2.manifestHashOfBytes(env.manifestBytes))
@@ -131,6 +133,7 @@ export async function verifyDocumentFile(
         client,
         height,
         roomsAddress: addrs.rooms,
+        prefetch: { roomId, docId, ...(signer ? { signerAccount: signer } : {}) },
         pinnedCodeHashes: [RUNTIME_CODE_HASHES.LiroRooms.toLowerCase()],
         expected: {
           chainId: LIRO.chainId,

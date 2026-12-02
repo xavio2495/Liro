@@ -49,7 +49,34 @@ const evm = (account20: Uint8Array): string => `0x${hex(account20)}`;
 const unprovable = (what: string): SignerError =>
   new SignerError("LIGHT_UNPROVABLE", `the light client cannot prove ${what}`);
 
+/** One call per distinct argument list: a second ask for the same fact shares the first one's answer (and its failure). */
+function memo<A extends unknown[], R>(
+  fn: (...a: A) => Promise<R>,
+  key: (...a: A) => string,
+): (...a: A) => Promise<R> {
+  const seen = new Map<string, Promise<R>>();
+  return (...a: A) => {
+    const k = key(...a);
+    let hit = seen.get(k);
+    if (!hit) {
+      hit = fn(...a);
+      seen.set(k, hit);
+    }
+    return hit;
+  };
+}
+
+/** What the caller already knows it is going to ask: the reads are started together, not one after another. */
+export interface Prefetch {
+  roomId: Uint8Array;
+  docId: Uint8Array;
+  /** the signer's account when it is a named one (not an anonymous sender) */
+  signerAccount?: string;
+}
+
 export interface LightContextOptions {
+  /** facts the verification will certainly read: asked together (concurrent storage reads share one proof request) */
+  prefetch?: Prefetch;
   client: Pick<LightClient, "reader">;
   /** the state height every read is made at (`client.latestStateHeight()`) */
   height: number;
@@ -93,9 +120,9 @@ export async function lightChainContext(o: LightContextOptions): Promise<LightCo
   const roomsAddr = o.roomsAddress.toLowerCase();
 
   // the contract's identity: its code hash, proven; the verifier compares it with the pin
-  const code = await o.client.reader.codeHash(roomsAddr, h);
-  p.note("contract code hash", "proven");
-  const codeHash = code.value && code.value.length > 0 ? `0x${hex(code.value)}` : null;
+  // (started now and awaited below, so it overlaps the prefetched reads instead of preceding them)
+  const codeRead = o.client.reader.codeHash(roomsAddr, h);
+  codeRead.catch(() => undefined); // its failure is raised where it is awaited
 
   const reader: v2.ChainReaderV2 = {
     async room(roomId) {
@@ -209,6 +236,14 @@ export async function lightChainContext(o: LightContextOptions): Promise<LightCo
     p.note("key rotation transaction", "not-checked");
   }
 
+  const raw = reader.uploaderInterval;
+  reader.room = memo(reader.room.bind(reader), (r) => hex(r));
+  reader.getDocument = memo(reader.getDocument.bind(reader), (r, d) => `${hex(r)}:${hex(d)}`);
+  if (reader.anchorAt)
+    reader.anchorAt = memo(reader.anchorAt.bind(reader), (r, d, e) => `${hex(r)}:${hex(d)}:${e}`);
+  if (raw) reader.uploaderInterval = memo(raw.bind(reader), (r, a) => `${hex(r)}:${hex(a)}`);
+  if (reader.kemKeyOf) reader.kemKeyOf = memo(reader.kemKeyOf.bind(reader), (a) => hex(a));
+
   const keys: v2.SignerKeysV2 = {
     resolve: async (ref) => {
       if (ref.kind === 3) return ref.publicKey; // an anonymous sender's key is in the document itself
@@ -219,6 +254,33 @@ export async function lightChainContext(o: LightContextOptions): Promise<LightCo
     },
     account20: (address) => account20Of(address),
   };
+
+  const resolveKey = memo(keys.resolve.bind(keys), (ref) =>
+    ref.kind === 1 ? `1:${ref.account}` : `${ref.kind}`,
+  );
+  keys.resolve = (ref) => (ref.kind === 1 ? resolveKey(ref) : resolveKey.call(undefined, ref));
+
+  // start the reads the caller knows it will need, together with the contract's code hash that is being read anyway
+  if (o.prefetch) {
+    const pf = o.prefetch;
+    const starts: Promise<unknown>[] = [
+      reader.room(pf.roomId),
+      reader.getDocument(pf.roomId, pf.docId),
+    ];
+    if (pf.signerAccount) {
+      starts.push(
+        reader.uploaderInterval?.(pf.roomId, account20Of(pf.signerAccount)) ??
+          Promise.resolve(null),
+      );
+      starts.push(keys.resolve({ kind: 1, account: pf.signerAccount } as never));
+    }
+    // a failure here is surfaced when the verifier asks for the same fact (it gets the same rejected promise)
+    for (const s of starts) s.catch(() => undefined);
+  }
+
+  const code = await codeRead;
+  p.note("contract code hash", "proven");
+  const codeHash = code.value && code.value.length > 0 ? `0x${hex(code.value)}` : null;
 
   const ctx: ChainContext = {
     reader,
