@@ -297,15 +297,17 @@ async function main(argv: string[]) {
           const p = parseArgs(rest, spec(["--allow-send"]));
           const profile = profileOrRefuse();
           const allow = p.options.get("--allow-send");
-          // a testnet keystore may send on its own network by default; a mainnet one never does unless asked
-          const sendNetworks = importSendNetworks(allow);
+          // a NEW testnet identity may send on its own network by default (registering its keys is a transaction); a
+          // mainnet one never does unless asked. An IMPORTED keystore is different: see import-env below.
+          const sendNetworks = allow ? [allow] : profile.mainnet ? [] : [profile.id];
           return json(await keysInit({ ...common(p), network: profile.id, sendNetworks }));
         }
         case "import-env": {
           const p = parseArgs(rest, { ...spec(["--allow-send"]), positionals: 1 });
           const profile = profileOrRefuse();
           const allow = p.options.get("--allow-send");
-          const sendNetworks = allow ? [allow] : profile.mainnet ? [] : [profile.id];
+          // least privilege: an imported keystore may sign cards and anchors but not move funds unless asked
+          const sendNetworks = importSendNetworks(allow);
           return json(
             await keysImportEnv({
               ...common(p),

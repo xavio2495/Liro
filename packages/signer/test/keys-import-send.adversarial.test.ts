@@ -64,11 +64,7 @@ describe("an imported keystore and live sends", () => {
 });
 
 describe("what the command line passes", () => {
-  // SIG-IMP-1: the commit that made `keys import-env` least-privilege replaced the line in the `init` case (the first of two
-  // identical lines in main.ts) and left the one in `import-env`: the CLI still gives an imported keystore the right to send
-  // on any network that is not mainnet, unless --allow-send is used. The helper and its test are right; the command does not
-  // use the helper.
-  it.fails("the import-env command takes its send networks from importSendNetworks, not from the profile", () => {
+  it("the import-env command takes its send networks from importSendNetworks, not from the profile", () => {
     const main = readFileSync(join(__dirname, "..", "src", "main.ts"), "utf8");
     const i = main.indexOf('case "import-env"');
     const block = main.slice(i, main.indexOf("case", i + 20));
@@ -76,11 +72,11 @@ describe("what the command line passes", () => {
     expect(block).not.toMatch(/profile\.mainnet\s*\?\s*\[\]\s*:\s*\[profile\.id\]/);
   });
 
-  it("the built CLI is the same: no profile-based default in the import-env branch", () => {
+  it("the built CLI matches: the import-env branch has no profile-based default (rebuild if this fails)", () => {
     const built = readFileSync(join(__dirname, "..", "dist", "main.js"), "utf8");
     const i = built.indexOf('case "import-env"');
     const block = built.slice(i, built.indexOf("case", i + 20));
-    // pinned as it is today, so a rebuild that fixes it makes this fail and is noticed: flip with the marker above
-    expect(/profile\.mainnet\s*\?\s*\[\]\s*:\s*\[profile\.id\]/.test(block)).toBe(true);
+    expect(/profile\.mainnet\s*\?\s*\[\]\s*:\s*\[profile\.id\]/.test(block)).toBe(false);
+    expect(block).toContain("importSendNetworks(");
   });
 });
