@@ -9,6 +9,7 @@
 	import {
 		CYCLE,
 		type Point,
+		quietAt,
 		sceneAt,
 		type Stage,
 		stageFor,
@@ -52,10 +53,6 @@
 		const lit = new Set<number>();
 		let stage: Stage = stageFor(1, 1);
 
-		const smooth = (a: number, b: number, x: number) => {
-			const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
-			return t * t * (3 - 2 * t);
-		};
 		function cell(c: CanvasRenderingContext2D, x: number, y: number) {
 			c.beginPath();
 			c.roundRect(
@@ -103,11 +100,7 @@
 			white = new Float32Array(cols * rows);
 			lit.clear();
 			for (let y = 0; y < rows; y++)
-				for (let x = 0; x < cols; x++) {
-					const dx = (x / cols - 0.5) / 0.34;
-					const dy = (y / rows - 0.47) / 0.4;
-					quiet[y * cols + x] = 0.28 + 0.72 * smooth(0.55, 1.15, Math.hypot(dx, dy));
-				}
+				for (let x = 0; x < cols; x++) quiet[y * cols + x] = quietAt(x, y, cols, rows);
 
 			// the board itself: every cell faint, the outsider's place and the empty chain blocks a little stronger
 			const b = board.getContext('2d')!;

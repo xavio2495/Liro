@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import {
 	ARRIVES,
 	CYCLE,
+	BEHIND_WORDS,
 	MEET_AT,
+	quietAt,
 	RECORDED_AT,
 	SEAL_END,
 	sceneAt,
@@ -77,5 +79,33 @@ describe('the lander’s picture', () => {
 			expect(s.blockTop).toBeGreaterThanOrEqual(0);
 			expect(s.blocks.length).toBeGreaterThanOrEqual(3);
 		}
+	});
+});
+
+describe('on a phone', () => {
+	const phone = stageFor(29, 58);
+	it('keeps the room above and below the words, never across them', () => {
+		for (const [, y] of [phone.owner, ...phone.members, phone.outsider]) {
+			const f = y / phone.rows;
+			expect(f < 0.18 || f > 0.74).toBe(true);
+		}
+	});
+	it('still never sends anything to the outsider', () => {
+		for (let t = 0; t < CYCLE; t += 0.05)
+			for (const tr of sceneAt(t, phone).travellers)
+				expect(near(tr.at, phone.outsider)).toBeGreaterThan(5);
+	});
+});
+
+describe('the dimming behind the words', () => {
+	it('is darkest in the middle of a wide board and full at its corners', () => {
+		expect(quietAt(55, 29, 110, 62)).toBeCloseTo(BEHIND_WORDS, 2);
+		expect(quietAt(0, 0, 110, 62)).toBe(1);
+	});
+	it('on a phone runs from edge to edge across the words, and lower on a short screen', () => {
+		for (const x of [0, 14, 28]) expect(quietAt(x, 29, 29, 58)).toBeLessThan(0.2);
+		// the last line of text on a short screen sits at about three quarters of the height
+		expect(quietAt(2, Math.round(49 * 0.75), 28, 49)).toBeLessThan(0.2);
+		expect(quietAt(2, 57, 29, 58)).toBe(1);
 	});
 });

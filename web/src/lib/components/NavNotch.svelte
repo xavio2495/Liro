@@ -102,9 +102,14 @@
 		}
 	}
 	@container lander (max-width: 400px) {
+		/* a phone: seven links do not fit on one line, so the notch takes the width and wraps to two */
 		.notch {
-			gap: 8px;
-			padding: 0 6px 0 10px;
+			gap: 2px 10px;
+			padding: 4px 8px 6px;
+			width: calc(100% - 20px);
+			height: auto;
+			flex-wrap: wrap;
+			justify-content: center;
 		}
 		.link {
 			font-size: 0.66rem;
