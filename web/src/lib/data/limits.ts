@@ -1,4 +1,4 @@
-// What Liro does not do. Shown verbatim on the Limits page; the README's limits section is generated from this list. Plain words
+// What Liro does not do. Shown verbatim on the Limits page. Plain words
 // in the default view: anything technical is under `details`. An item with `when` is shown only where its condition holds.
 export interface Limit {
 	title: string;

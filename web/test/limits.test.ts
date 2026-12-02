@@ -3,7 +3,7 @@ import { LIMITS } from '../src/lib/data/limits.ts';
 
 const all = LIMITS.map((l) => `${l.title} ${l.body}`).join('\n');
 
-describe('the limits (the Limits page and the README are generated from this list)', () => {
+describe('the limits shown on the Limits page', () => {
 	it('has a title and a body for each, and no title twice', () => {
 		for (const l of LIMITS) {
 			expect(l.title.length, l.title).toBeGreaterThan(5);
