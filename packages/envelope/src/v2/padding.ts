@@ -1,0 +1,36 @@
+// Padmé and the size classes (SPEC-ENVELOPE-V2 §4). Pure functions, shared with the gateway.
+export const CHUNK_SIZE = 1 << 20;
+export const GCM_TAG = 16;
+export const MAX_ENVELOPE_BYTES = 8 * 1024 * 1024;
+
+/** Padmé(L): overhead at most 12 %, and Padmé(Padmé(L)) = Padmé(L). */
+export function padme(length: number): number {
+  if (!Number.isSafeInteger(length) || length < 0)
+    throw new RangeError("length must be a non-negative integer");
+  if (length < 2) return length;
+  const e = Math.floor(Math.log2(length));
+  const s = Math.floor(Math.log2(e)) + 1;
+  const z = e - s;
+  const unit = 2 ** z;
+  return Math.ceil(length / unit) * unit;
+}
+
+export const chunkCount = (paddedPlain: number): number =>
+  Math.max(1, Math.ceil(paddedPlain / CHUNK_SIZE));
+/** Ciphertext size of a padded plaintext: the plaintext plus a 16-byte tag per chunk. */
+export const sizePadded = (paddedPlain: number): number =>
+  paddedPlain + GCM_TAG * chunkCount(paddedPlain);
+
+export type SizeRole = "body" | "sidecar" | "roster" | "envelope" | "request";
+
+/** Whether `size` is a valid ciphertext size for the role. A coarse-size policy hint, not a security check. */
+export function isPaddedSize(role: SizeRole, size: number): boolean {
+  if (!Number.isSafeInteger(size)) return false;
+  if (role === "body" || role === "sidecar" || role === "roster") {
+    const n = Math.ceil(size / (CHUNK_SIZE + GCM_TAG));
+    const p = size - GCM_TAG * n;
+    return n >= 1 && p >= 16 && Math.ceil(p / CHUNK_SIZE) === n && padme(p) === p;
+  }
+  if (role === "envelope" || role === "request") return size >= 1 && size <= MAX_ENVELOPE_BYTES;
+  throw new RangeError("unknown role");
+}
