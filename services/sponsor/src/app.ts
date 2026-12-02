@@ -4,6 +4,7 @@ import { ApiError, type ClientId, Metrics, readJsonBody, resolveClient } from "@
 import type { Context } from "hono";
 import { Hono } from "hono";
 import type { AnchorService } from "./anchor.js";
+import type { AnonAdmission } from "./anon-admission.js";
 import type { SponsorConfig } from "./config.js";
 import type { OnboardService } from "./onboard.js";
 import type { ReceiptService } from "./receipts.js";
@@ -18,6 +19,14 @@ export interface SponsorAppDeps {
   /** The sponsor's own address (the `fee.granter` a client must set); shown in /v1/config. */
   granterAddress: string;
   metrics?: Metrics;
+  /** Anonymous-drop admission (a proof-of-work challenge per anchor request) and the numbers /v1/config shows. */
+  anon?: AnonAdmission;
+  anchorInfo?: {
+    relayerAddress: string;
+    maxPerDay: number;
+    perClientPerDay: number;
+    maxQueued: number;
+  };
   /** Readiness (/readyz): resolves when what the service needs to do its work (its databases) answers. */
   ready?: () => void | Promise<void>;
   peerAddress?: (c: Context) => string | undefined;
@@ -108,6 +117,22 @@ export function createSponsorApp(d: SponsorAppDeps): Hono {
       spendLimitUqor: config.onboard.spendLimitUqor,
       ttl: config.onboard.ttl,
       powRequired: onboard.powEnabled,
+      // what anchoring asks of a client, so the page needs no hard-coded numbers (absent when this sponsor does not anchor)
+      ...(d.anchor && d.anchorInfo
+        ? {
+            anchoring: {
+              relayerAddress: d.anchorInfo.relayerAddress,
+              maxOpsPerDay: d.anchorInfo.maxPerDay,
+              perClientPerDay: d.anchorInfo.perClientPerDay,
+              queueLimit: d.anchorInfo.maxQueued,
+              anonymousDrop: {
+                powRequired: d.anon?.required ?? false,
+                difficulty: d.anon?.difficulty ?? 0,
+              },
+              receipts: d.receipts !== undefined,
+            },
+          }
+        : {}),
     }),
   );
   app.get("/v1/pow", (c) => c.json(onboard.issuePow()));
@@ -145,6 +170,11 @@ export function createSponsorApp(d: SponsorAppDeps): Hono {
 
   const { anchor } = d;
   if (anchor) {
+    // a proof-of-work challenge for an anonymous signer (a public drop room has no account to rate-limit)
+    app.get("/v1/anchor/pow", (c) => {
+      if (!d.anon) return c.json({ error: { code: "NOT_FOUND", message: "not found" } }, 404);
+      return c.json(d.anon.issue());
+    });
     // the envelope travels as base64url inside the JSON body: a few hundred KiB at most
     app.post("/v1/anchor", async (c) => {
       const body = await readJsonBody(c.req.raw, 2 * 1024 * 1024);

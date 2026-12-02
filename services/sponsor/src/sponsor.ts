@@ -7,6 +7,7 @@ import {
   AnchorStore,
   type AnchorTxPort,
 } from "./anchor.js";
+import type { AnonAdmission } from "./anon-admission.js";
 import { createSponsorApp } from "./app.js";
 import type { SponsorConfig } from "./config.js";
 import { OnboardService } from "./onboard.js";
@@ -33,6 +34,9 @@ export interface SponsorParts {
     settings?: Partial<AnchorSettings>;
     store?: AnchorStore;
     onIncluded?: ConstructorParameters<typeof AnchorService>[0]["onIncluded"];
+    /** For /v1/config and the anonymous-drop challenge. */
+    anon?: AnonAdmission;
+    relayerAddress?: string;
     /** Access receipts: checked on intake, anchored hourly with the same account and the same day's fee budget. */
     receipts?: {
       chain: ReceiptDeps["chain"];
@@ -103,6 +107,16 @@ export function createSponsor(p: SponsorParts) {
     onboard,
     anchor,
     receipts,
+    anon: p.anchor?.anon,
+    anchorInfo:
+      p.anchor && p.config.anchor
+        ? {
+            relayerAddress: p.anchor.relayerAddress ?? "",
+            maxPerDay: p.anchor.settings?.maxPerDay ?? p.config.anchor.maxPerDay,
+            perClientPerDay: p.anchor.settings?.perClientPerDay ?? p.config.anchor.perClientPerDay,
+            maxQueued: p.anchor.settings?.maxQueued ?? p.config.anchor.maxQueued,
+          }
+        : undefined,
     config: p.config,
     granterAddress: p.granterAddress,
     metrics,

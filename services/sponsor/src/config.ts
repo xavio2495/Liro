@@ -34,6 +34,8 @@ export interface AnchorConfig {
   perClientPerDay: number;
   /** Fees the sponsor may spend per UTC day on anchoring (uqor); 0 only in development. */
   maxSpendPerDayUqor: number;
+  /** Leading zero bits of work an anonymous signer must show (0: none, development only). */
+  anonPowBits: number;
   /** Access receipts (anchored with the same account and budget); null when switched off. */
   receipts: { intervalSeconds: number; maxPerDay: number; retentionDays: number } | null;
 }
@@ -163,6 +165,7 @@ export function parseSponsorConfig(env: Env): SponsorConfig {
       maxPerDay: int(env, "ANCHOR_MAX_PER_DAY", 5000, 1, 1_000_000),
       perClientPerDay: int(env, "ANCHOR_PER_CLIENT_PER_DAY", 200, 1, 100_000),
       maxSpendPerDayUqor: spendLimit,
+      anonPowBits: int(env, "ANCHOR_ANON_POW_BITS", prod ? 16 : 0, 0, 28),
       receipts:
         read(env, "RECEIPTS_ENABLED") === "false"
           ? null

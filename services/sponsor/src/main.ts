@@ -1,15 +1,17 @@
 #!/usr/bin/env node
 // The sponsor process. Its key comes from a keystore file whose passphrase is a mounted secret file (never a tty, never a
 // mnemonic in the environment). Nothing here sends QOR; it only grants and revokes fee allowances.
+import { randomBytes } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { fromBech32 } from "@cosmjs/encoding";
 import { serve } from "@hono/node-server";
 import { ViemChainReader } from "@liro/chain-reader";
 import { restRotationTime } from "@liro/receipt-check";
-import { ConfigError, RelayAlertSink, read } from "@liro/service-kit";
+import { ConfigError, RelayAlertSink, read, systemClock } from "@liro/service-kit";
 import * as signer from "@liro/signer";
 import { SignerChainPort, type SignerLib, SignerTxPort } from "./adapters.js";
 import { type AnchorSignerLib, SignerAnchorTx } from "./anchor-tx.js";
+import { AnonAdmission } from "./anon-admission.js";
 import { BudgetAlerts } from "./budget-alerts.js";
 import { parseSponsorConfig } from "./config.js";
 import { EnvelopePrecheck } from "./precheck.js";
@@ -82,8 +84,12 @@ async function start(): Promise<void> {
       codeHashes: a.codeHashes,
       anchoredHash: (room, doc, epoch) => reader.getAnchoredHash(room, doc, Number(epoch)),
     });
+    const anon = new AnonAdmission(randomBytes(32), a.anonPowBits, systemClock);
     anchoring = {
+      anon,
+      relayerAddress: key.evmAddress,
       check: new EnvelopePrecheck({
+        admitAnonymous: (body, client) => anon.admit(body, client),
         chain: reader,
         expected: { chainId: net.chainId, evmChainId: a.evmChainId, contract: a.roomsAddress },
         relayer: key.evmAddress,
