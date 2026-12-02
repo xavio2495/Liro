@@ -61,7 +61,8 @@ export default defineConfig({
 					'style-src': ['self'],
 					'img-src': ['self', 'data:', 'blob:'],
 					'font-src': ['self'],
-					'connect-src': ['self', ...(gateways as never[])],
+					// the local signer's bridge is reached at 127.0.0.1 on a port chosen at pairing: nothing else on the machine is named
+					'connect-src': ['self', ...(gateways as never[]), 'http://127.0.0.1:*'],
 					'worker-src': ['self'],
 					'manifest-src': ['self'],
 					'object-src': ['none'],

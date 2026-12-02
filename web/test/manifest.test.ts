@@ -24,3 +24,13 @@ describe('the web app manifest', () => {
 		expect(cfg).toMatch(/'manifest-src': \['self'\]/);
 	});
 });
+
+describe('the content security policy and the local bridge', () => {
+	it('lets the page reach 127.0.0.1 on any port, and no other local or private address', () => {
+		const cfg = readFileSync(new URL('../vite.config.ts', import.meta.url), 'utf8');
+		expect(cfg).toMatch(
+			/'connect-src': \['self', \.\.\.\(gateways as never\[\]\), 'http:\/\/127\.0\.0\.1:\*'\]/
+		);
+		expect(cfg).not.toMatch(/localhost|192\.168|10\.0\.|\[::1\]/);
+	});
+});
