@@ -157,10 +157,33 @@ export class PayBox {
     }
   }
 
+  /**
+   * What the mailbox itself says about a post: the expiry of the same bytes already held, a refusal for a full order, box
+   * or store, or undefined when there is room.
+   */
+  private standing(box: string, req: PayPost, itemId: string): number | undefined {
+    this.o.store.payPurge(this.o.clock.now());
+    const held = this.o.store.payGet(box, req.orderId, itemId);
+    if (held !== undefined) return held;
+    if (this.o.store.payOrderCount(box, req.orderId) >= PAY_ITEMS_PER_ORDER)
+      throw new ApiError(
+        "CONFLICT",
+        `ORDER_FULL: this order already holds ${PAY_ITEMS_PER_ORDER} requests`,
+      );
+    const inBox = this.o.store.payBoxSize(box);
+    if (inBox.items >= PAY_ITEMS_PER_BOX || inBox.bytes + req.sealed.length > PAY_BYTES_PER_BOX)
+      throw new ApiError("QUOTA_EXCEEDED", "this payee's mailbox is full", 3600);
+    if (this.o.store.payTotalBytes() + req.sealed.length > this.o.config.maxTotalBytes)
+      throw new ApiError("UNAVAILABLE", "the mailbox store is full", 3600);
+    return undefined;
+  }
+
   private async file(req: PayPost): Promise<{ expiresAt: number }> {
-    const c = this.o.config;
     const box = this.box(req.payee);
     const itemId = sha256(req.sealed).toString("hex");
+    // asked BEFORE the chain: a post that cannot be filed (or already is) costs no read
+    const already = this.standing(box, req, itemId);
+    if (already !== undefined) return { expiresAt: already };
     let orderEnds: number | undefined;
     if (this.o.orders) {
       let order: PayOrder | null;
@@ -175,22 +198,14 @@ export class PayBox {
         throw new ApiError("FORBIDDEN", "there is no open paid order of this payee with that id");
       orderEnds = order.deliverBy + 3600;
     }
-    // from here on nothing waits: the limits and the insert are one step
-    const now = this.o.clock.now();
-    this.o.store.payPurge(now);
-    const held = this.o.store.payGet(box, req.orderId, itemId);
+    // asked again after the wait; from here on nothing waits: the limits and the insert are one step
+    const held = this.standing(box, req, itemId);
     if (held !== undefined) return { expiresAt: held };
-    if (this.o.store.payOrderCount(box, req.orderId) >= PAY_ITEMS_PER_ORDER)
-      throw new ApiError(
-        "CONFLICT",
-        `ORDER_FULL: this order already holds ${PAY_ITEMS_PER_ORDER} requests`,
-      );
-    const inBox = this.o.store.payBoxSize(box);
-    if (inBox.items >= PAY_ITEMS_PER_BOX || inBox.bytes + req.sealed.length > PAY_BYTES_PER_BOX)
-      throw new ApiError("QUOTA_EXCEEDED", "this payee's mailbox is full", 3600);
-    if (this.o.store.payTotalBytes() + req.sealed.length > c.maxTotalBytes)
-      throw new ApiError("UNAVAILABLE", "the mailbox store is full", 3600);
-    const expiresAt = Math.min(now + c.ttlSeconds, orderEnds ?? Number.MAX_SAFE_INTEGER);
+    const now = this.o.clock.now();
+    const expiresAt = Math.min(
+      now + this.o.config.ttlSeconds,
+      orderEnds ?? Number.MAX_SAFE_INTEGER,
+    );
     this.o.store.payPut(box, req.orderId, itemId, req.sealed, now, expiresAt);
     return { expiresAt };
   }

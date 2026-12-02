@@ -575,3 +575,31 @@ describe("hardening after review", () => {
     expect((await h.post(A, id, sealed(), { pow })).status).toBe(429);
   });
 });
+
+describe("a post that cannot be filed costs no chain read", () => {
+  it("for a full order, and for bytes already held", async () => {
+    let reads = 0;
+    const id = order();
+    const orders: OrderLookup = {
+      order: async () => {
+        reads++;
+        return { paid: true, deliverBy: T0 + 5000, payee: A.hex };
+      },
+    };
+    const h = mk({ env: { PAY_POW_BITS: "8" }, orders });
+    const work = async () => {
+      const r = await h.call("GET", "/v1/pay/pow");
+      expect(r.status).toBe(200);
+      return { challenge: r.json.challenge, x: solve(r.json.challenge, r.json.difficulty) };
+    };
+    const first = sealed();
+    expect((await h.post(A, id, first, { pow: await work() })).status).toBe(201);
+    for (let i = 1; i < 8; i++) await h.post(A, id, sealed(), { pow: await work() });
+    reads = 0;
+    const pow = await work();
+    for (let i = 0; i < 5; i++)
+      expect((await h.post(A, id, sealed(), { pow }, `203.0.113.${i + 1}`)).status).toBe(409);
+    expect((await h.post(A, id, first, { pow })).status).toBe(201);
+    expect(reads).toBe(0);
+  });
+});
