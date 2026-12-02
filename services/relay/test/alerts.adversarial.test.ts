@@ -107,7 +107,7 @@ describe("what can reach a mail", () => {
 
   // ALR-2: U+2028 and U+2029 are line and paragraph separators (categories Zl, Zp). The check excludes control and format
   // characters only, so a message can still carry a line break that mail clients and terminals show as one.
-  it.fails("a message with a line or paragraph separator is refused like any other line break", async () => {
+  it("a message with a line or paragraph separator is refused like any other line break", async () => {
     const h = mk();
     expect(await h.post({ ...base, message: "all is well Room 0x00: the admin changed" })).toBe(
       400,
@@ -122,7 +122,7 @@ describe("what can reach a mail", () => {
 describe("what an unauthenticated caller can make it do", () => {
   // ALR-3: the signature is checked after the whole body has been read. The size limit is read from Content-Length, which a
   // chunked request does not send, and then from the text that is already in memory.
-  it.fails("a large body without a length is cut off while it is read, before anything is checked", async () => {
+  it("a large body without a length is cut off while it is read, before anything is checked", async () => {
     const h = mk();
     let pulled = 0;
     const chunk = new Uint8Array(64 * 1024).fill(0x61);
@@ -138,7 +138,6 @@ describe("what an unauthenticated caller can make it do", () => {
         method: "POST",
         headers: { "x-liro-timestamp": String(T0), "x-liro-signature": "00" },
         body: stream,
-        // @ts-expect-error node's fetch needs this for a stream body
         duplex: "half",
       }),
     );
@@ -169,7 +168,7 @@ describe("the hour's mail budget", () => {
   // ALR-4: every alert from every service shares one budget. Events in rooms anyone can create (the watcher's "all" mode)
   // can be made to raise info and warning alerts, and when the hour's mails are spent the ones that matter (the indexer
   // stopped, the contract is not the pinned one, the sponsor's budget ran out) get a 429 and no mail.
-  it.fails("a critical alert is mailed even when the hour's budget was spent on lower severities", async () => {
+  it("a critical alert is mailed even when the hour's budget was spent on lower severities", async () => {
     const h = mk({ ALERT_MAILS_PER_HOUR: "4" });
     for (let i = 0; i < 4; i++)
       expect(

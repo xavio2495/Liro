@@ -19,3 +19,13 @@ export function scrubUrls(text: string): string {
 export function safeMessage(e: unknown, max = 200, fallback = "unknown error"): string {
   return scrubUrls(e instanceof Error ? e.message : fallback).slice(0, max);
 }
+
+/**
+ * Text that is safe to put on one line of a mail or an alert: every run of whitespace, control, format (bidi marks, zero-width)
+ * and line or paragraph separator characters becomes one space, then it is cut to `max` characters. Error texts from a
+ * node or a library are multi-line and can say anything; this is what stands between them and a one-line field.
+ */
+export function oneLine(text: string, max = 200): string {
+  const flat = text.replace(/[\s\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, " ").trim();
+  return flat.length <= max ? flat : `${flat.slice(0, max - 1)}…`;
+}

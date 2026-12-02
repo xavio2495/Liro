@@ -137,7 +137,8 @@ export function parseAlert(b: unknown): AlertIn {
   if (typeof o.message !== "string" || o.message.length < 1 || o.message.length > 400)
     return bad("message must be 1 to 400 characters");
   // a mail body: printable text on one line (no control characters, so nothing can add headers or lines)
-  if (/[\p{Cc}\p{Cf}]/u.test(o.message)) return bad("message must be one line of plain text");
+  if (/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(o.message))
+    return bad("message must be one line of plain text");
   const out: AlertIn = { kind: o.kind, severity: o.severity, message: o.message };
   if (o.roomId !== undefined) {
     if (typeof o.roomId !== "string" || !/^[0-9a-f]{64}$/.test(o.roomId))

@@ -61,6 +61,19 @@ export function canonicalMailbox(raw: string): string {
   return `${local}@${domain}`;
 }
 
+/** Alerts a service raises about itself or the chain, not about a room: they have a budget of their own. */
+const SERVICE_ALERTS = new Set([
+  "indexer_lagging",
+  "indexer_stopped",
+  "rooms_suspect",
+  "contract_identity",
+  "upgrade_planned",
+  "upgrade_imminent",
+  "pqc_key_changed",
+  "sponsor_budget_warning",
+  "sponsor_budget_stopped",
+]);
+
 export interface RelayDeps {
   store: RelayStore;
   mailer: Mailer;
@@ -269,9 +282,13 @@ export class RelayService {
       throw new ApiError("BAD_REQUEST", "body is not valid JSON");
     }
     const a = parse(json);
-    const wait = this.limit("alerts", cfg.to.length, 3600, cfg.perHour);
+    // Two budgets: what the services report about THEMSELVES (stopped, not the pinned contract, out of budget, a key or a
+    // planned upgrade) has its own, apart from the events in rooms anyone can create, so a flood of those cannot starve the
+    // alerts that matter.
+    const bucket = SERVICE_ALERTS.has(a.kind) ? "alerts:service" : "alerts:rooms";
+    const wait = this.limit(bucket, cfg.to.length, 3600, cfg.perHour);
     if (wait > 0) throw new ApiError("RATE_LIMITED", "too many alert mails this hour", wait);
-    this.take("alerts", cfg.to.length, 3600);
+    this.take(bucket, cfg.to.length, 3600);
     this.seenAlerts.set(signature, now);
     let mailed = 0;
     for (const to of cfg.to) {

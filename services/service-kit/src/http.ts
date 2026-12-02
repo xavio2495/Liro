@@ -37,3 +37,28 @@ export function bearerOf(headers: Headers): string {
   if (!m) throw new ApiError("UNAUTHORIZED", "a bearer capability is required");
   return m[1] as string;
 }
+
+/**
+ * The raw body of a request as text, cut off while it is READ when it passes `maxBytes` (a chunked body has no length to
+ * look at). For endpoints that check a signature over the exact bytes before parsing anything.
+ */
+export async function readCappedText(req: Request, maxBytes: number): Promise<string> {
+  const declared = req.headers.get("content-length");
+  if (declared !== null && Number(declared) > maxBytes)
+    throw new ApiError("TOO_LARGE", "request body is too large");
+  if (!req.body) return "";
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.length;
+    if (total > maxBytes) {
+      await reader.cancel();
+      throw new ApiError("TOO_LARGE", "request body is too large");
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}

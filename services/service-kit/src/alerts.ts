@@ -3,6 +3,7 @@
 // HMAC-SHA-256 over "<timestamp>.<raw body>" with a secret both ends hold.
 import { type Clock, systemClock } from "./clock.js";
 import { hmacHex } from "./crypto.js";
+import { oneLine } from "./scrub.js";
 
 export type AlertSeverity = "info" | "warning" | "critical";
 
@@ -31,7 +32,8 @@ export class RelayAlertSink {
   }
 
   async send(alert: AlertPayload): Promise<void> {
-    const body = JSON.stringify(alert);
+    // a message built from an error text may span lines or carry control characters: it leaves as one plain line
+    const body = JSON.stringify({ ...alert, message: oneLine(alert.message, 400) });
     const ts = String((this.o.clock ?? systemClock).now());
     const res = await (this.o.fetchImpl ?? fetch)(this.url, {
       method: "POST",

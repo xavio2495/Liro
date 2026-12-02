@@ -53,7 +53,7 @@ describe("watcher text and the relay's one-line rule", () => {
   // ALR-1: the library that talks to the node writes multi-line error messages ("HTTP request failed.\n\nStatus: 503\n...").
   // The ingestor keeps them as they are in `lastError`; the alert about it is then refused by the relay with a 400, so the
   // operator is never told that ingestion stopped. A node can also write what it likes into its error text.
-  it.fails("an ingestion error that spans several lines is still delivered as one line", async () => {
+  it("an ingestion error that spans several lines is still delivered as one line", async () => {
     const sink = new Sink();
     await watcher(sink).checkHealth(
       status({ lastError: "HTTP request failed.\n\nStatus: 503\nDetails: upstream unavailable" }),
@@ -62,13 +62,13 @@ describe("watcher text and the relay's one-line rule", () => {
     expect(accepted(sink.sent[0] as Alert), sink.sent[0]?.message).toBe(true);
   });
 
-  it.fails("a failure text with a bidi override or a line separator is delivered as one line", async () => {
+  it("a failure text with a bidi override or a line separator is delivered as one line", async () => {
     const sink = new Sink();
     await watcher(sink).checkHealth(status({ lastError: "bad‮ news second line" }));
     expect(accepted(sink.sent[0] as Alert), sink.sent[0]?.message).toBe(true);
   });
 
-  it.fails("the contract-identity alert from a multi-line error is delivered as one line", async () => {
+  it("the contract-identity alert from a multi-line error is delivered as one line", async () => {
     const sink = new Sink();
     await watcher(sink).checkIdentity(async () => {
       throw new Error("the chain id is wrong\nexpected 9800\ngot 1");

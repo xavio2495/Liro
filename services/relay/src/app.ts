@@ -6,6 +6,7 @@ import {
   bearerOf,
   type ClientId,
   Metrics,
+  readCappedText,
   readJsonBody,
   resolveClient,
 } from "@liro/service-kit";
@@ -133,13 +134,9 @@ export function createRelayApp(d: RelayAppDeps): Hono {
     });
   }
 
-  // From the gateway only: signed with the shared secret over "<timestamp>.<raw body>".
+  // From the gateway only: signed with the shared secret over "<timestamp>.<raw body>". The body is cut off while it is read.
   app.post("/v1/internal/events", async (c) => {
-    const declared = c.req.header("content-length");
-    if (declared !== undefined && Number(declared) > MAX_WEBHOOK_BYTES)
-      throw new ApiError("TOO_LARGE", "body is too large");
-    const raw = await c.req.text();
-    if (raw.length > MAX_WEBHOOK_BYTES) throw new ApiError("TOO_LARGE", "body is too large");
+    const raw = await readCappedText(c.req.raw, MAX_WEBHOOK_BYTES);
     const r = service.ingest(
       raw,
       c.req.header("x-liro-timestamp") ?? null,
@@ -151,11 +148,7 @@ export function createRelayApp(d: RelayAppDeps): Hono {
 
   // From the indexer and the sponsor: operator alerts, signed with their own shared secret.
   app.post("/v1/internal/alerts", async (c) => {
-    const declared = c.req.header("content-length");
-    if (declared !== undefined && Number(declared) > 8 * 1024)
-      throw new ApiError("TOO_LARGE", "body is too large");
-    const raw = await c.req.text();
-    if (raw.length > 8 * 1024) throw new ApiError("TOO_LARGE", "body is too large");
+    const raw = await readCappedText(c.req.raw, 8 * 1024);
     return c.json(
       await service.alert(
         raw,

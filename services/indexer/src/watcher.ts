@@ -2,7 +2,7 @@
 // It runs on the indexer's verified events (a range is stored only after the contract's own log head agrees with it), so
 // it cannot be talked out of an alert by a node that hides an event, and it holds no private data: every alert is public
 // chain data (a room id, an account address, a role mask) or an operational fact about the indexer itself.
-import { type Clock, safeMessage, scrubUrls, systemClock } from "@liro/service-kit";
+import { type Clock, oneLine, safeMessage, scrubUrls, systemClock } from "@liro/service-kit";
 import type { IngestStatus } from "./ingest.js";
 import { topicOf } from "./logfold.js";
 import type { IndexerStore, StoredEvent } from "./store.js";
@@ -283,7 +283,7 @@ export class Watcher {
         {
           kind: "indexer_stopped",
           severity: "critical",
-          message: `Ingestion is failing: ${scrubUrls(s.lastError ?? "").slice(0, 120)}`,
+          message: `Ingestion is failing: ${oneLine(scrubUrls(s.lastError ?? ""), 120)}`,
         },
       ],
       [
@@ -314,7 +314,7 @@ export class Watcher {
       await this.operational("identity", {
         kind: "contract_identity",
         severity: "critical",
-        message: `The contract or chain is not the pinned one: ${safeMessage(e, 160)}`,
+        message: `The contract or chain is not the pinned one: ${oneLine(safeMessage(e, 160), 160)}`,
       });
       return false;
     }
