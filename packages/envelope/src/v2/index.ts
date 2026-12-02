@@ -11,6 +11,16 @@ export { chunkLeaf, indexHash, merklePath, merkleRoot, verifyPath } from "./chun
 export { R, W } from "./codec.js";
 export { equalCt, fromHex, keccak256, toHex, wipe } from "./crypto.js";
 export {
+  type LinkSpec,
+  type OpenedDocument,
+  openDocumentAsMember,
+  openDocumentViaLink,
+  type Recipient,
+  type RoomContext,
+  type SealedDocumentV2,
+  sealDocumentV2,
+} from "./document.js";
+export {
   decodeEntryPlaintext,
   dummyEntry,
   ENTRY_LEN,
@@ -108,3 +118,15 @@ export {
   sealRoster,
 } from "./roster.js";
 export { rosterKeyCommit } from "./schedule.js";
+export {
+  type AnchorAtV2,
+  type ChainReaderV2,
+  type CheckV2,
+  type DocRecordV2,
+  ROOM_FLAGS,
+  type RoleIntervalV2,
+  type SignerKeysV2,
+  type VerifyInputV2,
+  type VerifyReportV2,
+  verifyV2,
+} from "./verify.js";
