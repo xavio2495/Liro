@@ -115,6 +115,14 @@ export function readMnemonic(env: NodeJS.ProcessEnv = process.env): string {
   return m;
 }
 
+/**
+ * Whether a mnemonic is available from the environment: set in `env`, or, for the real process environment, already read
+ * once and scrubbed from it (a command may load its identity more than once).
+ */
+export function hasEnvMnemonic(env: NodeJS.ProcessEnv = process.env): boolean {
+  return normalise(env.QORE_MNEMONIC) !== undefined || (env === process.env && held !== undefined);
+}
+
 /** A copy of the environment without the mnemonic: what any child process of the signer must be started with. */
 export function scrubbedEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const { QORE_MNEMONIC: _drop, ...rest } = env;

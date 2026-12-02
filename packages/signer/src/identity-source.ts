@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import {
   assertSendAllowed,
+  hasEnvMnemonic,
   profileOrRefuse,
   readMnemonic,
   readSigningMnemonic,
@@ -31,7 +32,7 @@ export interface LoadDeps {
 
 export async function loadIdentity(live: boolean, deps: LoadDeps = {}): Promise<Identity> {
   const env = deps.env ?? process.env;
-  if (env.QORE_MNEMONIC?.trim()) {
+  if (hasEnvMnemonic(env)) {
     if (live) assertSendAllowed(env);
     const id = await deriveIdentity(live ? readSigningMnemonic(true, env) : readMnemonic(env));
     if (live && deps.personaDir !== undefined) assertLivePersona(id.address, deps.personaDir);
