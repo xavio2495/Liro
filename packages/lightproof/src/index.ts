@@ -99,6 +99,14 @@ export {
 } from "./ics23.js";
 export * as rooms from "./layout.js";
 export {
+  liveProbe,
+  type ProbeCheck,
+  type ProbeExpectation,
+  type ProbeOptions,
+  type ProbeReport,
+  type ProbeStatus,
+} from "./liveprobe.js";
+export {
   type CheckpointStore,
   chooseCheckpoint,
   type IdbFactoryLike,
