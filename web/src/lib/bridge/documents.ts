@@ -37,7 +37,7 @@ export interface UnwrapResult {
 }
 
 /** The body context a manifest implies (public inputs only). */
-const bodyCtxOf = (m: v2.ManifestV2) =>
+export const bodyCtxOf = (m: v2.ManifestV2) =>
 	v2.bodyCtx({
 		chainId: m.chainId,
 		evmChainId: Number(m.evmChainId),

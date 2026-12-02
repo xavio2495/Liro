@@ -119,6 +119,14 @@ export interface OpenResult {
 	bodyCtx: Uint8Array;
 	bodyCommit: Uint8Array;
 	memberLeaf: Uint8Array;
+	/** what was checked, for the page to show: the same summary the signer's answer carries */
+	verified: {
+		epoch: string;
+		isCurrent: boolean;
+		passed: number;
+		notChecked: string[];
+		notes: string[];
+	};
 }
 
 /**
@@ -158,7 +166,14 @@ export async function approveOpen(
 				keys: out.keys,
 				bodyCtx: out.bodyCtx,
 				bodyCommit: out.bodyCommit,
-				memberLeaf: out.memberLeaf
+				memberLeaf: out.memberLeaf,
+				verified: {
+					epoch: String(out.manifest.epoch),
+					isCurrent: out.report.isCurrent,
+					passed: out.report.checks.filter((c) => c.status === 'pass').length,
+					notChecked: out.report.checks.filter((c) => c.status === 'skip').map((c) => c.id),
+					notes: [...out.report.notes]
+				}
 			};
 		} finally {
 			gen.mlkemSecretKey.fill(0);
