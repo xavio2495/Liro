@@ -67,6 +67,31 @@ describe("GCS flavor of the S3 adapter", () => {
     expect(r.providerUploadId).toBe("u1");
     expect(seen[0]?.headers.get("x-goog-custom-time")).toBe(customTimeFor("room", T0));
     expect(seen[0]?.headers.get("x-amz-tagging")).toBeNull();
+    // GCS refuses a request that mixes the two header families: the signature goes in the query, so no x-amz header is sent
+    const names = [...(seen[0] as Seen).headers.keys()];
+    expect(names.filter((n) => n.startsWith("x-amz-"))).toEqual([]);
+    expect(seen[0]?.headers.get("authorization")).toBeNull();
+    const url = new URL((seen[0] as Seen).url);
+    expect(url.searchParams.has("uploads")).toBe(true);
+    expect(url.searchParams.get("X-Amz-SignedHeaders")).toContain("x-goog-custom-time");
+    expect(url.searchParams.get("X-Amz-Signature")).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it("keeps the provider's error code and message for the operator, never the key or a URL", async () => {
+    const { storage } = rig(
+      () =>
+        new Response(
+          "<Error><Code>InvalidArgument</Code><Message>Bad header for GOOGHMAC see https://x.test/o?X-Amz-Signature=abc</Message><StringToSign>SECRETSTRING</StringToSign></Error>",
+          { status: 400 },
+        ),
+    );
+    const e = (await storage
+      .createMultipart(keyFor(randomId()), { size: 5000, blobClass: "drop" })
+      .catch((x: unknown) => x)) as { message: string; detail: string };
+    expect(e.message).toBe("storage error 400");
+    expect(e.detail).toContain("start of a multipart upload: 400 InvalidArgument: Bad header");
+    for (const never of ["GOOGHMAC", "X-Amz-Signature", "SECRETSTRING", "https://"])
+      expect(e.detail).not.toContain(never);
   });
 
   it("promotes drop to room by moving the custom time forward through the JSON API with a bearer token", async () => {

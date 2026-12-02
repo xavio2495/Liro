@@ -193,7 +193,7 @@ export async function probeStorage(
       );
     }
   } catch (e) {
-    out.push(fail("storage probe", safeMessage(e, 120, "failed")));
+    out.push(fail("storage probe", explain(e)));
   } finally {
     await storage.delete(key).catch(() => {});
     const gone = await storage.head(key).catch(() => ({ size: -1 }));
@@ -201,6 +201,13 @@ export async function probeStorage(
     else out.push(fail("delete", "the probe object could not be deleted"));
   }
   return out;
+}
+
+/** The error in words, with what the storage provider itself said when the adapter kept it. */
+function explain(e: unknown): string {
+  const detail = (e as { detail?: unknown } | null)?.detail;
+  const text = safeMessage(e, 120, "failed");
+  return typeof detail === "string" ? `${text} (${detail})` : text;
 }
 
 async function probeMultipart(
@@ -240,10 +247,10 @@ async function probeMultipart(
       ];
     } catch (e) {
       await storage.abortMultipart(key, providerUploadId).catch(() => {});
-      return [fail("multipart", safeMessage(e, 120, "failed"))];
+      return [fail("multipart", explain(e))];
     }
   } catch (e) {
-    return [fail("multipart", safeMessage(e, 120, "failed"))];
+    return [fail("multipart", explain(e))];
   } finally {
     await storage.delete(key).catch(() => {});
   }

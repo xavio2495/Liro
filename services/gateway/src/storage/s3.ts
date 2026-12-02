@@ -127,8 +127,48 @@ export class S3Storage implements BlobStorage {
     }
   }
 
-  private fail(res: Response): never {
-    throw new ApiError("UNAVAILABLE", `storage error ${res.status}`);
+  /**
+   * The client is told only the status. The provider's own error code and message are kept on the error as `detail`, for
+   * the operator (the doctor prints it): never the URL, the signature or the access key, which other tags of the body carry.
+   */
+  private async failure(res: Response, text?: string): Promise<{ detail: string }> {
+    const body = text ?? (await res.text().catch(() => ""));
+    const tag = (name: string) =>
+      new RegExp(`<${name}>([^<]{0,300})</${name}>`).exec(body)?.[1] ?? "";
+    const detail = [tag("Code"), tag("Message"), tag("Details")]
+      .filter(Boolean)
+      .join(": ")
+      .split(this.o.accessKeyId)
+      .join("[key]")
+      .replace(/https?:\/\/\S+/g, "[url]")
+      .replace(/\s+/g, " ")
+      .slice(0, 300);
+    return { detail: `${res.status}${detail ? ` ${unxml(detail)}` : ""}` };
+  }
+
+  private async fail(res: Response, what: string): Promise<never> {
+    const e = new ApiError("UNAVAILABLE", `storage error ${res.status}`);
+    throw Object.assign(e, { detail: `${what}: ${(await this.failure(res)).detail}` });
+  }
+
+  /**
+   * A server-side call signed in the QUERY, so the request carries no `x-amz-*` header. GCS refuses a request that mixes
+   * `x-amz-*` and `x-goog-*` headers, and a header-signed request always has `x-amz-*` ones.
+   */
+  private async callQuerySigned(
+    method: string,
+    url: URL,
+    headers: Record<string, string>,
+  ): Promise<Response> {
+    url.searchParams.set("X-Amz-Expires", "60");
+    const signed = await this.client.sign(new Request(url, { method, headers }), {
+      aws: { signQuery: true, allHeaders: true, datetime: amzDate(this.o.clock.now()) },
+    });
+    try {
+      return await this.doFetch(signed);
+    } catch {
+      throw new ApiError("UNAVAILABLE", "storage is unavailable");
+    }
   }
 
   // ---- presigned requests ---------------------------------------------------------------------------------------------
@@ -186,16 +226,20 @@ export class S3Storage implements BlobStorage {
     key: string,
     o: { size: number; blobClass: BlobClass },
   ): Promise<{ providerUploadId: string }> {
-    const res = await this.call("POST", this.objectUrl(key, { uploads: "" }), {
-      headers:
-        this.o.flavor === "gcs"
-          ? {
-              "x-goog-custom-time": customTimeFor(o.blobClass, this.o.clock.now()),
+    const url = this.objectUrl(key, { uploads: "" });
+    const res =
+      this.o.flavor === "gcs"
+        ? await this.callQuerySigned("POST", url, {
+            "x-goog-custom-time": customTimeFor(o.blobClass, this.o.clock.now()),
+            "content-type": "application/octet-stream",
+          })
+        : await this.call("POST", url, {
+            headers: {
+              "x-amz-tagging": tagFor(o.blobClass),
               "content-type": "application/octet-stream",
-            }
-          : { "x-amz-tagging": tagFor(o.blobClass), "content-type": "application/octet-stream" },
-    });
-    if (!res.ok) this.fail(res);
+            },
+          });
+    if (!res.ok) await this.fail(res, "start of a multipart upload");
     const m = /<UploadId>([^<]+)<\/UploadId>/.exec(await res.text());
     if (!m) throw new ApiError("UNAVAILABLE", "storage returned no upload id");
     return { providerUploadId: unxml(m[1] as string) };
@@ -214,7 +258,7 @@ export class S3Storage implements BlobStorage {
         }),
       );
       if (res.status === 404) return []; // upload gone (aborted, expired or completed)
-      if (!res.ok) this.fail(res);
+      if (!res.ok) await this.fail(res, "list of parts");
       const body = await res.text();
       for (const m of body.matchAll(/<Part>([\s\S]*?)<\/Part>/g)) {
         const part = m[1] as string;
@@ -259,9 +303,13 @@ export class S3Storage implements BlobStorage {
         res.status === 404 ||
         /InvalidPart|NoSuchUpload|EntityTooSmall/.test(text)
       ) {
-        throw new ApiError("UPLOAD_INCOMPLETE", "storage rejected the parts");
+        const e = new ApiError("UPLOAD_INCOMPLETE", "storage rejected the parts");
+        const { detail } = await this.failure(res, text);
+        throw Object.assign(e, { detail: `completion: ${detail}` });
       }
-      this.fail(res);
+      const e = new ApiError("UNAVAILABLE", `storage error ${res.status}`);
+      const { detail } = await this.failure(res, text);
+      throw Object.assign(e, { detail: `completion: ${detail}` });
     }
     const head = await this.head(key);
     return { size: head?.size ?? 0 };
@@ -269,7 +317,7 @@ export class S3Storage implements BlobStorage {
 
   async abortMultipart(key: string, providerUploadId: string): Promise<void> {
     const res = await this.call("DELETE", this.objectUrl(key, { uploadId: providerUploadId }));
-    if (!res.ok && res.status !== 404) this.fail(res);
+    if (!res.ok && res.status !== 404) await this.fail(res, "abort of a multipart upload");
   }
 
   // ---- reads, tags, delete --------------------------------------------------------------------------------------------
@@ -277,7 +325,7 @@ export class S3Storage implements BlobStorage {
   async head(key: string): Promise<{ size: number } | null> {
     const res = await this.call("HEAD", this.objectUrl(key));
     if (res.status === 404) return null;
-    if (!res.ok) this.fail(res);
+    if (!res.ok) await this.fail(res, "head");
     return { size: Number(res.headers.get("content-length") ?? 0) };
   }
 
@@ -287,7 +335,7 @@ export class S3Storage implements BlobStorage {
       this.objectUrl(key),
       range ? { headers: { range: `bytes=${range.start}-${range.end}` } } : {},
     );
-    if (!res.ok || !res.body) this.fail(res);
+    if (!res.ok || !res.body) await this.fail(res, "read");
     return res.body as ReadableStream<Uint8Array>;
   }
 
@@ -298,7 +346,7 @@ export class S3Storage implements BlobStorage {
       headers: { "content-type": "application/xml" },
       body,
     });
-    if (!res.ok) this.fail(res);
+    if (!res.ok) await this.fail(res, "tagging");
   }
 
   /** Moves the custom time forward through the JSON API (an OAuth token of the service account; HMAC keys cannot call it). */
@@ -318,11 +366,11 @@ export class S3Storage implements BlobStorage {
     } catch {
       throw new ApiError("UNAVAILABLE", "storage is unavailable");
     }
-    if (!res.ok) this.fail(res);
+    if (!res.ok) await this.fail(res, "custom time");
   }
 
   async delete(key: string): Promise<void> {
     const res = await this.call("DELETE", this.objectUrl(key));
-    if (!res.ok && res.status !== 404) this.fail(res);
+    if (!res.ok && res.status !== 404) await this.fail(res, "delete");
   }
 }
