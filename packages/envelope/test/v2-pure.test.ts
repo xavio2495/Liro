@@ -81,3 +81,29 @@ describe("the pure subpath", () => {
     expect("signManifest" in pure).toBe(false);
   });
 });
+
+describe("the link leaf is available from the pure subpath (the gateway computes it itself)", () => {
+  it("exports LEAF_KIND, linkCommit and leafHash, and the leaf is the 74-byte keccak preimage of SPEC-ENVELOPE-V2 §7.2", async () => {
+    const { keccak_256 } = await import("@noble/hashes/sha3.js");
+    expect(pure.LEAF_KIND).toEqual({ member: 1, link: 2, dummy: 3 });
+    const linkId = new Uint8Array(16).fill(7);
+    const token = new Uint8Array(32).fill(9);
+    const commit = pure.linkCommit(linkId, token);
+    expect(commit.length).toBe(32);
+    const leaf = pure.leafHash(pure.LEAF_KIND.link, commit, 1_900_000_000n);
+    const pre = new Uint8Array(74);
+    pre[0] = 0;
+    pre.set(new TextEncoder().encode("liro/v2/leaf"), 1);
+    pre[13] = 2;
+    pre.set(commit, 14);
+    new DataView(pre.buffer).setBigUint64(46, 1_900_000_000n);
+    expect(Buffer.from(leaf).toString("hex")).toBe(Buffer.from(keccak_256(pre)).toString("hex"));
+    // another token, another link id or another expiry gives another leaf
+    expect(
+      Buffer.from(
+        pure.leafHash(2, pure.linkCommit(linkId, new Uint8Array(32).fill(8)), 1_900_000_000n),
+      ).toString("hex"),
+    ).not.toBe(Buffer.from(leaf).toString("hex"));
+    expect(() => pure.linkCommit(new Uint8Array(15), token)).toThrow(RangeError);
+  });
+});

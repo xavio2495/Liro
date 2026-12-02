@@ -10,6 +10,7 @@ export {
   type TrailerItem,
 } from "./envelope.js";
 export { isV2Error, V2_ERROR_CODES, V2Error, type V2ErrorCode } from "./errors.js";
+export { LEAF_KIND, type LeafKind, leafHash, linkCommit } from "./leafPure.js";
 export {
   BUCKETS,
   decodeManifest,
