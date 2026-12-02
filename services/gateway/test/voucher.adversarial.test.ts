@@ -127,4 +127,35 @@ describe("who may give out budget", () => {
     // anonymous clients get 1000 bytes a day in this harness; a bounded issuer total of a few times that is expected
     expect(stored).toBeLessThan(3000);
   });
+
+  // GVC-V2: the issuer's daily cap is per issuer, and with no VOUCHER_ISSUERS list (the default) any account that is admin of
+  // any room is an issuer. A client makes more accounts and rooms, and each brings a fresh cap: nothing is left to bound the
+  // total but the gateway-wide upload rate.
+  it.fails("many issuers without a list cannot together buy more than one issuer could", async () => {
+    const h = mk();
+    const issuerVoucher = (n: number) => {
+      const evm = `0x${n.toString(16).padStart(2, "0").repeat(20)}`;
+      h.chain.setRole(ROOM, evm, 1);
+      return Buffer.from(
+        v2.encodeVoucher(
+          v2.signVoucher(kp.secretKey, {
+            voucherId: new Uint8Array(16).fill(n),
+            roomId: v2.fromHex(ROOM),
+            issuer: evmToQorAddress(evm),
+            maxBytes: 1_000_000n,
+            maxOps: 10,
+            issuedAt: BigInt(T0 - 100),
+            expiresAt: BigInt(T0 + 86_400),
+          }),
+        ),
+      ).toString("base64url");
+    };
+    let stored = 0;
+    for (let n = 0x30; n < 0x38; n++) {
+      const r = await init(h, { roomId: ROOM, voucher: issuerVoucher(n) }, 1500);
+      if (r.status === 201) stored += 1500;
+    }
+    // one issuer gets 2 x the anonymous 1,000 bytes a day here; eight of them together should not be eight times that
+    expect(stored).toBeLessThan(6000);
+  });
 });

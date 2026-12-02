@@ -178,4 +178,30 @@ describe("who may give out budget", () => {
     // the per-client quota is 1 a day; a per-issuer bound of a few times that is what is expected
     expect(taken).toBeLessThan(5);
   });
+
+  // SPN-V2: the issuer's own cap (and, at the gateway, the long class) is per ISSUER, and an issuer is just an account that is
+  // admin of some room. With no list of honoured issuers (the default) a client simply makes more accounts, so the per-issuer
+  // cap stops nothing: the only ceiling left is the whole-day cap of the sponsor, which one client can then take alone.
+  it.fails("many issuers without a list cannot together take the day from everyone else", async () => {
+    const r = rigMany(8);
+    let taken = 0;
+    for (const [i, e] of r.e.entries()) {
+      const issuer = toBech32("qor", Buffer.alloc(20, 0x20 + i));
+      const out = await r.svc
+        .enqueue(
+          {
+            ...e.body,
+            voucher: voucher(e.roomId, { maxOps: 1, id: 1, issuer, key: kp.secretKey }),
+          },
+          client,
+        )
+        .then(
+          () => true,
+          () => false,
+        );
+      if (out) taken++;
+    }
+    // one client, a per-client quota of 1: a service-wide bound for vouchers of unnamed issuers is expected to bite
+    expect(taken).toBeLessThan(5);
+  });
 });
