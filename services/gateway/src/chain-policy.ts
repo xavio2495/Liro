@@ -9,7 +9,8 @@
 // Any chain read that fails refuses the request (503): never a mint on a guess. The leaf is the only thing a requester
 // discloses, and it is a salted commitment: the gateway cannot tell members apart by it. The leaf's own expiry is hidden in
 // that commitment, so it is enforced by clients and the contract's attestAccess, not here (stated, not papered over).
-import { decodeEnvelopeV2, decodeManifest } from "@liro/envelope/pure";
+import { v2 } from "@liro/envelope";
+import { decodeEnvelopeV2, decodeManifest, manifestHashOfBytes } from "@liro/envelope/pure";
 import { ApiError, type Clock } from "@liro/service-kit";
 import { type ChainReader, docState, ROOM_FLAG } from "./chain.js";
 import type { AccessPolicy } from "./policy.js";
@@ -75,6 +76,7 @@ export class ChainGatedPolicy implements AccessPolicy {
     blob: { blobId: string };
     kind: "member" | "link" | "request";
     proof?: unknown;
+    token?: Uint8Array;
   }): Promise<void> {
     // a file request is an upload slot for someone who is not a member: nothing on chain to ask
     if (ctx.kind === "request") return;
@@ -91,6 +93,7 @@ export class ChainGatedPolicy implements AccessPolicy {
           rows.filter((r) => r.docId === docId),
           proof,
           ctx.kind,
+          ctx.token,
         );
         return;
       } catch (e) {
@@ -108,6 +111,7 @@ export class ChainGatedPolicy implements AccessPolicy {
     rows: DocRow[],
     proof: Proof,
     kind: "member" | "link",
+    token: Uint8Array | undefined,
   ): Promise<void> {
     const { chain } = this.o;
     const roomId = (rows[0] as DocRow).roomId;
@@ -133,18 +137,28 @@ export class ChainGatedPolicy implements AccessPolicy {
     if (row.manifestHash !== rec.manifestHash)
       throw denied("this is not the version the chain anchored");
     const version = await this.versionOf(row);
-    if (!version.leaves.has(proof.leaf))
-      throw denied("this person is not a member of this version");
+    // The leaf that is revocation-checked. For a member it is the one the requester names (every leaf is public: see the
+    // note at the top, the real revocation of a member is the re-key). For a link it is NOT the requester's word: the link's
+    // leaf is computed here from the link's id, the fetch token this request presented and the link's own expiry, so a link
+    // holder cannot take another leaf of the manifest and slip past "stop sharing".
+    let leaf = proof.leaf;
     if (kind === "link") {
-      // a link names itself so its (public) expiry can be checked
       const exp = proof.linkId === undefined ? undefined : version.links.get(proof.linkId);
-      if (exp === undefined) throw denied("a link proof must name the link");
+      if (exp === undefined || token === undefined) throw denied("a link proof must name the link");
       if (exp !== 0n && exp <= BigInt(this.o.clock.now()))
         throw new ApiError("GONE", "this link has expired");
+      leaf = Buffer.from(
+        v2.leafHash(
+          v2.LEAF_KIND.link,
+          v2.linkCommit(Buffer.from(proof.linkId as string, "hex"), token),
+          exp,
+        ),
+      ).toString("hex");
     }
+    if (!version.leaves.has(leaf)) throw denied("this person is not a member of this version");
     let revoked: bigint[];
     try {
-      revoked = await chain.isRevoked(roomId, docId, [proof.leaf]);
+      revoked = await chain.isRevoked(roomId, docId, [leaf]);
     } catch {
       throw unavailable();
     }
@@ -165,12 +179,18 @@ export class ChainGatedPolicy implements AccessPolicy {
     } catch {
       throw unavailable();
     }
+    let env: ReturnType<typeof decodeEnvelopeV2>;
     let manifest: ReturnType<typeof decodeManifest>;
     try {
-      manifest = decodeManifest(decodeEnvelopeV2(bytes).manifestBytes);
+      env = decodeEnvelopeV2(bytes);
+      manifest = decodeManifest(env.manifestBytes);
     } catch {
       throw denied("the document's envelope cannot be read");
     }
+    // the envelope in the bucket must BE the anchored one: what it lists as members counts only if it hashes to the manifest the
+    // chain anchored (an object swapped in storage changes nothing)
+    if (Buffer.from(manifestHashOfBytes(env.manifestBytes)).toString("hex") !== row.manifestHash)
+      throw denied("the stored envelope is not the anchored one");
     const v = {
       leaves: new Set(manifest.leaves.map((l) => Buffer.from(l).toString("hex"))),
       links: new Map(

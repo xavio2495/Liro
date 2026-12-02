@@ -8,6 +8,8 @@ export interface AccessPolicy {
     kind: VerifierKind;
     proof?: unknown;
     receipt?: string;
+    /** The 32-byte fetch token the request presented (already matched to a registered verifier). */
+    token?: Uint8Array;
   }): Promise<void>;
 }
 

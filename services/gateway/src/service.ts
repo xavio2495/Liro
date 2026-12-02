@@ -536,7 +536,14 @@ export class GatewayService {
     if (blob.expiresAt !== null && blob.expiresAt <= now)
       throw new ApiError("GONE", "this file has expired or was withdrawn");
 
-    await this.policy.check({ blob, kind: req.kind, proof: req.proof, receipt: req.receipt });
+    // the fetch token, as bytes: what the token itself commits to (a link's leaf) can be recomputed from it
+    await this.policy.check({
+      blob,
+      kind: req.kind,
+      proof: req.proof,
+      receipt: req.receipt,
+      token: new Uint8Array(Buffer.from(req.token, "base64url")),
+    });
 
     const mint = await this.store.mintDownload({
       blobId,

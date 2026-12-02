@@ -129,7 +129,7 @@ const ask = (
   proof: unknown,
   kind: "member" | "link" | "request" = "member",
   blob = BODY,
-) => w.policy.check({ blob: { blobId: blob }, kind, proof });
+) => w.policy.check({ blob: { blobId: blob }, kind, proof, token: new Uint8Array(32).fill(5) });
 
 /** Probes of the chain-gated policy (dev-tester). */
 
@@ -156,7 +156,7 @@ describe("what a proof proves", () => {
   // SVC-1c: for a link the leaf is not tied to the link. The policy checks that the leaf is in the manifest and not revoked,
   // and reads the link's expiry by linkId: two separate facts. "Stop sharing" revokes the LINK's leaf; a link holder sends a
   // different leaf (a dummy) together with the link's id and the revocation is never looked at.
-  it.fails("a stopped link stays stopped when its holder sends another leaf with the link's id", async () => {
+  it("a stopped link stays stopped when its holder sends another leaf with the link's id", async () => {
     const id = new Uint8Array(16).fill(9);
     const w = world({ link: { id, expiresAt: BigInt(NOW + 10_000) } });
     const idHex = hex(id);
@@ -175,7 +175,7 @@ describe("what the policy believes about the envelope it reads", () => {
   // SVC-1b: the anchored manifest hash is compared with the registration's, but the envelope read back from storage is not
   // hashed against it. The gateway checked it once, at registration; a changed object in the bucket (or a mix-up of keys)
   // then changes who is "a member" for the rest of the cache's life.
-  it.fails("a stored envelope that does not hash to the anchored manifest is not believed", async () => {
+  it("a stored envelope that does not hash to the anchored manifest is not believed", async () => {
     const real = world();
     const forgedManifest = build({ epoch: 0n }); // another document: another manifest with other leaves
     const store = {

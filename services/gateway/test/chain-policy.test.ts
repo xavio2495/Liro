@@ -127,7 +127,7 @@ const ask = (
   proof: unknown,
   kind: "member" | "link" | "request" = "member",
   blob = BODY,
-) => w.policy.check({ blob: { blobId: blob }, kind, proof });
+) => w.policy.check({ blob: { blobId: blob }, kind, proof, token: new Uint8Array(32).fill(5) });
 
 describe("the chain-gated access policy", () => {
   it("lets a member of the current version in", async () => {
@@ -294,6 +294,21 @@ describe("a link through the chain-gated policy", () => {
     await expect(ask(w, { leaf: w.leaf }, "link")).rejects.toMatchObject({ code: "FORBIDDEN" });
     w.clock.advance(200);
     await expect(ask(w, { leaf: w.leaf, linkId }, "link")).rejects.toMatchObject({ code: "GONE" });
+  });
+
+  it("computes the link's leaf from the token the request presented, so another token with the same link id gets nowhere", async () => {
+    const w = world({ link: { id, expiresAt: 0n } });
+    await expect(
+      w.policy.check({
+        blob: { blobId: BODY },
+        kind: "link",
+        proof: { leaf: w.leaf, linkId },
+        token: new Uint8Array(32).fill(6), // not the link's fetch token
+      }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(
+      w.policy.check({ blob: { blobId: BODY }, kind: "link", proof: { leaf: w.leaf, linkId } }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" }); // no token at all
   });
 
   it("refuses a link that was revoked (stop sharing)", async () => {
