@@ -45,6 +45,20 @@ const buildVersion = (() => {
 // Static site only: every route is prerendered, there are no server routes and no secrets. The page is a
 // verifier and an explorer; everything it knows comes from the public chain, checked in the browser.
 export default defineConfig({
+	build: {
+		rolldownOptions: {
+			output: {
+				// The two large libraries get chunks of their own, so no single file carries them both with our code. Only
+				// the modules pages already load are moved: the size budget checks that no page's first load grows.
+				codeSplitting: {
+					groups: [
+						{ name: 'chain-lib', test: /node_modules[\\/](viem|ox|abitype)[\\/]/ },
+						{ name: 'curves', test: /node_modules[\\/](@noble[\\/]curves|@scure[\\/]base)[\\/]/ }
+					]
+				}
+			}
+		}
+	},
 	plugins: [
 		sveltekit({
 			compilerOptions: {
