@@ -8,6 +8,7 @@ import { openBody, openLeadingChunks, sealBody } from "./body.js";
 import {
   type BundleInput,
   decodeBundle,
+  decodeBundlePrefix,
   encodeBundle,
   planBundle,
   sha3OfStream,
@@ -49,7 +50,7 @@ import {
   memberRootCommitment,
   padLeaves,
 } from "./members.js";
-import { CHUNK_SIZE } from "./padding.js";
+import { CHUNK_SIZE, padme } from "./padding.js";
 import {
   decodeRoster,
   encodeRoster,
@@ -850,3 +851,132 @@ export const openFileIndexViaLink = (o: OpenIndexCommon & LinkSearch): Promise<F
   withLinkDek(o, (m, dek, ctx) => listFiles(o, m, dek, ctx));
 export const openFileIndexAsMember = (o: OpenIndexCommon & MemberSearch): Promise<FileList> =>
   withMemberDek(o, (m, dek, _rk, ctx) => listFiles(o, m, dek, ctx));
+
+// ---- opening a body that is written out as it is decrypted (SPEC-ENVELOPE-V2 §5.3) ---------------------------------------------
+/** Where a streamed open puts what it decrypts. Everything a sink has seen is PROVISIONAL until the open resolves. */
+export interface BodySink {
+  /** The bundle header, as soon as its bytes are in. */
+  onHeader(header: ReturnType<typeof decodeBundle>["header"]): void | Promise<void>;
+  /** The bytes of file `index`, in order and in pieces, never past the file's end. */
+  onData(index: number, piece: Uint8Array): void | Promise<void>;
+}
+
+const MAX_HEADER = 4 << 20;
+
+/**
+ * Feeds decrypted plaintext through the bundle rules without holding it: the header first, then each file's bytes to the sink
+ * while its SHA3-256 runs, then the zero padding. Throws on the first violation; the caller discards what the sink received.
+ */
+export function bundleSplitter(sink: BodySink) {
+  let head = new Uint8Array(0);
+  let header: ReturnType<typeof decodeBundle>["header"] | undefined;
+  let prefixLength = 0;
+  let index = 0;
+  let left = 0;
+  let hasher = sha3_256.create();
+  let total = 0;
+  let consumed = 0; // file bytes passed on
+  let padding = 0;
+
+  const startFile = () => {
+    const f = (header as NonNullable<typeof header>).files[index];
+    left = f ? Number(f.size) : 0;
+    hasher = sha3_256.create();
+  };
+  const finishFile = () => {
+    const f = (header as NonNullable<typeof header>).files[index] as { sha3: Uint8Array };
+    if (!equalCt(hasher.digest(), f.sha3))
+      throw new V2Error("CHUNK_AUTH_FAILED", "a file does not match its recorded hash");
+    index++;
+    startFile();
+  };
+  const data = async (bytes: Uint8Array) => {
+    const h = header as NonNullable<typeof header>;
+    let at = 0;
+    for (;;) {
+      while (index < h.files.length && left === 0) finishFile();
+      if (at >= bytes.length) break;
+      if (index >= h.files.length) {
+        if (!bytes.subarray(at).every((b) => b === 0))
+          throw new V2Error("PADDING_NOT_ZERO", "the padding is not all zero");
+        padding += bytes.length - at;
+        break;
+      }
+      const take = Math.min(bytes.length - at, left);
+      const piece = bytes.subarray(at, at + take);
+      hasher.update(piece);
+      await sink.onData(index, piece);
+      left -= take;
+      consumed += take;
+      at += take;
+    }
+  };
+  return {
+    async push(pt: Uint8Array) {
+      total += pt.length;
+      if (header) return data(pt);
+      const merged = new Uint8Array(head.length + pt.length);
+      merged.set(head);
+      merged.set(pt, head.length);
+      head = merged;
+      if (head.length < 4) return;
+      const hl = new DataView(head.buffer, head.byteOffset).getUint32(0);
+      if (hl > MAX_HEADER) throw new V2Error("MALFORMED", "the bundle header is too long");
+      if (head.length < 4 + hl) return;
+      const parsed = decodeBundlePrefix(head);
+      header = parsed.header;
+      prefixLength = parsed.prefixLength;
+      await sink.onHeader(header);
+      startFile();
+      const rest = head.subarray(prefixLength);
+      head = new Uint8Array(0);
+      await data(rest);
+    },
+    finish() {
+      if (!header) throw new V2Error("MALFORMED", "the body ended before its header");
+      while (index < header.files.length && left === 0) finishFile();
+      if (index < header.files.length)
+        throw new V2Error("MALFORMED", "the body ended inside a file");
+      const used = prefixLength + consumed;
+      if (padme(used) !== total)
+        throw new V2Error("MALFORMED", "the bundle is not padded to its size class");
+      void padding;
+      return header;
+    },
+  };
+}
+
+async function openWithDekStreaming(
+  c: OpenCommon,
+  m: ManifestV2,
+  dek: Uint8Array,
+  sink: BodySink,
+): Promise<{ manifest: ManifestV2; header: ReturnType<typeof decodeBundle>["header"] }> {
+  const split = bundleSplitter(sink);
+  await openBody({
+    dek,
+    bodyCtx: bodyCtxOf(m),
+    salt16: m.body.salt,
+    bodyCommit: m.bodyCommit,
+    chunks: c.bodyChunks,
+    chunkCount: m.body.chunkCount,
+    expectedRoot: m.body.root,
+    onChunk: (pt) => split.push(pt),
+    ...(c.chunkSize !== undefined ? { chunkSize: c.chunkSize } : {}),
+  });
+  return { manifest: m, header: split.finish() };
+}
+
+/**
+ * Opens as a link holder without holding the plaintext: decrypted bytes go to `sink` as they verify chunk by chunk, and the
+ * promise resolves only after the last chunk, the Merkle root, every file's hash and the padding have verified. If it
+ * rejects, everything the sink received must be deleted.
+ */
+export const openDocumentViaLinkStreaming = (
+  o: OpenViaLink & { sink: BodySink },
+): Promise<{ manifest: ManifestV2; header: ReturnType<typeof decodeBundle>["header"] }> =>
+  withLinkDek(o, (m, dek) => openWithDekStreaming(o, m, dek, o.sink));
+export const openDocumentAsMemberStreaming = (
+  o: OpenAsMember & { sink: BodySink },
+): Promise<{ manifest: ManifestV2; header: ReturnType<typeof decodeBundle>["header"] }> =>
+  withMemberDek(o, (m, dek) => openWithDekStreaming(o, m, dek, o.sink));

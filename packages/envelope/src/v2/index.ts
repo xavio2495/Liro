@@ -11,11 +11,14 @@ export { chunkLeaf, indexHash, merklePath, merkleRoot, verifyPath } from "./chun
 export { R, W } from "./codec.js";
 export { equalCt, fromHex, keccak256, toHex, wipe } from "./crypto.js";
 export {
+  type BodySink,
   type FileList,
   type LinkSpec,
   type OpenedDocument,
   openDocumentAsMember,
+  openDocumentAsMemberStreaming,
   openDocumentViaLink,
+  openDocumentViaLinkStreaming,
   openFileIndexAsMember,
   openFileIndexViaLink,
   type Recipient,
