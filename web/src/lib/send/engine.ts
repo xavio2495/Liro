@@ -8,6 +8,10 @@ import type { MockLibrary } from '../mock/library.ts';
 export interface PickedFile {
 	name: string;
 	size: number;
+	/** The file's media type, when the browser knows it. */
+	type?: string;
+	/** Last modified, Unix seconds. */
+	modified?: number;
 	/** The mock engine ignores this on purpose. The real engine streams it through the sealer. */
 	read?: () => Promise<Uint8Array>;
 }
@@ -47,6 +51,8 @@ export interface Recorded {
 export interface RecordContext {
 	/** The gateway's id for each uploaded blob, by role. */
 	blobIds: Record<string, string>;
+	/** The upload's capability, which registers the document with the gateway. */
+	uploadCap?: string;
 }
 
 export interface SendEngine {

@@ -1,0 +1,176 @@
+// The sealing engine that uses the real envelope code: files are encrypted into a v2 envelope, the link secret is
+// derived (Argon2id for a passphrase), and the document is anchored through the room's relayer. What is a stand-in is
+// what it talks to: the chain (`AnchorTarget`) and the gateway, both in memory while the deployment is pending.
+//
+// A link send is signed by a fresh one-time key (an anonymous drop: the room has ANON_DROP and only relayers anchor). A
+// "send to people" needs the sender's own signing key, which lives in the local signer and never in a page: that path is
+// not wired here and throws `PeopleNeedSigner`.
+import { v2 } from '@liro/envelope';
+import { mldsa87 } from '@qorechain/pqc';
+import { type GatewayClient, toBase64Url } from '@liro/gateway-client';
+import type { Bytes } from '../chain/views.ts';
+import type { RecordContext, Recorded, SealedTransfer, SendEngine, SendRequest } from './engine.ts';
+
+const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+const rnd = (n: number) => crypto.getRandomValues(new Uint8Array(n));
+
+/** Where a finished document is anchored. The fake chain implements it; the real one goes through the gas sponsor. */
+export interface AnchorTarget {
+	anchor(
+		sender: Bytes,
+		op: {
+			roomId: Bytes;
+			docId: Bytes;
+			epoch: bigint;
+			manifestHash: Bytes;
+			prevManifestHash: Bytes;
+			formatVersion: number;
+		}
+	): void;
+	readonly time: bigint;
+	readonly height: bigint;
+}
+
+export class PeopleNeedSigner extends Error {
+	constructor() {
+		super('sending to people needs the local signer');
+		this.name = 'PeopleNeedSigner';
+	}
+}
+
+export interface RealEngineDeps {
+	chain: AnchorTarget;
+	gateway: GatewayClient;
+	/** The room the drop goes to and the relayer account that anchors for it. */
+	room: { ctx: v2.RoomContext; relayer20: Bytes };
+	/** Argon2id parameters for a passphrase link. The production profile unless a test passes a small one. */
+	argon2?: { mKiB: number; t: number; p: number };
+	/** Derives a link secret; tests inject the small test profile. */
+	deriveSecret?: typeof v2.deriveLinkSecret;
+	now?: () => number;
+}
+
+export const DEFAULT_ARGON2 = { mKiB: 64 * 1024, t: 3, p: 1 } as const;
+
+interface Pending {
+	roomId: Bytes;
+	manifestHash: Bytes;
+	docId: Bytes;
+	sizePadded: number;
+	epoch: bigint;
+}
+
+export function realEngine(deps: RealEngineDeps): SendEngine {
+	const now = deps.now ?? (() => Math.floor(Date.now() / 1000));
+	const derive = deps.deriveSecret ?? v2.deriveLinkSecret;
+	const pending = new Map<string, Pending>();
+	return {
+		async seal(req: SendRequest, signal?: AbortSignal): Promise<SealedTransfer> {
+			if (req.mode === 'people') throw new PeopleNeedSigner();
+			const aborted = () => {
+				if (signal?.aborted) throw signal.reason ?? new Error('cancelled');
+			};
+			aborted();
+			const files = [];
+			for (const f of req.files) {
+				if (!f.read) throw new Error('a file could not be read');
+				files.push({
+					name: f.name,
+					mime: f.type || 'application/octet-stream',
+					mtime: BigInt(f.modified ?? now()),
+					data: await f.read()
+				});
+				aborted();
+			}
+			const bundle = {
+				title: files.length === 1 ? (files[0] as { name: string }).name : `${files.length} files`,
+				message: req.message ?? '',
+				files
+			};
+
+			const linkKey = rnd(32);
+			const expiresAt = BigInt(now() + req.ttlDays * 86_400);
+			let link: v2.LinkSpec;
+			if (req.passphrase) {
+				const params = { ...(deps.argon2 ?? DEFAULT_ARGON2), salt: rnd(16) };
+				const secret = derive({
+					mode: v2.LINK_MODE.keyPassword,
+					linkKey,
+					password: v2.passwordBytes(req.passphrase),
+					params
+				});
+				link = { mode: v2.LINK_MODE.keyPassword, secret, expiresAt, argon2: params };
+			} else {
+				link = { mode: v2.LINK_MODE.key, secret: linkKey, expiresAt };
+			}
+			aborted();
+
+			const keys = mldsa87.keygen();
+			const sealed = await v2.sealDocumentV2({
+				ctx: deps.room.ctx,
+				signer: { ref: { kind: 3, publicKey: keys.publicKey }, secretKey: keys.secretKey },
+				privacy: 1,
+				bundle,
+				recipients: [],
+				links: [link],
+				bodyUris: []
+			});
+			aborted();
+
+			const linkRec = sealed.manifest.links[0] as { linkId: Uint8Array };
+			const body = new Uint8Array(sealed.bodyChunks.reduce((n, c) => n + c.length, 0));
+			let o = 0;
+			for (const c of sealed.bodyChunks) {
+				body.set(c, o);
+				o += c.length;
+			}
+			const docId = hex(sealed.docId);
+			pending.set(docId, {
+				roomId: deps.room.ctx.roomId,
+				manifestHash: sealed.manifestHash,
+				docId: sealed.docId,
+				sizePadded: body.length,
+				epoch: sealed.manifest.epoch
+			});
+			return {
+				blobs: [
+					{ role: 'body', bytes: body },
+					{ role: 'envelope', bytes: sealed.envelopeBytes }
+				],
+				fetchToken: sealed.secrets.linkFetchTokens[0] as Uint8Array,
+				deleteToken: rnd(32),
+				docId,
+				fragment: `#l=${toBase64Url(linkRec.linkId)}&k=${toBase64Url(linkKey)}`
+			};
+		},
+
+		async record(
+			sealed: SealedTransfer,
+			signal?: AbortSignal,
+			ctx?: RecordContext
+		): Promise<Recorded> {
+			if (signal?.aborted) throw signal.reason ?? new Error('cancelled');
+			const p = pending.get(sealed.docId);
+			if (!p || !ctx?.uploadCap) throw new Error('nothing to record');
+			// the service indexes the document by id, so a reader can find the envelope and the body
+			await deps.gateway.registerDoc(sealed.docId, ctx.uploadCap, {
+				roomId: hex(p.roomId),
+				epoch: Number(p.epoch),
+				manifestHash: hex(p.manifestHash),
+				envelopeBlobId: ctx.blobIds.envelope as string,
+				bodyBlobId: ctx.blobIds.body as string,
+				sizePadded: p.sizePadded
+			});
+			deps.chain.anchor(deps.room.relayer20, {
+				roomId: p.roomId,
+				docId: p.docId,
+				epoch: p.epoch,
+				manifestHash: p.manifestHash,
+				prevManifestHash: new Uint8Array(32),
+				formatVersion: 2
+			});
+			pending.delete(sealed.docId);
+			return { recordedAt: Number(deps.chain.time), block: Number(deps.chain.height) };
+		}
+	};
+}

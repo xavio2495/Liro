@@ -43,7 +43,16 @@
 
 	function take(list: FileList | null) {
 		if (!list) return;
-		flow.addFiles(Array.from(list).map((f) => ({ name: f.name, size: f.size })));
+		flow.addFiles(
+			Array.from(list).map((f) => ({
+				name: f.name,
+				size: f.size,
+				type: f.type,
+				modified: Math.floor(f.lastModified / 1000),
+				// read when sending, not when chosen: nothing is held in memory until then
+				read: async () => new Uint8Array(await f.arrayBuffer())
+			}))
+		);
 	}
 	async function copy(what: 'link' | 'password', text: string) {
 		try {

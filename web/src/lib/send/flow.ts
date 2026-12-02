@@ -292,7 +292,8 @@ export class SendFlow {
 			let recorded: Awaited<ReturnType<SendEngine['record']>>;
 			try {
 				recorded = await this.deps.engine.record(sealed, ctl.signal, {
-					blobIds: Object.fromEntries(up.blobs.map((b) => [b.role, b.blobId]))
+					blobIds: Object.fromEntries(up.blobs.map((b) => [b.role, b.blobId])),
+					uploadCap: up.uploadCap
 				});
 			} catch (e) {
 				if (ctl.signal.aborted) throw e;

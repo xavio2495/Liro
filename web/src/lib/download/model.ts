@@ -44,8 +44,8 @@ export type DocView =
 			changedBy?: string;
 			/** The signer's upload rights: could not be checked, or were removed after this version was recorded. */
 			rightsNote?: 'unchecked' | 'removed';
-			/** Visible before unlocking: how many files (names stay inside until unlocked). */
-			fileCount: number;
+			/** How many files, when known before unlocking (a real document's list lives inside the encrypted body). */
+			fileCount?: number;
 	  } & Verdict)
 	| { kind: 'expired' }
 	/** The link has no usable secret (cut off when copied): nothing can be opened, and nothing is wrong with the file. */

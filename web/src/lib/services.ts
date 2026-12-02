@@ -5,13 +5,23 @@ import { policyFetch } from '@liro/envelope';
 import { type GatewayClient, httpGateway, mockGateway } from '@liro/gateway-client';
 import { mockDocSource } from './download/mockSource.ts';
 import type { DocSource } from './download/model.ts';
+import { FakeChain, FLAG } from './chain/fake.ts';
+import { readerFromViews } from './chain/views.ts';
+import { realDocSource } from './download/realSource.ts';
 import { MockLibrary } from './mock/library.ts';
 import { mockEngine, type SendEngine } from './send/engine.ts';
+import { realEngine } from './send/realEngine.ts';
 
 const env = import.meta.env as Record<string, string | undefined>;
 
-/** True until the real services exist. A build can force the real gateway with VITE_LIRO_GATEWAY=<url>. */
-export const USING_MOCK = !env.VITE_LIRO_GATEWAY;
+/** Flip when the room contract is deployed and the page reads it: until then the chain is the in-memory model. */
+const HAS_ROOMS_DEPLOYMENT = false;
+
+/**
+ * True while any of the services is a stand-in (the gateway or the chain): the pages say so on screen. A build can force
+ * the real gateway with VITE_LIRO_GATEWAY=<url>, but the chain stays the in-memory model until the contract is deployed.
+ */
+export const USING_MOCK = !env.VITE_LIRO_GATEWAY || !HAS_ROOMS_DEPLOYMENT;
 
 let gateway: GatewayClient | undefined;
 const library = new MockLibrary();
@@ -25,14 +35,78 @@ export function getGateway(): GatewayClient {
 	return gateway;
 }
 
+const PIN = `0x${'6d'.repeat(32)}`;
+const rnd = (n: number) => crypto.getRandomValues(new Uint8Array(n));
+
+/**
+ * The demo's world: an in-memory room contract with an anonymous-drop room and one relayer, the real sealing engine and
+ * the real verifier on top of it. Lives for the page session; a reload forgets it, as a demo should.
+ */
+function demoWorld() {
+	const chain = new FakeChain();
+	const admin = rnd(20);
+	const relayer20 = rnd(20);
+	const roomId = chain.createRoom(admin, rnd(32), {
+		admin,
+		flags: FLAG.anonDrop,
+		relayers: [relayer20]
+	});
+	const ctx = {
+		chainId: 'qorechain-diana',
+		evmChainId: 9800,
+		contract: rnd(20),
+		roomId,
+		appId: 'liro',
+		purpose: 'dataroom/doc'
+	};
+	return { chain, relayer20, ctx };
+}
+let world: ReturnType<typeof demoWorld> | undefined;
+const demo = () => (world ??= demoWorld());
+
 export function getEngine(): SendEngine {
-	// The real sealing engine arrives after gate G1; until then even a "real" gateway gets only the mock's random bytes.
-	engine ??= mockEngine({ recordDelayMs: 900, library });
+	if (engine) return engine;
+	const mock = mockEngine({ recordDelayMs: 900, library });
+	const w = demo();
+	const real = realEngine({
+		chain: w.chain,
+		gateway: getGateway(),
+		room: { ctx: w.ctx, relayer20: w.relayer20 }
+	});
+	// a link goes through the real envelope code; sending to people needs the local signer and stays a demo
+	engine = {
+		seal: (req, signal) => (req.mode === 'link' ? real.seal(req, signal) : mock.seal(req, signal)),
+		// the mock's links carry `#k=` only; the real engine's carry `#l=`
+		record: (sealed, signal, ctx) =>
+			sealed.fragment.startsWith('#l=')
+				? real.record(sealed, signal, ctx)
+				: mock.record(sealed, signal, ctx)
+	};
 	return engine;
 }
 
 export function getDocSource(): DocSource {
-	// The real source (gateway resolve + the page's own chain read + verifyEnvelopePublic v2) arrives after gate G1.
-	docSource ??= mockDocSource({ gateway: getGateway(), library });
+	if (docSource) return docSource;
+	const mock = mockDocSource({ gateway: getGateway(), library });
+	const w = demo();
+	const real = realDocSource({
+		gateway: getGateway(),
+		reader: readerFromViews(w.chain, w.chain),
+		keys: { resolve: async () => null, account20: () => new Uint8Array(20) },
+		expected: {
+			chainId: w.ctx.chainId,
+			evmChainId: w.ctx.evmChainId,
+			appId: w.ctx.appId,
+			purpose: w.ctx.purpose
+		},
+		contract: { address: w.ctx.contract, codeHash: PIN, pinnedCodeHashes: [PIN] }
+	});
+	// the fixed demo ids and anything the mock engine "sent" stay on the mock; everything else is a real document
+	const isMock = (docId: string) => docId.startsWith('demo-') || library.get(docId) !== undefined;
+	docSource = {
+		lookup: (id, f) => (isMock(id) ? mock.lookup(id, f) : real.lookup(id, f)),
+		unlock: (id, f, p) => (isMock(id) ? mock.unlock(id, f, p) : real.unlock(id, f, p)),
+		fetchFiles: (id, f, o) => (isMock(id) ? mock.fetchFiles(id, f, o) : real.fetchFiles(id, f, o))
+	};
 	return docSource;
 }
