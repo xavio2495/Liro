@@ -102,7 +102,7 @@ describe("what an owner can undo of an operator's takedown, and what the operato
   // GTD-1: the takedown marks every blob of the document, including one the OWNER had already stopped sharing (state
   // withdrawn). The restore then sets every marked blob to `ready`. So an owner who pressed "stop sharing" has the link working
   // again after an unrelated report was taken down and lifted.
-  it.fails("a blob the owner had withdrawn stays withdrawn after the operator takes the document down and lifts it", async () => {
+  it("a blob the owner had withdrawn stays withdrawn after the operator takes the document down and lifts it", async () => {
     const { h, admin } = mk();
     const d = await doc2(h);
     const w = await h.call("PATCH", `/v1/blobs/${d.bodyBlob}`, {
@@ -118,19 +118,21 @@ describe("what an owner can undo of an operator's takedown, and what the operato
 
   // GTD-2: the takedown covers the registrations that exist when it is made. A registration made afterwards for the same
   // docId (the owner's upload cap is still good) has its own blobs, which carry no takedown.
-  it.fails("a new registration of a taken-down document does not bring it back", async () => {
+  it("a new registration of a taken-down document does not bring it back", async () => {
     const { h, admin } = mk();
     const first = await doc2(h);
     await post(admin, { docId: DOC, action: "withdraw", kind: "illegal" });
     const again = await doc2(h, { epoch: 1, seed: 40 });
-    expect(again.reg.status).toBeLessThan(300);
-    expect((await link(h, again.bodyBlob, again.fetchTok.token)).status).not.toBe(200);
+    // the registration is refused (a blob that is not registered as a document is not that document: under the chain policy it
+    // is not served at all, and the document id still resolves to nothing)
+    expect(again.reg.status).toBe(409);
+    expect((await h.call("GET", `/v1/d/${DOC}`)).status).toBe(404);
     expect((await link(h, first.bodyBlob, first.fetchTok.token)).status).toBe(410);
   });
 
   // GTD-3: the owner may delete a blob while it is taken down (state `deleted`, the object is gone). The operator's restore
   // writes `ready` over whatever state the blob is in, so a deleted blob is marked ready again with nothing behind it.
-  it.fails("a blob the owner deleted while it was held stays deleted when the operator lifts the takedown", async () => {
+  it("a blob the owner deleted while it was held stays deleted when the operator lifts the takedown", async () => {
     const { h, admin } = mk();
     const d = await doc2(h);
     await post(admin, { docId: DOC, action: "withdraw", kind: "spam" });

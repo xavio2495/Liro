@@ -52,6 +52,8 @@ export interface BlobRow {
   /** Row is removed at this time (tombstone retention after expiry or deletion). */
   purgeAt: number | null;
   reminded: boolean;
+  /** Set while the operator holds the blob: the kind of report. The owner stopping the link clears it (that stop is theirs, not ours to undo). */
+  takedown?: string | null;
 }
 
 export interface DocRow {
@@ -255,6 +257,7 @@ const BLOB_COLS: Record<keyof BlobRow, string> = {
   watchHash: "watch_hash",
   purgeAt: "purge_at",
   reminded: "reminded",
+  takedown: "takedown",
 };
 
 const toBlob = (r: Row): BlobRow => ({
@@ -279,6 +282,7 @@ const toBlob = (r: Row): BlobRow => ({
   watchHash: (r.watch_hash as string | null) ?? null,
   purgeAt: (r.purge_at as number | null) ?? null,
   reminded: r.reminded === 1,
+  takedown: (r.takedown as string | null) ?? null,
 });
 
 const toDoc = (r: Row): DocRow => ({
@@ -747,7 +751,7 @@ export class SqliteStore implements GatewayStore {
       for (const id of ids) {
         const res = this.db
           .prepare(
-            "UPDATE blobs SET state = 'withdrawn', takedown = ? WHERE blob_id = ? AND state IN ('ready','withdrawn') AND takedown IS NULL",
+            "UPDATE blobs SET state = 'withdrawn', takedown = ? WHERE blob_id = ? AND state = 'ready' AND takedown IS NULL",
           )
           .run(kind, id);
         if (Number(res.changes) === 1) {
@@ -781,11 +785,14 @@ export class SqliteStore implements GatewayStore {
       let blobs = 0;
       for (const id of ids) {
         const b = this.db
-          .prepare("SELECT takedown, expires_at FROM blobs WHERE blob_id = ?")
-          .get(id) as { takedown: string | null; expires_at: number | null } | undefined;
+          .prepare("SELECT takedown, state, expires_at FROM blobs WHERE blob_id = ?")
+          .get(id) as
+          | { takedown: string | null; state: string; expires_at: number | null }
+          | undefined;
         if (!b?.takedown) continue;
-        // a blob whose time ran out while it was held does not come back: the sweeper retires it as usual
-        const live = b.expires_at === null || b.expires_at > now;
+        // Only a blob that is still held by us comes back. One the owner deleted or let expire while it was held stays as it is
+        // (the mark is cleared either way), and one the owner stopped keeps that stop because the stop clears the mark.
+        const live = b.state === "withdrawn" && (b.expires_at === null || b.expires_at > now);
         this.db
           .prepare(
             "UPDATE blobs SET takedown = NULL, state = CASE WHEN ? THEN 'ready' ELSE state END WHERE blob_id = ?",

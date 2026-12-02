@@ -52,6 +52,7 @@ export async function takedown(
 ): Promise<TakedownResult> {
   if (!REPORT_KINDS.includes(kind))
     throw new RangeError(`kind must be one of ${REPORT_KINDS.join(", ")}`);
+  AuditLog.check({ docId, kind, operator: d.operator }); // before anything is blocked or written
   const now = d.now();
   d.store.blockDoc(docId, kind, now);
   const line = new AuditLog(d.store).append({
@@ -69,6 +70,7 @@ export async function takedown(
 }
 
 export async function restore(d: TakedownDeps, docId: string): Promise<TakedownResult> {
+  AuditLog.check({ docId, kind: "other", operator: d.operator });
   const now = d.now();
   const was = d.store.blockedKind(docId) ?? "other";
   const line = new AuditLog(d.store).append({

@@ -247,13 +247,27 @@ export class RelayStore {
       this.db.prepare("SELECT 1 AS x FROM blocked_docs WHERE doc_id = ?").get(docId) !== undefined
     );
   }
+  /** Appends one line, only if its `prev` is the hash of the last line now: two commands at once cannot fork the chain. */
   auditAppend(r: Omit<AuditRow, "seq">): AuditRow {
-    const res = this.db
-      .prepare(
-        "INSERT INTO audit(at, action, doc_id, kind, operator, prev, hash) VALUES(?,?,?,?,?,?,?)",
-      )
-      .run(r.at, r.action, r.docId, r.kind, r.operator, r.prev, r.hash);
-    return { ...r, seq: Number(res.lastInsertRowid) };
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const last = this.db.prepare("SELECT hash FROM audit ORDER BY seq DESC LIMIT 1").get() as
+        | Row
+        | undefined;
+      if (((last?.hash as string | undefined) ?? "0".repeat(64)) !== r.prev) {
+        throw new Error("the audit log has moved on: read its head again");
+      }
+      const res = this.db
+        .prepare(
+          "INSERT INTO audit(at, action, doc_id, kind, operator, prev, hash) VALUES(?,?,?,?,?,?,?)",
+        )
+        .run(r.at, r.action, r.docId, r.kind, r.operator, r.prev, r.hash);
+      this.db.exec("COMMIT");
+      return { ...r, seq: Number(res.lastInsertRowid) };
+    } catch (e) {
+      this.db.exec("ROLLBACK");
+      throw e;
+    }
   }
   auditLast(): AuditRow | undefined {
     const r = this.db.prepare("SELECT * FROM audit ORDER BY seq DESC LIMIT 1").get() as

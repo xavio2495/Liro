@@ -661,7 +661,10 @@ export class GatewayService {
       update.reminded = false;
     }
     if (patch.downloadLimit !== undefined) update.downloadLimit = patch.downloadLimit;
-    if (patch.withdraw) update.state = "withdrawn";
+    if (patch.withdraw) {
+      update.state = "withdrawn";
+      update.takedown = null; // the owner's stop is theirs: lifting a takedown must not undo it
+    }
     // Only while the blob is still in a state we may change: the sweeper may have claimed it in the meantime.
     if (!(await this.store.updateBlobIf(blobId, ["ready", "withdrawn"], update))) {
       throw new ApiError("CONFLICT", "blob changed or expired while updating");

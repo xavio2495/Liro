@@ -67,6 +67,11 @@ export class DocService {
       throw new ApiError("BAD_REQUEST", "roomId differs from the one the upload was started for");
     }
 
+    // a document the operator took down cannot be registered again (a new epoch or a second upload would bring it back)
+    if ((await store.getDocRows(docId)).some((r) => r.takedown)) {
+      throw new ApiError("CONFLICT", "this document cannot be registered");
+    }
+
     const need = async (id: string, role: BlobRow["role"]): Promise<BlobRow> => {
       const b = id === env.blobId ? env : await store.getBlob(id);
       if (!b || b.uploadId !== env.uploadId) {

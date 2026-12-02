@@ -27,6 +27,15 @@ export interface Transparency {
 export class AuditLog {
   constructor(private readonly store: RelayStore) {}
 
+  /** Refuses what is not plain text: called before anything is blocked or written. */
+  static check(e: { docId: string; kind: string; operator: string }): void {
+    if (!/^[A-Za-z0-9._@-]{1,64}$/.test(e.operator))
+      throw new RangeError("operator name is not plain text");
+    if (!/^[0-9a-f]{64}$/.test(e.docId))
+      throw new RangeError("docId must be 64 lowercase hex characters");
+    if (!/^[a-z]{1,16}$/.test(e.kind)) throw new RangeError("kind is not plain text");
+  }
+
   append(e: {
     at: number;
     action: "withdraw" | "restore";
@@ -34,13 +43,16 @@ export class AuditLog {
     kind: string;
     operator: string;
   }): AuditRow {
-    if (!/^[A-Za-z0-9._@-]{1,64}$/.test(e.operator))
-      throw new RangeError("operator name is not plain text");
-    if (!/^[0-9a-f]{64}$/.test(e.docId))
-      throw new RangeError("docId must be 64 lowercase hex characters");
-    if (!/^[a-z]{1,16}$/.test(e.kind)) throw new RangeError("kind is not plain text");
-    const prev = this.store.auditLast()?.hash ?? GENESIS;
-    return this.store.auditAppend({ ...e, prev, hash: hashOf(prev, e) });
+    AuditLog.check(e);
+    // another command may append between our read of the head and our write: the store refuses a stale head, we read again
+    for (let attempt = 0; ; attempt++) {
+      const prev = this.store.auditLast()?.hash ?? GENESIS;
+      try {
+        return this.store.auditAppend({ ...e, prev, hash: hashOf(prev, e) });
+      } catch (err) {
+        if (attempt >= 4) throw err;
+      }
+    }
   }
 
   /** Recomputes every hash from the start: where it first breaks, if it does. */

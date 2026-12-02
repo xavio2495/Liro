@@ -54,7 +54,7 @@ describe("the audit log", () => {
   // GTD-4: nothing in the table says that an entry's `prev` must be the hash of the entry before it. Two operator commands run at
   // the same moment in two processes can both read the same last line and both append: the log then holds a fork and `verify`
   // reports tampering where there was none, which an operator would read as an attack and nobody could repair.
-  it.fails("a line computed from a head that has moved on is refused", () => {
+  it("a line computed from a head that has moved on is refused", () => {
     const store = new RelayStore(":memory:");
     const log = new AuditLog(store);
     const first = log.append(entry(1));
@@ -83,7 +83,7 @@ describe("the audit log", () => {
 describe("the order of a takedown", () => {
   // GTD-5: the document is blocked BEFORE the audit line is written, and the line is where a bad document id is refused. A
   // refused command leaves its block behind with no line saying who asked.
-  it.fails("a takedown that is refused leaves no block behind", async () => {
+  it("a takedown that is refused leaves no block behind", async () => {
     const store = new RelayStore(":memory:");
     let blocked = false;
     const real = store.blockDoc.bind(store);
