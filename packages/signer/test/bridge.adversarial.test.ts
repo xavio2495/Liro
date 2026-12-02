@@ -411,3 +411,40 @@ describe("sealed fields", () => {
     expect(Buffer.from(xorCt).equals(Buffer.from(xorPt))).toBe(false);
   });
 });
+
+describe("pairing: the reply is authenticated as a whole (G1 B-2)", () => {
+  it("changing any field of the reply makes the page refuse the bridge, and the real reply verifies", async () => {
+    clockMs += 61_000;
+    const start = pageBegin();
+    const s = await call(bridge.port, {
+      method: "POST",
+      path: "/v2/pair/start",
+      headers: good(),
+      body: JSON.stringify(start.body),
+    });
+    const page = pageFinish(
+      ORIGIN,
+      start,
+      JSON.parse(s.text).result,
+      ui.shown[ui.shown.length - 1] as string,
+    );
+    const f = await call(bridge.port, {
+      method: "POST",
+      path: "/v2/pair/finish",
+      headers: good(),
+      body: JSON.stringify(page.body),
+    });
+    const reply = JSON.parse(f.text).result as Record<string, string>;
+    const tampered: Array<[string, Record<string, string>]> = [
+      ["address", { ...reply, address: `${reply.address?.slice(0, -1)}q` }],
+      ["network", { ...reply, network: "vladi" }],
+      ["sessionId", { ...reply, sessionId: b64u(randomBytes(16)) }],
+      ["expiresAt", { ...reply, expiresAt: String(BigInt(reply.expiresAt ?? "0") + 1n) }],
+      ["bridgeId", { ...reply, bridgeId: "AAAAAA" }],
+    ];
+    for (const [label, r] of tampered)
+      expect(() => page.verify(r as never), label).toThrow(/not your bridge/i);
+    expect(() => page.verify(reply as never)).not.toThrow();
+    await call(bridge.port, { path: "/v2/status", headers: good() }); // keep the harness's session table tidy
+  });
+});
