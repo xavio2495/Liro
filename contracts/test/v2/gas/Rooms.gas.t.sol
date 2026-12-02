@@ -174,6 +174,21 @@ contract RoomsGasTest is RoomsBase {
         _g("anchorTranscript");
     }
 
+    function test_gas_compromise() public {
+        vm.warp(100 days);
+        vm.prank(guardian);
+        rooms.markCompromised(room, uploader, uint64(block.timestamp - 1 days));
+        _g("markCompromised (first date)");
+        vm.prank(admin);
+        rooms.markCompromised(room, uploader, uint64(block.timestamp - 2 days));
+        _g("markCompromised (lowered)");
+        vm.prank(admin);
+        bytes32 id = rooms.proposeCompromised(room, relayer, uint64(block.timestamp - 60 days));
+        _g("proposeCompromised");
+        rooms.executeCompromised(id);
+        _g("executeCompromised");
+    }
+
     function test_gas_attest() public {
         bytes32 r = _newRoom(80, 2, 0);
         bytes32[] memory leaves = new bytes32[](16);
