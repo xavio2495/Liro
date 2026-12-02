@@ -11,6 +11,7 @@
       "!contracts/cache",
       "!packages/abi/src/generated.ts",
       "!packages/abi/test/fixtures",
+      "!packages/lightproof/test/fixtures/rooms-layout.json",
       "!claude-docs",
       "!web"
     ]
