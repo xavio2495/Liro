@@ -3,7 +3,7 @@
 import { v2 } from '@liro/envelope';
 import { mldsa87 } from '@qorechain/pqc';
 import { decodeBlob, encodeBlob, type VaultSecrets, wipeSecrets } from './blob.ts';
-import { EnrolError, enrolKeys, fingerprint, unwrapSeed } from './enrol.ts';
+import { EnrolError, enrolKeys, fingerprint, seedMatchesGeneration, unwrapSeed } from './enrol.ts';
 import type { PrfAuthenticator } from './webauthn.ts';
 import { PASSKEY_COPY, PasskeyError } from './webauthn.ts';
 import type { VaultRecord, VaultStore } from './store.ts';
@@ -221,6 +221,7 @@ export class Vault {
 			} finally {
 				kem.secretKey.fill(0);
 			}
+			if (!seedMatchesGeneration(seed, a.sealKeyHash)) return reject();
 			const now = BigInt(this.d.now());
 			secrets = {
 				sealSeed: seed,

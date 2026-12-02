@@ -101,6 +101,21 @@ export async function unwrapSeed(
 	}
 }
 
+/**
+ * Whether a seed is the generation it was announced as: `H("liro/v2/kem-key-id", ML-KEM public key)` of the pair it expands to,
+ * the signer's own id for a generation. The wrap's AAD binds the CLAIMED id, not the seed's contents, so the vault checks that
+ * itself before it keeps anything.
+ */
+export function seedMatchesGeneration(seed: Uint8Array, sealKeyHash: Uint8Array): boolean {
+	const keys = sealKeysFromSeed(Uint8Array.from(seed));
+	try {
+		return v2.equalCt(v2.hashPure('KEM_KEY_ID', keys.mlkemPublicKey), sealKeyHash);
+	} finally {
+		keys.mlkemSecretKey.fill(0);
+		keys.x25519SecretKey.fill(0);
+	}
+}
+
 /** The first 16 hex characters of SHA-256(kemPublicKey ‖ devicePublicKey), as two groups of eight: what both windows show. */
 export function fingerprint(kemPublicKey: Uint8Array, devicePublicKey: Uint8Array): string {
 	const all = new Uint8Array(kemPublicKey.length + devicePublicKey.length);

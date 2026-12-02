@@ -128,6 +128,15 @@ describe('enrolment', () => {
 		await run((a) => (a.sealKeyHash = rnd(32)));
 	});
 
+	it('refuses a correctly wrapped seed that is not the generation it is announced as, and stores nothing', async () => {
+		const { vault, store } = make();
+		const req = await vault.beginEnrol();
+		// wrapped consistently (the AAD names the claimed id), so only the seed's own contents can give it away
+		const { answer } = signerAnswers(req, { now: NOW, sealKeyHash: rnd(32) });
+		await expect(vault.finishEnrol(answer)).rejects.toMatchObject({ code: 'ANSWER_REJECTED' });
+		expect((await store.load())?.blob).toBeUndefined();
+	});
+
 	it('a wrong answer costs no passkey tap before the card is checked', async () => {
 		const { vault, a } = make();
 		const req = await vault.beginEnrol();
