@@ -24,6 +24,12 @@ export type StorageConfig =
       accessKeyId: string;
       secretAccessKey: string;
       pathStyle: boolean;
+      /**
+       * `aws` (S3, R2, MinIO) or `gcs` (Google Cloud Storage's S3 interoperability): GCS has no object tags, so the lifecycle
+       * class is carried in the object's custom time instead, writes are made write-once with a generation precondition,
+       * and a promotion from `drop` to `room` moves the custom time forward through the JSON API.
+       */
+      flavor: "aws" | "gcs";
     };
 
 export interface Config {
@@ -69,6 +75,8 @@ export interface Config {
   /** Network label returned by the resolve endpoint. */
   networkId: string;
   dataDir: string;
+  /** Postgres connection string (a secret): when set, the gateway keeps its metadata there instead of in a SQLite file. */
+  databaseUrl: string | null;
   storage: StorageConfig;
   limits: {
     maxBlobBytes: number;
@@ -114,6 +122,16 @@ function gatewayIdOf(env: Env): string {
     );
   }
   return id;
+}
+
+function databaseUrl(env: Env, profile: "dev" | "production"): string | null {
+  const url = read(env, "DATABASE_URL");
+  if (!url) return null;
+  if (!/^postgres(ql)?:\/\//.test(url))
+    throw new ConfigError("DATABASE_URL must be a postgres:// URL");
+  if (profile === "production" && /sslmode=disable/.test(url) && !/[?&]host=\//.test(url))
+    throw new ConfigError("DATABASE_URL must not turn TLS off (a unix socket host is fine)");
+  return url;
 }
 
 export function parseConfig(env: Env): Config {
@@ -165,6 +183,11 @@ export function parseConfig(env: Env): Config {
       accessKeyId: need("S3_ACCESS_KEY_ID"),
       secretAccessKey: need("S3_SECRET_ACCESS_KEY"),
       pathStyle: bool(env, "S3_PATH_STYLE", true),
+      flavor: ((): "aws" | "gcs" => {
+        const f = read(env, "S3_FLAVOR") ?? "aws";
+        if (f !== "aws" && f !== "gcs") throw new ConfigError('S3_FLAVOR must be "aws" or "gcs"');
+        return f;
+      })(),
     };
   } else {
     throw new ConfigError('STORAGE must be "fs" or "s3"');
@@ -362,6 +385,7 @@ export function parseConfig(env: Env): Config {
       : null,
     chain,
     dataDir: read(env, "DATA_DIR") ?? "./data",
+    databaseUrl: databaseUrl(env, profile),
     storage,
     limits: {
       maxBlobBytes,

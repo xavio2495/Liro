@@ -178,6 +178,9 @@ export async function probeStorage(
           ),
     );
 
+    // a multipart upload end to end (two parts: the first at the providers' common 5 MiB minimum): browsers upload big files this way
+    if (storage.kind === "s3") out.push(...(await probeMultipart(storage, send, extra)));
+
     try {
       await storage.retag(key, "room");
       out.push(ok("tagging", "object tags can be changed"));
@@ -198,6 +201,52 @@ export async function probeStorage(
     else out.push(fail("delete", "the probe object could not be deleted"));
   }
   return out;
+}
+
+async function probeMultipart(
+  storage: BlobStorage,
+  send: Send,
+  extra: Record<string, string>,
+): Promise<Check[]> {
+  const key = keyFor(randomId());
+  const sizes: [number, number] = [5 * 1024 * 1024, 1024];
+  const total = sizes[0] + sizes[1];
+  try {
+    const { providerUploadId } = await storage.createMultipart(key, {
+      size: total,
+      blobClass: "drop",
+    });
+    try {
+      const etags: { partNumber: number; etag: string }[] = [];
+      for (const [i, size] of sizes.entries()) {
+        const req = await storage.presignPart(key, providerUploadId, i + 1, {
+          size,
+          ttlSeconds: 120,
+        });
+        const r = await send(req, new Uint8Array(size).fill(i + 1), extra);
+        const etag = r.headers.get("etag");
+        if (r.status !== 200 || !etag)
+          return [
+            fail("multipart", `part ${i + 1} answered ${r.status}${etag ? "" : " with no ETag"}`),
+          ];
+        etags.push({ partNumber: i + 1, etag });
+      }
+      const listed = await storage.listParts(key, providerUploadId);
+      const done = await storage.completeMultipart(key, providerUploadId, etags);
+      return [
+        listed.length === 2 && done.size === total
+          ? ok("multipart", "two parts uploaded, listed and completed")
+          : fail("multipart", `listed ${listed.length} parts, completed size ${done.size}`),
+      ];
+    } catch (e) {
+      await storage.abortMultipart(key, providerUploadId).catch(() => {});
+      return [fail("multipart", safeMessage(e, 120, "failed"))];
+    }
+  } catch (e) {
+    return [fail("multipart", safeMessage(e, 120, "failed"))];
+  } finally {
+    await storage.delete(key).catch(() => {});
+  }
 }
 
 /** The data directory must be writable (metadata lives there). */

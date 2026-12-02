@@ -17,6 +17,35 @@ export interface S3StorageOptions {
   pathStyle: boolean;
   clock: Clock;
   fetch?: typeof fetch | undefined;
+  /** `gcs`: Google Cloud Storage through its S3 interoperability (see the notes on GCS below). Default `aws`. */
+  flavor?: "aws" | "gcs" | undefined;
+  /** gcs only: an OAuth token for the JSON API, used to move an object's custom time. Default: the metadata server's. */
+  gcsToken?: (() => Promise<string>) | undefined;
+}
+
+// GCS differences. The XML API has no object tags, so the lifecycle backstop cannot be tag-based. The class is carried in the
+// object's custom time instead: one bucket rule deletes at `daysSinceCustomTime >= LIFE_DAYS.room`, a `room` object is stamped
+// with the time of the upload and a `drop` object with a time (LIFE_DAYS.room - LIFE_DAYS.drop) days earlier, so it reaches the
+// threshold after LIFE_DAYS.drop days. Custom time can only move forward, which is exactly what a promotion from drop to room
+// does. Write-once is `x-goog-if-generation-match: 0` (GCS does not honour If-None-Match on writes).
+export const LIFE_DAYS = { drop: 32, room: 367 } as const;
+const DAY_S = 86_400;
+const rfc3339 = (unixSeconds: number): string =>
+  new Date(unixSeconds * 1000).toISOString().replace(/\.\d{3}Z$/, "Z");
+export function customTimeFor(c: BlobClass, now: number): string {
+  return rfc3339(c === "room" ? now : now - (LIFE_DAYS.room - LIFE_DAYS.drop) * DAY_S);
+}
+
+async function metadataToken(doFetch: typeof fetch): Promise<string> {
+  const res = await doFetch(
+    "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token",
+    { headers: { "metadata-flavor": "Google" }, signal: AbortSignal.timeout(5000) },
+  );
+  if (!res.ok) throw new ApiError("UNAVAILABLE", "storage credentials are unavailable");
+  const j = (await res.json()) as { access_token?: unknown };
+  if (typeof j.access_token !== "string")
+    throw new ApiError("UNAVAILABLE", "storage credentials are unavailable");
+  return j.access_token;
 }
 
 const tagFor = (c: BlobClass): string => `liro-class=${c}`;
@@ -109,6 +138,13 @@ export class S3Storage implements BlobStorage {
     o: { size: number; ttlSeconds: number; blobClass: BlobClass },
   ): Promise<PresignedRequest> {
     // Write-once (If-None-Match) and sized (content-length is signed), tagged for the lifecycle backstop.
+    if (this.o.flavor === "gcs") {
+      return this.presign("PUT", this.objectUrl(key), o.ttlSeconds, {
+        "content-length": String(o.size),
+        "x-goog-if-generation-match": "0",
+        "x-goog-custom-time": customTimeFor(o.blobClass, this.o.clock.now()),
+      });
+    }
     return this.presign("PUT", this.objectUrl(key), o.ttlSeconds, {
       "content-length": String(o.size),
       "if-none-match": "*",
@@ -151,7 +187,13 @@ export class S3Storage implements BlobStorage {
     o: { size: number; blobClass: BlobClass },
   ): Promise<{ providerUploadId: string }> {
     const res = await this.call("POST", this.objectUrl(key, { uploads: "" }), {
-      headers: { "x-amz-tagging": tagFor(o.blobClass), "content-type": "application/octet-stream" },
+      headers:
+        this.o.flavor === "gcs"
+          ? {
+              "x-goog-custom-time": customTimeFor(o.blobClass, this.o.clock.now()),
+              "content-type": "application/octet-stream",
+            }
+          : { "x-amz-tagging": tagFor(o.blobClass), "content-type": "application/octet-stream" },
     });
     if (!res.ok) this.fail(res);
     const m = /<UploadId>([^<]+)<\/UploadId>/.exec(await res.text());
@@ -250,11 +292,32 @@ export class S3Storage implements BlobStorage {
   }
 
   async retag(key: string, blobClass: BlobClass): Promise<void> {
+    if (this.o.flavor === "gcs") return this.retagGcs(key, blobClass);
     const body = `<Tagging><TagSet><Tag><Key>liro-class</Key><Value>${xml(blobClass)}</Value></Tag></TagSet></Tagging>`;
     const res = await this.call("PUT", this.objectUrl(key, { tagging: "" }), {
       headers: { "content-type": "application/xml" },
       body,
     });
+    if (!res.ok) this.fail(res);
+  }
+
+  /** Moves the custom time forward through the JSON API (an OAuth token of the service account; HMAC keys cannot call it). */
+  private async retagGcs(key: string, blobClass: BlobClass): Promise<void> {
+    if (!BLOB_KEY_RE.test(key)) throw new ApiError("BAD_REQUEST", "bad storage key");
+    const doFetch = this.doFetch;
+    const token = await (this.o.gcsToken ?? (() => metadataToken(doFetch)))();
+    const url = `https://storage.googleapis.com/storage/v1/b/${encodeURIComponent(this.o.bucket)}/o/${encodeURIComponent(key)}`;
+    let res: Response;
+    try {
+      res = await doFetch(url, {
+        method: "PATCH",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify({ customTime: customTimeFor(blobClass, this.o.clock.now()) }),
+        signal: AbortSignal.timeout(15_000),
+      });
+    } catch {
+      throw new ApiError("UNAVAILABLE", "storage is unavailable");
+    }
     if (!res.ok) this.fail(res);
   }
 

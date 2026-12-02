@@ -233,9 +233,9 @@ const MIGRATIONS: string[] = [
    CREATE TABLE voucher_issuers(issuer TEXT NOT NULL, day INTEGER NOT NULL, used_bytes INTEGER NOT NULL, PRIMARY KEY(issuer, day));`,
 ];
 
-type Row = Record<string, unknown>;
+export type Row = Record<string, unknown>;
 
-const BLOB_COLS: Record<keyof BlobRow, string> = {
+export const BLOB_COLS: Record<keyof BlobRow, string> = {
   blobId: "blob_id",
   uploadId: "upload_id",
   role: "role",
@@ -260,7 +260,7 @@ const BLOB_COLS: Record<keyof BlobRow, string> = {
   takedown: "takedown",
 };
 
-const toBlob = (r: Row): BlobRow => ({
+export const toBlob = (r: Row): BlobRow => ({
   blobId: r.blob_id as string,
   uploadId: r.upload_id as string,
   role: r.role as BlobRole,
@@ -285,7 +285,7 @@ const toBlob = (r: Row): BlobRow => ({
   takedown: (r.takedown as string | null) ?? null,
 });
 
-const toDoc = (r: Row): DocRow => ({
+export const toDoc = (r: Row): DocRow => ({
   docId: r.doc_id as string,
   epoch: r.epoch as number,
   manifestHash: r.manifest_hash as string,
@@ -303,7 +303,7 @@ const toDoc = (r: Row): DocRow => ({
   takedown: (r.takedown as string | null) ?? null,
 });
 
-const toUpload = (r: Row): UploadRow => ({
+export const toUpload = (r: Row): UploadRow => ({
   id: r.id as string,
   capHash: r.cap_hash as string,
   state: r.state as UploadState,
