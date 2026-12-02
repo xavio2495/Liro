@@ -113,6 +113,16 @@ node packages/signer/dist/cli.js deploy --contract LiroKeyStatus    # a dry run 
 
 Deploying needs an unscoped EVM window on your account, which the dry run explains. The signer accepts a deployment only if its runtime code hash matches the pin, and refuses a second `LiroRooms` on the same network. Make your own room afterwards with `create-room --label <text> --admin <qor1>`. To point the services at your contracts, put `CHAIN_RPC_URLS`, `ROOMS_ADDRESS`, `ROOMS_CODE_HASHES` and `START_BLOCK` (and the `KEYSTATUS_*` ones) in the config file, or in the environment for `pnpm liro:up`.
 
+## Release checklist
+
+Before a release, refresh the light-client checkpoints (the one thing the light client takes on trust):
+
+```bash
+node packages/lightproof/scripts/capture-checkpoint.mjs --network diana --rpc <cometbft rpc> --rest <rest> --compare <a second rpc>
+```
+
+Copy the four values it prints (height, block hash, block time, chain id) into the network's profile in `packages/envelope/src/profiles.ts`. Today every public endpoint is run by the same operator, so `--compare` against a second public node is not an independent check: **a person must compare the pinned block hash with a second channel** (a node you run, a block explorer, or the QoreChain team) before shipping. CI refuses a release whose pin is older than 10 days, and the nightly job opens a "refresh the pinned checkpoints" issue once a pin is older than 7 days.
+
 ## Honest limitations
 
 <!-- limits:start -->
