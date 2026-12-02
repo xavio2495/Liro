@@ -41,6 +41,8 @@ export interface Config {
   /** Where download/expiry events go (the relay). Without it no events are recorded. */
   relayWebhook: { url: string; secret: string } | null;
   /** The V2 contract the gateway reads (anchors, roles, revocations). Without it registrations never anchor. */
+  /** `chain`: a token also needs a proof the chain agrees with (member in the current version, not revoked, room live). */
+  accessPolicy: "verifier" | "chain";
   chain: {
     rpcUrls: string[];
     roomsAddress: string;
@@ -203,6 +205,15 @@ export function parseConfig(env: Env): Config {
   }
   const chain =
     rpcUrls.length > 0 && roomsAddress ? { rpcUrls, roomsAddress, chainId, codeHashes } : null;
+  const policyRaw = read(env, "ACCESS_POLICY") ?? (chain ? "chain" : "verifier");
+  if (policyRaw !== "verifier" && policyRaw !== "chain")
+    throw new ConfigError('ACCESS_POLICY must be "verifier" or "chain"');
+  if (policyRaw === "chain" && !chain)
+    throw new ConfigError("ACCESS_POLICY=chain needs the chain: CHAIN_RPC_URLS and ROOMS_ADDRESS");
+  if (policyRaw === "verifier" && profile === "production" && chain)
+    throw new ConfigError(
+      "ACCESS_POLICY=verifier in production would serve revoked members: set ACCESS_POLICY=chain",
+    );
 
   const webhookUrl = read(env, "RELAY_WEBHOOK_URL");
   const webhookSecret = read(env, "RELAY_WEBHOOK_SECRET");
@@ -260,6 +271,7 @@ export function parseConfig(env: Env): Config {
     networkId: read(env, "NETWORK_ID") ?? "qorechain-diana",
     relayWebhook,
     gatewayId: gatewayIdOf(env),
+    accessPolicy: policyRaw,
     chain,
     dataDir: read(env, "DATA_DIR") ?? "./data",
     storage,

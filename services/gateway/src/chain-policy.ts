@@ -1,0 +1,202 @@
+// The chain-gated access policy (SPEC-SERVICES §2.4). A fetch token alone is not enough for a member or a link: the gateway
+// also asks the chain whether this person may still read this version of the document, and a revocation takes effect at the
+// next mint. What it checks, in this order:
+//   - the blob is part of an anchored document (a registration the chain agreed with);
+//   - the document is not retired, the room is neither paused nor moved to another contract;
+//   - the version is the CURRENT one (a replaced version stays out of reach: the re-keyed body is a new blob);
+//   - the person's leaf is in that version's member list, and has not been revoked;
+//   - for a link, the link has not expired.
+// Any chain read that fails refuses the request (503): never a mint on a guess. The leaf is the only thing a requester
+// discloses, and it is a salted commitment: the gateway cannot tell members apart by it. The leaf's own expiry is hidden in
+// that commitment, so it is enforced by clients and the contract's attestAccess, not here (stated, not papered over).
+import { decodeEnvelopeV2, decodeManifest } from "@liro/envelope/pure";
+import { ApiError, type Clock } from "@liro/service-kit";
+import { type ChainReader, docState, ROOM_FLAG } from "./chain.js";
+import type { AccessPolicy } from "./policy.js";
+import type { BlobStorage } from "./storage/types.js";
+import type { DocRow, GatewayStore } from "./store.js";
+
+const HEX32 = /^[0-9a-f]{64}$/;
+const LINK_ID = /^[0-9a-f]{32}$/;
+const MAX_ENVELOPE_READ = 9 * 1024 * 1024;
+
+export interface ChainGatedOptions {
+  store: GatewayStore;
+  storage: Pick<BlobStorage, "read">;
+  chain: ChainReader;
+  clock: Clock;
+  /** Versions whose member lists are kept decoded (they never change once anchored). */
+  cacheSize?: number;
+}
+
+interface Proof {
+  leaf: string;
+  epoch?: number;
+  docId?: string;
+  linkId?: string;
+}
+
+const denied = (m: string) => new ApiError("FORBIDDEN", m);
+const unavailable = () => new ApiError("UNAVAILABLE", "the chain cannot be read right now", 30);
+
+function parseProof(p: unknown): Proof {
+  if (typeof p !== "object" || p === null || Array.isArray(p))
+    throw denied("a proof of access is required");
+  const o = p as Record<string, unknown>;
+  for (const k of Object.keys(o))
+    if (k !== "leaf" && k !== "epoch" && k !== "docId" && k !== "linkId")
+      throw new ApiError("BAD_REQUEST", `proof: unknown field "${k}"`);
+  if (typeof o.leaf !== "string" || !HEX32.test(o.leaf))
+    throw new ApiError("BAD_REQUEST", "proof.leaf must be 64 lowercase hex characters");
+  const out: Proof = { leaf: o.leaf };
+  if (o.epoch !== undefined) {
+    if (typeof o.epoch !== "number" || !Number.isSafeInteger(o.epoch) || o.epoch < 0)
+      throw new ApiError("BAD_REQUEST", "proof.epoch is invalid");
+    out.epoch = o.epoch;
+  }
+  if (o.docId !== undefined) {
+    if (typeof o.docId !== "string" || !HEX32.test(o.docId))
+      throw new ApiError("BAD_REQUEST", "proof.docId is invalid");
+    out.docId = o.docId;
+  }
+  if (o.linkId !== undefined) {
+    if (typeof o.linkId !== "string" || !LINK_ID.test(o.linkId))
+      throw new ApiError("BAD_REQUEST", "proof.linkId is invalid");
+    out.linkId = o.linkId;
+  }
+  return out;
+}
+
+export class ChainGatedPolicy implements AccessPolicy {
+  private readonly cache = new Map<string, { leaves: Set<string>; links: Map<string, bigint> }>();
+  constructor(private readonly o: ChainGatedOptions) {}
+
+  async check(ctx: {
+    blob: { blobId: string };
+    kind: "member" | "link" | "request";
+    proof?: unknown;
+  }): Promise<void> {
+    // a file request is an upload slot for someone who is not a member: nothing on chain to ask
+    if (ctx.kind === "request") return;
+    const proof = parseProof(ctx.proof);
+    const rows = (await this.o.store.getAnchoredDocsForBlob(ctx.blob.blobId)).filter(
+      (r) => proof.docId === undefined || r.docId === proof.docId,
+    );
+    if (rows.length === 0) throw denied("this file is not part of an anchored document");
+    let refusal: ApiError | undefined;
+    for (const docId of new Set(rows.map((r) => r.docId))) {
+      try {
+        await this.checkDoc(
+          docId,
+          rows.filter((r) => r.docId === docId),
+          proof,
+          ctx.kind,
+        );
+        return;
+      } catch (e) {
+        // a refusal for this document: another document that holds the same blob may still grant access; anything else
+        // (the chain cannot be read) ends the request
+        if (e instanceof ApiError && e.code !== "UNAVAILABLE") refusal ??= e;
+        else throw e;
+      }
+    }
+    throw refusal ?? denied("access is not granted");
+  }
+
+  private async checkDoc(
+    docId: string,
+    rows: DocRow[],
+    proof: Proof,
+    kind: "member" | "link",
+  ): Promise<void> {
+    const { chain } = this.o;
+    const roomId = (rows[0] as DocRow).roomId;
+    let rec: Awaited<ReturnType<ChainReader["getDocument"]>>;
+    let flags: number;
+    try {
+      rec = await chain.getDocument(roomId, docId);
+      flags = await chain.getRoomFlags(roomId);
+    } catch {
+      throw unavailable();
+    }
+    const state = docState(rec.status);
+    if (state === "unknown") throw denied("the chain does not know this document");
+    if (state === "retired") throw new ApiError("GONE", "this document was retired");
+    if (state !== "active") throw denied("this document is not available");
+    if (flags & ROOM_FLAG.PAUSED) throw denied("this room is paused");
+    if (flags & ROOM_FLAG.MIGRATED) throw denied("this room has moved to a newer contract");
+    // the current version only: a replaced one is out of reach even for someone who was a member of it
+    if (proof.epoch !== undefined && BigInt(proof.epoch) !== rec.epoch)
+      throw denied("that version of the document was replaced");
+    const row = rows.find((r) => BigInt(r.epoch) === rec.epoch);
+    if (!row) throw denied("that version of the document was replaced");
+    if (row.manifestHash !== rec.manifestHash)
+      throw denied("this is not the version the chain anchored");
+    const version = await this.versionOf(row);
+    if (!version.leaves.has(proof.leaf))
+      throw denied("this person is not a member of this version");
+    if (kind === "link") {
+      // a link names itself so its (public) expiry can be checked
+      const exp = proof.linkId === undefined ? undefined : version.links.get(proof.linkId);
+      if (exp === undefined) throw denied("a link proof must name the link");
+      if (exp !== 0n && exp <= BigInt(this.o.clock.now()))
+        throw new ApiError("GONE", "this link has expired");
+    }
+    let revoked: bigint[];
+    try {
+      revoked = await chain.isRevoked(roomId, docId, [proof.leaf]);
+    } catch {
+      throw unavailable();
+    }
+    if ((revoked[0] ?? 0n) !== 0n) throw denied("access was revoked");
+  }
+
+  /** The member leaves and link expiries of an anchored version (decoded once; the manifest hash names them for ever). */
+  private async versionOf(
+    row: DocRow,
+  ): Promise<{ leaves: Set<string>; links: Map<string, bigint> }> {
+    const hit = this.cache.get(row.manifestHash);
+    if (hit) return hit;
+    const blob = await this.o.store.getBlob(row.envelopeBlob);
+    if (!blob) throw denied("the document's envelope is gone");
+    let bytes: Uint8Array;
+    try {
+      bytes = await readAll(await this.o.storage.read(blob.storageKey), MAX_ENVELOPE_READ);
+    } catch {
+      throw unavailable();
+    }
+    let manifest: ReturnType<typeof decodeManifest>;
+    try {
+      manifest = decodeManifest(decodeEnvelopeV2(bytes).manifestBytes);
+    } catch {
+      throw denied("the document's envelope cannot be read");
+    }
+    const v = {
+      leaves: new Set(manifest.leaves.map((l) => Buffer.from(l).toString("hex"))),
+      links: new Map(
+        manifest.links.map((l) => [Buffer.from(l.linkId).toString("hex"), l.expiresAt]),
+      ),
+    };
+    this.cache.set(row.manifestHash, v);
+    const max = this.o.cacheSize ?? 128;
+    while (this.cache.size > max) this.cache.delete(this.cache.keys().next().value as string);
+    return v;
+  }
+}
+
+async function readAll(stream: ReadableStream<Uint8Array>, max: number): Promise<Uint8Array> {
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.length;
+    if (total > max) {
+      await reader.cancel();
+      throw new Error("too large");
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks);
+}

@@ -4,6 +4,7 @@ import { type Clock, Metrics, systemClock } from "@liro/service-kit";
 import { AbuseGuard } from "./abuse.js";
 import { createApp } from "./app.js";
 import { type ChainReader, StubChainReader } from "./chain.js";
+import { ChainGatedPolicy } from "./chain-policy.js";
 import type { Config } from "./config.js";
 import { DocService } from "./docs.js";
 import { envelopeManifestHash, envelopeSizePolicy } from "./envelope-policy.js";
@@ -51,19 +52,23 @@ export function createGateway(config: Config, o: GatewayOverrides = {}) {
   const metrics = new Metrics();
   describeGatewayMetrics(metrics);
   const guard = new AbuseGuard(config.abuse, store, clock, o.log);
+  const chain = o.chain ?? new StubChainReader();
   const service = new GatewayService({
     store,
     storage,
     clock,
     config,
-    policy: o.policy,
+    policy:
+      o.policy ??
+      (config.accessPolicy === "chain"
+        ? new ChainGatedPolicy({ store, storage, chain, clock })
+        : undefined),
     roomPolicy: o.roomPolicy,
     guard,
     metrics,
     sizePolicy: o.sizePolicy ?? envelopeSizePolicy,
     log: o.log,
   });
-  const chain = o.chain ?? new StubChainReader();
   const docs = new DocService({
     store,
     storage,

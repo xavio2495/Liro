@@ -141,6 +141,8 @@ export interface GatewayStore {
   /** Candidates are keyed by (docId, epoch, manifestHash, uploadId). `full` when the per-docId cap is reached. */
   insertDoc(row: DocRow, maxCandidates: number): Promise<"created" | "exists" | "full">;
   getDocRows(docId: string): Promise<DocRow[]>;
+  /** Anchored registrations that name this blob (as envelope, roster, body or sidecar). */
+  getAnchoredDocsForBlob(blobId: string): Promise<DocRow[]>;
   liveUnanchoredDocs(now: number, limit: number): Promise<DocRow[]>;
   markDocChecked(row: DocRow, now: number): Promise<void>;
   /**
@@ -633,6 +635,19 @@ export class SqliteStore implements GatewayStore {
         );
       return "created" as const;
     });
+  }
+
+  async getAnchoredDocsForBlob(blobId: string): Promise<DocRow[]> {
+    // blob ids are 26 base32 characters, so a quoted match in the sidecar list cannot hit another id
+    return (
+      this.db
+        .prepare(
+          `SELECT * FROM docs WHERE state = 'anchored' AND
+             (body_blob = ?1 OR envelope_blob = ?1 OR roster_blob = ?1 OR sidecars LIKE '%"' || ?1 || '"%')
+           ORDER BY epoch DESC, created_at, upload_id`,
+        )
+        .all(blobId) as Row[]
+    ).map(toDoc);
   }
 
   async getDocRows(docId: string): Promise<DocRow[]> {
