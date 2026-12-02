@@ -14,11 +14,12 @@ import {
   type StreamFile,
   sealBundleWithKeys,
   wipePageSealKeys,
+  wipeSealState,
 } from "../src/v2/document.js";
 import { decodeEnvelopeV2 } from "../src/v2/envelope.js";
 import { isV2Error } from "../src/v2/errors.js";
 import { sealFileIndexWithKeys } from "../src/v2/fileIndex.js";
-import type { SignerRef } from "../src/v2/manifest.js";
+import { decodeManifest, type SignerRef } from "../src/v2/manifest.js";
 import { signedBytes, verifyManifestSignature } from "../src/v2/manifestSign.js";
 import { sealThumbWithKeys } from "../src/v2/thumbs.js";
 import { type ChainReaderV2, verifyV2 } from "../src/v2/verify.js";
@@ -203,6 +204,24 @@ describe("sealing in two halves", async () => {
       "INTERNAL_ERROR",
     );
     expect(Object.keys(fin.secrets).sort()).toEqual(["linkFetchTokens", "roomTagKeys"]);
+  });
+
+  it("the manifest it returns is not wiped with the state: contentId, docNonce and the body salt are the signed ones", () => {
+    const signed = decodeManifest(fin.manifestBytes);
+    for (const [name, got, want] of [
+      ["contentId", fin.manifest.body.contentId, signed.body.contentId],
+      ["docNonce", fin.manifest.docNonce, signed.docNonce],
+      ["salt", fin.manifest.body.salt, signed.body.salt],
+    ] as const) {
+      expect(
+        got.some((b) => b !== 0),
+        `${name} was zeroed`,
+      ).toBe(true);
+      expect(toHex(got), name).toBe(toHex(want));
+    }
+    // and they are the manifest's own bytes: wiping the state again changes nothing
+    wipeSealState(state);
+    expect(fin.manifest.body.contentId.some((b) => b !== 0)).toBe(true);
   });
 });
 

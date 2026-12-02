@@ -20,6 +20,7 @@ import {
 import { isV2Error } from "../src/v2/errors.js";
 import type { SignerRef } from "../src/v2/manifest.js";
 import { openRosterWithKeys } from "../src/v2/roster.js";
+import { memberFetchToken } from "../src/v2/schedule.js";
 import type { ChainReaderV2, VerifyInputV2 } from "../src/v2/verify.js";
 import { rnd } from "./support/v2-fixtures.js";
 
@@ -154,6 +155,13 @@ describe("unwrapForPage: the signer opens the entry and hands the page schedules
           expect(toHex(part ?? new Uint8Array()).includes(secret)).toBe(false);
   });
 
+  it("hands the page the member fetch token, derived from the DEK and the content id, which is not the DEK", () => {
+    const want = memberFetchToken(d.secrets.dek, d.manifest.body.contentId);
+    expect(toHex(u.keys.memberFetchToken ?? new Uint8Array())).toBe(toHex(want));
+    expect(toHex(u.keys.memberFetchToken ?? new Uint8Array())).not.toBe(toHex(d.secrets.dek));
+    expect(u.keys.memberFetchToken?.length).toBe(32);
+  });
+
   it("opens the same document as a member, byte for byte, from the page side with keys only", async () => {
     const memberOpen = await openDocumentAsMember({
       envelopeBytes: d.envelopeBytes,
@@ -256,6 +264,7 @@ describe("unwrapForPage: the signer opens the entry and hands the page schedules
       ...Object.values(fresh.keys.thumbs),
     ];
     for (const s of all) expect(s?.encKey.every((b) => b === 0)).toBe(true);
+    expect(fresh.keys.memberFetchToken?.every((b) => b === 0)).toBe(true);
   });
 });
 

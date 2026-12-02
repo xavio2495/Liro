@@ -78,6 +78,7 @@ import {
   bodySchedule,
   checkBodyCommit,
   fileIndexSchedule,
+  memberFetchToken,
   rosterKeyCommit as rkCommit,
   rosterSchedule,
   thumbnailSchedule,
@@ -588,7 +589,8 @@ async function assemble(
     ...st.room,
     evmChainId: BigInt(st.room.evmChainId),
     docIdField: st.prior ? st.prior.docId : ZERO32.slice(),
-    docNonce,
+    // copies: the seal state is wiped when this returns, and the manifest handed back must not be wiped with it
+    docNonce: docNonce.slice(),
     epoch,
     prevManifestHash,
     privacyMode: st.privacy,
@@ -599,9 +601,9 @@ async function assemble(
     members: members.map(({ sortKey: _k, ...m }) => m),
     links: linkRecords,
     body: {
-      contentId: st.contentId,
+      contentId: st.contentId.slice(),
       bodyAuthor: sHash,
-      salt: st.bodySalt,
+      salt: st.bodySalt.slice(),
       chunkSize: st.chunkSize ?? CHUNK_SIZE,
       chunkCount: a.body.chunkCount,
       sizePadded: BigInt(a.body.sizePadded),
@@ -1348,11 +1350,17 @@ export interface PageKeys {
   /** By the file's index in the bundle, for each preview the manifest lists. */
   thumbs: Record<number, KeySchedule>;
   roster?: KeySchedule;
+  /**
+   * The member fetch token (32 bytes), derived from the DEK before it is wiped: the signer hands it to the page, which presents
+   * it to the gateway to mint a download (the gateway holds its SHA-256, registered at upload).
+   */
+  memberFetchToken?: Uint8Array;
 }
 
 export function wipePageKeys(k: PageKeys): void {
   const all = [k.body, k.fileIndex, k.roster, ...Object.values(k.thumbs)];
   for (const s of all) if (s) wipe(s.encKey, s.noncePrefix);
+  if (k.memberFetchToken) wipe(k.memberFetchToken);
 }
 
 export interface UnwrapInput extends VerifyInputV2 {
@@ -1416,6 +1424,7 @@ export async function unwrapForPage(i: UnwrapInput): Promise<UnwrappedForPage> {
       for (const s of m.sidecars)
         if (s.kind === 2) out.thumbs[s.index] = thumbnailSchedule(dek, ctx, s.index);
       if (m.roster.kind === 2) out.roster = rosterSchedule(rk, ctx);
+      out.memberFetchToken = memberFetchToken(dek, m.body.contentId);
       return out;
     },
   );
