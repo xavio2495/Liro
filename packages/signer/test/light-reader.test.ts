@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { ChainTrustError, rooms, TxProofError } from "@liro/lightproof";
 import { mldsa87 } from "@qorechain/pqc";
 import { hexToBech32 } from "@qorechain/sdk";
 import { describe, expect, it } from "vitest";
@@ -25,6 +26,7 @@ const evm = (a: Uint8Array) => `0x${hex(a)}`;
 function make(
   extra: Partial<Parameters<typeof fakeLightClient>[0]> = {},
   o: Partial<Parameters<typeof lightChainContext>[0]> = {},
+  tweak: (t: SlotTable) => void = () => {},
 ) {
   const table = new SlotTable()
     .room(`0x${hex(roomId)}`, { admin: 0x11n, flags: 5n })
@@ -35,6 +37,7 @@ function make(
       anchoredBlock: 450n,
     })
     .role(`0x${hex(roomId)}`, evm(acct), { mask: 1n, grantedAt: 7n });
+  tweak(table);
   const client = fakeLightClient({ table, codeHash: pinBytes, ...extra });
   return lightChainContext({
     client,
@@ -138,7 +141,9 @@ describe("the light chain reader gives the envelope the same facts a gateway wou
       "key rotation transaction": "gateway",
     });
     // a proven watermark, when lightproof can read it, is labelled proven
-    const c = await make({}, { provenCardsNotBefore: async () => 9n });
+    const c = await make({}, { keyStatusAddress: "0x" + "cc".repeat(20) }, (t) =>
+      t.set(rooms.watermarkSlot(evm(acct)), 9n),
+    );
     expect(await c.ctx.reader.cardsNotBefore?.(acct)).toBe(9n);
     expect(byName(c.provenance.list())["card watermark"]).toBe("proven");
   });
@@ -156,5 +161,76 @@ describe("the light chain reader gives the envelope the same facts a gateway wou
   it("revocations are read from proven state", async () => {
     const { ctx } = await make();
     expect(await ctx.revokedAt?.(roomId, docId, [rnd(32), rnd(32)])).toEqual([0n, 0n]);
+  });
+});
+
+describe("the key-rotation transaction is proven from headers, or honestly reported as out of reach", () => {
+  const newKey = rnd(2592);
+  const cert = { account: "qor1x", rotationTxHash: rnd(32), rotationHeight: 5n, newKey } as never;
+  const source = (r: ReturnType<typeof make>) =>
+    r.then((x) => x.provenance.list().find((f) => f.name === "key rotation transaction")?.source);
+
+  it("a confirmed rotation whose message carries the certificate's new key is confirmed, and proven", async () => {
+    const m = await make(
+      {},
+      { rotation: async () => ({ fields: [rnd(2592), newKey, rnd(4627), rnd(4627)] }) },
+    );
+    expect(await m.ctx.reader.rotationConfirmed?.(cert)).toBe(true);
+    expect(m.provenance.list().find((f) => f.name === "key rotation transaction")?.source).toBe(
+      "proven",
+    );
+  });
+
+  it("a transaction that is a rotation of ANOTHER key, a failed one, or one with no new key on the certificate is not confirmed", async () => {
+    const other = await make(
+      {},
+      { rotation: async () => ({ fields: [rnd(2592), rnd(2592), rnd(4627), rnd(4627)] }) },
+    );
+    expect(await other.ctx.reader.rotationConfirmed?.(cert)).toBe(false);
+    const noKey = await make({}, { rotation: async () => ({ fields: [newKey, rnd(2592)] }) });
+    expect(
+      await noKey.ctx.reader.rotationConfirmed?.({
+        ...(cert as object),
+        newKey: undefined,
+      } as never),
+    ).toBe(false);
+    for (const code of [
+      "FAILED_TX",
+      "NOT_A_ROTATION",
+      "WRONG_ACCOUNT",
+      "NOT_IN_BLOCK",
+      "DATA_HASH",
+      "RESULTS_HASH",
+    ] as const) {
+      const m = await make(
+        {},
+        {
+          rotation: async () => {
+            throw new TxProofError(code, "no");
+          },
+        },
+      );
+      expect(await m.ctx.reader.rotationConfirmed?.(cert), code).toBe(false);
+      expect(await source(Promise.resolve(m)), code).toBe("proven"); // the chain itself says it is not that rotation
+    }
+  });
+
+  it("a rotation too far back is UNVERIFIABLE: never confirmed, and the report says why", async () => {
+    for (const err of [
+      new ChainTrustError("TOO_OLD", "below the checkpoint"),
+      new ChainTrustError("LIMIT", "too many blocks"),
+      new TxProofError("SOURCE", "the node would not say"),
+    ]) {
+      const m = await make(
+        {},
+        {
+          rotation: async () => {
+            throw err;
+          },
+        },
+      );
+      expect(await m.ctx.reader.rotationConfirmed?.(cert), String(err)).toBe(false);
+      expect(await source(Promise.resolve(m)), String(err)).toBe("unverifiable");
+    }
   });
 });

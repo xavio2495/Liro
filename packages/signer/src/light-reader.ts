@@ -1,5 +1,11 @@
 import type { v2 } from "@liro/envelope";
-import { type HeaderWarning, type LightClient, rooms } from "@liro/lightproof";
+import {
+  ChainTrustError,
+  type HeaderWarning,
+  type LightClient,
+  rooms,
+  TxProofError,
+} from "@liro/lightproof";
 import { bech32ToHex } from "@qorechain/sdk";
 import type { ChainContext } from "./bridge/routes.js";
 import { SignerError } from "./config.js";
@@ -11,7 +17,7 @@ import { SignerError } from "./config.js";
  * from the GATEWAY, or was NOT CHECKED; the report prints that list. Reads that lightproof cannot prove yet go through the
  * `gateway` fallbacks and are labelled so: the answer never claims more than was done.
  */
-export type Source = "proven" | "gateway" | "not-checked";
+export type Source = "proven" | "gateway" | "unverifiable" | "not-checked";
 
 export interface Fact {
   name: string;
@@ -23,7 +29,12 @@ export class Provenance {
   private readonly facts = new Map<string, Source>();
   note(name: string, source: Source): void {
     const had = this.facts.get(name);
-    const rank: Record<Source, number> = { proven: 0, gateway: 1, "not-checked": 2 };
+    const rank: Record<Source, number> = {
+      proven: 0,
+      gateway: 1,
+      unverifiable: 2,
+      "not-checked": 3,
+    };
     if (had === undefined || rank[source] > rank[had]) this.facts.set(name, source);
   }
   list(): Fact[] {
@@ -54,8 +65,18 @@ export interface LightContextOptions {
     cardsNotBefore?: (account20: Uint8Array) => Promise<bigint | null>;
     rotationConfirmed?: v2.ChainReaderV2["rotationConfirmed"];
   };
-  /** the card watermark read from verified state, once lightproof can (labelled "proven") */
-  provenCardsNotBefore?: (account20: Uint8Array, height: number) => Promise<bigint | null>;
+  /** the LiroKeyStatus address: the card watermark is then read from its verified storage and labelled "proven" */
+  keyStatusAddress?: string;
+  /**
+   * Confirms a key-rotation transaction from verified headers (lightproof's `confirmRotation`): returns the message's byte
+   * fields (the old and new ML-DSA keys, then the signatures), or throws. When it is absent the rotation falls back to
+   * `gateway.rotationConfirmed`, else NOT CHECKED.
+   */
+  rotation?: (cert: {
+    account: string;
+    rotationTxHash: Uint8Array;
+    rotationHeight: bigint;
+  }) => Promise<{ fields: Uint8Array[] }>;
 }
 
 export interface LightContext {
@@ -131,13 +152,14 @@ export async function lightChainContext(o: LightContextOptions): Promise<LightCo
     },
   };
 
-  // the card watermark: proven when lightproof can read it, else the gateway's answer (labelled), else not checked
-  const proven = o.provenCardsNotBefore;
+  // the card watermark: proven from LiroKeyStatus's verified storage when its address is known, else the gateway's answer
+  // (labelled), else not checked
   const gw = o.gateway?.cardsNotBefore;
-  if (proven) {
+  if (o.keyStatusAddress) {
+    const statusRead = o.client.reader.slotReader(o.keyStatusAddress, h);
     reader.cardsNotBefore = async (a) => {
       p.note("card watermark", "proven");
-      return proven(a, h);
+      return BigInt(await rooms.cardsNotBefore(statusRead, evm(a)));
     };
   } else if (gw) {
     reader.cardsNotBefore = async (a) => {
@@ -147,8 +169,38 @@ export async function lightChainContext(o: LightContextOptions): Promise<LightCo
   } else {
     p.note("card watermark", "not-checked");
   }
+
+  // the key-rotation transaction: proven from headers when it is within the light client's reach; a rotation that is too far
+  // back is UNVERIFIABLE (never "confirmed"), so the certificate's claim stays a claim and the verifier cannot rest on it
+  const rotation = o.rotation;
   const rot = o.gateway?.rotationConfirmed;
-  if (rot) {
+  if (rotation) {
+    reader.rotationConfirmed = async (cert) => {
+      const wanted = (cert as { newKey?: Uint8Array }).newKey;
+      try {
+        const facts = await rotation(cert);
+        // the confirmed message must carry the certificate's new key, or it confirms some other rotation
+        const carries =
+          !!wanted &&
+          facts.fields
+            .slice(0, 2)
+            .some((f) => Buffer.compare(Buffer.from(f), Buffer.from(wanted)) === 0);
+        p.note("key rotation transaction", "proven");
+        return carries;
+      } catch (err) {
+        if (err instanceof ChainTrustError && (err.code === "TOO_OLD" || err.code === "LIMIT")) {
+          p.note("key rotation transaction", "unverifiable");
+          return false;
+        }
+        if (err instanceof TxProofError && err.code !== "SOURCE" && err.code !== "MALFORMED") {
+          p.note("key rotation transaction", "proven"); // the chain says this transaction is not that rotation
+          return false;
+        }
+        p.note("key rotation transaction", "unverifiable");
+        return false;
+      }
+    };
+  } else if (rot) {
     reader.rotationConfirmed = async (cert) => {
       p.note("key rotation transaction", "gateway");
       return rot(cert);

@@ -2,10 +2,12 @@ import { RUNTIME_CODE_HASHES } from "@liro/abi";
 import { LIRO, PROFILES, v2 } from "@liro/envelope";
 import {
   ChainTrustError,
+  confirmRotation,
   createLightClient,
   gatewayReport,
   type LightClient,
   ProofError,
+  rpcTxSource,
   type TrustReport,
   trustReport,
 } from "@liro/lightproof";
@@ -33,6 +35,8 @@ export interface VerifyDocumentArgs {
 
 export interface VerifyDocumentDeps {
   createClient?: typeof createLightClient;
+  /** tests: the rotation-transaction proof (default: lightproof's confirmRotation over the network's RPC) */
+  rotation?: NonNullable<Parameters<typeof lightChainContext>[0]["rotation"]>;
   /** the gateway chain context (default: the one built from the environment) */
   gateway?: () => Promise<ChainContext>;
 }
@@ -132,6 +136,17 @@ export async function verifyDocumentFile(
           appId: LIRO.appId,
           purpose: LIRO.purpose,
         },
+        ...(addrs.keyStatus ? { keyStatusAddress: addrs.keyStatus } : {}),
+        rotation:
+          d.rotation ??
+          ((cert) =>
+            confirmRotation({
+              headers: (client as LightClient).chain,
+              source: rpcTxSource({ cometRpc: a.net.rpc }),
+              txHash: cert.rotationTxHash,
+              height: Number(cert.rotationHeight),
+              expectedAccount: cert.account,
+            })),
         gateway: {
           cardsNotBefore: async (acc) => (await gateway()).reader.cardsNotBefore?.(acc) ?? null,
           rotationConfirmed: async (cert) =>
@@ -223,6 +238,14 @@ function lightFailure(err: unknown): Error {
   return err instanceof Error ? err : new Error(String(err));
 }
 
+const SOURCE_TEXT: Record<string, string> = {
+  proven: "proven against block headers",
+  gateway: "from the gateway (not proven)",
+  unverifiable:
+    "unverifiable: too old for the light client (the certificate's claim is not confirmed by the chain)",
+  "not-checked": "not checked",
+};
+
 const MARK: Record<string, string> = { pass: "pass", fail: "FAIL", skip: "skip" };
 
 /** The human report: the verdict, the checks, how the chain facts were obtained, and what that does not cover. */
@@ -239,12 +262,7 @@ export function formatDocumentReport(o: DocumentOutcome): string {
     lines.push(`  [${MARK[c.status] ?? c.status}] ${c.title}: ${redactShort(c.detail, 200)}`);
   lines.push("", `how the chain was read: ${o.trust.summary}`);
   for (const f of o.facts) {
-    const how =
-      f.source === "proven"
-        ? "proven against block headers"
-        : f.source === "gateway"
-          ? "from the gateway (not proven)"
-          : "not checked";
+    const how = SOURCE_TEXT[f.source];
     lines.push(`  - ${f.name}: ${how}`);
   }
   for (const w of o.trust.warnings) lines.push(`warning: ${w}`);
