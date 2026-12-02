@@ -1,5 +1,12 @@
 // Wires the sponsor's parts together. Used by main.ts and by tests (with fake ports and an in-memory store).
 import { type Clock, Metrics, systemClock } from "@liro/service-kit";
+import {
+  type AnchorPrecheck,
+  AnchorService,
+  type AnchorSettings,
+  AnchorStore,
+  type AnchorTxPort,
+} from "./anchor.js";
 import { createSponsorApp } from "./app.js";
 import type { SponsorConfig } from "./config.js";
 import { OnboardService } from "./onboard.js";
@@ -12,6 +19,14 @@ export interface SponsorParts {
   tx: TxPort;
   /** The sponsor's own account (the fee granter a client sets). */
   granterAddress: string;
+  /** When given, the sponsor also anchors manifests (needs the RELAYER role on the rooms it serves). */
+  anchor?: {
+    check: AnchorPrecheck;
+    tx: AnchorTxPort;
+    settings?: Partial<AnchorSettings>;
+    store?: AnchorStore;
+    onIncluded?: ConstructorParameters<typeof AnchorService>[0]["onIncluded"];
+  };
   store?: SponsorStore;
   clock?: Clock;
   secret?: Buffer;
@@ -31,12 +46,28 @@ export function createSponsor(p: SponsorParts) {
     secret: p.secret,
     log: p.log,
   });
+  const anchorStore = p.anchor
+    ? (p.anchor.store ?? new AnchorStore(`${p.config.dataDir}/anchors.sqlite`))
+    : undefined;
+  const anchor =
+    p.anchor && anchorStore
+      ? new AnchorService({
+          store: anchorStore,
+          check: p.anchor.check,
+          tx: p.anchor.tx,
+          clock,
+          settings: p.anchor.settings,
+          onIncluded: p.anchor.onIncluded,
+          log: p.log,
+        })
+      : undefined;
   const app = createSponsorApp({
     onboard,
+    anchor,
     config: p.config,
     granterAddress: p.granterAddress,
     metrics,
     log: p.log,
   });
-  return { app, onboard, store, metrics };
+  return { app, onboard, anchor, store, anchorStore, metrics };
 }

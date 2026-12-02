@@ -3,11 +3,14 @@ import { getConnInfo } from "@hono/node-server/conninfo";
 import { ApiError, type ClientId, Metrics, readJsonBody, resolveClient } from "@liro/service-kit";
 import type { Context } from "hono";
 import { Hono } from "hono";
+import type { AnchorService } from "./anchor.js";
 import type { SponsorConfig } from "./config.js";
 import type { OnboardService } from "./onboard.js";
 
 export interface SponsorAppDeps {
   onboard: OnboardService;
+  /** Present when the sponsor submits anchors (it holds the RELAYER role). */
+  anchor?: AnchorService;
   config: SponsorConfig;
   /** The sponsor's own address (the `fee.granter` a client must set); shown in /v1/config. */
   granterAddress: string;
@@ -126,6 +129,16 @@ export function createSponsorApp(d: SponsorAppDeps): Hono {
   app.post("/v1/onboard/:address/done", async (c) =>
     c.json(await onboard.done(c.req.param("address")), 202),
   );
+
+  const { anchor } = d;
+  if (anchor) {
+    // the envelope travels as base64url inside the JSON body: a few hundred KiB at most
+    app.post("/v1/anchor", async (c) => {
+      const body = await readJsonBody(c.req.raw, 2 * 1024 * 1024);
+      return c.json(await anchor.enqueue(body, clientOf(c)), 202);
+    });
+    app.get("/v1/status/:id", (c) => c.json(anchor.status(c.req.param("id"))));
+  }
 
   return app;
 }
