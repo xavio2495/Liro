@@ -55,6 +55,7 @@ export function createIndexerApp(d: IndexerAppDeps): Hono {
   const clock = d.clock ?? systemClock;
   const metrics = d.metrics ?? new Metrics();
   const w = new Windows();
+  let lastGc = clock.now();
   const peerOf =
     d.peerAddress ??
     ((c: Context) => {
@@ -82,6 +83,11 @@ export function createIndexerApp(d: IndexerAppDeps): Hono {
     if (c.req.method !== "GET") throw new ApiError("BAD_REQUEST", "this service only answers GET");
     const client = resolveClient(peerOf(c), c.req.header("x-forwarded-for"), d.trustedCidrs);
     const now = clock.now();
+    // forget clients that have been quiet for a minute, so the table cannot grow with every address ever seen
+    if (now - lastGc >= 60) {
+      w.gc(now, 60);
+      lastGc = now;
+    }
     if (c.req.path !== "/health") {
       const wait = w.wait(`c:${client.key}`, 1, 60, d.perClientPerMinute, now);
       if (wait > 0) throw new ApiError("RATE_LIMITED", "too many requests, slow down", wait);

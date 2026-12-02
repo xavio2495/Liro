@@ -7,6 +7,7 @@ import { ViemLogSource } from "./chain-source.js";
 import { parseIndexerConfig } from "./config.js";
 import { Ingestor } from "./ingest.js";
 import { IndexerStore } from "./store.js";
+import { Watcher, WebhookSink } from "./watcher.js";
 
 const log = (event: string, fields: Record<string, string | number> = {}): void => {
   process.stdout.write(`${JSON.stringify({ t: new Date().toISOString(), event, ...fields })}\n`);
@@ -62,6 +63,19 @@ async function start(): Promise<void> {
     log("listening", { port: i.port, startBlock: config.chain.startBlock }),
   );
 
+  const watcher = config.watch
+    ? new Watcher({
+        store,
+        sink: new WebhookSink(config.watch.webhookUrl),
+        rooms: config.watch.rooms === "all" ? "all" : new Set(config.watch.rooms),
+        maxLagBlocks: config.maxLagBlocks,
+        log,
+      })
+    : undefined;
+  if (watcher)
+    log("watcher_enabled", {
+      rooms: config.watch?.rooms === "all" ? "all" : (config.watch?.rooms.length ?? 0),
+    });
   let running = false;
   const pass = async (): Promise<void> => {
     if (running) return;
@@ -69,10 +83,12 @@ async function start(): Promise<void> {
     try {
       const r = await ingestor.step();
       if (r.events > 0) log("ingested", { events: r.events, rooms: r.rooms });
+      if (watcher) await watcher.scan();
     } catch (e) {
       log("ingest_error", { error: e instanceof Error ? e.message.slice(0, 160) : "unknown" });
     } finally {
       const s = ingestor.status();
+      if (watcher) await watcher.checkHealth(s).catch(() => log("watch_error"));
       metrics.set("indexer_head_lag_blocks", s.lagBlocks);
       metrics.set("indexer_getlogs_errors_total", s.getLogsErrors);
       metrics.set("indexer_suspect_rooms", s.suspectRooms.length);
@@ -84,6 +100,7 @@ async function start(): Promise<void> {
   // stored data is re-checked against the contract now and then: a damaged store marks its rooms suspect
   const audit = async (): Promise<void> => {
     try {
+      if (watcher) await watcher.checkIdentity(() => reader.verifyIdentity());
       const r = await ingestor.audit();
       if (r.suspect.length > 0) log("audit_suspect", { rooms: r.suspect.length });
     } catch {

@@ -155,7 +155,11 @@ export class Ingestor {
     const { store, source } = this.o;
     this.latest = await source.latestBlock();
     const cur = store.cursor();
-    const from = cur ? Math.max(this.o.startBlock, cur.block - this.reread + 1) : this.o.startBlock;
+    // After a refusal that points at events a node withheld from an earlier range, the next pass reads from the start once
+    // (what is stored is skipped; what was hidden is now folded in its place).
+    const rewind = store.getMeta("rewind") === "1";
+    const from =
+      cur && !rewind ? Math.max(this.o.startBlock, cur.block - this.reread + 1) : this.o.startBlock;
     if (from > this.latest) return { events: 0, rooms: 0 };
 
     const ranges: [number, number][] = [];
@@ -174,6 +178,7 @@ export class Ingestor {
         events += await this.apply(logs, end, hash, touched);
       }
     }
+    if (rewind) store.setMeta("rewind", "0");
     return { events, rooms: touched.size };
   }
 
@@ -242,7 +247,12 @@ export class Ingestor {
     }
     if (heads && inRange.size > 0) {
       const bad: string[] = [];
-      for (const roomId of inRange) {
+      // Every room already stored is checked too once the range reaches new ground: a node that left out ALL of one
+      // room's events in this range would otherwise go unnoticed (that room is not "touched").
+      const cursor = store.cursor();
+      const toCheck = new Set(inRange);
+      if (!cursor || endBlock >= cursor.block) for (const r of store.rooms()) toCheck.add(r.roomId);
+      for (const roomId of toCheck) {
         let onChain: { head: string; seq: bigint };
         try {
           onChain = await heads.logHeadOf(roomId, BigInt(endBlock));
@@ -255,6 +265,15 @@ export class Ingestor {
           bad.push(roomId);
       }
       if (bad.length > 0) {
+        // A room this store never saw, whose events do not add up: earlier events of it were probably withheld in a
+        // range already stored. Read from the start once more, at most once an hour (what is stored is skipped).
+        const unseen = bad.filter((r) => !store.room(r));
+        const last = Number(store.getMeta("rewind_at") ?? "0");
+        const nowS = Math.floor(Date.now() / 1000);
+        if (unseen.length > 0 && nowS - last >= 3600) {
+          store.setMeta("rewind", "1");
+          store.setMeta("rewind_at", String(nowS));
+        }
         this.o.source.penalize?.();
         this.o.log?.("head_mismatch", { rooms: bad.length });
         throw new VerificationFailedError(bad);

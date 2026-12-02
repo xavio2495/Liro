@@ -171,6 +171,28 @@ export class IndexerStore {
     return (r.b as number | null) ?? 0;
   }
 
+  /** Events across all rooms after a chain position, in chain order (the watcher's scan). */
+  eventsAfterPosition(block: number, logIndex: number, limit: number): StoredEvent[] {
+    return (
+      this.db
+        .prepare(
+          `SELECT * FROM events WHERE block > ? OR (block = ? AND log_index > ?)
+           ORDER BY block, log_index LIMIT ?`,
+        )
+        .all(block, block, logIndex, limit) as R[]
+    ).map(toEvent);
+  }
+
+  getMeta(k: string): string | undefined {
+    const r = this.db.prepare("SELECT v FROM meta WHERE k = ?").get(k) as R | undefined;
+    return r?.v as string | undefined;
+  }
+  setMeta(k: string, v: string): void {
+    this.db
+      .prepare("INSERT INTO meta(k, v) VALUES(?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v")
+      .run(k, v);
+  }
+
   close(): void {
     this.db.close();
   }

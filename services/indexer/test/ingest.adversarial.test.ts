@@ -74,6 +74,20 @@ const heads: HeadSource = {
     return f ? { head: f.head, seq: BigInt(f.seq) } : { head: `0x${"0".repeat(64)}`, seq: 0n };
   },
 };
+/** The contract's head for a room AS OF a block (the final-heads oracle above is right only for a single range). */
+const headsAtBlock: HeadSource = {
+  async logHeadOf(room, block) {
+    let seq = 0;
+    let head = `0x${"0".repeat(64)}`;
+    for (const [i, e] of fixture.events.entries()) {
+      if (bare(e.roomId) !== room) continue;
+      if ((LOGS[i] as ChainLog).block > Number(block)) break;
+      seq++;
+      head = (e as unknown as { headAfter: string }).headAfter;
+    }
+    return { head, seq: BigInt(seq) };
+  },
+};
 const suspects = (store: IndexerStore) =>
   store
     .rooms()
@@ -150,13 +164,20 @@ describe("a node that does not tell the whole truth", () => {
   // one room in a range gives a range that verifies, and is stored with the cursor. When that room's next event arrives it
   // folds at the wrong sequence number, every later pass is refused, and no honest answer can repair it (the missed events
   // are behind the re-read window). The indexer stalls for good.
-  it.fails("a room that a node left out of a whole range does not stall the indexer once an honest node answers", async () => {
+  it("a room that a node left out of a whole range does not stall the indexer once an honest node answers", async () => {
     const store = new IndexerStore(":memory:");
     const room = bare((LOGS.find((l) => l.block === 101) as ChainLog).topics[1] as string);
     const hidesRoom = (l: ChainLog) =>
       l.block <= 104 && bare(l.topics[1] as string) === room ? null : l;
     const s = source(hidesRoom);
-    const ing = new Ingestor({ store, source: s, heads, startBlock: START, span: 5, reread: 2 });
+    const ing = new Ingestor({
+      store,
+      source: s,
+      heads: headsAtBlock,
+      startBlock: START,
+      span: 5,
+      reread: 2,
+    });
     await expect(ing.step()).rejects.toBeInstanceOf(VerificationFailedError);
     s.view = (l) => l; // an honest node from now on
     await ing.step();

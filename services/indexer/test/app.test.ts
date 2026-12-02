@@ -206,3 +206,42 @@ describe("indexer configuration", () => {
     expect(() => parseIndexerConfig({ ...ok, ROOMS_CODE_HASHES: "0x12" })).toThrow(/64 hex/);
   });
 });
+
+describe("watcher configuration", () => {
+  const base = {
+    LIRO_PROFILE: "production",
+    CHAIN_RPC_URLS: "https://rpc.example.eu",
+    ROOMS_ADDRESS: "0x1111111111111111111111111111111111111111",
+    CHAIN_ID: "9800",
+    ROOMS_CODE_HASHES: `0x${"ab".repeat(32)}`,
+    START_BLOCK: "1",
+  };
+  it("is off without a webhook, watches everything by default, and takes a room list", () => {
+    expect(parseIndexerConfig(base).watch).toBeNull();
+    expect(
+      parseIndexerConfig({ ...base, WATCH_WEBHOOK_URL: "https://hooks.example.eu/x" }).watch,
+    ).toEqual({
+      webhookUrl: "https://hooks.example.eu/x",
+      rooms: "all",
+    });
+    const room = "c".repeat(64);
+    expect(
+      parseIndexerConfig({
+        ...base,
+        WATCH_WEBHOOK_URL: "https://hooks.example.eu/x",
+        WATCH_ROOMS: room,
+      }).watch?.rooms,
+    ).toEqual([room]);
+  });
+  it("refuses an http webhook, credentials and a malformed room id", () => {
+    expect(() => parseIndexerConfig({ ...base, WATCH_WEBHOOK_URL: "http://h.example/x" })).toThrow(
+      /https/,
+    );
+    expect(() =>
+      parseIndexerConfig({ ...base, WATCH_WEBHOOK_URL: "https://u:p@h.example/x" }),
+    ).toThrow(/credentials/);
+    expect(() =>
+      parseIndexerConfig({ ...base, WATCH_WEBHOOK_URL: "https://h.example/x", WATCH_ROOMS: "xyz" }),
+    ).toThrow(/WATCH_ROOMS/);
+  });
+});

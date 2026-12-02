@@ -51,7 +51,7 @@ describe("indexer API", () => {
   // KNOWN GAP (reported to dev-3): the per-client rate limiter keeps one slot per client key and the app never calls `gc`, so
   // every distinct client address stays in memory for the life of the process. Public and unauthenticated: a spread of
   // addresses (one per IPv6 /64, or a botnet) grows it without limit.
-  it.fails("the rate limiter forgets clients whose window has passed", async () => {
+  it("the rate limiter forgets clients whose window has passed", async () => {
     const gc = vi.spyOn(Windows.prototype, "gc");
     const clock = new ManualClock(1_800_000_000);
     let n = 0;

@@ -21,6 +21,8 @@ export interface IndexerConfig {
   parallel: number;
   /** Requests per client per minute. */
   perClientPerMinute: number;
+  /** Alerts: a webhook URL and the rooms to watch ("all" or a list of 64-hex room ids). Absent: no watcher. */
+  watch: { webhookUrl: string; rooms: "all" | string[] } | null;
   /** Health turns red when ingestion is further behind than this many blocks. */
   maxLagBlocks: number;
 }
@@ -63,8 +65,31 @@ export function parseIndexerConfig(env: Env): IndexerConfig {
     if (!c) throw new ConfigError(`TRUSTED_PROXIES has an invalid entry: ${p}`);
     return c;
   });
+  let watch: IndexerConfig["watch"] = null;
+  const hook = read(env, "WATCH_WEBHOOK_URL");
+  if (hook) {
+    let u: URL;
+    try {
+      u = new URL(hook);
+    } catch {
+      throw new ConfigError("WATCH_WEBHOOK_URL is not a URL");
+    }
+    if (u.protocol !== "https:") throw new ConfigError("WATCH_WEBHOOK_URL must be https");
+    if (u.username || u.password)
+      throw new ConfigError("WATCH_WEBHOOK_URL must not carry credentials");
+    const rooms = list(env, "WATCH_ROOMS");
+    for (const r of rooms) {
+      if (r !== "all" && !/^[0-9a-f]{64}$/.test(r))
+        throw new ConfigError("WATCH_ROOMS is a list of 64-hex room ids, or the single word all");
+    }
+    watch = {
+      webhookUrl: hook,
+      rooms: rooms.length === 0 || rooms.includes("all") ? "all" : rooms,
+    };
+  }
   return {
     profile,
+    watch,
     host: read(env, "HOST") ?? "127.0.0.1",
     port: int(env, "PORT", 8790, 1, 65535),
     metricsAddr: read(env, "METRICS_ADDR") ?? "127.0.0.1:9467",
