@@ -241,6 +241,7 @@ plan() {
 
 # ---- status ---------------------------------------------------------------------------------------------------------------------
 status() {
+  prereqs
   chk() { if "$@" >/dev/null 2>&1; then say "  yes  $LABEL"; else say "  no   $LABEL"; fi; }
   say "project $PROJECT, region $REGION, prefix $PREFIX"
   LABEL="registry $REPO";             chk g artifacts repositories describe "$REPO" --location="$REGION"
@@ -621,6 +622,26 @@ do_exports() {
     --oauth-service-account-email="$(sa_email "$SA_EXPORT")" --headers="Content-Type=application/json" --message-body="$body" --attempt-deadline=180s
 }
 
+# What must be true before anything is made: one clear sentence each. (No local docker is needed: the image is built by Cloud Build.)
+prereqs() {
+  local bad=0
+  need() { if ! command -v "$1" >/dev/null 2>&1; then say "  missing: $1 is not installed ($2)"; bad=1; fi; }
+  need python3 "used to read JSON; install Python 3"
+  need openssl "used to generate secrets; install OpenSSL"
+  need curl "used to call the Cloud SQL API and to probe the gateway; install curl"
+  need gcloud "install the Google Cloud CLI: https://cloud.google.com/sdk/docs/install"
+  if command -v gcloud >/dev/null 2>&1 && [[ $DRY_RUN == 0 ]]; then
+    if [[ -z "$(gcloud auth list --filter=status:ACTIVE --format='value(account)' 2>/dev/null)" ]]; then
+      say "  not logged in: run  gcloud auth login"; bad=1
+    elif ! gcloud projects describe "$PROJECT" >/dev/null 2>&1; then
+      say "  cannot see project $PROJECT: check the id, and that your gcloud account may use it"; bad=1
+    elif [[ "$(gcloud billing projects describe "$PROJECT" --format='value(billingEnabled)' 2>/dev/null)" != "True" ]]; then
+      say "  billing is not enabled on $PROJECT: link a billing account in the console (Billing > Link a billing account)"; bad=1
+    fi
+  fi
+  if [[ $bad == 1 ]]; then say "fix the lines above and run again"; exit 1; fi
+}
+
 confirm() { # up|down
   if [[ -n "$CONFIRM" ]]; then [[ "$CONFIRM" == "$PROJECT" ]] || { say "--confirm does not match the project"; exit 1; }; return 0; fi
   if [[ "$1" == up && $YES == 1 ]]; then return 0; fi
@@ -629,6 +650,7 @@ confirm() { # up|down
 }
 
 up() {
+  prereqs
   plan
   say ""
   say "up creates the resources above in project $PROJECT and costs money."
@@ -646,6 +668,7 @@ up() {
 # ---- down -----------------------------------------------------------------------------------------------------------------------
 exists() { g "$@" >/dev/null 2>&1; }
 down() {
+  prereqs
   say "down will DELETE these, if they exist, in project $PROJECT ($REGION, prefix $PREFIX):"
   say "  scheduler jobs: $SCH_TICK $SCH_INDEXER $SCH_EXPORT"
   say "  Cloud Run: services $SVC_GATEWAY $SVC_OPS $SVC_INDEXER $SVC_WEB, jobs $JOB_INDEXER $JOB_DOCTOR"

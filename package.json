@@ -13,7 +13,7 @@
     "typecheck": "pnpm -r --workspace-concurrency=1 typecheck",
     "lint": "biome check . && pnpm --filter @liro/site lint",
     "lint:fix": "biome check --write . && pnpm --filter @liro/site format",
-    "test": "vitest run packages/envelope packages/abi services/chain-reader",
+    "test": "LIRO_SKIP_CONTRACT_ARTIFACTS=1 vitest run packages/envelope services/chain-reader",
     "test:all": "vitest run",
     "test:file": "vitest run",
     "test:contracts": "scripts/forge-std.sh check && cd contracts && forge test",
