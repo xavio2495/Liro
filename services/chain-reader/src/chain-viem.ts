@@ -6,8 +6,9 @@
 //    deployed code hash against a pinned SET (V2 has no proxies, so once at start and on any endpoint change is enough);
 //  - a single endpoint's word: with two or more endpoints, every read that gates access (document, revocation, anchored
 //    hash) is made at the SAME block on all of them and must agree, or it fails. This is the interim until the light client.
-import { liroRoomsAbi } from "@liro/abi";
+import { liroKeyStatusAbi, liroRoomsAbi, RUNTIME_CODE_HASHES } from "@liro/abi";
 import {
+  type Abi,
   type Address,
   createPublicClient,
   type Hex,
@@ -41,6 +42,71 @@ export interface ViemChainOptions {
   codeHashes?: string[];
 }
 
+/** Every endpoint is on the expected chain, has code at the address that is one of the pinned hashes, and reports version 2.x. */
+async function verifyContract(
+  clients: PublicClient[],
+  address: Address,
+  abi: Abi,
+  expectedChainId: number | undefined,
+  codeHashes: Set<string>,
+): Promise<void> {
+  for (const [i, c] of clients.entries()) {
+    if (expectedChainId !== undefined) {
+      const id = await c.getChainId();
+      if (id !== expectedChainId) {
+        throw new ChainIdentityError(
+          `endpoint ${i + 1} is on chain ${id}, expected ${expectedChainId}`,
+        );
+      }
+    }
+    const code = await c.getCode({ address });
+    if (!code || code === "0x")
+      throw new ChainIdentityError(`no contract at ${address} on endpoint ${i + 1}`);
+    if (codeHashes.size > 0 && !codeHashes.has(bare(keccak256(code)))) {
+      throw new ChainIdentityError(
+        `the code at ${address} is not one of the pinned deployments (endpoint ${i + 1})`,
+      );
+    }
+    const v = (await c.readContract({
+      address,
+      abi,
+      functionName: "version" as never,
+    })) as readonly [number, number];
+    if (v[0] !== 2)
+      throw new ChainIdentityError(`the contract reports version ${v[0]}.${v[1]}, expected 2.x`);
+  }
+}
+
+/** One view call on every endpoint at the same block; the answers must be identical. Shared by the readers below. */
+async function readAcross(
+  clients: PublicClient[],
+  address: Address,
+  abi: Abi,
+  functionName: string,
+  args: readonly unknown[],
+): Promise<unknown> {
+  const call = (c: PublicClient, blockNumber?: bigint) =>
+    c.readContract({
+      address,
+      abi,
+      functionName: functionName as never,
+      args: args as never,
+      ...(blockNumber !== undefined ? { blockNumber } : {}),
+    });
+  if (clients.length === 1) return call(clients[0] as PublicClient);
+  const heights = await Promise.all(clients.map((c) => c.getBlockNumber()));
+  const at = heights.reduce((a, b) => (a < b ? a : b));
+  const answers = await Promise.all(clients.map((c) => call(c, at)));
+  const show = (v: unknown) => JSON.stringify(v, (_k, x) => (typeof x === "bigint" ? `${x}n` : x));
+  const first = show(answers[0]);
+  for (const a of answers.slice(1)) {
+    if (show(a) !== first) {
+      throw new ChainIdentityError(`endpoints disagree about ${functionName} at block ${at}`);
+    }
+  }
+  return answers[0];
+}
+
 export class ViemChainReader implements ChainReader {
   private readonly clients: PublicClient[];
   private readonly address: Address;
@@ -58,55 +124,19 @@ export class ViemChainReader implements ChainReader {
   }
 
   /** Throws unless every endpoint is on the expected chain and the contract at the address is the pinned V2 code. */
-  async verifyIdentity(): Promise<void> {
-    for (const [i, c] of this.clients.entries()) {
-      if (this.expectedChainId !== undefined) {
-        const id = await c.getChainId();
-        if (id !== this.expectedChainId) {
-          throw new ChainIdentityError(
-            `endpoint ${i + 1} is on chain ${id}, expected ${this.expectedChainId}`,
-          );
-        }
-      }
-      const code = await c.getCode({ address: this.address });
-      if (!code || code === "0x")
-        throw new ChainIdentityError(`no contract at ${this.address} on endpoint ${i + 1}`);
-      if (this.codeHashes.size > 0 && !this.codeHashes.has(bare(keccak256(code)))) {
-        throw new ChainIdentityError(
-          `the code at ${this.address} is not one of the pinned deployments (endpoint ${i + 1})`,
-        );
-      }
-      const v = (await c.readContract({
-        address: this.address,
-        abi: liroRoomsAbi,
-        functionName: "version",
-      })) as readonly [number, number];
-      if (v[0] !== 2)
-        throw new ChainIdentityError(`the contract reports version ${v[0]}.${v[1]}, expected 2.x`);
-    }
+  verifyIdentity(): Promise<void> {
+    return verifyContract(
+      this.clients,
+      this.address,
+      liroRoomsAbi,
+      this.expectedChainId,
+      this.codeHashes,
+    );
   }
 
   /** One read. With several endpoints: the same block on all, and the answers must be identical. */
-  private async read(functionName: string, args: readonly unknown[]): Promise<unknown> {
-    const call = (c: PublicClient, blockNumber?: bigint) =>
-      c.readContract({
-        address: this.address,
-        abi: liroRoomsAbi,
-        functionName: functionName as never,
-        args: args as never,
-        ...(blockNumber !== undefined ? { blockNumber } : {}),
-      });
-    if (this.clients.length === 1) return call(this.clients[0] as PublicClient);
-    const heights = await Promise.all(this.clients.map((c) => c.getBlockNumber()));
-    const at = heights.reduce((a, b) => (a < b ? a : b));
-    const answers = await Promise.all(this.clients.map((c) => call(c, at)));
-    const first = JSON.stringify(answers[0], (_k, v) => (typeof v === "bigint" ? `${v}n` : v));
-    for (const a of answers.slice(1)) {
-      if (JSON.stringify(a, (_k, v) => (typeof v === "bigint" ? `${v}n` : v)) !== first) {
-        throw new ChainIdentityError(`endpoints disagree about ${functionName} at block ${at}`);
-      }
-    }
-    return answers[0];
+  private read(functionName: string, args: readonly unknown[]): Promise<unknown> {
+    return readAcross(this.clients, this.address, liroRoomsAbi, functionName, args);
   }
 
   async getDocument(roomId: string, docId: string): Promise<DocumentRecord> {
@@ -176,7 +206,115 @@ export class ViemChainReader implements ChainReader {
     return r[2];
   }
 
+  /** The room, or null when it does not exist (the contract answers a zero admin for an unknown room). */
+  async getRoom(roomId: string): Promise<RoomRecord | null> {
+    const [admin, delay, flags, migratedTo, migratedRoomId] = (await this.read("getRoom", [
+      hex32(roomId),
+    ])) as readonly [Address, bigint, number, Address, Hex];
+    if (/^0x0{40}$/.test(admin)) return null;
+    return {
+      admin: admin.toLowerCase(),
+      delay,
+      flags,
+      migratedTo: /^0x0{40}$/.test(migratedTo) ? null : migratedTo.toLowerCase(),
+      migratedRoomId: /^0x0{64}$/.test(migratedRoomId) ? null : bare(migratedRoomId),
+    };
+  }
+
+  /** The full anchor of one epoch, or null when that epoch is not anchored. */
+  async anchorAt(
+    roomId: string,
+    docId: string,
+    epoch: number | bigint,
+  ): Promise<AnchorRecord | null> {
+    const [manifestHash, anchoredAt, anchoredBlock, status] = (await this.read("anchorAt", [
+      hex32(roomId),
+      hex32(docId),
+      BigInt(epoch),
+    ])) as readonly [Hex, bigint, bigint, number];
+    if (status === 0) return null;
+    return { manifestHash: bare(manifestHash), anchoredAt, anchoredBlock, status };
+  }
+
+  /** What an account's roles looked like over time in a room (`mask` 0 and zero times for an account that never held one). */
+  async roleIntervalOf(roomId: string, account: string): Promise<RoleInterval> {
+    const [mask, grantedAt, revokedAt, compromisedSince, regranted] = (await this.read(
+      "roleIntervalOf",
+      [hex32(roomId), account as Address],
+    )) as readonly [number, bigint, bigint, bigint, boolean];
+    return { mask, grantedAt, revokedAt, compromisedSince, regranted };
+  }
+
   async latestBlock(): Promise<bigint> {
     return this.clients[0]?.getBlockNumber() as Promise<bigint>;
+  }
+}
+
+export interface RoomRecord {
+  admin: string;
+  delay: bigint;
+  flags: number;
+  /** The contract the room moved to (0x…), or null. */
+  migratedTo: string | null;
+  migratedRoomId: string | null;
+}
+export interface AnchorRecord {
+  manifestHash: string;
+  anchoredAt: bigint;
+  anchoredBlock: bigint;
+  status: number;
+}
+export interface RoleInterval {
+  mask: number;
+  grantedAt: bigint;
+  revokedAt: bigint;
+  compromisedSince: bigint;
+  regranted: boolean;
+}
+
+export interface KeyStatusOptions {
+  rpcUrls?: string[];
+  /** The LiroKeyStatus contract. */
+  address: Address;
+  transports?: Transport[];
+  /** The EVM chain id this deployment must be on. */
+  expectedChainId?: number;
+  /** Accepted runtime-code hashes; defaults to the release this package was built against. */
+  codeHashes?: string[];
+}
+
+/** Reads the key-status contract (the card watermark an account has raised). Read-only; same multi-endpoint rule. */
+export class ViemKeyStatusReader {
+  private readonly clients: PublicClient[];
+  private readonly address: Address;
+  private readonly expectedChainId: number | undefined;
+  private readonly codeHashes: Set<string>;
+
+  constructor(o: KeyStatusOptions) {
+    this.address = o.address;
+    this.expectedChainId = o.expectedChainId;
+    this.codeHashes = new Set((o.codeHashes ?? [RUNTIME_CODE_HASHES.LiroKeyStatus]).map(bare));
+    const transports =
+      o.transports ?? (o.rpcUrls ?? []).map((u) => http(u, { timeout: 8_000, retryCount: 1 }));
+    if (transports.length === 0) throw new ChainIdentityError("no endpoint configured");
+    this.clients = transports.map((t) => createPublicClient({ transport: t }));
+  }
+
+  /** Throws unless every endpoint is on the expected chain and the contract is the pinned LiroKeyStatus, version 2.x. */
+  verifyIdentity(): Promise<void> {
+    return verifyContract(
+      this.clients,
+      this.address,
+      liroKeyStatusAbi,
+      this.expectedChainId,
+      this.codeHashes,
+    );
+  }
+
+  /** Cards signed before this time (Unix seconds) by the account are not accepted; 0 when it never raised it. */
+  async cardsNotBefore(account: string): Promise<bigint> {
+    return (await readAcross(this.clients, this.address, liroKeyStatusAbi, "cardsNotBefore", [
+      account as Address,
+    ])) as bigint;
   }
 }

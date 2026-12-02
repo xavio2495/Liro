@@ -1,8 +1,13 @@
-import { liroRoomsAbi } from "@liro/abi";
+import { liroKeyStatusAbi, liroRoomsAbi } from "@liro/abi";
 import { custom, decodeFunctionData, encodeFunctionResult, type Hex, keccak256 } from "viem";
 import { describe, expect, it } from "vitest";
-import { docState, UNKNOWN_DOCUMENT } from "../src/index.js";
-import { ChainIdentityError, ViemChainReader } from "../src/index.js";
+import {
+  ChainIdentityError,
+  docState,
+  UNKNOWN_DOCUMENT,
+  ViemChainReader,
+  ViemKeyStatusReader,
+} from "../src/index.js";
 
 const ADDR = "0x1111111111111111111111111111111111111111";
 const ROOM = "a".repeat(64);
@@ -155,5 +160,114 @@ describe("what the reader refuses to take on trust", () => {
     expect(docState(1 | 0x10)).toBe("active"); // RELAYED in a policy room
     expect(docState(2 | 0x10)).toBe("retired");
     expect(docState(7)).toBe("other");
+  });
+});
+
+describe("the V2 views beyond the access checks", () => {
+  const ZERO_ADDR = "0x0000000000000000000000000000000000000000";
+  it("reads a room, and null for a room that does not exist", async () => {
+    const n = node({
+      getRoom: (a) =>
+        a[0] === `0x${ROOM}`
+          ? [ACCT, 3600n, 8 | 16, ZERO_ADDR, `0x${"0".repeat(64)}`]
+          : [ZERO_ADDR, 0n, 0, ZERO_ADDR, `0x${"0".repeat(64)}`],
+    });
+    const r = new ViemChainReader({ address: ADDR, transports: [n.transport] });
+    expect(await r.getRoom(ROOM)).toEqual({
+      admin: ACCT,
+      delay: 3600n,
+      flags: 24,
+      migratedTo: null,
+      migratedRoomId: null,
+    });
+    expect(await r.getRoom("c".repeat(64))).toBeNull();
+  });
+
+  it("reads the whole anchor of an epoch, null when it is not anchored", async () => {
+    const n = node({
+      anchorAt: (a) => (a[2] === 2n ? [HASH, 1000n, 50n, 1] : [`0x${"0".repeat(64)}`, 0n, 0n, 0]),
+    });
+    const r = new ViemChainReader({ address: ADDR, transports: [n.transport] });
+    expect(await r.anchorAt(ROOM, DOC, 2)).toEqual({
+      manifestHash: "7".repeat(64),
+      anchoredAt: 1000n,
+      anchoredBlock: 50n,
+      status: 1,
+    });
+    expect(await r.anchorAt(ROOM, DOC, 3n)).toBeNull();
+  });
+
+  it("reads a role interval", async () => {
+    const n = node({ roleIntervalOf: () => [1, 100n, 0n, 0n, true] });
+    const r = new ViemChainReader({ address: ADDR, transports: [n.transport] });
+    expect(await r.roleIntervalOf(ROOM, ACCT)).toEqual({
+      mask: 1,
+      grantedAt: 100n,
+      revokedAt: 0n,
+      compromisedSince: 0n,
+      regranted: true,
+    });
+    expect(n.calls[0]?.args).toEqual([`0x${ROOM}`, ACCT]);
+  });
+
+  it("the key-status reader returns an account's card watermark, and disagreement between endpoints fails", async () => {
+    const mk = (value: bigint) =>
+      custom({
+        async request({ method, params }: { method: string; params?: unknown }) {
+          if (method === "eth_blockNumber") return "0x2a";
+          if (method !== "eth_call") throw new Error(`unexpected ${method}`);
+          const [{ data }] = params as [{ data: Hex }];
+          const { functionName } = decodeFunctionData({ abi: liroKeyStatusAbi, data });
+          expect(functionName).toBe("cardsNotBefore");
+          return encodeFunctionResult({
+            abi: liroKeyStatusAbi,
+            functionName: "cardsNotBefore",
+            result: value,
+          } as never);
+        },
+      });
+    const one = new ViemKeyStatusReader({ address: ADDR, transports: [mk(1234n)] });
+    expect(await one.cardsNotBefore(ACCT)).toBe(1234n);
+    const split = new ViemKeyStatusReader({ address: ADDR, transports: [mk(1n), mk(2n)] });
+    await expect(split.cardsNotBefore(ACCT)).rejects.toThrow(/disagree/);
+    expect(() => new ViemKeyStatusReader({ address: ADDR, transports: [] })).toThrow(
+      ChainIdentityError,
+    );
+  });
+
+  it("the key-status reader pins chain, code and version like the rooms reader", async () => {
+    const mk = (o: { chainId?: number; code?: Hex; major?: number } = {}) =>
+      custom({
+        async request({ method, params }: { method: string; params?: unknown }) {
+          if (method === "eth_chainId") return `0x${(o.chainId ?? 9800).toString(16)}`;
+          if (method === "eth_getCode") return o.code ?? CODE;
+          if (method !== "eth_call") throw new Error(`unexpected ${method}`);
+          const [{ data }] = params as [{ data: Hex }];
+          const { functionName } = decodeFunctionData({ abi: liroKeyStatusAbi, data });
+          expect(functionName).toBe("version");
+          return encodeFunctionResult({
+            abi: liroKeyStatusAbi,
+            functionName: "version",
+            result: [o.major ?? 2, 0],
+          } as never);
+        },
+      });
+    const reader = (t: ReturnType<typeof mk>, over = {}) =>
+      new ViemKeyStatusReader({
+        address: ADDR,
+        transports: [t],
+        expectedChainId: 9800,
+        codeHashes: [CODE_HASH],
+        ...over,
+      });
+    await expect(reader(mk()).verifyIdentity()).resolves.toBeUndefined();
+    await expect(reader(mk({ chainId: 1 })).verifyIdentity()).rejects.toThrow(/chain 1/);
+    await expect(reader(mk({ code: "0x" })).verifyIdentity()).rejects.toThrow(/no contract/);
+    await expect(reader(mk({ code: "0x6001" })).verifyIdentity()).rejects.toThrow(/pinned/);
+    await expect(reader(mk({ major: 1 })).verifyIdentity()).rejects.toThrow(/version 1/);
+    // with no hashes given, the release this package was built against is the pin (a stand-in code is refused)
+    await expect(reader(mk(), { codeHashes: undefined }).verifyIdentity()).rejects.toThrow(
+      /pinned/,
+    );
   });
 });
