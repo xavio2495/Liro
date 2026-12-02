@@ -145,10 +145,13 @@ describe("doctor: configuration", () => {
   };
 
   it("warns about weak but legal settings", () => {
-    const checks = configWarnings(parseConfig({ ...base, POW_BITS: "0" }), {
-      chainConfigured: false,
-      hashFunction: false,
-    });
+    const checks = configWarnings(
+      parseConfig({ ...base, POW_BITS: "0", ENFORCE_PADDED_SIZES: "false" }),
+      {
+        chainConfigured: false,
+        hashFunction: false,
+      },
+    );
     expect(status(checks, "trusted proxies")).toBe("warn");
     expect(status(checks, "proof of work")).toBe("warn");
     expect(status(checks, "relay")).toBe("warn");

@@ -290,7 +290,7 @@ export function parseConfig(env: Env): Config {
       reminderLead: 2 * DAY,
       verifyOnComplete: bool(env, "VERIFY_ON_COMPLETE", true),
       verifySyncMaxBytes: int(env, "VERIFY_SYNC_MAX_BYTES", 256 * MIB, 1, Number.MAX_SAFE_INTEGER),
-      enforcePaddedSizes: bool(env, "ENFORCE_PADDED_SIZES", false),
+      enforcePaddedSizes: bool(env, "ENFORCE_PADDED_SIZES", profile === "production"),
     },
   };
 }

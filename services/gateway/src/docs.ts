@@ -85,7 +85,7 @@ export class DocService {
     }
     if (this.d.manifestHashOf) {
       const bytes = await this.readSmall(env);
-      if (!bytes || this.d.manifestHashOf(bytes) !== req.manifestHash) {
+      if (!bytes || this.hashOrNull(bytes) !== req.manifestHash) {
         throw new ApiError("HASH_MISMATCH", "manifestHash does not match the envelope");
       }
     }
@@ -155,7 +155,7 @@ export class DocService {
       // right hash over junk blobs).
       const env = await store.getBlob(row.envelopeBlob);
       const bytes = env ? await this.readSmall(env) : null;
-      if (!bytes || this.d.manifestHashOf(bytes) !== row.manifestHash) {
+      if (!bytes || this.hashOrNull(bytes) !== row.manifestHash) {
         await store.deleteDoc(row);
         this.d.log?.("register_junk");
         return "dropped";
@@ -180,6 +180,15 @@ export class DocService {
       else if (r === "dropped") dropped++;
     }
     return { anchored, dropped, purged: await this.d.store.purgeDocs(now) };
+  }
+
+  /** The envelope's manifest hash, or null when the bytes are not a canonical envelope (never throws). */
+  private hashOrNull(bytes: Uint8Array): string | null {
+    try {
+      return this.d.manifestHashOf?.(bytes) ?? null;
+    } catch {
+      return null;
+    }
   }
 
   private async readSmall(b: BlobRow): Promise<Uint8Array | null> {

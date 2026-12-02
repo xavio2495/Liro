@@ -23,13 +23,21 @@ const record = (manifestHash: string, epoch = 0): DocumentRecord => ({
   registeredBlock: 1n,
 });
 
-function mk(o: { chain?: StubChainReader; hasher?: boolean; env?: Record<string, string> } = {}) {
+function mk(
+  o: {
+    chain?: StubChainReader;
+    hasher?: boolean;
+    none?: boolean;
+    env?: Record<string, string>;
+  } = {},
+) {
   const chain = o.chain ?? new StubChainReader();
   const h = makeHarness({
     env: o.env,
     overrides: {
       chain,
       ...(o.hasher ? { manifestHashOf: (b: Uint8Array) => sha256(b) } : {}),
+      ...(o.none ? { manifestHashOf: null } : {}),
     },
   });
   live.push(h);
@@ -317,7 +325,7 @@ describe("cache headers [R-3]", () => {
 
 describe("register is off until the envelope hash exists [S-1]", () => {
   it("answers 503 and stores nothing in a production-like profile with no hash function", async () => {
-    const { h } = mk({ env: { DOC_REGISTER_UNVERIFIED: "false" } });
+    const { h } = mk({ env: { DOC_REGISTER_UNVERIFIED: "false" }, none: true });
     const t = await transfer(h);
     const r = await register(h, t);
     expect(r.status).toBe(503);

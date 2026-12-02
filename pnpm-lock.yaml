@@ -117,6 +117,9 @@ importers:
       '@liro/abi':
         specifier: workspace:*
         version: link:../../packages/abi
+      '@liro/envelope':
+        specifier: workspace:*
+        version: link:../../packages/envelope
       '@liro/service-kit':
         specifier: workspace:*
         version: link:../service-kit

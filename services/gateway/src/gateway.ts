@@ -6,6 +6,7 @@ import { createApp } from "./app.js";
 import { type ChainReader, StubChainReader } from "./chain.js";
 import type { Config } from "./config.js";
 import { DocService } from "./docs.js";
+import { envelopeManifestHash, envelopeSizePolicy } from "./envelope-policy.js";
 import { describeGatewayMetrics } from "./gateway-metrics.js";
 import { deliverOutbox } from "./outbox.js";
 import type { AccessPolicy, RoomPolicy } from "./policy.js";
@@ -30,8 +31,8 @@ export interface GatewayOverrides {
   chain?: ChainReader;
   /** Test hook: the caller's socket address. */
   peerAddress?: (c: import("hono").Context) => string | undefined;
-  /** `manifestHashOf` from @liro/envelope. */
-  manifestHashOf?: (envelope: Uint8Array) => string;
+  /** The envelope hash function; `null` means none at all (registration is then off outside dev). */
+  manifestHashOf?: ((envelope: Uint8Array) => string) | null;
 }
 
 export function createGateway(config: Config, o: GatewayOverrides = {}) {
@@ -59,7 +60,7 @@ export function createGateway(config: Config, o: GatewayOverrides = {}) {
     roomPolicy: o.roomPolicy,
     guard,
     metrics,
-    sizePolicy: o.sizePolicy,
+    sizePolicy: o.sizePolicy ?? envelopeSizePolicy,
     log: o.log,
   });
   const chain = o.chain ?? new StubChainReader();
@@ -69,7 +70,11 @@ export function createGateway(config: Config, o: GatewayOverrides = {}) {
     chain,
     clock,
     config,
-    manifestHashOf: o.manifestHashOf,
+    manifestHashOf:
+      o.manifestHashOf === null
+        ? undefined
+        : (o.manifestHashOf ??
+          (config.limits.allowUnverifiedDocs ? undefined : envelopeManifestHash)),
     log: o.log,
     metrics,
   });
