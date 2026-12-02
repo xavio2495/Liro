@@ -19,6 +19,38 @@ import { handleFromData, type KeyHandle, type KeySource, legacyKeystoreData } fr
 /** A passphrase prompt that never echoes. Injected in tests; `ttyPassphrase` is the real one. */
 export type PassphraseReader = (prompt: string) => Promise<string>;
 
+/**
+ * One line from `input` with nothing echoed, then the prompt is closed. The line is taken BEFORE the interface is closed:
+ * `close()` emits "close" synchronously, so a close handler that rejects would beat the resolve that follows it (this is
+ * what made every real passphrase prompt fail with "the prompt was closed"). A close WITHOUT a line (end of input,
+ * Ctrl-D) is the refusal.
+ */
+export function readHiddenLine(
+  input: NodeJS.ReadableStream,
+  prompt: string,
+  out: NodeJS.WritableStream,
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    out.write(prompt);
+    const muted = new Writable({ write: (_c, _e, cb) => cb() });
+    const rl = createInterface({
+      input,
+      output: muted,
+      terminal: Boolean((input as { isTTY?: boolean }).isTTY),
+    });
+    let done = false;
+    rl.once("line", (line) => {
+      done = true;
+      rl.close();
+      out.write("\n");
+      resolve(line);
+    });
+    rl.once("close", () => {
+      if (!done) reject(new SignerError("NO_TTY", "the passphrase prompt was closed"));
+    });
+  });
+}
+
 /** Read a passphrase from the controlling terminal with echo off. Refuses when there is no terminal. */
 export const ttyPassphrase: PassphraseReader = (prompt) => {
   if (!process.stdin.isTTY || !process.stderr.isTTY) {
@@ -29,18 +61,8 @@ export const ttyPassphrase: PassphraseReader = (prompt) => {
       ),
     );
   }
-  return new Promise((resolve, reject) => {
-    // The prompt goes to stderr (stdout stays JSON); typed characters are swallowed by a muted output stream.
-    process.stderr.write(prompt);
-    const muted = new Writable({ write: (_c, _e, cb) => cb() });
-    const rl = createInterface({ input: process.stdin, output: muted, terminal: true });
-    rl.once("line", (line) => {
-      rl.close();
-      process.stderr.write("\n");
-      resolve(line);
-    });
-    rl.once("close", () => reject(new SignerError("NO_TTY", "the passphrase prompt was closed")));
-  });
+  // The prompt goes to stderr (stdout stays JSON); typed characters are swallowed by a muted output stream.
+  return readHiddenLine(process.stdin, prompt, process.stderr);
 };
 
 export interface KeystoreSourceOptions {
