@@ -1,4 +1,4 @@
-/** Shown verbatim in the "Honest limits" tab. The README lists the same nine items in the same words; keep the two in step. */
+/** Shown verbatim in the "Honest limits" tab. */
 export const LIMITS: ReadonlyArray<{ title: string; body: string }> = [
   {
     title: "Someone who can read a document can leak it",

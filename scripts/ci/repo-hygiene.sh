@@ -21,8 +21,8 @@ while IFS= read -r f; do
 done < <(git ls-files -- '*.md' '*.mdx' '*.markdown')
 
 # 2. references to planning documents (comments, strings, configs). Ignore patterns are not references, and neither are the
-# scripts whose job is the committed README or the rule itself.
-SKIP_REF_RE='^(pnpm-lock\.yaml|README\.md|\.gitignore|\.gcloudignore|biome\.json|scripts/ci/repo-hygiene\.sh|scripts/ci/commit-lint\.sh|scripts/gen-readme-limits\.mjs|\.github/workflows/.*|\.gitleaks\.toml)$'
+# scripts whose job is the rule itself.
+SKIP_REF_RE='^(pnpm-lock\.yaml|README\.md|\.gitignore|\.gcloudignore|biome\.json|scripts/ci/repo-hygiene\.sh|scripts/ci/commit-lint\.sh|\.github/workflows/.*|\.gitleaks\.toml)$'
 while IFS= read -r f; do
   [[ "$f" =~ $SKIP_REF_RE ]] && continue
   [[ -f "$f" ]] || continue
