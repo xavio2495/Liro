@@ -97,6 +97,7 @@ contract LiroCouncilQuorumTimingTest is Test {
         vm.expectRevert(LiroCouncil.Stale.selector);
         c3.execute(id);
         vm.prank(a);
+        vm.expectRevert(LiroCouncil.Stale.selector);
         c3.queue(id);
         vm.warp(vm.getBlockTimestamp() + 1 days);
         vm.prank(a);

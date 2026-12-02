@@ -356,6 +356,7 @@ contract LiroCouncilTest is Test {
         dc.changeThreshold(2); // the two confirmations are now a quorum, but the proposal was opened before
         assertEq(dc.lastLoweredAt(), t);
         vm.prank(c);
+        vm.expectRevert(LiroCouncil.Stale.selector);
         dc.queue(id);
         vm.warp(t + 1 hours);
         vm.prank(a);

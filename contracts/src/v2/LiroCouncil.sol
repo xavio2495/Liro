@@ -28,7 +28,8 @@ pragma solidity 0.8.28;
 ///      changing either applies to proposals that are already open, with one exception: lowering the
 ///      threshold makes every proposal created at or before that moment stale (`Stale`), so a proposal
 ///      that one owner opened and the others ignored cannot be revived by a later, legitimate lowering.
-///      It has to be proposed again. A quorum timestamp can stay stale-high when a quorum is lost and
+///      It has to be proposed again; `confirm`, `queue` and `execute` refuse a stale proposal with `Stale`, and a
+///      proposal made in the very second of a lowering is stale too, so it is made again a block later. A quorum timestamp can stay stale-high when a quorum is lost and
 ///      regained without anyone touching the proposal: the delay is then counted from the older moment.
 ///      This is accepted; call `queue` to refresh it.
 ///
@@ -150,6 +151,7 @@ contract LiroCouncil {
 
     function confirm(uint256 id) external onlyOwner {
         Proposal storage p = _open(id);
+        if (p.createdAt <= lastLoweredAt) revert Stale();
         if (_isConfirmed(id, msg.sender)) revert AlreadyConfirmed();
         _confirmedEra[id][msg.sender] = _era[msg.sender];
         emit Confirmed(id, msg.sender);
@@ -167,7 +169,9 @@ contract LiroCouncil {
     /// @notice Record that a proposal is at quorum now (or no longer is). Needed only when the quorum
     ///         appeared without a `confirm`, for example after the threshold was lowered.
     function queue(uint256 id) external onlyOwner {
-        _touch(id, _open(id));
+        Proposal storage p = _open(id);
+        if (p.createdAt <= lastLoweredAt) revert Stale();
+        _touch(id, p);
     }
 
     /// @notice Withdraw a proposal. Only its proposer can, only while still an owner, and only while it is open.

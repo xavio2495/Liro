@@ -83,8 +83,10 @@ contract LiroCouncilStaleTest is Test {
         vm.prank(b);
         council.revokeConfirmation(old);
         vm.prank(b);
+        vm.expectRevert(LiroCouncil.Stale.selector); // confirm and queue refuse a stale proposal early
         council.confirm(old);
         vm.prank(a);
+        vm.expectRevert(LiroCouncil.Stale.selector);
         council.queue(old);
         vm.warp(_now() + 3 days);
         vm.prank(a);
@@ -117,6 +119,7 @@ contract LiroCouncilStaleTest is Test {
         _lower(2);
         uint256 same = _propose(a, address(target), abi.encodeCall(Hit.hit, ()));
         vm.prank(b);
+        vm.expectRevert(LiroCouncil.Stale.selector);
         council.confirm(same);
         vm.prank(a);
         vm.expectRevert(LiroCouncil.Stale.selector);
