@@ -180,6 +180,9 @@ importers:
       '@liro/service-kit':
         specifier: workspace:*
         version: link:../service-kit
+      '@liro/signer':
+        specifier: workspace:*
+        version: link:../../packages/signer
       cosmjs-types:
         specifier: 0.11.0
         version: 0.11.0
