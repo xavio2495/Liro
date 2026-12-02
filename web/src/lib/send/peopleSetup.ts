@@ -30,6 +30,8 @@ export class PeopleSetup {
 	room: Uint8Array | null = null;
 	roomText = '';
 	cards: PickedCard[] = [];
+	/** Which step the person is being asked to confirm at the signer's terminal right now. */
+	waiting: 'seal' | 'anchor' | null = null;
 	private listeners = new Set<() => void>();
 
 	constructor(private readonly deps: PeopleSetupDeps) {
@@ -48,6 +50,12 @@ export class PeopleSetup {
 	}
 	get views(): PeopleSetupDeps['views'] {
 		return this.deps.views;
+	}
+
+	setWaiting(step: 'seal' | 'anchor' | null) {
+		if (this.waiting === step) return;
+		this.waiting = step;
+		this.emit();
 	}
 
 	/** Accepts a room id as 64 hex characters (with or without 0x). Returns an error sentence, or null. */

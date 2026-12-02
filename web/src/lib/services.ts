@@ -140,7 +140,8 @@ export function getEngine(): SendEngine {
 			room: setup.room,
 			recipients: setup.cards.map((c) => c.bytes),
 			gateway: g,
-			views: setup.views
+			views: setup.views,
+			onWaiting: (step) => setup.setWaiting(step)
 		});
 	};
 	engine = {

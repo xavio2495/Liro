@@ -188,3 +188,33 @@ export const proofCopy = {
 	signer: 'Signer key fingerprint',
 	history: 'Version history'
 } as const;
+
+/** Sending to specific people through the local signer: the connection, the room, the cards. */
+export const peopleCopy = {
+	heading: 'Send through your signer',
+	intro:
+		'Your signer is a small program on this computer that holds your keys. This page never sees them. You confirm each step in the signer’s terminal.',
+	signer: 'Your signer',
+	connect: 'Connect to my signer',
+	connecting: 'Waiting for you at the signer’s terminal. Answer “show a code?” with y.',
+	enterWords: 'The eight words the signer shows',
+	wordsHint: 'Type them with spaces between. Then confirm the pairing in the terminal.',
+	pair: 'Pair',
+	finishing: 'Waiting for you to accept the pairing in the signer’s terminal.',
+	connected: (address: string) => `Connected as ${address}`,
+	disconnect: 'Disconnect',
+	portLabel: 'Signer port',
+	room: 'Room',
+	roomHint: 'The room this goes into: 64 letters and digits.',
+	cards: 'Who it is for',
+	cardsHint: 'Choose the card file of each person. A card is made by that person’s signer.',
+	addCards: 'Choose card files',
+	removeCard: (name: string) => `Remove ${name}`,
+	missing: 'Still needed',
+	realNote:
+		'This sends for real on the QoreChain test network. The file is uploaded, and each step is recorded on the chain. Nothing is sent until you confirm it in the signer’s terminal.',
+	waitingSeal:
+		'Look at the signer’s terminal: it shows who this is for and what it contains. Confirm only if it is right.',
+	waitingAnchor:
+		'Look at the signer’s terminal: it shows the room, the document and the fee. Confirm to record it on QoreChain.'
+} as const;

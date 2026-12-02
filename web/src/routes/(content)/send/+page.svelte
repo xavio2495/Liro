@@ -1,13 +1,21 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import DemoBanner from '#lib/components/DemoBanner.svelte';
+	import PeopleSetupPanel from '#lib/components/PeopleSetup.svelte';
 	import NotifySection from '#lib/components/NotifySection.svelte';
 	import ShareDialog from '#lib/components/ShareDialog.svelte';
 	import { ShareModel } from '#lib/share/model.ts';
 	import { NotifyModel } from '#lib/share/notify.ts';
-	import { sendCopy } from '#lib/copy/strings.ts';
+	import { peopleCopy, sendCopy } from '#lib/copy/strings.ts';
 	import { fmtDate, fmtDateTime, fmtSize } from '#lib/format.ts';
-	import { getEngine, getGateway, getRelay } from '#lib/services.ts';
+	import type { PeopleSetup } from '#lib/send/peopleSetup.ts';
+	import {
+		getEngine,
+		getGateway,
+		getPeopleSetup,
+		getRelay,
+		setSendingForReal
+	} from '#lib/services.ts';
 	import { canSend, disabledReason, memoryCursor, SendFlow } from '#lib/send/flow.ts';
 	import { filePieces } from '#lib/send/filePieces.ts';
 	import { browserPlatform, makePreview } from '#lib/thumbs/make.ts';
@@ -17,7 +25,9 @@
 	let s = $state(flow.state);
 	let over = $state(false);
 	let picker: HTMLInputElement | undefined = $state();
-	let personDraft = $state('');
+	// the signer session, the room and the cards exist only in the browser: made when the page mounts
+	let setup = $state<PeopleSetup | null>(null);
+	let setupVersion = $state(0);
 	let copied = $state<'link' | 'password' | null>(null);
 	let origin = $state('');
 	let left = $state<number | null>(null);
@@ -39,6 +49,16 @@
 
 	onMount(() => {
 		origin = location.origin;
+		const people = getPeopleSetup();
+		setup = people;
+		// the cards chosen are the people of the send
+		const syncPeople = () => {
+			setupVersion++;
+			const accounts = people.cards.map((c) => c.account);
+			for (const a of accounts) if (!flow.state.people.includes(a)) flow.addPerson(a);
+			for (const p of flow.state.people) if (!accounts.includes(p)) flow.removePerson(p);
+		};
+		const offSetup = people.subscribe(syncPeople);
 		const off = flow.subscribe(() => {
 			s = flow.state;
 			left = flow.secondsLeft();
@@ -49,7 +69,31 @@
 				flow.attachResume(store);
 				return flow.init();
 			});
-		return off;
+		return () => {
+			off();
+			offSetup();
+		};
+	});
+
+	// what is missing before a real send can start, and whether this send is real
+	const peopleMissing = $derived.by(() => {
+		void setupVersion;
+		return s.mode === 'people' && setup ? (setup.blockers()[0] ?? null) : null;
+	});
+	const waiting = $derived.by(() => {
+		void setupVersion;
+		return setup?.waiting ?? null;
+	});
+	const realSend = $derived.by(() => {
+		void setupVersion;
+		return s.mode === 'people' && !!setup && setup.ready;
+	});
+	$effect(() => {
+		setSendingForReal(realSend);
+	});
+	// the terminal prompt the person is being asked to answer, only while sending
+	$effect(() => {
+		if (s.phase !== 'sending' && s.phase !== 'recording') setup?.setWaiting(null);
 	});
 
 	// when the screen changes to sending or ready, move focus to its heading so a screen reader starts reading there
@@ -104,11 +148,6 @@
 			}
 		});
 	}
-	function addPerson(e: SubmitEvent) {
-		e.preventDefault();
-		flow.addPerson(personDraft);
-		personDraft = '';
-	}
 </script>
 
 <svelte:head>
@@ -117,7 +156,7 @@
 
 <h1>{sendCopy.title}</h1>
 <p class="lede">{sendCopy.lede}</p>
-<DemoBanner />
+<DemoBanner real={realSend} />
 
 {#if s.phase === 'done' && s.result}
 	<section aria-labelledby="ready-h" class="done">
@@ -179,6 +218,11 @@
 		<h2 id="sending-h" tabindex="-1" bind:this={statusHeading}>
 			{sendCopy.sending(s.files.length, fmtSize(total))}
 		</h2>
+		{#if waiting}
+			<p class="callout" role="status">
+				{waiting === 'seal' ? peopleCopy.waitingSeal : peopleCopy.waitingAnchor}
+			</p>
+		{/if}
 		{#if s.phase === 'sending'}
 			<div
 				class="bar"
@@ -299,35 +343,8 @@
 			</label>
 		</fieldset>
 
-		{#if s.mode === 'people'}
-			<form class="people" onsubmit={addPerson}>
-				<label class="sr-only" for="person">{sendCopy.addPerson}</label>
-				<input
-					id="person"
-					type="text"
-					placeholder={sendCopy.addPerson}
-					bind:value={personDraft}
-					spellcheck="false"
-				/>
-				<button class="btn" type="submit">Add</button>
-			</form>
-			{#if s.people.length > 0}
-				<ul class="chips" aria-label={sendCopy.people}>
-					{#each s.people as p (p)}
-						<li>
-							{p}
-							<button
-								type="button"
-								class="chip-x"
-								aria-label={`Remove ${p}`}
-								onclick={() => flow.removePerson(p)}
-							>
-								×
-							</button>
-						</li>
-					{/each}
-				</ul>
-			{/if}
+		{#if s.mode === 'people' && setup}
+			<PeopleSetupPanel {setup} />
 		{/if}
 
 		<details class="more">
@@ -377,10 +394,17 @@
 	{/if}
 
 	<p class="actions">
-		<button type="button" class="btn primary" disabled={!canSend(s)} onclick={() => flow.send()}>
+		<button
+			type="button"
+			class="btn primary"
+			disabled={!canSend(s) || peopleMissing !== null}
+			onclick={() => flow.send()}
+		>
 			{sendCopy.send}
 		</button>
-		{#if disabledReason(s)}<span class="note" id="why-disabled">{disabledReason(s)}</span>{/if}
+		{#if disabledReason(s) ?? peopleMissing}<span class="note" id="why-disabled">
+				{disabledReason(s) ?? peopleMissing}
+			</span>{/if}
 	</p>
 {/if}
 
@@ -447,37 +471,6 @@
 		align-items: center;
 		gap: 8px;
 		min-height: 24px;
-	}
-	.people {
-		display: flex;
-		gap: 8px;
-		margin: 0 0 10px;
-	}
-	.people input {
-		flex: 1;
-	}
-	.chips {
-		list-style: none;
-		padding: 0;
-		margin: 0 0 14px;
-		display: flex;
-		flex-wrap: wrap;
-		gap: 6px;
-	}
-	.chips li {
-		padding: 4px 6px 4px 12px;
-		border: 1px solid var(--hairline);
-		border-radius: 999px;
-		font-size: 0.82rem;
-		overflow-wrap: anywhere;
-	}
-	.chip-x {
-		min-width: 24px;
-		min-height: 24px;
-		border: none;
-		background: none;
-		color: var(--ink-1);
-		cursor: pointer;
 	}
 	.more {
 		margin: 0 0 18px;

@@ -210,7 +210,8 @@ function memberRoutes(over: { wrongCommit?: boolean } = {}): Record<string, Rout
 				body: w(u.keys.body),
 				...(u.keys.fileIndex ? { fileIndex: w(u.keys.fileIndex) } : {}),
 				thumbs: Object.fromEntries(Object.entries(u.keys.thumbs).map(([i, s]) => [i, w(s)])),
-				...(u.keys.roster ? { roster: w(u.keys.roster) } : {})
+				...(u.keys.roster ? { roster: w(u.keys.roster) } : {}),
+				...(u.keys.memberFetchToken ? { memberFetchToken: b64u(u.keys.memberFetchToken) } : {})
 			};
 			return {
 				result: {
@@ -307,6 +308,9 @@ describe('sending to a person and opening it, through the bridge, with keys only
 		const un = await unwrapDocument(mc, { docId: done.docId, envelope: done.envelope });
 		expect(un.verified.passed).toBeGreaterThan(5);
 		expect(un.keys.fileIndex && un.keys.roster && Object.keys(un.keys.thumbs)).toBeTruthy();
+		// the member's token for the storage service arrives with the keys: 32 bytes, and not one of the schedules
+		expect(un.keys.memberFetchToken?.length).toBe(32);
+		expect(hex(un.keys.memberFetchToken as Uint8Array)).not.toBe(hex(un.keys.body.encKey));
 
 		// the page opens everything with the schedules, never the document key
 		const got: Uint8Array[][] = [];

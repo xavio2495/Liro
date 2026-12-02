@@ -79,6 +79,7 @@ export async function unwrapDocument(
 		fileIndex?: unknown;
 		thumbs?: Record<string, unknown>;
 		roster?: unknown;
+		memberFetchToken?: unknown;
 	};
 	const keys: v2.PageKeys = { body: schedule(plain.body, 'body'), thumbs: {} };
 	if (m.sidecars.some((s) => s.kind === 3))
@@ -86,6 +87,14 @@ export async function unwrapDocument(
 	for (const s of m.sidecars)
 		if (s.kind === 2) keys.thumbs[s.index] = schedule(plain.thumbs?.[String(s.index)], 'preview');
 	if (m.roster.kind === 2) keys.roster = schedule(plain.roster, 'roster');
+	// what the page presents to the storage service to mint a download as this member (the service holds only its hash)
+	if (plain.memberFetchToken !== undefined) {
+		try {
+			keys.memberFetchToken = unb64u(plain.memberFetchToken as string, 32);
+		} catch {
+			throw bad('the signer sent a malformed member fetch token');
+		}
+	}
 	return { keys, bodyCtx, bodyCommit, verified: r.result.verified };
 }
 
