@@ -112,7 +112,7 @@ describe("a node that does not tell the whole truth", () => {
     expect(store.rooms()).toHaveLength(0);
   });
 
-  // Fixed (IDX-2): a range is checked against the contract before it is stored, so a bad answer leaves nothing behind (reported to dev-3): nothing repairs a store that took one bad answer. The viem source takes each call from
+  // Fixed (IDX-2): a range is checked against the contract before it is stored, so a bad answer leaves nothing behind. Before the fix: the viem source took each call from
   // "the first endpoint that answers", so the block number can come from a node that is ahead and the logs from one that
   // lags; the cursor then moves past blocks whose logs were never read. Once that is more than the 12 re-read blocks
   // behind, the missing events are never fetched, and every later event of those rooms folds at the wrong sequence number:
@@ -144,5 +144,23 @@ describe("a node that does not tell the whole truth", () => {
     s.latest = LAST_BLOCK + 5;
     await ing.step(); // the stored copy is within the re-read window and is now honestly re-read
     expect(suspects(store)).toEqual([]);
+  });
+
+  // KNOWN GAP (reported to dev-3): a range is verified only for the rooms it TOUCHES. A node that leaves out every event of
+  // one room in a range gives a range that verifies, and is stored with the cursor. When that room's next event arrives it
+  // folds at the wrong sequence number, every later pass is refused, and no honest answer can repair it (the missed events
+  // are behind the re-read window). The indexer stalls for good.
+  it.fails("a room that a node left out of a whole range does not stall the indexer once an honest node answers", async () => {
+    const store = new IndexerStore(":memory:");
+    const room = bare((LOGS.find((l) => l.block === 101) as ChainLog).topics[1] as string);
+    const hidesRoom = (l: ChainLog) =>
+      l.block <= 104 && bare(l.topics[1] as string) === room ? null : l;
+    const s = source(hidesRoom);
+    const ing = new Ingestor({ store, source: s, heads, startBlock: START, span: 5, reread: 2 });
+    await expect(ing.step()).rejects.toBeInstanceOf(VerificationFailedError);
+    s.view = (l) => l; // an honest node from now on
+    await ing.step();
+    for (const f of fixture.finalHeads)
+      expect(store.room(bare(f.roomId))).toMatchObject({ seq: f.seq, head: bare(f.head) });
   });
 });
