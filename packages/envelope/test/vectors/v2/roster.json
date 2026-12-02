@@ -1,0 +1,139 @@
+{
+  "cases": [
+    {
+      "description": "roster plaintext bytes and the roster Merkle root over (leafHash, salt, expiresAt, cardBytes)",
+      "expected": {
+        "leaves": [
+          "b0aa1a8c85d699eee024a807b8af9dae6fa36ad82144243f1a6287bc9b3573e6"
+        ],
+        "plain": "0000000d4c49524f2d524f535445522f310000000127b9ee9b1b732e9cf62650f13d3d57a60c350d22187454284ff3f22c92955bb4a65b2f7198f6e4fc802a5e3bc5624f500000000000000000000000288264a081211b504633ef1bcbae72a5761f22009e0f002f30d0ce46410aa1b61f48421bfc08b4bd94",
+        "root": "b0aa1a8c85d699eee024a807b8af9dae6fa36ad82144243f1a6287bc9b3573e6"
+      },
+      "id": "roster-1",
+      "inputs": {
+        "records": [
+          {
+            "card": "8264a081211b504633ef1bcbae72a5761f22009e0f002f30d0ce46410aa1b61f48421bfc08b4bd94",
+            "expiresAt": 0,
+            "leaf": "27b9ee9b1b732e9cf62650f13d3d57a60c350d22187454284ff3f22c92955bb4",
+            "salt": "a65b2f7198f6e4fc802a5e3bc5624f50"
+          }
+        ]
+      }
+    },
+    {
+      "description": "roster plaintext bytes and the roster Merkle root over (leafHash, salt, expiresAt, cardBytes)",
+      "expected": {
+        "leaves": [
+          "09b2756696263680ce2ab93f0855d70bca47e253685eff56f826468ae3fb665d",
+          "7fee9cf4235b86c7522102a791535f6dd721bfe5c363a696c9777dfad31d1151"
+        ],
+        "plain": "0000000d4c49524f2d524f535445522f31000000025a8b846186a232ced388fc79169432e73afd44d44ecc48c27bfa015ace0b3c4aae90633afa2f7099c3fa470d70de0bf7000000006b49d2010000002fc511c3ba6fdf21131ff82513e69f4fe57916b308b3655072cfdfd5bb9dc1d9d7c70c2b0e3993a5801a1b4176eedf31fa215e69995f23c73db85d559afe295e6b4343523e10b345527cc739873a2fcda6a20ee0ac880859ff144c3ad230bfbe000000000000000000000028aadbcf87e215af8b32215a85cc6394f48a20759c36d4c4e81a29a36957d3ebb394bf4add5eb4b498",
+        "root": "bb4cd007d61c9d081491aab3640fdebff500edd10bb100f472715f3d6dcfd759"
+      },
+      "id": "roster-2",
+      "inputs": {
+        "records": [
+          {
+            "card": "c511c3ba6fdf21131ff82513e69f4fe57916b308b3655072cfdfd5bb9dc1d9d7c70c2b0e3993a5801a1b4176eedf31",
+            "expiresAt": 1800000001,
+            "leaf": "5a8b846186a232ced388fc79169432e73afd44d44ecc48c27bfa015ace0b3c4a",
+            "salt": "ae90633afa2f7099c3fa470d70de0bf7"
+          },
+          {
+            "card": "aadbcf87e215af8b32215a85cc6394f48a20759c36d4c4e81a29a36957d3ebb394bf4add5eb4b498",
+            "expiresAt": 0,
+            "leaf": "fa215e69995f23c73db85d559afe295e6b4343523e10b345527cc739873a2fcd",
+            "salt": "a6a20ee0ac880859ff144c3ad230bfbe"
+          }
+        ]
+      }
+    },
+    {
+      "description": "roster plaintext bytes and the roster Merkle root over (leafHash, salt, expiresAt, cardBytes)",
+      "expected": {
+        "leaves": [
+          "8fe5e205ab20738388dd6fb8bb12cf258fbe05122a86fd62d84c2b4853d7bc17",
+          "8012b9396205f283ceca9efecf6d088e90143a976ab73960acf3ae275b841e28",
+          "a30a09ceaa9b0a59ae85b78114f5e27d417450503d527beff77ae82000b595bd"
+        ],
+        "plain": "0000000d4c49524f2d524f535445522f310000000326cc7852784a76a2a232c6363cd278cd63fbcaeacff2085c83da9c31269dfc82b8d944dd6aaebc0a0816cd10ce67ce82000000006b49d2010000002ffa89ba6403e9c8b9b40fea7a9da1c9bd1299408fa05fedde52f4ca0bd865fef9dd7fc3521e8cb000f5de2b2ef836a7713f64d07532e7d65212899029e3ec3947989f2eedf1c3334fee0577c9b9139d27b47de707e57bca329eac4b94c68661000000000000000000000036c1ef6a9f8c1a7798e3bfa2843434da6a04c044c5696ab80f95d653a73cc8db2d9b457132c5cb5c4287f5de80f6ec9cb5ea4e6c89827af34ffec98332ca5a986a437286eaea1dd2ab59041910d79de97d12c21c6d557531bc31ba5414cb44169fbe886bdaf09200000000000000000000002875f113dd19db757124457ee9c07d0d1ff9c79c8e7ed97ca4f4a71374a2e2010a7dacf29a2fc03cf0",
+        "root": "b3328f7b1937982d78de9cab891c0f643375adc7d8ce5c19bd20d2b210af5964"
+      },
+      "id": "roster-3",
+      "inputs": {
+        "records": [
+          {
+            "card": "fa89ba6403e9c8b9b40fea7a9da1c9bd1299408fa05fedde52f4ca0bd865fef9dd7fc3521e8cb000f5de2b2ef836a7",
+            "expiresAt": 1800000001,
+            "leaf": "26cc7852784a76a2a232c6363cd278cd63fbcaeacff2085c83da9c31269dfc82",
+            "salt": "b8d944dd6aaebc0a0816cd10ce67ce82"
+          },
+          {
+            "card": "c1ef6a9f8c1a7798e3bfa2843434da6a04c044c5696ab80f95d653a73cc8db2d9b457132c5cb5c4287f5de80f6ec9cb5ea4e6c89827a",
+            "expiresAt": 0,
+            "leaf": "713f64d07532e7d65212899029e3ec3947989f2eedf1c3334fee0577c9b9139d",
+            "salt": "27b47de707e57bca329eac4b94c68661"
+          },
+          {
+            "card": "75f113dd19db757124457ee9c07d0d1ff9c79c8e7ed97ca4f4a71374a2e2010a7dacf29a2fc03cf0",
+            "expiresAt": 0,
+            "leaf": "f34ffec98332ca5a986a437286eaea1dd2ab59041910d79de97d12c21c6d5575",
+            "salt": "31bc31ba5414cb44169fbe886bdaf092"
+          }
+        ]
+      }
+    },
+    {
+      "description": "roster plaintext bytes and the roster Merkle root over (leafHash, salt, expiresAt, cardBytes)",
+      "expected": {
+        "leaves": [
+          "de76114cf8ba85b9da155c1122626e5f2f6f804ddd8d349410c408be717fbea9",
+          "ec05f2f5cb1f08aef1dcd3b5dc081460af01cdfabff1e6dcb1c427e1a5c36332",
+          "91a89009aaae06d8899129752cc44761a32b9125b2e94d93451229492b4ee157",
+          "e5155677a8e153891161f7d0c1dd67f9a7e1708d70cba4a86cd2d9ac31b48588",
+          "57eac5755aefc527a59fbfbb853d0f97f70513eac98b6f50b05a91b9c80345ee"
+        ],
+        "plain": "0000000d4c49524f2d524f535445522f31000000050eed9dbb336ff42a21dcccaf21b24b38c1fd0482095ac9005364f72571d07b1d8bb9136e2287805769058f47d8b45da00000000000000000000000445463a6f8f965b97af939362f13aa34a616e682b9f9cdc139700c4f1321d860577e9bc87e54207472ab498985708d726e752e8339de740a6d47642d5d40f406d02b3aea2929e0d1d6a8205858e1a3342a6159163a4f3b8a40a1c50c2ca303ece69a29497f757b44e738123b2ab7536ef1859a39a2000000006b49d2010000002f7f1adc2023d7755a8cb7176f7a98a3d5247037179b430ce2bb131cc67a7ba679c2ea9d0e83e2212d466a50bf75c3d6370f528fda8128fda4e647ced3e105f53d1c9eef27f3c20bb03a2a89151e6fd6f592ef4c85972d6488679675912ea85e00000000000000000000002887574e65e4527deaa181478f9c6d5717247adde26601e634c8edb2c34c36e47c08e88c31c4364ff25b75d0e509ee64c10e1261ccad705254f1c33d2d651da65102f4129bbd2d42af4d30f7af209219f890607a645304b00e000000006b49d2030000003ddc06367ca7bdf801c79ae3568ade919ed40f448b3846765f8d19adc7525d9efb82bef452fff5ff891db0b7c49696bbd014c9e759885b7e0a9aa2d50734ef65cc7cbcb5779029709735ff7fca12f1bcaceb24ecaa6b29f484ea380dfe527149b473be237d75f042707a8c27a8a8000000000000000000000036650434274403cbb4d085acb94db562a05e56a29df980a10b12be8cfc685930a66e5290aa69d4c5eb57325e4eaa08b345cf205e88f4f3",
+        "root": "d0511a89dc63cedf682d7fe5e2e7ec68103c9a784b4f42c4b583ae41a3da29b9"
+      },
+      "id": "roster-5",
+      "inputs": {
+        "records": [
+          {
+            "card": "5463a6f8f965b97af939362f13aa34a616e682b9f9cdc139700c4f1321d860577e9bc87e54207472ab498985708d726e752e8339de740a6d47642d5d40f406d02b3aea29",
+            "expiresAt": 0,
+            "leaf": "0eed9dbb336ff42a21dcccaf21b24b38c1fd0482095ac9005364f72571d07b1d",
+            "salt": "8bb9136e2287805769058f47d8b45da0"
+          },
+          {
+            "card": "7f1adc2023d7755a8cb7176f7a98a3d5247037179b430ce2bb131cc67a7ba679c2ea9d0e83e2212d466a50bf75c3d6",
+            "expiresAt": 1800000001,
+            "leaf": "29e0d1d6a8205858e1a3342a6159163a4f3b8a40a1c50c2ca303ece69a29497f",
+            "salt": "757b44e738123b2ab7536ef1859a39a2"
+          },
+          {
+            "card": "87574e65e4527deaa181478f9c6d5717247adde26601e634c8edb2c34c36e47c08e88c31c4364ff2",
+            "expiresAt": 0,
+            "leaf": "370f528fda8128fda4e647ced3e105f53d1c9eef27f3c20bb03a2a89151e6fd6",
+            "salt": "f592ef4c85972d6488679675912ea85e"
+          },
+          {
+            "card": "dc06367ca7bdf801c79ae3568ade919ed40f448b3846765f8d19adc7525d9efb82bef452fff5ff891db0b7c49696bbd014c9e759885b7e0a9aa2d50734",
+            "expiresAt": 1800000003,
+            "leaf": "5b75d0e509ee64c10e1261ccad705254f1c33d2d651da65102f4129bbd2d42af",
+            "salt": "4d30f7af209219f890607a645304b00e"
+          },
+          {
+            "card": "650434274403cbb4d085acb94db562a05e56a29df980a10b12be8cfc685930a66e5290aa69d4c5eb57325e4eaa08b345cf205e88f4f3",
+            "expiresAt": 0,
+            "leaf": "ef65cc7cbcb5779029709735ff7fca12f1bcaceb24ecaa6b29f484ea380dfe52",
+            "salt": "7149b473be237d75f042707a8c27a8a8"
+          }
+        ]
+      }
+    }
+  ],
+  "topic": "roster",
+  "version": 1
+}

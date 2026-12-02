@@ -259,3 +259,25 @@ def link_wrap(s: bytes, doc_ctx: bytes, link_id: bytes, dek: bytes) -> dict:
     aad = H("liro/v2/link", doc_ctx, link_id)
     fetch = keccak.kmac256(s, link_id, 32, b"liro/v2/link-fetch")
     return {"kek": kek, "nonce": nonce, "aad": aad, "wrap": AESGCM(kek).encrypt(nonce, dek, aad), "fetchToken": fetch}
+
+
+# ---- roster sidecar (spec 9) -------------------------------------------------------------------------------------
+def roster_plain(records: list) -> bytes:
+    """records: (leafHash32, salt16, expiresAt, cardBytes), sorted ascending by leafHash."""
+    out = str_("LIRO-ROSTER/1") + u32(len(records))
+    for leaf, salt, exp, card in records:
+        assert len(leaf) == 32 and len(salt) == 16
+        out += leaf + salt + u64(exp) + bytes_(card)
+    return out
+
+
+def roster_leaf(leaf: bytes, salt: bytes, exp: int, card: bytes) -> bytes:
+    return H("liro/v2/roster-leaf", leaf, salt, u64(exp), card)
+
+
+def roster_node(left: bytes, right: bytes) -> bytes:
+    return H("liro/v2/roster-node", u8(0x01), left, right)
+
+
+def roster_root(records: list) -> bytes:
+    return merkle_root([roster_leaf(*r) for r in records], roster_node)

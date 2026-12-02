@@ -166,6 +166,19 @@ def topic_links():
     return cases
 
 
+def topic_roster():
+    cases = []
+    for n in (1, 2, 3, 5):
+        recs = sorted(
+            [(spec.seeded(f"roster/leaf/{n}/{i}", 32), spec.seeded(f"roster/salt/{n}/{i}", 16), 0 if i % 2 == 0 else 1_800_000_000 + i,
+              spec.seeded(f"roster/card/{n}/{i}", 40 + 7 * i)) for i in range(n)], key=lambda r: r[0])
+        cases.append(case(f"roster-{n}", "roster plaintext bytes and the roster Merkle root over (leafHash, salt, expiresAt, cardBytes)",
+                          {"records": [{"leaf": hx(r[0]), "salt": hx(r[1]), "expiresAt": r[2], "card": hx(r[3])} for r in recs]},
+                          {"plain": hx(spec.roster_plain(recs)), "root": hx(spec.roster_root(recs)),
+                           "leaves": [hx(spec.roster_leaf(*r)) for r in recs]}))
+    return cases
+
+
 def topic_padme():
     lengths = [0, 1, 2, 3, 9, 10, 16, 100, 1000, 1025, 4096, 65535, 2**20 - 1, 2**20, 2**20 + 1, 5 * 2**20 + 5, 10**9]
     cases = [case(f"padme-{n}", "Padme(L)", {"length": n}, {"padded": spec.padme(n)}) for n in lengths]
@@ -261,7 +274,7 @@ def topic_argon2id():
 
 
 TOPICS = {
-    "kmac": topic_kmac, "ids": topic_ids, "leaves": topic_leaves, "links": topic_links, "padme": topic_padme, "stream": topic_stream,
+    "kmac": topic_kmac, "ids": topic_ids, "leaves": topic_leaves, "links": topic_links, "roster": topic_roster, "padme": topic_padme, "stream": topic_stream,
     "chunk-tree": topic_chunk_tree, "argon2id": topic_argon2id,
 }
 
