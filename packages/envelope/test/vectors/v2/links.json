@@ -1,0 +1,102 @@
+{
+  "cases": [
+    {
+      "description": "link secret, KEK, nonce, AAD, wrap, fetch token, commitment and leaf (Argon2id test profile m=64 KiB, t=2, p=1)",
+      "expected": {
+        "aad": "106d1e3dfef5566e79fdf25d9ed82cc77a65c85ed825df757bb229f08864bda2",
+        "commit": "13587d93c53cd5739954ad3a5e939e8b9f6082fbf79096510de9e96aa13cf47c",
+        "fetchToken": "6ca074f94be360072af492f69d6a53f1508971b6dcc5de14cd907a27eebb9075",
+        "kek": "cdbf89b5365bcef9dda7f45e8b50c92ddd2b4479210b4cbb316d86aa28a29e6c",
+        "leaf": "36427bab18a0f9295155ad462d28d1c664219cd567e23aebfb5b592192d32f38",
+        "nonce": "48c5cd1a57cecb71f50696d2",
+        "s": "a6f9ba69cfd7e18a5997d8ee057200eddf171694eca71325d2b91b388d06383c",
+        "wrap": "0723584bb1fb54abf7865aef0af364af3c9ff3c164f6f1b1caa46be09d9833443d8810c354b944c0adfb8f90fa771f4c"
+      },
+      "id": "mode-key",
+      "inputs": {
+        "dek": "a880c35fe4082792d8b18cfdb99abb20936af901b3ebbb1a83998235b49be19f",
+        "docCtx": "8984f209f690ef6dafd16197844818e8066632fecefac8cad1bbb485aa16fdf0",
+        "expiresAt": 0,
+        "linkId": "fd2b4d5c341228b7bf5c5728b4ed7ea4",
+        "linkKey": "a6f9ba69cfd7e18a5997d8ee057200eddf171694eca71325d2b91b388d06383c",
+        "mKiB": 64,
+        "mode": 1,
+        "p": 1,
+        "password": "",
+        "salt": "29738b24863931875cbe1df2782af315",
+        "t": 2
+      }
+    },
+    {
+      "description": "link secret, KEK, nonce, AAD, wrap, fetch token, commitment and leaf (Argon2id test profile m=64 KiB, t=2, p=1)",
+      "expected": {
+        "aad": "106d1e3dfef5566e79fdf25d9ed82cc77a65c85ed825df757bb229f08864bda2",
+        "commit": "049eac3728ec5aed28260c25664f9442f4e947a280a8a0eed95e013113f11390",
+        "fetchToken": "8efa4dea3fcfd3c0313e4459198742daaadf2f1c33a34e014cdea270bea04ef8",
+        "kek": "d2d5c0c30b338f1170c31b7ece44c8a23e78df5726f2bad3d74435ea0d8021c1",
+        "leaf": "ecefe5fd6e7d2d1f72e192e1d4e165ef034dbc7ff3c705460b4fe360addf5241",
+        "nonce": "e57046b224225eb2aa5ad3da",
+        "s": "e78190e5afe55a40c3ed8613caa5c420899315ed3e928f110644d182dd8f9040",
+        "wrap": "9e804b8220e5b15f8f1881287a3a4aa739bdd6f2e91f0c80a4e4a995fbb254df8e4d286e4006391218830e000ed7c814"
+      },
+      "id": "mode-password",
+      "inputs": {
+        "dek": "a880c35fe4082792d8b18cfdb99abb20936af901b3ebbb1a83998235b49be19f",
+        "docCtx": "8984f209f690ef6dafd16197844818e8066632fecefac8cad1bbb485aa16fdf0",
+        "expiresAt": 0,
+        "linkId": "fd2b4d5c341228b7bf5c5728b4ed7ea4",
+        "linkKey": "",
+        "mKiB": 64,
+        "mode": 2,
+        "p": 1,
+        "password": "636f72726563742d686f7273652d626174746572792d737461706c65",
+        "salt": "29738b24863931875cbe1df2782af315",
+        "t": 2
+      }
+    },
+    {
+      "description": "link secret, KEK, nonce, AAD, wrap, fetch token, commitment and leaf (Argon2id test profile m=64 KiB, t=2, p=1)",
+      "expected": {
+        "aad": "106d1e3dfef5566e79fdf25d9ed82cc77a65c85ed825df757bb229f08864bda2",
+        "commit": "87daed102d2b1733a4263597b82ed3dc742130b066265fd09ca76ce0b711e70f",
+        "fetchToken": "35bc042b464e81086725b9b7e38a4ddab1862ba151a9dd0995ddec16f0107896",
+        "kek": "ba75664b1c0fb4a75e271ce23150a915325f7c98183cf2ddfa5fde3f4a6ea9ff",
+        "leaf": "9b06cf061c1ee5a76c433a31c142b36c98e612c45c28b4d28cf26a6f04dcdb81",
+        "nonce": "c128b2014f76d3d4c4c9e881",
+        "s": "cb39d9ebf30b9ad350ce412f553a51c2e9b249e591c3664801a3c7a4c037e851",
+        "wrap": "f9868c417547b2c43903fc11a5433e8b246e7402e4bb7e70d649ba0d5295b1ef8dbcec41c22b2691f23ed6884ec4ac89"
+      },
+      "id": "mode-key-password",
+      "inputs": {
+        "dek": "a880c35fe4082792d8b18cfdb99abb20936af901b3ebbb1a83998235b49be19f",
+        "docCtx": "8984f209f690ef6dafd16197844818e8066632fecefac8cad1bbb485aa16fdf0",
+        "expiresAt": 0,
+        "linkId": "fd2b4d5c341228b7bf5c5728b4ed7ea4",
+        "linkKey": "a6f9ba69cfd7e18a5997d8ee057200eddf171694eca71325d2b91b388d06383c",
+        "mKiB": 64,
+        "mode": 3,
+        "p": 1,
+        "password": "636f72726563742d686f7273652d626174746572792d737461706c65",
+        "salt": "29738b24863931875cbe1df2782af315",
+        "t": 2
+      }
+    },
+    {
+      "description": "a different docCtx (as a different DEK gives) changes the KEK and the nonce",
+      "expected": {
+        "kekDiffers": true,
+        "nonceDiffers": true
+      },
+      "id": "other-context-other-kek-and-nonce",
+      "inputs": {
+        "dek": "a880c35fe4082792d8b18cfdb99abb20936af901b3ebbb1a83998235b49be19f",
+        "docCtx": "8984f209f690ef6dafd16197844818e8066632fecefac8cad1bbb485aa16fdf0",
+        "linkId": "fd2b4d5c341228b7bf5c5728b4ed7ea4",
+        "linkKey": "a6f9ba69cfd7e18a5997d8ee057200eddf171694eca71325d2b91b388d06383c",
+        "otherDocCtx": "eae0a959323c01debd232b8b10e9497c64d3672b439f8ef8327adbb319fc847d"
+      }
+    }
+  ],
+  "topic": "links",
+  "version": 1
+}

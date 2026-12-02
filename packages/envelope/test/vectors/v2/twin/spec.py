@@ -227,3 +227,26 @@ def tree_path(leaves: list, index: int) -> list:
         level = [tree_node(level[i], level[i + 1]) for i in range(0, len(level), 2)]
         idx //= 2
     return out
+
+
+# ---- link entries (spec 8) --------------------------------------------------------------------------------------
+import argon2  # noqa: E402
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM  # noqa: E402
+
+
+def link_secret(mode: int, link_key: bytes = b"", password: bytes = b"", salt16: bytes = b"", t: int = 2, m_kib: int = 64, p: int = 1) -> bytes:
+    """mode 1 = key (s = linkKey), 2 = password (Argon2id), 3 = key+password (KMAC of linkKey over the Argon2id output)."""
+    if mode == 1:
+        return link_key
+    out = argon2.argon2id(password, salt16, b"", b"", t, m_kib, p, 32)
+    if mode == 2:
+        return out
+    return keccak.kmac256(link_key, out, 32, b"liro/v2/link-2f")
+
+
+def link_wrap(s: bytes, doc_ctx: bytes, link_id: bytes, dek: bytes) -> dict:
+    kek = keccak.kmac256(s, doc_ctx + link_id, 32, b"liro/v2/link-kek")
+    nonce = keccak.kmac256(s, doc_ctx + link_id, 12, b"liro/v2/link-nonce")
+    aad = H("liro/v2/link", doc_ctx, link_id)
+    fetch = keccak.kmac256(s, link_id, 32, b"liro/v2/link-fetch")
+    return {"kek": kek, "nonce": nonce, "aad": aad, "wrap": AESGCM(kek).encrypt(nonce, dek, aad), "fetchToken": fetch}

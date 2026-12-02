@@ -125,6 +125,30 @@ def topic_leaves():
     return cases
 
 
+def topic_links():
+    doc_ctx, dek = spec.seeded("links/docctx", 32), spec.seeded("links/dek", 32)
+    link_id, link_key, salt = spec.seeded("links/linkid", 16), spec.seeded("links/linkkey", 32), spec.seeded("links/salt", 16)
+    cases = []
+    for mode, name, pw in ((1, "key", b""), (2, "password", b"correct-horse-battery-staple"), (3, "key-password", b"correct-horse-battery-staple")):
+        s = spec.link_secret(mode, link_key, pw, salt)
+        w = spec.link_wrap(s, doc_ctx, link_id, dek)
+        commit = spec.link_commit(link_id, w["fetchToken"])
+        cases.append(case(f"mode-{name}", "link secret, KEK, nonce, AAD, wrap, fetch token, commitment and leaf (Argon2id test profile m=64 KiB, t=2, p=1)",
+                          {"mode": mode, "linkKey": hx(link_key) if mode != 2 else "", "password": hx(pw), "salt": hx(salt),
+                           "t": 2, "mKiB": 64, "p": 1, "docCtx": hx(doc_ctx), "linkId": hx(link_id), "dek": hx(dek), "expiresAt": 0},
+                          {"s": hx(s), "kek": hx(w["kek"]), "nonce": hx(w["nonce"]), "aad": hx(w["aad"]), "wrap": hx(w["wrap"]),
+                           "fetchToken": hx(w["fetchToken"]), "commit": hx(commit), "leaf": hx(spec.member_leaf(2, commit, 0))}))
+    # a different DEK under the same link id and context gives a different docCtx in a real seal; here show that
+    # the same (s, docCtx, linkId) with a different DEK keeps KEK and nonce but the wrap differs (the safety comes from docCtx)
+    s1 = spec.link_secret(1, link_key)
+    other_ctx = spec.seeded("links/docctx2", 32)
+    a, b = spec.link_wrap(s1, doc_ctx, link_id, dek), spec.link_wrap(s1, other_ctx, link_id, dek)
+    cases.append(case("other-context-other-kek-and-nonce", "a different docCtx (as a different DEK gives) changes the KEK and the nonce",
+                      {"docCtx": hx(doc_ctx), "otherDocCtx": hx(other_ctx), "linkKey": hx(link_key), "linkId": hx(link_id), "dek": hx(dek)},
+                      {"kekDiffers": a["kek"] != b["kek"], "nonceDiffers": a["nonce"] != b["nonce"]}))
+    return cases
+
+
 def topic_padme():
     lengths = [0, 1, 2, 3, 9, 10, 16, 100, 1000, 1025, 4096, 65535, 2**20 - 1, 2**20, 2**20 + 1, 5 * 2**20 + 5, 10**9]
     cases = [case(f"padme-{n}", "Padme(L)", {"length": n}, {"padded": spec.padme(n)}) for n in lengths]
@@ -220,7 +244,7 @@ def topic_argon2id():
 
 
 TOPICS = {
-    "kmac": topic_kmac, "ids": topic_ids, "leaves": topic_leaves, "padme": topic_padme, "stream": topic_stream,
+    "kmac": topic_kmac, "ids": topic_ids, "leaves": topic_leaves, "links": topic_links, "padme": topic_padme, "stream": topic_stream,
     "chunk-tree": topic_chunk_tree, "argon2id": topic_argon2id,
 }
 
