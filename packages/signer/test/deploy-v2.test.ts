@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DEPLOY_DESCRIPTORS, RUNTIME_CODE_HASHES } from "@liro/abi";
+import { CREATION_CODE_SHA256, DEPLOY_DESCRIPTORS, RUNTIME_CODE_HASHES } from "@liro/abi";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { type Network, SignerError } from "../src/config.js";
 import {
@@ -246,18 +246,26 @@ describe("deployV2: a dry run changes nothing, a broadcast verifies", () => {
   it("the artifact must be the pinned build: a different runtime hash is refused before any network call", async () => {
     const plan = vi.fn();
     const send = vi.fn();
-    const own = buildV2Deploy("LiroKeyStatus", undefined, `${root}/`).runtimeCodeHash;
-    const run = (pins: Record<string, string>) =>
-      deployV2({ ...base, live: true }, deps({ plan, send, pins }));
+    const built = buildV2Deploy("LiroKeyStatus", undefined, `${root}/`);
+    const own = built.runtimeCodeHash;
+    const creationPins = { LiroKeyStatus: built.creationSha256 };
+    const run = (pins: Record<string, string>, cp: Record<string, string> = creationPins) =>
+      deployV2({ ...base, live: true }, deps({ plan, send, pins, creationPins: cp }));
     expect(await code(run({ LiroKeyStatus: `0x${"00".repeat(32)}` }))).toBe("CODE_NOT_PINNED");
     expect(await code(run({}))).toBe("CODE_NOT_PINNED"); // no pin at all is not a pass
+    // a changed constructor leaves the runtime pin intact: the creation code is pinned on its own
+    expect(await code(run({ LiroKeyStatus: own }, { LiroKeyStatus: "00".repeat(32) }))).toBe(
+      "CODE_NOT_PINNED",
+    );
+    expect(await code(run({ LiroKeyStatus: own }, {}))).toBe("CODE_NOT_PINNED");
     expect(plan).not.toHaveBeenCalled();
     expect(send).not.toHaveBeenCalled();
     const r = (await deployV2(
       { ...base, live: false },
-      deps({ pins: { LiroKeyStatus: own.toUpperCase().replace("0X", "0x") } }),
+      deps({ pins: { LiroKeyStatus: own.toUpperCase().replace("0X", "0x") }, creationPins }),
     )) as Record<string, unknown>;
     expect(r.pinnedRuntimeHash).toBe(own);
+    expect(r.pinnedCreationSha256).toBe(built.creationSha256);
   });
 
   it("the repository's real artifacts equal the pins the ABI package carries", async () => {
@@ -269,6 +277,9 @@ describe("deployV2: a dry run changes nothing, a broadcast verifies", () => {
         if (e instanceof SignerError && e.code === "NO_ARTIFACT") continue; // contracts not built here
         throw e;
       }
+      expect(build.creationSha256, name).toBe(
+        (CREATION_CODE_SHA256 as Record<string, string>)[name]?.toLowerCase(),
+      );
       expect(build.runtimeCodeHash, name).toBe(
         (RUNTIME_CODE_HASHES as Record<string, string>)[name]?.toLowerCase(),
       );

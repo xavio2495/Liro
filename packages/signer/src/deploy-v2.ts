@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import {
   type ContractDescriptor,
+  CREATION_CODE_SHA256,
   DEPLOY_DESCRIPTORS,
   liroCouncilAbi,
   liroKeyStatusAbi,
@@ -161,7 +162,10 @@ export function buildV2Deploy(
     descriptor,
     data,
     ctorArgs,
-    creationSha256: createHash("sha256").update(creation).digest("hex"),
+    // the hash of the creation code BYTES, the form the ABI package pins (constructor arguments are not part of it)
+    creationSha256: createHash("sha256")
+      .update(Buffer.from(creation.slice(2), "hex"))
+      .digest("hex"),
     runtimeCodeHash: keccak256(runtime as Hex),
     runtimeBytes,
   };
@@ -296,6 +300,8 @@ export interface DeployV2Deps {
    * repository's own; a caller that injects another `root` (tests) gets no pin check unless it passes its own table.
    */
   pins?: Readonly<Record<string, string>>;
+  /** the pinned sha256 of the creation code (what the transaction carries); same default and injection rule as `pins` */
+  creationPins?: Readonly<Record<string, string>>;
   send?: (
     net: Network,
     id: Identity,
@@ -337,6 +343,19 @@ export async function deployV2(o: DeployV2Options, d: DeployV2Deps = {}) {
   const build = buildV2Deploy(o.name, o.council, d.root);
   // the hash is computed from the artifact that is about to be deployed, so on its own it would pass a tampered build:
   // compare it with the hash pinned in a commit (the ABI package regenerates the pins with every contract change)
+  // asking for pin checking in any form (the real artifacts, or a runtime pin table) turns the creation pin on too
+  const creationPins =
+    d.creationPins ??
+    (d.root === undefined || d.pins !== undefined ? CREATION_CODE_SHA256 : undefined);
+  const creationPin = creationPins?.[build.descriptor.name]?.toLowerCase();
+  if (creationPins && creationPin !== build.creationSha256.toLowerCase()) {
+    // the transaction carries the CREATION code: a changed constructor can write any storage while the runtime code
+    // still matches its pin, so this is checked on its own
+    throw new SignerError(
+      "CODE_NOT_PINNED",
+      `the ${build.descriptor.name} artifact's creation code (sha256 ${build.creationSha256}) is not the pinned build (${creationPin ?? "no pin"}): it was built from different source, or it was changed. Rebuild with forge build --force from the committed source and check the pins (pnpm --filter @liro/abi gen:check)`,
+    );
+  }
   const pins = d.pins ?? (d.root === undefined ? RUNTIME_CODE_HASHES : undefined);
   const pin = pins?.[build.descriptor.name]?.toLowerCase();
   if (pins && pin !== build.runtimeCodeHash.toLowerCase()) {
@@ -359,6 +378,7 @@ export async function deployV2(o: DeployV2Options, d: DeployV2Deps = {}) {
     runtimeBytes: build.runtimeBytes,
     runtimeCodeHash: build.runtimeCodeHash,
     pinnedRuntimeHash: pin ?? null,
+    pinnedCreationSha256: creationPin ?? null,
     ...(o.council
       ? {
           council: {

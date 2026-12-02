@@ -361,9 +361,7 @@ describe("the pinned build: a tampered artifact is refused before anything else 
     ).toBe("CODE_NOT_PINNED");
   });
 
-  // KNOWN GAP (reported to dev-1): the pin covers the RUNTIME code only, but the transaction carries the CREATION code. A
-  // tampered constructor that still ends in the genuine runtime passes the pin and the code check, and can set any storage.
-  it.fails("a flipped byte in the creation code (constructor) is refused as well", async () => {
+  it("a flipped byte in the creation code (constructor) is refused as well", async () => {
     for (const n of names) put(n, load(n));
     const a = load("LiroRooms");
     put("LiroRooms", { ...a, bytecode: { ...a.bytecode, object: flip(a.bytecode.object, 3) } });
