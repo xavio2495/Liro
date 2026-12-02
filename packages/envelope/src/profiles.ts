@@ -42,7 +42,7 @@ export interface ProfileV2Deployment {
 /** Off-chain services and the limits of the public gateways in front of the chain. */
 export interface ProfileServices {
   /**
-   * Largest HTTP request body the public gateways accept, in bytes. MEASURED (CHAIN-FACTS.md): a 127.5 KiB body is
+   * Largest HTTP request body the public gateways accept, in bytes. MEASURED on diana: a 127.5 KiB body is
    * served and a 128.3 KiB body gets an HTML 403 (not a JSON-RPC error), so the default stays under 128 KiB. A batch
    * is sized by this AND by gas, and a 403 HTML answer is treated as "request too large".
    */
@@ -176,7 +176,7 @@ export const PROFILES: Readonly<Record<ProfileId, NetworkProfile>> = deepFreeze(
       cosmosGasPrice011Accepted: true, // tx 35CAAC94…
       blockTimeSeconds: 1.46,
       getLogsMaxBlockSpan: 10_000,
-      // from CHAIN-FACTS.md (dev-tester's read-only probes, 2026-12-01)
+      // measured by read-only probes of diana, 2026-12-01
       txMaxGas: 30_000_000, // enforced at submission; eth_call and estimateGas accept more
       blockGasLimit: 500_000_000,
       eip7623CalldataFloor: true, // a data-only tx costs 21,000 + 10 x tokens (40 gas per non-zero byte)

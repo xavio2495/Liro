@@ -45,7 +45,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node: ["20.19", "22", "24"]
+        # pnpm 11 needs Node 22.13 or newer, so there is no Node 20 leg
+        node: ["22", "24"]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0 (pnpm version from packageManager)
@@ -55,9 +56,9 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
-      - run: pnpm typecheck
-      # tests that run the built CLI need dist/: build first, never skip
+      # build first: some packages type-check against the built types of others, and tests that run the built CLI need dist/
       - run: pnpm build
+      - run: pnpm typecheck
       - name: unit and integration tests (every package)
         if: matrix.node == '24'
         env:

@@ -20,8 +20,9 @@ while IFS= read -r f; do
   [[ "$f" =~ $ALLOWED_MD_RE ]] || bad "tracked Markdown file: $f"
 done < <(git ls-files -- '*.md' '*.mdx' '*.markdown')
 
-# 2. references to planning documents (comments, strings, configs). Ignore patterns in .gitignore/biome.json are not references.
-SKIP_REF_RE='^(pnpm-lock\.yaml|README\.md|\.gitignore|biome\.json|scripts/ci/repo-hygiene\.sh|\.github/workflows/.*|\.gitleaks\.toml)$'
+# 2. references to planning documents (comments, strings, configs). Ignore patterns are not references, and neither are the
+# scripts whose job is the committed README or the rule itself.
+SKIP_REF_RE='^(pnpm-lock\.yaml|README\.md|\.gitignore|\.gcloudignore|biome\.json|scripts/ci/repo-hygiene\.sh|scripts/ci/commit-lint\.sh|scripts/gen-readme-limits\.mjs|\.github/workflows/.*|\.gitleaks\.toml)$'
 while IFS= read -r f; do
   [[ "$f" =~ $SKIP_REF_RE ]] && continue
   [[ -f "$f" ]] || continue
@@ -33,7 +34,8 @@ rm -f /tmp/hygiene-ref.$$
 
 # 3. secrets
 while IFS= read -r f; do
-  case "$f" in .env.example) ;; *) bad "tracked env file: $f" ;; esac
+  # the example files only, each by its exact name: placeholders and public values, never a real setting
+  case "$f" in .env.example | deploy/.env.example | deploy/.env.services.example) ;; *) bad "tracked env file: $f" ;; esac
 done < <(git ls-files | grep -E '(^|/)\.env(\..*)?$' || true)
 if git grep -InE -e '-----BEGIN [A-Z ]*PRIVATE KEY-----' -- . ':!scripts/ci/repo-hygiene.sh' ':!.gitleaks.toml' >/tmp/hygiene-key.$$ 2>/dev/null; then
   bad "private key block committed: $(head -1 /tmp/hygiene-key.$$ | cut -d: -f1-2)"

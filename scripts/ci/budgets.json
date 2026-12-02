@@ -1,7 +1,7 @@
 {
-  "_comment": "Hard limits for build outputs. Measured 2026-12-01: site JS gzip total 328,198 B (37 files), largest chunk 129,350 B, signer bundle 6,728,175 B. Limits are about +20%: raise them in the same commit that adds the weight and say why.",
+  "_comment": "Hard limits for build outputs. Measured 2026-12-01: site JS gzip total 328,198 B (37 files), largest chunk 129,350 B, signer bundle 6,728,175 B. Limits are about +20%: raise them in the same commit that adds the weight and say why. 2026-12-02: total raised from 400,000 after measuring 535,500 B: the verify worker (134 kB), the block-header worker (56 kB), the vault client, paid-access and preview code.",
   "siteBuildDir": "web/build",
-  "siteJsGzipTotalMax": 400000,
+  "siteJsGzipTotalMax": 600000,
   "siteJsGzipLargestChunkMax": 160000,
   "signerBundle": "packages/signer/dist/main.bundle.mjs",
   "signerBundleBytesMax": 8000000
