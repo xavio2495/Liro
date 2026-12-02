@@ -20,6 +20,7 @@ import { S3Storage } from "./storage/s3.js";
 import type { BlobStorage } from "./storage/types.js";
 import type { BlobRole } from "./store.js";
 import { type GatewayStore, SqliteStore } from "./store.js";
+import { VoucherGate } from "./voucher-gate.js";
 
 export interface GatewayOverrides {
   clock?: Clock;
@@ -65,6 +66,14 @@ export function createGateway(config: Config, o: GatewayOverrides = {}) {
         clock,
       })
     : undefined;
+  const voucherGate = config.chainRest
+    ? new VoucherGate({
+        accountKey: restAccountKey(config.chainRest, o.fetch),
+        chain,
+        store,
+        clock,
+      })
+    : undefined;
   const receiptForwarder = config.receiptForward
     ? new ReceiptForwarder({
         url: config.receiptForward.url,
@@ -78,6 +87,7 @@ export function createGateway(config: Config, o: GatewayOverrides = {}) {
     storage,
     clock,
     config,
+    voucherGate,
     policy:
       o.policy ??
       (config.accessPolicy === "chain"

@@ -73,12 +73,14 @@ export class AbuseGuard {
     client: ClientId,
     totalBytes: number,
     pow: { challenge: string; x: string } | undefined,
+    /** A valid room voucher paid for this upload: no proof of work, no per-client volume, the anonymous pool is not touched. */
+    opts: { voucher?: boolean } = {},
   ): Promise<{ release(): void }> {
     return this.locked(async () => {
       const now = this.clock.now();
       const c = this.cfg;
       const tag = this.tag(client);
-      const bits = requiredBits(c.powBits, totalBytes);
+      const bits = opts.voucher ? 0 : requiredBits(c.powBits, totalBytes);
       const spent = bits > 0 ? this.pow.check(pow, bits, now) : null;
 
       const k = c.aggregateMultiplier;
@@ -114,7 +116,8 @@ export class AbuseGuard {
             what: "hourly uploads",
           },
         ];
-      for (const ch of checks) {
+      // a voucher is the room's budget (counted by its own `maxBytes`): only the gateway-wide upload rate still applies
+      for (const ch of opts.voucher ? checks.filter((x) => x.key === "g:up") : checks) {
         const wait = this.w.wait(ch.key, ch.amount, ch.window, ch.limit, now);
         if (wait > 0) throw new ApiError("QUOTA_EXCEEDED", `${ch.what} limit reached`, wait);
       }
@@ -127,9 +130,10 @@ export class AbuseGuard {
       if ((await this.store.pendingBytes(tag)) + held.bytes + totalBytes > c.pendingBytes) {
         throw new ApiError("QUOTA_EXCEEDED", "too many unfinished bytes", 60);
       }
-      await this.checkPool(totalBytes + heldTotal, now);
+      if (!opts.voucher) await this.checkPool(totalBytes + heldTotal, now);
 
-      for (const ch of checks) this.w.add(ch.key, ch.amount, ch.window, now);
+      for (const ch of opts.voucher ? checks.filter((x) => x.key === "g:up") : checks)
+        this.w.add(ch.key, ch.amount, ch.window, now);
       if (spent) this.pow.consume(spent);
       this.inflight.set(tag, { n: held.n + 1, bytes: held.bytes + totalBytes });
       let released = false;

@@ -144,6 +144,14 @@ export interface GatewayStore {
   /** Anchored registrations that name this blob (as envelope, roster, body or sidecar). */
   getAnchoredDocsForBlob(blobId: string): Promise<DocRow[]>;
   /** Whether a download session of this blob and token is still alive (a re-sign inside it opens nothing new). */
+  /** Counts `bytes` against a voucher, atomically: false when it has paid for `maxBytes` already. */
+  takeVoucherBytes(
+    id: string,
+    maxBytes: number,
+    expiresAt: number,
+    bytes: number,
+    now: number,
+  ): Promise<boolean>;
   hasLiveSession(
     blobId: string,
     verifierHash: string,
@@ -203,6 +211,8 @@ const MIGRATIONS: string[] = [
   CREATE INDEX docs_state ON docs(state, expires_at);
   `,
   `ALTER TABLE blobs ADD COLUMN watch_hash TEXT;`,
+  // bytes each room-signed voucher has paid for (keyed by issuer and voucherId)
+  `CREATE TABLE vouchers(id TEXT PRIMARY KEY, used_bytes INTEGER NOT NULL, expires_at INTEGER NOT NULL);`,
 ];
 
 type Row = Record<string, unknown>;
@@ -641,6 +651,33 @@ export class SqliteStore implements GatewayStore {
           row.checkedAt,
         );
       return "created" as const;
+    });
+  }
+
+  async takeVoucherBytes(
+    id: string,
+    maxBytes: number,
+    expiresAt: number,
+    bytes: number,
+    now: number,
+  ): Promise<boolean> {
+    return this.tx(() => {
+      // a voucher that expired more than a day ago is forgotten
+      this.db.prepare("DELETE FROM vouchers WHERE expires_at < ?").run(now - 86_400);
+      const r = this.db.prepare("SELECT used_bytes FROM vouchers WHERE id = ?").get(id) as
+        | { used_bytes: number }
+        | undefined;
+      const used = r?.used_bytes ?? 0;
+      if (used + bytes > maxBytes) return false;
+      if (r)
+        this.db
+          .prepare("UPDATE vouchers SET used_bytes = used_bytes + ? WHERE id = ?")
+          .run(bytes, id);
+      else
+        this.db
+          .prepare("INSERT INTO vouchers(id, used_bytes, expires_at) VALUES(?, ?, ?)")
+          .run(id, bytes, expiresAt);
+      return true;
     });
   }
 

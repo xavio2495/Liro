@@ -59,6 +59,8 @@ export interface InitUploadRequest {
   roomId?: string;
   /** Solution of a GET /v1/pow challenge; required for anonymous uploads when proof of work is on. */
   pow?: { challenge: string; x: string };
+  /** A room-signed budget (base64url): the room pays for this upload (needs roomId). */
+  voucher?: string;
 }
 
 export interface PowChallengeResponse {

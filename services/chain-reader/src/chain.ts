@@ -55,6 +55,8 @@ export interface ChainReader {
   getAnchoredHash?(roomId: string, docId: string, epoch: number): Promise<string | null>;
   roleOf(roomId: string, account: string): Promise<number>;
   getRoomFlags(roomId: string): Promise<number>;
+  /** The room's admin (0x…), or null for no such room. Optional only for readers that predate it. */
+  getRoom?(roomId: string): Promise<{ admin: string } | null>;
   latestBlock(): Promise<bigint>;
 }
 

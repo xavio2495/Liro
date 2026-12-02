@@ -32,6 +32,7 @@ import type { Config } from "./config.js";
 import { type AccessPolicy, type RoomPolicy, verifierOnly } from "./policy.js";
 import { type BlobStorage, keyFor, normEtag } from "./storage/types.js";
 import type { BlobRole, BlobRow, GatewayStore, UploadRow, VerifierRow } from "./store.js";
+import type { VoucherGate } from "./voucher-gate.js";
 
 const DAY = 86_400;
 const FIRST_PART_URLS = 16;
@@ -50,6 +51,8 @@ export interface ServiceDeps {
   config: Config;
   policy?: AccessPolicy;
   roomPolicy?: RoomPolicy;
+  /** Checks a room-signed voucher; without it an upload that names one is refused. */
+  voucherGate?: VoucherGate;
   /** Admission control for anonymous uploads (PoW, quotas, pools). Absent in unit tests that do not need it. */
   guard?: AbuseGuard;
   metrics?: Metrics;
@@ -68,6 +71,7 @@ export class GatewayService {
   private readonly cfg: Config;
   private readonly policy: AccessPolicy;
   private readonly roomPolicy: RoomPolicy | undefined;
+  private readonly voucherGate: VoucherGate | undefined;
   private readonly sizePolicy: ((role: BlobRole, size: number) => boolean) | undefined;
   private readonly log: Log;
   private readonly guard: AbuseGuard | undefined;
@@ -83,6 +87,7 @@ export class GatewayService {
     this.cfg = d.config;
     this.policy = d.policy ?? verifierOnly;
     this.roomPolicy = d.roomPolicy;
+    this.voucherGate = d.voucherGate;
     this.sizePolicy = d.sizePolicy;
     this.log = d.log ?? (() => {});
     this.guard = d.guard;
@@ -150,8 +155,9 @@ export class GatewayService {
         throw new ApiError("SIZE_NOT_PADDED", "size is not a valid padded size");
       }
       const ttl = b.ttlDays ?? l.defaultTtlDays;
-      if (!l.ttlDays.drop.includes(ttl)) {
-        throw new ApiError("BAD_REQUEST", `ttlDays must be one of ${l.ttlDays.drop.join(", ")}`);
+      const allowed = req.voucher ? [...l.ttlDays.drop, ...l.ttlDays.room] : l.ttlDays.drop;
+      if (!allowed.includes(ttl)) {
+        throw new ApiError("BAD_REQUEST", `ttlDays must be one of ${allowed.join(", ")}`);
       }
       const vs = b.fetchVerifiers ?? [];
       if (vs.length > l.maxVerifiersPerBlob)
@@ -163,8 +169,19 @@ export class GatewayService {
     // Admission control (proof of work, quotas, capacity) before anything is created. The reservation covers the gap
     // until the upload row is committed, so parallel requests cannot all slip under a limit.
     const total = req.blobs.reduce((a, b) => a + b.size, 0);
+    // A voucher the room signed pays for the upload (and is counted in bytes) instead of the anonymous quotas.
+    if (req.voucher !== undefined) {
+      if (!this.voucherGate)
+        throw new ApiError("BAD_REQUEST", "this gateway does not take vouchers");
+      if (req.roomId === undefined) throw new ApiError("BAD_REQUEST", "a voucher needs the roomId");
+      await this.voucherGate.admit(req.voucher, req.roomId, total);
+    }
     const reservation =
-      this.guard && ctx.client ? await this.guard.admitUpload(ctx.client, total, req.pow) : null;
+      this.guard && ctx.client
+        ? await this.guard.admitUpload(ctx.client, total, req.pow, {
+            voucher: req.voucher !== undefined,
+          })
+        : null;
     try {
       return await this.createUpload(req, ctx);
     } finally {
@@ -178,6 +195,8 @@ export class GatewayService {
   ): Promise<InitUploadResponse> {
     const l = this.cfg.limits;
     const now = this.clock.now();
+    // what a voucher pays for lives in the long storage class
+    const cls: "drop" | "room" = req.voucher !== undefined ? "room" : "drop";
     const uploadId = randomId();
     const uploadCap = randomBytesB64u(32);
     const upload: UploadRow = {
@@ -204,7 +223,7 @@ export class GatewayService {
         let providerUploadId: string | null = null;
         if (mode === "multipart") {
           providerUploadId = (
-            await this.storage.createMultipart(key, { size: b.size, blobClass: "drop" })
+            await this.storage.createMultipart(key, { size: b.size, blobClass: cls })
           ).providerUploadId;
           created.push({ key, uid: providerUploadId });
         }
@@ -224,7 +243,7 @@ export class GatewayService {
           createdAt: now,
           expiresAt: null,
           ttlDays,
-          blobClass: "drop",
+          blobClass: cls,
           downloadLimit: b.downloadLimit ?? null,
           downloadsUsed: 0,
           deleteHash: b.deleteVerifier,
@@ -241,7 +260,7 @@ export class GatewayService {
             await this.storage.presignPut(key, {
               size: b.size,
               ttlSeconds: l.singlePutTtl,
-              blobClass: "drop",
+              blobClass: cls,
             }),
           );
         } else {
