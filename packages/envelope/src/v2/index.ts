@@ -181,6 +181,21 @@ export {
   verifyRotationCert,
 } from "./keys/rotation.js";
 export {
+  decodeVoucher,
+  encodeVoucher,
+  encodeVoucherBody,
+  MAX_VOUCHER_LIFETIME_SECONDS,
+  MAX_VOUCHER_SKEW_SECONDS,
+  signVoucher,
+  type Voucher,
+  type VoucherBody,
+  type VoucherRefusal,
+  type VoucherVerdict,
+  validateVoucherBody,
+  verifyVoucher,
+  verifyVoucherSignature,
+} from "./keys/voucher.js";
+export {
   ARGON2_BOUNDS,
   deriveLinkSecret,
   LINK_MODE,

@@ -428,6 +428,20 @@
       "use": "keccak",
       "owner": "keys",
       "purpose": "ASCII tag inside the receipt tree leaf preimage: keccak256(0x00 || this || signedReceipt)"
+    },
+    {
+      "name": "VOUCHER",
+      "id": "liro/v2/voucher",
+      "use": "signature",
+      "owner": "keys",
+      "purpose": "sponsor voucher signature domain (signed by a room admin or an uploader)"
+    },
+    {
+      "name": "TAG_VOUCHER",
+      "id": "LIRO-VOUCHER/1",
+      "use": "structure",
+      "owner": "keys",
+      "purpose": "Writer tag of a sponsor voucher"
     }
   ]
 }

@@ -409,3 +409,18 @@ def receipt_verify_path(leaf: bytes, index: int, count: int, path: list, root: b
 
 def receipt_proof(signed: bytes, index: int, count: int, path: list) -> bytes:
     return str_(RECEIPT_PROOF_TAG) + bytes_(signed) + u32(index) + u32(count) + u8(len(path)) + b"".join(path)
+
+
+# ---- sponsor vouchers (spec 7.6) ----------------------------------------------------------------------------------------
+VOUCHER_TAG = "LIRO-VOUCHER/1"
+
+
+def voucher_body(voucher_id: bytes, room_id: bytes, issuer: str, max_bytes: int, max_ops: int, issued_at: int, expires_at: int) -> bytes:
+    assert len(voucher_id) == 16 and len(room_id) == 32 and 1 <= max_bytes <= MAX_U64 and 1 <= max_ops <= 0xFFFFFFFF
+    assert issued_at < expires_at and expires_at - issued_at <= 366 * 86400
+    return str_(VOUCHER_TAG) + voucher_id + room_id + str_(issuer) + u64(max_bytes) + u32(max_ops) + u64(issued_at) + u64(expires_at)
+
+
+def voucher_signed(body: bytes, signature: bytes) -> bytes:
+    assert len(signature) == MLDSA87_SIG
+    return bytes_(body) + bytes_(signature)

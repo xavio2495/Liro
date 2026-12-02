@@ -413,9 +413,33 @@ def topic_receipt():
     return cases
 
 
+def topic_voucher():
+    cases = []
+    vid, room = spec.seeded("voucher/id", 16), spec.seeded("voucher/room", 32)
+    issuer = "qor15n3jjkmpc86q79cc6xwwxl5xuh9xmqswzvwvwt"  # a real canonical address (the diana demo owner)
+    body = spec.voucher_body(vid, room, issuer, 2 << 30, 500, 1_800_000_000, 1_800_000_000 + 30 * 86400)
+    sig = bytes((i * 17 + 3) & 0xFF for i in range(spec.MLDSA87_SIG))  # a stand-in: the layout does not look inside
+    signed = spec.voucher_signed(body, sig)
+    cases.append(case("body", "LIRO-VOUCHER/1 body: str(tag) voucherId roomId str(issuer) u64 maxBytes u32 maxOps u64 issuedAt u64 expiresAt",
+                      {"voucherId": hx(vid), "roomId": hx(room), "issuer": issuer, "maxBytes": 2 << 30, "maxOps": 500, "issuedAt": 1_800_000_000, "expiresAt": 1_800_000_000 + 30 * 86400},
+                      {"body": hx(body), "length": len(body)}))
+    cases.append(case("signed", "voucher = bytes(body) bytes(signature 4627)",
+                      {"body": hx(body), "signatureSeed": "i*17+3 mod 256"},
+                      {"length": len(signed), "sha256": hashlib.sha256(signed).hexdigest(), "head": hx(signed[:40])}))
+    for name, kw, why in (
+        ("max-bytes-zero", {"maxBytes": 0}, "a voucher pays for at least one byte"),
+        ("max-ops-zero", {"maxOps": 0}, "a voucher pays for at least one operation"),
+        ("expires-before-issue", {"expiresAt": 1_799_999_999}, "a voucher expires after it is issued"),
+        ("lifetime-too-long", {"expiresAt": 1_800_000_000 + 367 * 86400}, "a voucher lasts at most 366 days"),
+        ("lifetime-exactly-366", {"expiresAt": 1_800_000_000 + 366 * 86400}, "366 days is allowed"),
+    ):
+        cases.append(case(f"limit-{name}", why, kw, reject=None if name == "lifetime-exactly-366" else "MALFORMED", expected={"accepted": True} if name == "lifetime-exactly-366" else None))
+    return cases
+
+
 TOPICS = {
     "kmac": topic_kmac, "ids": topic_ids, "leaves": topic_leaves, "links": topic_links, "roster": topic_roster, "manifest": topic_manifest, "padme": topic_padme, "stream": topic_stream,
-    "chunk-tree": topic_chunk_tree, "argon2id": topic_argon2id, "thumb": topic_thumb, "receipt": topic_receipt,
+    "chunk-tree": topic_chunk_tree, "argon2id": topic_argon2id, "thumb": topic_thumb, "receipt": topic_receipt, "voucher": topic_voucher,
 }
 
 
