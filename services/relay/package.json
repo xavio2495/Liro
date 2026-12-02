@@ -1,0 +1,25 @@
+{
+  "name": "@liro/relay",
+  "version": "0.0.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "bin": {
+    "liro-relay": "./dist/main.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json",
+    "start": "node ./dist/main.js"
+  },
+  "dependencies": {
+    "@hono/node-server": "2.1.11",
+    "@liro/service-kit": "workspace:*",
+    "hono": "4.13.23"
+  }
+}

@@ -137,6 +137,18 @@ importers:
         specifier: workspace:*
         version: link:../service-kit
 
+  services/relay:
+    dependencies:
+      '@hono/node-server':
+        specifier: 2.1.11
+        version: 2.1.11(hono@4.13.23)
+      '@liro/service-kit':
+        specifier: workspace:*
+        version: link:../service-kit
+      hono:
+        specifier: 4.13.23
+        version: 4.13.23
+
   services/service-kit: {}
 
   web:

@@ -18,3 +18,5 @@ export type { ErrorCode } from "./errors.js";
 export { ApiError, notFound } from "./errors.js";
 export { Metrics, nullMetrics } from "./metrics.js";
 export { leadingZeroBits, Pow, requiredBits, solve } from "./pow.js";
+export { Windows } from "./ratelimit.js";
+export { bearerOf, readJsonBody } from "./http.js";

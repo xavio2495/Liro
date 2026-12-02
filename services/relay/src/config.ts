@@ -1,0 +1,131 @@
+// Relay configuration. Environment only; a bad value stops the process. The relay never holds a key, a link fragment or a
+// password: what it knows is email addresses, IPs, timing and blob ids.
+import {
+  bool,
+  type Cidr,
+  ConfigError,
+  type Env,
+  int,
+  list,
+  origin,
+  parseCidr,
+  read,
+} from "@liro/service-kit";
+
+export interface RelayConfig {
+  profile: "dev" | "production";
+  host: string;
+  port: number;
+  metricsAddr: string;
+  /** App origins: CORS, and the only hosts a notified link may point at. */
+  appOrigins: string[];
+  trustedProxies: string[];
+  trustedCidrs: Cidr[];
+  dataDir: string;
+  /** Keys the HMACs of codes and email addresses; stable across restarts in production. */
+  secret: string;
+  mail: { transport: "file"; dir: string; from: string };
+  /** HMAC secret shared with the gateway (it signs the events it posts here). */
+  gatewayWebhookSecret: string | null;
+  /** Gateway base URL, used to ask whether a docId is anchored. */
+  gatewayUrl: string | null;
+  requireAnchoredLinks: boolean;
+  limits: {
+    maxRecipients: number;
+    recipientsPerSenderPerDay: number;
+    notifiesPerSenderPerHour: number;
+    mailsPerRecipientPerDay: number;
+    mailsPerDay: number;
+    codesPerTargetPerHour: number;
+    codesPerClientPerHour: number;
+    aggregateMultiplier: number;
+    codeTtl: number;
+    codeAttempts: number;
+    senderTokenTtl: number;
+    downloadNoticeInterval: number;
+    webhookWindow: number;
+  };
+}
+
+export function parseRelayConfig(env: Env): RelayConfig {
+  const profileRaw = read(env, "LIRO_PROFILE") ?? "production";
+  if (profileRaw !== "dev" && profileRaw !== "production") {
+    throw new ConfigError('LIRO_PROFILE must be "dev" or "production"');
+  }
+  const profile = profileRaw;
+  const prod = profile === "production";
+  const appOrigins = list(env, "ALLOWED_ORIGINS").map((o) => origin(o, "ALLOWED_ORIGINS"));
+  if (appOrigins.length === 0) throw new ConfigError("ALLOWED_ORIGINS is required");
+  if (prod && appOrigins.some((o) => !o.startsWith("https://"))) {
+    throw new ConfigError("ALLOWED_ORIGINS must be https in production");
+  }
+  const trustedProxies = list(env, "TRUSTED_PROXIES");
+  const trustedCidrs = trustedProxies.map((p) => {
+    const c = parseCidr(p);
+    if (!c) throw new ConfigError(`TRUSTED_PROXIES has an invalid entry: ${p}`);
+    return c;
+  });
+
+  const secret = read(env, "RELAY_SECRET");
+  if (prod && (!secret || secret.length < 32)) {
+    throw new ConfigError("RELAY_SECRET (at least 32 characters) is required in production");
+  }
+  const webhook = read(env, "GATEWAY_WEBHOOK_SECRET") || null;
+  if (webhook !== null && webhook.length < 32) {
+    throw new ConfigError("GATEWAY_WEBHOOK_SECRET must be at least 32 characters");
+  }
+  const gatewayUrl = read(env, "GATEWAY_URL");
+  if (gatewayUrl) origin(gatewayUrl, "GATEWAY_URL");
+  const requireAnchoredLinks = bool(env, "REQUIRE_ANCHORED_LINKS", prod);
+  if (requireAnchoredLinks && !gatewayUrl) {
+    throw new ConfigError(
+      "REQUIRE_ANCHORED_LINKS needs GATEWAY_URL to ask whether a document is anchored",
+    );
+  }
+
+  const transport = read(env, "MAIL_TRANSPORT") ?? "file";
+  if (transport !== "file") {
+    throw new ConfigError(
+      'MAIL_TRANSPORT must be "file" (an SMTP transport needs a provider and is not wired yet)',
+    );
+  }
+  if (prod && read(env, "ALLOW_FILE_MAILER") !== "true") {
+    throw new ConfigError(
+      "MAIL_TRANSPORT=file only writes mails to disk: it is refused in production unless ALLOW_FILE_MAILER=true",
+    );
+  }
+  const dataDir = read(env, "DATA_DIR") ?? "./relay-data";
+  const from = read(env, "MAIL_FROM") ?? "Liro <no-reply@localhost>";
+  if (/[\r\n]/.test(from)) throw new ConfigError("MAIL_FROM must be one line");
+
+  return {
+    profile,
+    host: read(env, "HOST") ?? "127.0.0.1",
+    port: int(env, "PORT", 8788, 1, 65535),
+    metricsAddr: read(env, "METRICS_ADDR") ?? "127.0.0.1:9465",
+    appOrigins,
+    trustedProxies,
+    trustedCidrs,
+    dataDir,
+    secret: secret ?? "dev-only-secret-dev-only-secret-0123456789",
+    mail: { transport: "file", dir: read(env, "MAIL_FILE_DIR") ?? `${dataDir}/outbox`, from },
+    gatewayWebhookSecret: webhook,
+    gatewayUrl: gatewayUrl ? origin(gatewayUrl, "GATEWAY_URL") : null,
+    requireAnchoredLinks,
+    limits: {
+      maxRecipients: int(env, "MAX_RECIPIENTS", 20, 1, 100),
+      recipientsPerSenderPerDay: int(env, "RECIPIENTS_PER_SENDER_PER_DAY", 20, 1, 10_000),
+      notifiesPerSenderPerHour: int(env, "NOTIFIES_PER_SENDER_PER_HOUR", 5, 1, 1000),
+      mailsPerRecipientPerDay: int(env, "MAILS_PER_RECIPIENT_PER_DAY", 3, 1, 100),
+      mailsPerDay: int(env, "MAILS_PER_DAY", 2000, 1, 1_000_000),
+      codesPerTargetPerHour: int(env, "CODES_PER_TARGET_PER_HOUR", 3, 1, 100),
+      codesPerClientPerHour: int(env, "CODES_PER_CLIENT_PER_HOUR", 10, 1, 1000),
+      aggregateMultiplier: int(env, "AGGREGATE_MULTIPLIER", 8, 1, 1000),
+      codeTtl: 600,
+      codeAttempts: 5,
+      senderTokenTtl: 30 * 86_400,
+      downloadNoticeInterval: int(env, "DOWNLOAD_NOTICE_INTERVAL", 600, 1, 86_400),
+      webhookWindow: 300,
+    },
+  };
+}
