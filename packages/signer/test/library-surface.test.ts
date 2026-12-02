@@ -37,6 +37,10 @@ describe("@liro/signer library surface", () => {
       "assertSendAllowed",
       "assertNetworkEndpoints",
       "SignerError",
+      "planNativeTx",
+      "broadcastNative",
+      "readFeeAllowance",
+      "assertAllowancePays",
     ]) {
       expect(typeof (lib as Record<string, unknown>)[name], name).not.toBe("undefined");
     }

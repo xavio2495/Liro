@@ -4,6 +4,7 @@
 // from readMnemonic. A test fails if this list gains a key-handling name.
 export const PACKAGE = "@liro/signer";
 
+export { assertAllowancePays, type FeeAllowance, readFeeAllowance } from "./chain.js";
 export { evmPublicClient } from "./clients.js";
 export {
   assertSendAllowed,
@@ -34,6 +35,13 @@ export {
   weiToUqorCeil,
 } from "./gas.js";
 export { fetchJson, type JsonResponse, safeFetch } from "./http.js";
+export {
+  broadcastNative,
+  MAX_NATIVE_MESSAGES,
+  type NativeDeps,
+  type NativeTxRequest,
+  planNativeTx,
+} from "./native.js";
 export { assertNetworkEndpoints } from "./net.js";
 export { evmTransport, NETWORK_POLICY } from "./policy.js";
 export { escapeControl, redact, redactShort, safeJson } from "./redact.js";

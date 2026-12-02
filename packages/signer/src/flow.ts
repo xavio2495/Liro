@@ -19,11 +19,19 @@ import { NETWORK_POLICY } from "./policy.js";
 import { redactShort } from "./redact.js";
 import { retryAsync } from "./retry.js";
 
-export type Step = "register-pqc" | "register-kem" | "open-window" | "close-window" | "send";
+export type Step =
+  | "register-pqc"
+  | "register-kem"
+  | "open-window"
+  | "close-window"
+  | "send"
+  | "native";
 
 export interface ExtraOpts {
   window?: WindowOpts;
   send?: SendOpts;
+  /** the messages of a `native` step (a service's own transaction) */
+  messages?: readonly { typeUrl: string; value: unknown }[];
   /** qor1 account that pays the fee through x/feegrant (the tx is still signed by the sender) */
   feeGranter?: string;
 }
@@ -44,6 +52,8 @@ const FIXED_GAS: Record<Step, bigint> = {
   "open-window": 300_000n,
   "close-window": 300_000n,
   send: 250_000n,
+  /** a service's own messages (a fee grant is about 180k): a generous cap for when nothing can be simulated */
+  native: 500_000n,
 };
 const ML_KEM_1024_ALGORITHM_ID = 2;
 
@@ -67,7 +77,7 @@ export function assertStepAllowed(step: Step, state: ChainState, id: Identity): 
     }
     return;
   }
-  if (step === "open-window" || step === "close-window" || step === "send") {
+  if (step === "open-window" || step === "close-window" || step === "send" || step === "native") {
     if (!state.pqc.registered || !equalBytes(state.pqc.publicKey, id.pqc.publicKey)) {
       throw new SignerError(
         "ORDER_NEEDS_PQC_KEY",
@@ -100,7 +110,7 @@ export interface TxPlan {
   step: Step;
   sender: string;
   signMode: "classical" | "hybrid";
-  messages: ReturnType<typeof buildMessages>;
+  messages: PlanMessage[];
   gas: bigint;
   gasSource: "simulated" | "fixed-cap";
   fee: { amount: { denom: "uqor"; amount: string }[]; gas: string; granter?: string };
@@ -144,6 +154,7 @@ const GAS_CEILING: Record<Step, bigint> = {
   "open-window": 600_000n,
   "close-window": 600_000n,
   send: 500_000n,
+  native: 1_000_000n,
 };
 
 /** The chain refuses a Cosmos tx asking for more gas than this (the SDK checks it before signing too). */
@@ -209,7 +220,13 @@ export function classifySimulation(status: number, bodyText: string): Simulation
 const SIMULATE_ATTEMPTS = NETWORK_POLICY.attempts;
 const SIMULATE_BASE_DELAY_MS = NETWORK_POLICY.baseDelayMs;
 
-function buildMessages(step: Step, id: Identity, net: Network, extra: ExtraOpts) {
+/** One message of a plan: a type URL and its value (the SDK's EncodeObject shape). */
+export interface PlanMessage {
+  typeUrl: string;
+  value: unknown;
+}
+
+function buildMessages(step: Step, id: Identity, net: Network, extra: ExtraOpts): PlanMessage[] {
   const { window, send } = extra;
   if (step === "send") {
     if (!send) throw new SignerError("INVALID_ARGUMENT", "send needs send options");
@@ -235,6 +252,12 @@ function buildMessages(step: Step, id: Identity, net: Network, extra: ExtraOpts)
         ...(window.allowedTargets.length > 0 ? { allowedTargets: window.allowedTargets } : {}),
       }),
     ];
+  }
+  if (step === "native") {
+    if (!extra.messages || extra.messages.length === 0) {
+      throw new SignerError("INVALID_ARGUMENT", "a native transaction needs at least one message");
+    }
+    return [...extra.messages];
   }
   if (step === "close-window") return [closeEvmWindowMsg(id.address)];
   if (step === "register-pqc") {
