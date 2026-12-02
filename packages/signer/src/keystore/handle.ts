@@ -73,7 +73,9 @@ function mldsaKeysOf(g: MldsaGeneration, canonical: PqcKeypair): PqcKeypair {
 }
 
 /**
- * Build a handle from decrypted keystore data. Takes ownership of `data` (wiped on `lock`). Checks that every
+ * Build a handle from decrypted keystore data. Takes ownership of `data`: `lock()` WIPES it. A caller that still needs
+ * the data afterwards (to save a changed keystore) must pass a COPY, or encode it first: a keystore saved after the handle
+ * was locked would contain zeroed secrets (found by the rotate-kem test). Checks that every
  * generation's recorded fingerprint and key id match what its seed derives: a keystore that disagrees with itself is
  * refused, not used.
  */

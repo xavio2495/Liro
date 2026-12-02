@@ -22,6 +22,7 @@ import { retryAsync } from "./retry.js";
 export type Step =
   | "register-pqc"
   | "register-kem"
+  | "rotate-kem"
   | "open-window"
   | "close-window"
   | "send"
@@ -49,6 +50,7 @@ export interface WindowOpts {
 const FIXED_GAS: Record<Step, bigint> = {
   "register-pqc": 600_000n,
   "register-kem": 400_000n,
+  "rotate-kem": 400_000n,
   "open-window": 300_000n,
   "close-window": 300_000n,
   send: 250_000n,
@@ -82,6 +84,22 @@ export function assertStepAllowed(step: Step, state: ChainState, id: Identity): 
       throw new SignerError(
         "ORDER_NEEDS_PQC_KEY",
         `${id.address} needs its own ML-DSA key on chain before it can sign a hybrid tx (open a window, send).`,
+      );
+    }
+    return;
+  }
+  if (step === "rotate-kem") {
+    // a REPLACEMENT: the chain keeps one KEM key per account, and registering again replaces it (and resets its height)
+    if (!state.pqc.registered || !equalBytes(state.pqc.publicKey, id.pqc.publicKey)) {
+      throw new SignerError(
+        "ORDER_NEEDS_PQC_KEY",
+        `${id.address} needs its own ML-DSA key on chain before it can sign a hybrid tx.`,
+      );
+    }
+    if (state.kem.registered && equalBytes(state.kem.publicKey, id.seal.mlkemPublicKey)) {
+      throw new SignerError(
+        "ORDER_ALREADY_REGISTERED",
+        `${id.address} already publishes exactly this KEM key: nothing to rotate.`,
       );
     }
     return;
@@ -151,6 +169,7 @@ const GAS_FLOOR = 100_000n;
 const GAS_CEILING: Record<Step, bigint> = {
   "register-pqc": 1_200_000n,
   "register-kem": 800_000n,
+  "rotate-kem": 800_000n,
   "open-window": 600_000n,
   "close-window": 600_000n,
   send: 500_000n,

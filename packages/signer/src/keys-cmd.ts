@@ -232,29 +232,40 @@ export async function keysBackup(
   const file = readKeystoreFile(path, { allowWeakKdf: o.allowWeakKdf ?? false });
   const pass = await o.io.passphrase("Keystore passphrase: ");
   decryptKeystore(file, pass, { allowWeakKdf: o.allowWeakKdf ?? false }).fill(0);
+  const sha256 = copyVerifiedBackup(path, o.out, pass, o.allowWeakKdf ?? false);
+  return { out: o.out, sha256, address: file.address };
+}
+
+/** Copy the (already encrypted) keystore to `out`, mode 0600, never over an existing file, and prove the COPY opens. */
+export function copyVerifiedBackup(
+  path: string,
+  out: string,
+  pass: string,
+  allowWeakKdf = false,
+): string {
   try {
-    statSync(dirname(o.out));
+    statSync(dirname(out));
   } catch {
-    throw new SignerError("INVALID_ARGUMENT", `the folder of ${o.out} does not exist`);
+    throw new SignerError("INVALID_ARGUMENT", `the folder of ${out} does not exist`);
   }
   try {
-    copyFileSync(path, o.out, constants.COPYFILE_EXCL);
+    copyFileSync(path, out, constants.COPYFILE_EXCL);
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === "EEXIST") {
-      throw new SignerError("EXISTS", `${o.out} already exists; refusing to overwrite it`);
+      throw new SignerError("EXISTS", `${out} already exists; refusing to overwrite it`);
     }
     throw err;
   }
-  chmodSync(o.out, 0o600);
+  chmodSync(out, 0o600);
   try {
     const copy = parseKeystoreFile(
-      JSON.parse(readBounded(o.out, 16 * 1024 * 1024, "backup").toString("utf8")),
-      o.allowWeakKdf ?? false,
+      JSON.parse(readBounded(out, 16 * 1024 * 1024, "backup").toString("utf8")),
+      allowWeakKdf,
     );
-    decryptKeystore(copy, pass, { allowWeakKdf: o.allowWeakKdf ?? false }).fill(0);
+    decryptKeystore(copy, pass, { allowWeakKdf }).fill(0);
   } catch (err) {
     try {
-      unlinkSync(o.out);
+      unlinkSync(out);
     } catch {
       // nothing to clean
     }
@@ -262,10 +273,9 @@ export async function keysBackup(
       ? err
       : new SignerError("KEYSTORE_CORRUPT", "the backup copy could not be verified");
   }
-  const sha256 = createHash("sha256")
-    .update(readBounded(o.out, 16 * 1024 * 1024, "backup"))
+  return createHash("sha256")
+    .update(readBounded(out, 16 * 1024 * 1024, "backup"))
     .digest("hex");
-  return { out: o.out, sha256, address: file.address };
 }
 
 /** Allow live sends on a network (the keystore flag that replaces the interim persona list). Needs the passphrase. */

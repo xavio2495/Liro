@@ -60,6 +60,7 @@ import { parseSend, registerLocalPersona } from "./personas.js";
 import { redact, safeJson } from "./redact.js";
 import { loadCards, restResolver } from "./resolver.js";
 import { openFile, parseDocId, parseEpoch, parseMembers, sealFile, viemRoomChain } from "./room.js";
+import { keysRotateKem } from "./rotate-kem.js";
 import {
   grantCall,
   type RegisterDocFields,
@@ -311,6 +312,30 @@ async function main(argv: string[]) {
         case "backup": {
           const p = parseArgs(rest, { ...spec(), positionals: 1 });
           return json(await keysBackup({ ...common(p), out: resolve(p.positionals[0] as string) }));
+        }
+        case "rotate-kem": {
+          const p = parseArgs(rest, {
+            flags: ["--fresh", "--broadcast"],
+            options: ["--keystore", "--backup"],
+          });
+          if (!p.flags.has("--fresh")) {
+            throw new SignerError(
+              "INVALID_ARGUMENT",
+              "rotate-kem needs --fresh (a new random key; there is no other kind)",
+            );
+          }
+          const net = networkFromEnv();
+          await assertDianaEndpoints(net);
+          return json(
+            await keysRotateKem({
+              ...common(p),
+              net,
+              live: p.flags.has("--broadcast"),
+              ...(p.options.get("--backup")
+                ? { backupOut: resolve(p.options.get("--backup") as string) }
+                : {}),
+            }),
+          );
         }
         case "allow-send": {
           const p = parseArgs(rest, { ...spec(), positionals: 1 });

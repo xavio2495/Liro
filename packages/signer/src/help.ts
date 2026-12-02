@@ -17,6 +17,12 @@ nothing. Add --broadcast to send it live. Unknown or misspelled flags are an err
                         status                public facts only: address, key generations, networks it may send on
                         backup <file>         a verified encrypted copy (mode 600, never over an existing file)
                         allow-send <network>  let this keystore send live transactions on that network
+                        rotate-kem --fresh [--backup <file>] [--broadcast]  register a new RANDOM seal key (dry run by
+                          default, writes nothing). Live: the new key is recorded as pending, a verified backup is made
+                          first (--backup is required), the chain replaces the old KEM key, then the new key becomes
+                          active and the old one retired (it still opens old documents). Run it again after an
+                          interruption: it resumes. Protects documents sealed AFTER it; old copies stay readable by
+                          whoever already holds the old key.
   address               print the qor1 and 0x addresses
   status [--address <qor1>]   read-only: which keys are registered on chain (--address needs no mnemonic)
   register-pqc          step 1: register the ML-DSA-87 key (classical-signed, the account's first tx)
