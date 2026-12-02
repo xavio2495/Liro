@@ -14,7 +14,14 @@ import { Hono } from "hono";
 import type { RelayConfig } from "./config.js";
 import type { Directory } from "./directory.js";
 import type { RelayService } from "./service.js";
-import { parseConfirm, parseEvents, parseNotify, parseVerify, parseWatch } from "./validate.js";
+import {
+  parseAlert,
+  parseConfirm,
+  parseEvents,
+  parseNotify,
+  parseVerify,
+  parseWatch,
+} from "./validate.js";
 
 export interface RelayAppDeps {
   service: RelayService;
@@ -140,6 +147,24 @@ export function createRelayApp(d: RelayAppDeps): Hono {
       parseEvents,
     );
     return c.json(r);
+  });
+
+  // From the indexer and the sponsor: operator alerts, signed with their own shared secret.
+  app.post("/v1/internal/alerts", async (c) => {
+    const declared = c.req.header("content-length");
+    if (declared !== undefined && Number(declared) > 8 * 1024)
+      throw new ApiError("TOO_LARGE", "body is too large");
+    const raw = await c.req.text();
+    if (raw.length > 8 * 1024) throw new ApiError("TOO_LARGE", "body is too large");
+    return c.json(
+      await service.alert(
+        raw,
+        c.req.header("x-liro-timestamp") ?? null,
+        c.req.header("x-liro-signature") ?? null,
+        parseAlert,
+      ),
+      202,
+    );
   });
 
   return app;

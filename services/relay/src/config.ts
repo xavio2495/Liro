@@ -27,6 +27,8 @@ export interface RelayConfig {
   mail: { transport: "file"; dir: string; from: string };
   /** HMAC secret shared with the gateway (it signs the events it posts here). */
   gatewayWebhookSecret: string | null;
+  /** Operator alerts from the indexer and the sponsor: signed posts that are mailed to `to`. Null: the endpoint is not served. */
+  alerts: { secret: string; to: string[]; perHour: number } | null;
   /** Gateway base URL, used to ask whether a docId is anchored. */
   gatewayUrl: string | null;
   requireAnchoredLinks: boolean;
@@ -85,6 +87,19 @@ export function parseRelayConfig(env: Env): RelayConfig {
   if (webhook !== null && webhook.length < 32) {
     throw new ConfigError("GATEWAY_WEBHOOK_SECRET must be at least 32 characters");
   }
+  const alertSecret = read(env, "ALERT_WEBHOOK_SECRET") || null;
+  let alerts: RelayConfig["alerts"] = null;
+  if (alertSecret !== null) {
+    if (alertSecret.length < 32)
+      throw new ConfigError("ALERT_WEBHOOK_SECRET must be at least 32 characters");
+    const to = list(env, "ALERT_MAIL_TO").map((a) => a.toLowerCase());
+    if (to.length === 0 || to.length > 10)
+      throw new ConfigError("ALERT_MAIL_TO must name 1 to 10 operator addresses");
+    for (const a of to)
+      if (!/^[a-z0-9._+-]{1,64}@[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$/.test(a) || a.includes(".."))
+        throw new ConfigError("ALERT_MAIL_TO has an address that is not valid");
+    alerts = { secret: alertSecret, to, perHour: int(env, "ALERT_MAILS_PER_HOUR", 60, 1, 10_000) };
+  }
   const gatewayUrl = read(env, "GATEWAY_URL");
   if (gatewayUrl) origin(gatewayUrl, "GATEWAY_URL");
   const requireAnchoredLinks = bool(env, "REQUIRE_ANCHORED_LINKS", prod);
@@ -136,6 +151,7 @@ export function parseRelayConfig(env: Env): RelayConfig {
     secret: secret ?? "dev-only-secret-dev-only-secret-0123456789",
     mail: { transport: "file", dir: read(env, "MAIL_FILE_DIR") ?? `${dataDir}/outbox`, from },
     gatewayWebhookSecret: webhook,
+    alerts,
     gatewayUrl: gatewayUrl ? origin(gatewayUrl, "GATEWAY_URL") : null,
     requireAnchoredLinks,
     directory: {

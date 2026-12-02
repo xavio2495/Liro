@@ -118,3 +118,37 @@ export function parseEvents(b: unknown): { gatewayId: string; events: GatewayEve
   });
   return { gatewayId: o.gatewayId, events };
 }
+
+export interface AlertIn {
+  kind: string;
+  severity: "info" | "warning" | "critical";
+  message: string;
+  roomId?: string;
+  seq?: number;
+  block?: number;
+}
+
+export function parseAlert(b: unknown): AlertIn {
+  const o = rec(b, "alert", ["kind", "severity", "message", "roomId", "seq", "block"]);
+  if (typeof o.kind !== "string" || !/^[a-z][a-z_]{0,39}$/.test(o.kind))
+    return bad("kind is invalid");
+  if (o.severity !== "info" && o.severity !== "warning" && o.severity !== "critical")
+    return bad("severity is invalid");
+  if (typeof o.message !== "string" || o.message.length < 1 || o.message.length > 400)
+    return bad("message must be 1 to 400 characters");
+  // a mail body: printable text on one line (no control characters, so nothing can add headers or lines)
+  if (/[\p{Cc}\p{Cf}]/u.test(o.message)) return bad("message must be one line of plain text");
+  const out: AlertIn = { kind: o.kind, severity: o.severity, message: o.message };
+  if (o.roomId !== undefined) {
+    if (typeof o.roomId !== "string" || !/^[0-9a-f]{64}$/.test(o.roomId))
+      return bad("roomId is invalid");
+    out.roomId = o.roomId;
+  }
+  for (const k of ["seq", "block"] as const) {
+    const v = o[k];
+    if (v === undefined) continue;
+    if (typeof v !== "number" || !Number.isSafeInteger(v) || v < 0) return bad(`${k} is invalid`);
+    out[k] = v;
+  }
+  return out;
+}

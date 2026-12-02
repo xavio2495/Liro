@@ -11,7 +11,7 @@ import {
   Windows,
 } from "@liro/service-kit";
 import type { RelayConfig } from "./config.js";
-import { codeMail, downloadMail, expiringMail, type Mailer, shareMail } from "./mail.js";
+import { alertMail, codeMail, downloadMail, expiringMail, type Mailer, shareMail } from "./mail.js";
 import type { RelayStore } from "./store.js";
 import type { GatewayEvent, NotifyRequest } from "./validate.js";
 
@@ -232,6 +232,59 @@ export class RelayService {
       req.events.includes("expiring"),
       this.d.clock.now(),
     );
+  }
+
+  private readonly seenAlerts = new Map<string, number>();
+
+  /**
+   * An operator alert from the indexer or the sponsor: signed with the shared secret over `<timestamp>.<body>`, valid for a
+   * few minutes and once only, mailed to the configured operator addresses, at most `perHour` mails a hour.
+   */
+  async alert(
+    rawBody: string,
+    timestamp: string | null,
+    signature: string | null,
+    parse: (b: unknown) => Parameters<typeof alertMail>[1],
+  ): Promise<{ mailed: number }> {
+    const cfg = this.d.config.alerts;
+    if (!cfg) throw notFound();
+    const now = this.d.clock.now();
+    const ts = Number(timestamp);
+    if (
+      !timestamp ||
+      !Number.isSafeInteger(ts) ||
+      Math.abs(now - ts) > this.d.config.limits.webhookWindow
+    )
+      throw new ApiError("UNAUTHORIZED", "stale or missing timestamp");
+    if (!signature || !safeEqual(hmacHex(cfg.secret, `${timestamp}.${rawBody}`), signature))
+      throw new ApiError("UNAUTHORIZED", "bad signature");
+    for (const [sig, at] of this.seenAlerts)
+      if (now - at > this.d.config.limits.webhookWindow * 2) this.seenAlerts.delete(sig);
+    if (this.seenAlerts.has(signature))
+      throw new ApiError("CONFLICT", "this alert was already received");
+    let json: unknown;
+    try {
+      json = JSON.parse(rawBody);
+    } catch {
+      throw new ApiError("BAD_REQUEST", "body is not valid JSON");
+    }
+    const a = parse(json);
+    const wait = this.limit("alerts", cfg.to.length, 3600, cfg.perHour);
+    if (wait > 0) throw new ApiError("RATE_LIMITED", "too many alert mails this hour", wait);
+    this.take("alerts", cfg.to.length, 3600);
+    this.seenAlerts.set(signature, now);
+    let mailed = 0;
+    for (const to of cfg.to) {
+      try {
+        await this.d.mailer.send(alertMail(to, a));
+        mailed++;
+      } catch {
+        this.d.log?.("alert_mail_failed");
+      }
+    }
+    // nothing could be mailed: say so, so the sender keeps the alert and tries again
+    if (mailed === 0) throw new ApiError("UNAVAILABLE", "the alert could not be mailed", 60);
+    return { mailed };
   }
 
   /** Checks the gateway's signature over `<timestamp>.<body>` and records each new event once. */

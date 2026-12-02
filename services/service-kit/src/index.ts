@@ -1,3 +1,5 @@
+export type { AlertPayload, AlertSeverity } from "./alerts.js";
+export { RelayAlertSink } from "./alerts.js";
 export type { Cidr, ClientId } from "./clientip.js";
 export { inCidr, parseCidr, parseIp, resolveClient, toClientId } from "./clientip.js";
 export type { Clock } from "./clock.js";

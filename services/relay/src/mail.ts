@@ -80,3 +80,20 @@ export const expiringMail = (to: string): Mail => ({
   subject: "A file you shared with Liro expires in 2 days",
   text: "A file you shared with Liro will expire in about 2 days. After that the link stops working.\n",
 });
+
+/** An alert for the operators (public facts only: the sender is a service of ours, not a user). */
+export const alertMail = (
+  to: string,
+  a: {
+    kind: string;
+    severity: string;
+    message: string;
+    roomId?: string;
+    seq?: number;
+    block?: number;
+  },
+): Mail => ({
+  to,
+  subject: `[Liro ${a.severity}] ${a.kind}`,
+  text: `${a.message}\n${a.roomId ? `\nRoom: ${a.roomId}` : ""}${a.block !== undefined ? `\nBlock: ${a.block}` : ""}${a.seq !== undefined ? `\nEvent number in the room: ${a.seq}` : ""}\n\nThis alert comes from a Liro service. It holds public chain data only.\n`,
+});
