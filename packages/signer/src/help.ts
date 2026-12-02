@@ -7,6 +7,16 @@ Commands that send a transaction are DRY-RUN BY DEFAULT: they sign offline, prin
 nothing. Add --broadcast to send it live. Unknown or misspelled flags are an error.
 
   init-persona <name>   generate a mnemonic into packages/signer/.env.<name> (mode 600), print addresses
+  keys <init|import-env|status|backup|allow-send> [--keystore <path>]
+                        the encrypted keystore (default ~/.config/liro/keystore.json, mode 600): the passphrase is typed
+                        at a terminal with echo off, never given on a command line.
+                        init [--allow-send <network>]  new identity: 24 recovery words shown ONCE (you type 3 back), a
+                          random seal key, an encrypted keystore. Then run keys backup: the words restore your identity,
+                          the backup file restores your access to documents sent to you.
+                        import-env <file>  one-time import of a persona env file (a legacy account); deletes nothing
+                        status                public facts only: address, key generations, networks it may send on
+                        backup <file>         a verified encrypted copy (mode 600, never over an existing file)
+                        allow-send <network>  let this keystore send live transactions on that network
   address               print the qor1 and 0x addresses
   status [--address <qor1>]   read-only: which keys are registered on chain (--address needs no mnemonic)
   register-pqc          step 1: register the ML-DSA-87 key (classical-signed, the account's first tx)
@@ -72,6 +82,7 @@ Network: every request times out after 15 s; idempotent reads are tried 3 times 
 /** Every command the CLI dispatches. A test checks each has a help block. */
 export const COMMANDS = [
   "init-persona",
+  "keys",
   "address",
   "status",
   "register-pqc",

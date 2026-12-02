@@ -15,8 +15,16 @@ const exampleVars = (): string[] =>
 
 const varsReadBySource = (): Set<string> => {
   const found = new Set<string>();
-  for (const f of readdirSync(SRC).filter((n) => n.endsWith(".ts"))) {
-    const text = readFileSync(`${SRC}${f}`, "utf8");
+  const walk = (dir: string): string[] =>
+    readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
+      e.isDirectory()
+        ? walk(`${dir}${e.name}/`)
+        : e.name.endsWith(".ts")
+          ? [`${dir}${e.name}`]
+          : [],
+    );
+  for (const f of walk(SRC)) {
+    const text = readFileSync(f, "utf8");
     for (const m of text.matchAll(/\benv\??\.([A-Z][A-Z0-9_]*)/g)) found.add(m[1] as string);
   }
   // variables the signer reads through the envelope's profile module
@@ -35,7 +43,7 @@ describe(".env.example matches what the CLI reads", () => {
     const listed = new Set(exampleVars());
     for (const v of varsReadBySource()) {
       if (v === "QORE_MNEMONIC") continue;
-      if (v === "XDG_CACHE_HOME") continue; // the standard cache-directory variable, not a Liro setting
+      if (v === "XDG_CACHE_HOME" || v === "XDG_CONFIG_HOME") continue; // standard directory variables, not Liro settings
       expect(listed.has(v), `${v} is read by the CLI but missing from .env.example`).toBe(true);
     }
   });

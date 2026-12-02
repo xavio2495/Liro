@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { FILE_LIMITS, LiroError, pinnedContractInfo, qorToEvmAddress } from "@liro/envelope";
 import type { RecipientCard } from "@qorechain/qoreseal";
@@ -17,6 +18,7 @@ import {
 import {
   assertSendAllowed,
   networkFromEnv,
+  profileOrRefuse,
   readMnemonic,
   readSigningMnemonic,
   SignerError,
@@ -44,6 +46,15 @@ import { parseFeeMode } from "./gas.js";
 import { helpRequest, USAGE } from "./help.js";
 import { safeFetch } from "./http.js";
 import { deriveIdentity } from "./keys.js";
+import {
+  type KeysIO,
+  keysAllowSend,
+  keysBackup,
+  keysImportEnv,
+  keysInit,
+  keysStatus,
+} from "./keys-cmd.js";
+import { ttyPassphrase } from "./keystore/sources.js";
 import { assertDianaEndpoints } from "./net.js";
 import { assertLivePersona, parseSend, registerLocalPersona } from "./personas.js";
 import { redact, safeJson } from "./redact.js";
@@ -203,6 +214,30 @@ export function takeNetworkFlag(argv: string[]): string[] {
   return [...argv.slice(0, at), ...argv.slice(at + 2)];
 }
 
+/** The real terminal for the keys commands: prompts and recovery words on stderr (stdout stays JSON), passphrase muted. */
+function realKeysIO(): KeysIO {
+  return {
+    passphrase: ttyPassphrase,
+    ask: (prompt) =>
+      new Promise((resolveLine, reject) => {
+        if (!process.stdin.isTTY) {
+          reject(new SignerError("NO_TTY", "the recovery-word check needs a terminal"));
+          return;
+        }
+        const rl = createInterface({
+          input: process.stdin,
+          output: process.stderr,
+          terminal: true,
+        });
+        rl.question(prompt, (line) => {
+          rl.close();
+          resolveLine(line);
+        });
+      }),
+    say: (text) => process.stderr.write(`${text}\n`),
+  };
+}
+
 async function main(argv: string[]) {
   // --help / -h anywhere prints help and nothing else: before any parsing, network or key derivation,
   // so `register-pqc --help --broadcast` can never send.
@@ -237,6 +272,59 @@ async function main(argv: string[]) {
       writeFileSync(file, `QORE_MNEMONIC="${mnemonic}"\n`, { mode: 0o600, flag: "wx" });
       json({ persona: name, envFile: file, address: id.address, evmAddress: id.evmAddress });
       return;
+    }
+    case "keys": {
+      const [sub, ...rest] = args;
+      const spec = (options: string[] = []) => ({
+        flags: [] as string[],
+        options: ["--keystore", ...options],
+      });
+      const io = realKeysIO();
+      const common = (p: Parsed) => ({
+        io,
+        ...(p.options.get("--keystore")
+          ? { path: resolve(p.options.get("--keystore") as string) }
+          : {}),
+      });
+      switch (sub) {
+        case "init": {
+          const p = parseArgs(rest, spec(["--allow-send"]));
+          const profile = profileOrRefuse();
+          const allow = p.options.get("--allow-send");
+          // a testnet keystore may send on its own network by default; a mainnet one never does unless asked
+          const sendNetworks = allow ? [allow] : profile.mainnet ? [] : [profile.id];
+          return json(await keysInit({ ...common(p), network: profile.id, sendNetworks }));
+        }
+        case "import-env": {
+          const p = parseArgs(rest, { ...spec(["--allow-send"]), positionals: 1 });
+          const profile = profileOrRefuse();
+          const allow = p.options.get("--allow-send");
+          const sendNetworks = allow ? [allow] : profile.mainnet ? [] : [profile.id];
+          return json(
+            await keysImportEnv({
+              ...common(p),
+              network: profile.id,
+              sendNetworks,
+              file: resolve(p.positionals[0] as string),
+            }),
+          );
+        }
+        case "status":
+          return json(await keysStatus(common(parseArgs(rest, spec()))));
+        case "backup": {
+          const p = parseArgs(rest, { ...spec(), positionals: 1 });
+          return json(await keysBackup({ ...common(p), out: resolve(p.positionals[0] as string) }));
+        }
+        case "allow-send": {
+          const p = parseArgs(rest, { ...spec(), positionals: 1 });
+          return json(await keysAllowSend({ ...common(p), network: p.positionals[0] as string }));
+        }
+        default:
+          throw new SignerError(
+            "INVALID_ARGUMENT",
+            "keys needs one of: init, import-env, status, backup, allow-send",
+          );
+      }
     }
     case "address": {
       parseArgs(args, { flags: [], options: [] });
