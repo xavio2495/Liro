@@ -2,6 +2,7 @@
 // with the typed pairing code, that it is the bridge the person is looking at; every later request carries a MAC that
 // covers its method, path, sequence number, body and origin, and every answer must carry a valid MAC of its own or the page
 // refuses it. There is no unauthenticated mode. Mirrors the signer's reference page client (src/bridge/page-client.ts).
+import { v2 } from '@liro/envelope';
 import { mlkemEncapsulate } from '@qorechain/qoreseal';
 import { b64u, equalCt, requestMac, responseMac, unb64u } from './crypto.ts';
 import {
@@ -116,6 +117,9 @@ export interface BridgeSession {
 
 const te = new TextEncoder();
 const td = new TextDecoder();
+/** An ordinary request is answered at once; one that waits for a person at the signer's terminal can take two minutes. */
+const SHORT_MS = 15_000;
+export const CONFIRM_MS = 130_000;
 
 export interface BridgeClientOptions {
 	/** `http://127.0.0.1:<port>`: the host must be exactly this. */
@@ -146,7 +150,8 @@ export class BridgeClient {
 		method: 'GET' | 'POST',
 		path: string,
 		body: Uint8Array,
-		extra: Record<string, string> = {}
+		extra: Record<string, string> = {},
+		timeoutMs = SHORT_MS
 	) {
 		let res: Response;
 		try {
@@ -161,9 +166,12 @@ export class BridgeClient {
 				cache: 'no-store',
 				credentials: 'omit',
 				referrerPolicy: 'no-referrer',
-				redirect: 'error'
+				redirect: 'error',
+				signal: AbortSignal.timeout(timeoutMs)
 			});
-		} catch {
+		} catch (e) {
+			if (e instanceof DOMException && (e.name === 'TimeoutError' || e.name === 'AbortError'))
+				throw new BridgeError('TIMEOUT', 'the signer did not answer in time', 0);
 			// a refused browser permission ("allow access to devices on your network") and a signer that is not running both
 			// arrive as a failed fetch, not a status
 			throw new BridgeError('UNREACHABLE', bridgeUnreachable, 0);
@@ -231,18 +239,41 @@ export class BridgeClient {
 		return this.info;
 	}
 
-	/** An authenticated request. The answer is returned only if it carries a valid MAC of this very request. */
-	async call<T = unknown>(path: string, payload: unknown = {}): Promise<T> {
+	private tail: Promise<unknown> = Promise.resolve();
+
+	/**
+	 * An authenticated request. The answer is returned only if it carries a valid MAC of this very request. Requests of a
+	 * session go out strictly one after another: the bridge refuses a sequence number that is not above the last it saw, so
+	 * the next number is taken only when the previous request has been answered.
+	 */
+	call<T = unknown>(
+		path: string,
+		payload: unknown = {},
+		o: { timeoutMs?: number } = {}
+	): Promise<T> {
+		const run = () => this.send<T>(path, payload, o.timeoutMs ?? SHORT_MS);
+		const p = this.tail.then(run, run);
+		this.tail = p.catch(() => undefined);
+		return p;
+	}
+
+	private async send<T>(path: string, payload: unknown, timeoutMs: number): Promise<T> {
 		const key = this.key;
 		if (!key) throw new BridgeError('NOT_PAIRED', 'pair with the bridge first', 0);
 		const body = te.encode(JSON.stringify(payload));
 		const seq = ++this.seq;
 		const mac = requestMac(key, { method: 'POST', path, seq, body, origin: this.o.origin });
-		const { res, bytes } = await this.raw('POST', path, body, {
-			'X-Liro-Session': this.sessionId,
-			'X-Liro-Seq': seq.toString(),
-			'X-Liro-Mac': b64u(mac)
-		});
+		const { res, bytes } = await this.raw(
+			'POST',
+			path,
+			body,
+			{
+				'X-Liro-Session': this.sessionId,
+				'X-Liro-Seq': seq.toString(),
+				'X-Liro-Mac': b64u(mac)
+			},
+			timeoutMs
+		);
 		const given = res.headers.get('x-liro-rmac');
 		let ok = false;
 		if (given) {
@@ -262,6 +293,110 @@ export class BridgeClient {
 				res.status
 			);
 		return j.result as T;
+	}
+
+	// ---- device cards (SPEC-BRIDGE §6.7): each waits for a yes at the signer's terminal ----------------------------------
+
+	/**
+	 * Asks the signer to certify a device. The card's sequence number is chosen by the signer. The page does not take the
+	 * returned card on trust: it must be a canonical card for this account, this device and these keys and capabilities, and
+	 * its hash must be the one reported. (The signature itself is checked against the account's registered key by whoever
+	 * relies on the card, as a verifier does.)
+	 */
+	async certifyDevice(
+		d: {
+			deviceId: Uint8Array;
+			sigAlg: 1 | 2;
+			mlsSigKey: Uint8Array;
+			receiptKey: Uint8Array;
+			manifestKey?: Uint8Array;
+			capabilities: Array<'chat' | 'receipts' | 'sign-manifest'>;
+			expiresAt?: bigint;
+			displayName?: string;
+		},
+		o: { onWaiting?: () => void } = {}
+	): Promise<{ card: Uint8Array; hash: string }> {
+		const caps = new Set(d.capabilities);
+		if (caps.has('sign-manifest') !== (d.manifestKey !== undefined))
+			throw new BridgeError(
+				'BAD_PARAMS',
+				'a device that signs documents has a manifest key, and no other does',
+				0
+			);
+		o.onWaiting?.();
+		const r = await this.call<{ card: string; hash: string }>(
+			'/v2/certify-device',
+			{
+				deviceId: b64u(d.deviceId),
+				sigAlg: d.sigAlg,
+				mlsSigKey: b64u(d.mlsSigKey),
+				receiptKey: b64u(d.receiptKey),
+				...(d.manifestKey ? { manifestKey: b64u(d.manifestKey) } : {}),
+				capabilities: d.capabilities,
+				...(d.expiresAt !== undefined ? { expiresAt: d.expiresAt.toString() } : {}),
+				...(d.displayName !== undefined ? { displayName: d.displayName } : {})
+			},
+			{ timeoutMs: CONFIRM_MS }
+		);
+		const bytes = unb64u(r.card);
+		let card: ReturnType<typeof v2.decodeDeviceCard>;
+		try {
+			card = v2.decodeDeviceCard(bytes);
+		} catch {
+			throw new NotYourBridge('the signer returned a card that is not a valid device card');
+		}
+		const want =
+			(caps.has('chat') ? v2.CAPS.chat : 0) |
+			(caps.has('receipts') ? v2.CAPS.receipts : 0) |
+			(caps.has('sign-manifest') ? v2.CAPS.signManifest : 0);
+		if (
+			card.account !== this.info?.address ||
+			!equalCt(card.deviceId, d.deviceId) ||
+			!equalCt(card.receiptKey, d.receiptKey) ||
+			!equalCt(card.mlsSigKey, d.mlsSigKey) ||
+			card.sigAlg !== d.sigAlg ||
+			card.caps !== want ||
+			(d.manifestKey ? !equalCt(card.manifestKey, d.manifestKey) : card.manifestKey.length !== 0) ||
+			v2.toHex(v2.deviceCardHash(bytes)) !== r.hash.toLowerCase()
+		)
+			throw new NotYourBridge('the signer returned a card that does not match what was asked');
+		return { card: bytes, hash: r.hash.toLowerCase() };
+	}
+
+	/** Asks the signer to sign the list of the account's current devices (at most 64 cards, one per device). */
+	async signDeviceList(
+		l: { seq: bigint; cards: Uint8Array[]; validForSeconds?: bigint },
+		o: { onWaiting?: () => void } = {}
+	): Promise<Uint8Array> {
+		o.onWaiting?.();
+		const r = await this.call<{ list: string }>(
+			'/v2/sign-device-list',
+			{
+				seq: l.seq.toString(),
+				cards: l.cards.map(b64u),
+				...(l.validForSeconds !== undefined
+					? { validForSeconds: l.validForSeconds.toString() }
+					: {})
+			},
+			{ timeoutMs: CONFIRM_MS }
+		);
+		const bytes = unb64u(r.list);
+		let list: ReturnType<typeof v2.decodeDeviceList>;
+		try {
+			list = v2.decodeDeviceList(bytes);
+		} catch {
+			throw new NotYourBridge('the signer returned a list that is not a valid device list');
+		}
+		const asked = l.cards.map((c) => v2.toHex(v2.deviceCardHash(c))).sort();
+		const got = list.cards.map(v2.toHex).sort();
+		if (
+			list.account !== this.info?.address ||
+			list.seq !== l.seq ||
+			asked.length !== got.length ||
+			asked.some((h, i) => h !== got[i])
+		)
+			throw new NotYourBridge('the signer returned a list that does not match what was asked');
+		return bytes;
 	}
 
 	/** Ends the session on the bridge (best effort) and wipes the key here. */
