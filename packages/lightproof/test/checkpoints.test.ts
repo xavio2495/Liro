@@ -38,8 +38,10 @@ describe.each(["diana", "vladi"] as const)("the pinned checkpoint of %s", (id) =
   const lc = profile.lightClient;
   const fx = fixtures[id];
 
-  it("is in the profile, for the chain the profile names", () => {
+  it("is in the profile, for the chain the profile names, with the endpoints to verify headers from", () => {
     expect(lc).not.toBeNull();
+    expect(profile.endpoints.rpc).toMatch(/^https:\/\//);
+    expect(profile.endpoints.evmRpc).toMatch(/^https:\/\//);
     expect(fx.chainId).toBe(profile.chainId);
     expect(fx.signedHeader.header.chain_id).toBe(profile.chainId);
   });

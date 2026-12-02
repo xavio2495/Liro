@@ -61,16 +61,27 @@ describe("networkFromEnv reads the profile (SIG-S-07)", () => {
     }
   });
 
-  it("mainnet with the opt-in still needs every endpoint from the environment: nothing is guessed", () => {
+  it("mainnet with the opt-in reads the documented public endpoints (to verify, never to send); the environment still overrides", () => {
     const base = { LIRO_NETWORK: "vladi", LIRO_I_UNDERSTAND_MAINNET: "1" };
-    expect(code(() => networkFromEnv(base))).toBe("NETWORK_REFUSED");
+    expect(networkFromEnv(base)).toMatchObject({
+      chainId: "qorechain-vladi",
+      evmChainId: 9801,
+      profile: "vladi",
+      rest: "https://api.qore.host",
+      rpc: "https://rpc.qore.host",
+      evmRpc: "https://evm.qore.host",
+    });
     const n = networkFromEnv({
       ...base,
       QORE_REST: "https://r.example",
       QORE_RPC: "https://p.example",
       QORE_EVM_RPC: "https://e.example",
     });
-    expect(n).toMatchObject({ chainId: "qorechain-vladi", evmChainId: 9801, profile: "vladi" });
+    expect(n).toMatchObject({
+      rest: "https://r.example",
+      rpc: "https://p.example",
+      evmRpc: "https://e.example",
+    });
   });
 });
 

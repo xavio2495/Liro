@@ -8,8 +8,9 @@ import { DEFAULT_DEPLOYMENT, LIRO, NETWORK_POLICY } from "./config.js";
  * Rules:
  *  - diana (testnet) is the default and the only network with a pinned deployment.
  *  - vladi (mainnet) is a profile so that code can name it, but it has NO deployment: every send is refused whatever
- *    the flags say, and selecting it needs an explicit opt-in. Its endpoints are not filled in: they must come from the
- *    environment (nothing here is guessed).
+ *    the flags say, and selecting it needs an explicit opt-in. Its public endpoints are the ones QoreChain's own
+ *    documentation lists, each checked read-only (the EVM one answers chain id 0x2649 = 9801): they are there so that
+ *    block headers and state can be VERIFIED (the light client), never to send anything.
  *  - Selecting an unknown network, or mainnet without the opt-in, fails closed with a ProfileError.
  */
 export type ProfileId = "diana" | "vladi";
@@ -189,7 +190,11 @@ export const PROFILES: Readonly<Record<ProfileId, NetworkProfile>> = deepFreeze(
     chainId: "qorechain-vladi",
     evmChainId: 9801,
     mainnet: true,
-    endpoints: {},
+    endpoints: {
+      rest: "https://api.qore.host",
+      rpc: "https://rpc.qore.host",
+      evmRpc: "https://evm.qore.host",
+    },
     deployments: { v1: null, v2: null },
     services: { maxRequestBytes: 120_000 },
     // pinned 2026-12-02. Read-only: mainnet has no deployment, so nothing here can be used to send anything.

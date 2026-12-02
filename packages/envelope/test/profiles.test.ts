@@ -39,11 +39,15 @@ describe("the diana profile is built from the existing pins, not retyped", () =>
 
 describe("the vladi (mainnet) profile is a name, not a target", () => {
   const v = PROFILES.vladi;
-  it("has its ids, no endpoints (nothing guessed) and no deployment", () => {
+  it("has its ids, the documented public endpoints (read-only use) and no deployment", () => {
     expect(v.chainId).toBe("qorechain-vladi");
     expect(v.evmChainId).toBe(9801);
     expect(v.mainnet).toBe(true);
-    expect(v.endpoints).toEqual({});
+    expect(v.endpoints).toEqual({
+      rest: "https://api.qore.host",
+      rpc: "https://rpc.qore.host",
+      evmRpc: "https://evm.qore.host",
+    });
     expect(v.deployments.v1).toBeNull();
     expect(v.facts.customPrecompiles).toBe(false);
   });
