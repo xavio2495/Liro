@@ -67,12 +67,13 @@ nothing. Add --broadcast to send it live. Unknown or misspelled flags are an err
                         step 1 of removing someone from a document (a dry run unless --broadcast): from the moment it is
                         recorded the leaf is refused for every version. Anything already downloaded stays readable to them.
                         Needs GRANTOR or GUARDIAN of the room, or its admin, and your window scoped to LiroRooms.
-  serve --origin <https origin> [--origin ...] [--port 41763] [--keystore <file>] [--idle-lock 15m] [--dev] [--pair-link]
+  serve --origin <https origin> [--origin ...] [--port 41763] [--keystore <file>] [--idle-lock 15m] [--dev] [--pair-link] [--vault-origin <https origin> ...]
                         run the localhost bridge in this terminal so a web page can ask this signer for signatures and
                         keys without ever holding them. Pairing, every confirmation and every key stay here; it locks
                         itself after the idle time and when you quit (q, or Ctrl-C). --dev allows http://localhost origins.
                         p (or --pair-link at start) prints a one-click pairing link for a configured origin: open it and
                         answer one prompt instead of typing eight words. It works once, for 2 minutes.
+                        --vault-origin lists the exact origins of passkey vaults this bridge may enrol (none by default).
   deploy --contract LiroRooms|LiroKeyStatus|LiroCouncil [--owners 0x..,0x.. --threshold k --delay seconds] [--broadcast] [--force]
                         deploy a V2 contract. A dry run by default. After a broadcast the code at the new address must equal
                         the build's runtime code and every read-back of its descriptor must agree, or the deploy is reported
