@@ -46,21 +46,28 @@ const profileWith = (codeHashes: string[]) => {
 		}
 	};
 };
-const clientWith = (code: string) =>
-	({ getChainId: async () => 9800, getCode: async () => code }) as never;
+const SETTINGS = { tokenAdmin: a(0x01), tokenDelay: 3600n, nativeQuantum: 1n };
+const clientWith = (code: string, settings: Record<string, unknown> = SETTINGS) =>
+	({
+		getChainId: async () => 9800,
+		getCode: async () => code,
+		readContract: async ({ functionName }: { functionName: string }) => settings[functionName]
+	}) as never;
 
 describe('the escrow identity check', () => {
 	it('accepts a real deployment (its immutables filled in) against the package pin', async () => {
 		const e = liveEscrow({
 			profile: profileWith([RUNTIME_CODE_HASHES.LiroEscrow]),
-			client: clientWith(deployedCode(0x11))
+			client: clientWith(deployedCode(0x11)),
+			expectImmutables: SETTINGS
 		});
 		await expect(e?.verifyIdentity()).resolves.toBeUndefined();
 	});
 	it('accepts a second deployment with other constructor arguments against the same pin', async () => {
 		const e = liveEscrow({
 			profile: profileWith([RUNTIME_CODE_HASHES.LiroEscrow]),
-			client: clientWith(deployedCode(0x7e))
+			client: clientWith(deployedCode(0x7e)),
+			expectImmutables: SETTINGS
 		});
 		await expect(e?.verifyIdentity()).resolves.toBeUndefined();
 	});
@@ -180,8 +187,36 @@ describe('what reading the events costs', () => {
 	});
 });
 
+describe('the deployment settings the code hash cannot cover (dev-2, with ESC-PAY-1)', () => {
+	const pin = [RUNTIME_CODE_HASHES.LiroEscrow];
+	it('the masked pin alone is not "the reviewed escrow": without the reviewed settings it fails closed', async () => {
+		const e = liveEscrow({ profile: profileWith(pin), client: clientWith(deployedCode(0x11)) });
+		await expect(e?.verifyIdentity()).rejects.toMatchObject({ code: 'NO_SETTINGS' });
+		const partial = liveEscrow({
+			profile: profileWith(pin),
+			client: clientWith(deployedCode(0x11)),
+			expectImmutables: { tokenAdmin: a(0x01) }
+		});
+		await expect(partial?.verifyIdentity()).rejects.toMatchObject({ code: 'NO_SETTINGS' });
+	});
+	it('a contract deployed with other settings than the reviewed ones is refused', async () => {
+		for (const other of [
+			{ ...SETTINGS, tokenAdmin: a(0x02) },
+			{ ...SETTINGS, tokenDelay: 1n },
+			{ ...SETTINGS, nativeQuantum: 7n }
+		]) {
+			const e = liveEscrow({
+				profile: profileWith(pin),
+				client: clientWith(deployedCode(0x11), other),
+				expectImmutables: SETTINGS
+			});
+			await expect(e?.verifyIdentity()).rejects.toMatchObject({ code: 'WRONG_CODE' });
+		}
+	});
+});
+
 describe('the page runs in a browser, where there is no Buffer', () => {
-	it.fails("masks and hashes the code without Node's Buffer", () => {
+	it("masks and hashes the code without Node's Buffer", () => {
 		// a browser has no Buffer; the page must not rely on one (the tests run in Node, where it always exists)
 		const code = deployedCode(0x11); // built with Node's Buffer, before it is taken away
 		vi.stubGlobal('Buffer', undefined);

@@ -3,7 +3,7 @@
 // believed only if the RPC reports the profile's chain and the code at its address hashes to a value the profile pins.
 import { IMMUTABLE_RANGES } from '@liro/abi';
 import { type NetworkProfile, profileFromEnv, viemHttpOptions } from '@liro/envelope';
-import { createPublicClient, http, keccak256, type PublicClient } from 'viem';
+import { createPublicClient, hexToBytes, http, keccak256, type PublicClient } from 'viem';
 import {
 	type EscrowLogs,
 	type EscrowViews,
@@ -14,7 +14,7 @@ import {
 
 export class EscrowChainError extends Error {
 	constructor(
-		readonly code: 'WRONG_CHAIN' | 'WRONG_CODE' | 'NO_PIN',
+		readonly code: 'WRONG_CHAIN' | 'WRONG_CODE' | 'NO_PIN' | 'NO_SETTINGS',
 		message: string
 	) {
 		super(message);
@@ -27,7 +27,8 @@ export class EscrowChainError extends Error {
  * immutables differ per deployment, so a hash of the raw code could never match a pin made before the contract was deployed.
  */
 export function maskedCodeHash(code: Hex): Hex {
-	const bytes = Uint8Array.from(Buffer.from(code.slice(2), 'hex'));
+	// viem's hexToBytes, not Node's Buffer: a browser has none
+	const bytes = hexToBytes(code);
 	for (const [start, length] of IMMUTABLE_RANGES.LiroEscrow) bytes.fill(0, start, start + length);
 	return keccak256(bytes);
 }
@@ -86,19 +87,28 @@ export function liveEscrow(o: LiveEscrowOptions = {}): LiveEscrow | null {
 				const code = await client.getCode({ address });
 				// the reviewed code with its three immutables masked out (their values are checked below), or exactly a
 				// per-deployment hash the profile pins
-				if (
-					!code ||
-					code === '0x' ||
-					!(
-						pinned.includes(maskedCodeHash(code).toLowerCase()) ||
-						pinned.includes(keccak256(code).toLowerCase())
-					)
-				)
+				const exact = !!code && code !== '0x' && pinned.includes(keccak256(code).toLowerCase());
+				const masked =
+					!!code && code !== '0x' && pinned.includes(maskedCodeHash(code).toLowerCase());
+				if (!exact && !masked)
 					throw new EscrowChainError(
 						'WRONG_CODE',
 						'the code at the escrow address is not the reviewed one'
 					);
 				const want = o.expectImmutables;
+				// an exact per-deployment hash already covers the three settings (they are part of the code); the masked pin does
+				// not, so without the reviewed settings to compare it is not "the reviewed escrow": it fails closed
+				if (
+					!exact &&
+					(!want ||
+						want.tokenAdmin === undefined ||
+						want.tokenDelay === undefined ||
+						want.nativeQuantum === undefined)
+				)
+					throw new EscrowChainError(
+						'NO_SETTINGS',
+						'the reviewed deployment settings are not known, so this contract cannot be called the reviewed escrow'
+					);
 				if (want) {
 					const got = await views.immutables();
 					if (
