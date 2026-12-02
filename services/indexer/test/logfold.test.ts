@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Hex } from "viem";
 import { describe, expect, it } from "vitest";
-import { LogFold, LogFoldError, TOPIC } from "../src/logfold.js";
+import { LogFold, LogFoldError, TOPIC, unsupportedDynamicEvents } from "../src/logfold.js";
 
 interface FixtureEvent {
   index: number;
@@ -117,5 +117,18 @@ describe("logHead recomputation against the contract's own events (dev-4's fixtu
       seq: 0,
       head: `0x${"0".repeat(64)}`,
     });
+  });
+});
+
+describe("the fold refuses what it does not understand", () => {
+  it("knows an encoding rule for every event with a dynamic field the contract declares (add one and this fails)", () => {
+    expect(unsupportedDynamicEvents()).toEqual([]);
+  });
+
+  it("refuses an event the ABI does not declare instead of folding it as static words", () => {
+    const f = new LogFold();
+    expect(() =>
+      f.add({ topics: [`0x${"ab".repeat(32)}`, `0x${"1".repeat(64)}`], data: "0x" }),
+    ).toThrow(/does not declare/);
   });
 });

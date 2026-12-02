@@ -26,6 +26,28 @@ const selector = (name: string): Hex => {
   return toEventSelector(item as never);
 };
 
+/**
+ * Every event the contract declares, by topic0, with whether its non-indexed data holds a dynamic type (bytes, string or
+ * an array). Static data folds as the raw words; a dynamic event needs its own encoding rule (today only LeavesRevoked
+ * has one), so any other dynamic event, and any event the ABI does not know, is refused instead of folded wrongly.
+ */
+const KNOWN = new Map<string, { name: string; dynamic: boolean }>();
+for (const item of liroRoomsAbi as readonly {
+  type: string;
+  name?: string;
+  inputs?: readonly { type: string; indexed?: boolean }[];
+}[]) {
+  if (item.type !== "event" || !item.name) continue;
+  const dynamic = (item.inputs ?? []).some(
+    (i) => !i.indexed && (i.type === "bytes" || i.type === "string" || i.type.endsWith("[]")),
+  );
+  KNOWN.set(selector(item.name).toLowerCase(), { name: item.name, dynamic });
+}
+/** Events with a dynamic field that this fold knows how to encode. */
+const SPECIAL_DYNAMIC = new Set(["LeavesRevoked"]);
+export const unsupportedDynamicEvents = (): string[] =>
+  [...KNOWN.values()].filter((e) => e.dynamic && !SPECIAL_DYNAMIC.has(e.name)).map((e) => e.name);
+
 /** topic0 of the four events whose folding is special, taken from the contract's own generated ABI. */
 export const TOPIC = {
   leavesRevoked: selector("LeavesRevoked"),
@@ -94,6 +116,14 @@ export class LogFold {
   add(log: RawLog): { roomId: Hex; seq: number; head: Hex } {
     const topic0 = log.topics[0];
     if (!topic0) throw new LogFoldError("a log without topics");
+    const known = KNOWN.get(topic0.toLowerCase());
+    if (!known)
+      throw new LogFoldError(`an event this contract ABI does not declare (topic ${topic0})`);
+    if (known.dynamic && !SPECIAL_DYNAMIC.has(known.name)) {
+      throw new LogFoldError(
+        `${known.name} has a dynamic field and no encoding rule: refusing to fold it as static words`,
+      );
+    }
     const roomId = this.roomOf(log);
     if (topic0.toLowerCase() === this.t.roleChangeProposed.toLowerCase() && log.topics[1]) {
       this.pending.set(log.topics[1].toLowerCase(), roomId);
