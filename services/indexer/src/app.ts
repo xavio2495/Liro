@@ -15,6 +15,7 @@ import {
 import type { Context } from "hono";
 import { Hono } from "hono";
 import type { IngestStatus } from "./ingest.js";
+import { listSnapshots, readSnapshotFile } from "./snapshots.js";
 import type { IndexerStore } from "./store.js";
 
 const ZERO = "0".repeat(64);
@@ -26,6 +27,8 @@ export interface IndexerAppDeps {
   maxLagBlocks: number;
   trustedCidrs: Cidr[];
   perClientPerMinute: number;
+  /** Where the snapshot files are; without it the snapshot routes answer an empty list and 404. */
+  snapshotDir?: string;
   clock?: Clock;
   metrics?: Metrics;
   peerAddress?: (c: Context) => string | undefined;
@@ -103,7 +106,7 @@ export function createIndexerApp(d: IndexerAppDeps): Hono {
     r.headers.set("x-liro-request-id", reqId);
     r.headers.set("x-content-type-options", "nosniff");
     r.headers.set("referrer-policy", "no-referrer");
-    r.headers.set("cache-control", "no-store");
+    if (!r.headers.has("cache-control")) r.headers.set("cache-control", "no-store");
     r.headers.set("access-control-allow-origin", "*");
   });
 
@@ -174,6 +177,22 @@ export function createIndexerApp(d: IndexerAppDeps): Hono {
       head: e.head,
     }));
     return c.json({ events, head: headOf(roomId) });
+  });
+
+  app.get("/v1/snapshots", (c) => c.json(d.snapshotDir ? listSnapshots(d.snapshotDir) : []));
+
+  app.get("/v1/snapshots/:roomId/:file", (c) => {
+    const f = d.snapshotDir
+      ? readSnapshotFile(d.snapshotDir, c.req.param("roomId"), c.req.param("file"))
+      : null;
+    if (!f) throw new ApiError("NOT_FOUND", "no such snapshot file");
+    return new Response(new Uint8Array(f.body), {
+      headers: {
+        "content-type": "application/json",
+        // a full chunk never changes again; the head and the last partial chunk do
+        "cache-control": f.immutable ? "public, max-age=31536000, immutable" : "no-store",
+      },
+    });
   });
 
   app.get("/v1/docs/:docId", (c) => {

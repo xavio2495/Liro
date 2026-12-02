@@ -6,6 +6,7 @@ import { createIndexerApp } from "./app.js";
 import { ViemLogSource } from "./chain-source.js";
 import { parseIndexerConfig } from "./config.js";
 import { Ingestor } from "./ingest.js";
+import { writeSnapshots } from "./snapshots.js";
 import { IndexerStore } from "./store.js";
 import { Watcher, WebhookSink } from "./watcher.js";
 
@@ -56,6 +57,7 @@ async function start(): Promise<void> {
     maxLagBlocks: config.maxLagBlocks,
     trustedCidrs: config.trustedCidrs,
     perClientPerMinute: config.perClientPerMinute,
+    snapshotDir: `${config.dataDir}/snapshots`,
     metrics,
     log,
   });
@@ -107,7 +109,17 @@ async function start(): Promise<void> {
       log("audit_error");
     }
   };
-  void pass();
+  // every 6 hours (and once at start) what was verified is written to plain files: the RPC forgets logs after ~39 days
+  const snapshot = (): void => {
+    try {
+      const r = writeSnapshots(store, `${config.dataDir}/snapshots`);
+      log("snapshots_written", { rooms: r.rooms, files: r.files });
+    } catch {
+      log("snapshot_error");
+    }
+  };
+  void pass().then(snapshot);
+  const snapshotTimer = setInterval(snapshot, 6 * 3600_000);
   const auditTimer = setInterval(() => void audit(), 10 * 60_000);
   const timer = setInterval(() => void pass(), config.pollSeconds * 1000);
 
@@ -129,6 +141,7 @@ async function start(): Promise<void> {
   const shutdown = (): void => {
     clearInterval(timer);
     clearInterval(auditTimer);
+    clearInterval(snapshotTimer);
     metricsServer.close();
     server.close(() => {
       store.close();
