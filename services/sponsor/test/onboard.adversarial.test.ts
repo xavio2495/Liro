@@ -82,7 +82,7 @@ describe("the address a stranger names", () => {
 
   // KNOWN GAP (reported to dev-3): the check is a character class and a length, not the bech32 checksum. A mistyped address
   // passes, costs two chain reads and a quota slot, and ends as "the chain cannot be read" (503), which tells the user nothing.
-  it.fails("an address with a broken checksum is a 400 before any chain read", async () => {
+  it("an address with a broken checksum is a 400 before any chain read", async () => {
     const { svc, chain, tx, client } = mk();
     const flipped = `${real.slice(0, -1)}${real.endsWith("q") ? "p" : "q"}`;
     expect(await code(svc.request(flipped, client, undefined))).toBe("BAD_REQUEST");

@@ -1,6 +1,7 @@
 // Fee-grant onboarding (SPEC-SERVICES §4): a new user with zero QOR registers both keys on a grant from the sponsor, then
 // the sponsor revokes what is left. The sponsor never sends QOR and never sees a key: it only grants a bounded, restricted,
 // short-lived allowance to an address the client names.
+import { fromBech32 } from "@cosmjs/encoding";
 import { ApiError, type ClientId, type Clock, Pow, requiredBits, Windows } from "@liro/service-kit";
 import type { SponsorConfig } from "./config.js";
 import { COST_PER_ONBOARDING_UQOR } from "./config.js";
@@ -10,6 +11,17 @@ import type { OnboardRow, OnboardState, SponsorStore } from "./store.js";
 const DAY = 86_400;
 /** qor1 + bech32 data characters (no 1, b, i, o), the usual 38 to 58 long. */
 export const ADDRESS_RE = /^qor1[02-9ac-hj-np-z]{38,58}$/;
+
+/** A qor1 address whose bech32 checksum is right and which holds a 20-byte account (a typo is refused before any chain read). */
+export function isQorAddress(address: string): boolean {
+  if (!ADDRESS_RE.test(address)) return false;
+  try {
+    const d = fromBech32(address, 90);
+    return d.prefix === "qor" && d.data.length === 20;
+  } catch {
+    return false;
+  }
+}
 
 export interface OnboardStatus {
   state: OnboardState | "none";
@@ -74,8 +86,8 @@ export class OnboardService {
   }
 
   private assertAddress(address: string): void {
-    if (!ADDRESS_RE.test(address))
-      throw new ApiError("BAD_REQUEST", "address must be a qor1… address");
+    if (!isQorAddress(address))
+      throw new ApiError("BAD_REQUEST", "address must be a valid qor1… address");
   }
 
   async request(

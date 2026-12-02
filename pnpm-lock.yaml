@@ -192,6 +192,9 @@ importers:
 
   services/sponsor:
     dependencies:
+      '@cosmjs/encoding':
+        specifier: 0.39.0
+        version: 0.39.0
       '@hono/node-server':
         specifier: 2.1.11
         version: 2.1.11(hono@4.13.23)

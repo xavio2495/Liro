@@ -1,3 +1,4 @@
+import { toBech32 } from "@cosmjs/encoding";
 import { ManualClock, solve } from "@liro/service-kit";
 import { afterEach, describe, expect, it } from "vitest";
 import { createSponsorApp } from "../src/app.js";
@@ -8,7 +9,7 @@ import { SponsorStore } from "../src/store.js";
 
 const T0 = 1_800_000_000;
 const DAY = 86_400;
-const addr = (n: number) => `qor1${"q".repeat(37)}${"qpzry9x8gf"[n % 10]}`;
+const addr = (n: number) => toBech32("qor", new Uint8Array(20).fill(n + 1));
 const A = addr(0);
 const live: (() => void)[] = [];
 afterEach(() => {
@@ -142,6 +143,9 @@ describe("fee-grant onboarding", () => {
       "cosmos1abc",
       "qor1",
       `qor1${"q".repeat(37)}b`,
+      `${A.slice(0, -1)}${A.endsWith("q") ? "p" : "q"}`, // right shape, wrong checksum
+      toBech32("cosmos", new Uint8Array(20)), // another prefix
+      toBech32("qor", new Uint8Array(32)), // not a 20-byte account
       `${A} `,
       "QOR1" + "q".repeat(38),
     ]) {
