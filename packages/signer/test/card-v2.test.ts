@@ -94,6 +94,27 @@ describe("issueCardV2", () => {
     expect(later).toMatchObject({ ok: false, unverifiable: true });
   });
 
+  it("never guesses the EVM chain id: a profile that does not name it gets no card", async () => {
+    const f = await fixture("noevm");
+    const { evmChainId: _drop, ...bare } = NET as unknown as Record<string, unknown>;
+    expect(
+      code(() =>
+        issueCardV2({
+          id: f.id,
+          net: bare as unknown as Network,
+          state: f.state(),
+          seq: 1n,
+          now: NOW,
+        }),
+      ),
+    ).toBe("INVALID_ARGUMENT");
+    // and the card carries the profile's own id
+    const card = v2.decodeCardV2(
+      issueCardV2({ id: f.id, net: NET, state: f.state(), seq: 1n, now: NOW }).bytes,
+    );
+    expect(card.evmChainId).toBe(9800);
+  });
+
   it("refuses keys the chain does not show, a missing registration height, and out-of-range choices", async () => {
     const f = await fixture("refuse");
     const args = { id: f.id, net: NET, seq: 1n, now: NOW };
@@ -156,6 +177,8 @@ describe("keys card", () => {
     const out = join(f.dir, "card.bin");
     const a = await keysCard({ io: io(), path: f.path, allowWeakKdf: true, net: NET, out, deps });
     expect(a.seq).toBe("1");
+    expect(a.watermarkChecked).toBe(false);
+    expect(a.notes.join(" ")).toMatch(/cardsNotBefore/);
     expect(f.read().counters.cardSeq).toBe(1);
     expect(v2.decodeCardV2(readFileSync(out)).seq).toBe(1n);
     const b = await keysCard({ io: io(), path: f.path, allowWeakKdf: true, net: NET, deps });

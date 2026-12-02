@@ -65,6 +65,14 @@ export function issueCardV2(a: IssueCardV2Args): IssuedCardV2 {
       "the chain did not report the height of the KEM registration: the card cannot be bound to it",
     );
   }
+  // never guess the EVM chain id: a card carrying the wrong one is refused by every reader, and a mix-up between
+  // networks (diana 9800, mainnet 9801) must fail here, not silently
+  if (net.evmChainId === undefined) {
+    throw new SignerError(
+      "INVALID_ARGUMENT",
+      `the ${net.profile ?? "selected"} network profile does not name its EVM chain id: no card is issued for a network that does not say which one it is`,
+    );
+  }
   const days = a.ttlDays ?? CARD_DEFAULT_DAYS;
   if (!Number.isInteger(days) || days < 1 || days > CARD_MAX_DAYS) {
     throw new SignerError(
@@ -91,7 +99,7 @@ export function issueCardV2(a: IssueCardV2Args): IssuedCardV2 {
   const card = v2.signCardV2(id.pqc.secretKey, {
     account: id.address,
     chainId: net.chainId,
-    evmChainId: net.evmChainId ?? 9800,
+    evmChainId: net.evmChainId,
     cardText,
     kemKeyId: sha3(id.seal.mlkemPublicKey),
     kemRegisteredHeight: state.kem.registeredHeight,
@@ -171,6 +179,12 @@ export async function keysCard(o: KeysCardOptions) {
       displayName: issued.card.displayName,
       hash: issued.hash,
       card: Buffer.from(issued.bytes).toString("base64"),
+      // readers void a card issued before the account's cardsNotBefore watermark; reading it needs the LiroKeyStatus
+      // contract, which is not wired in yet, so say so instead of implying the card is known to be current
+      watermarkChecked: false,
+      notes: [
+        "the cards watermark (cardsNotBefore) was NOT checked: if it was raised since this card was issued, readers will refuse the card until you issue a newer one",
+      ],
       ...(o.out ? { out: o.out } : {}),
     };
   } finally {
