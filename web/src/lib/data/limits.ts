@@ -1,4 +1,4 @@
-// What Liro does not do. Shown verbatim on the Limits page; the README lists the same ten items.
+// What Liro does not do. Shown verbatim on the Limits page; the README lists the same eleven items.
 export const LIMITS: ReadonlyArray<{ title: string; body: string }> = [
 	{
 		title: 'Someone who can read a document can leak it',
@@ -35,6 +35,10 @@ export const LIMITS: ReadonlyArray<{ title: string; body: string }> = [
 	{
 		title: "Previews are made from the sender's file, in the sender's browser",
 		body: "A preview is a small image of a picture or of a PDF's first page, sealed for the same people as the document, so anyone who may open the document sees it. A PDF is read by a bundled copy of Mozilla's pdf.js in a worker; the extra content policy that keeps that worker off the network is a header, which only a host that serves the site's header file applies. Encrypted PDFs and pages that use JPEG 2000 or JBIG2 images get no preview or a partial one."
+	},
+	{
+		title: 'A host can take a link down',
+		body: 'Whoever runs the storage can remove a link, and can be asked to by anyone who reports it. It cannot read what is in it, and it cannot remove the record of the document on QoreChain.'
 	},
 	{
 		title: 'Testnet only',

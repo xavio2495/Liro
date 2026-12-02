@@ -218,3 +218,26 @@ export const peopleCopy = {
 	waitingAnchor:
 		'Look at the signer’s terminal: it shows the room, the document and the fee. Confirm to record it on QoreChain.'
 } as const;
+
+/** The page a mail's "report this" link opens: four choices, no free text, no account. */
+export const abuseCopy = {
+	title: 'Report this link',
+	lede: 'You were sent a link and something is wrong with it. Tell the operator what kind of problem it is.',
+	noDoc: 'This report link does not name a document. Open it again from the mail you received.',
+	legend: 'What is wrong with it?',
+	options: {
+		illegal: 'It is something illegal',
+		spam: 'It is unwanted, like junk mail',
+		phishing: 'It is a scam, trying to trick me',
+		other: 'It is something else'
+	},
+	pick: 'Choose one',
+	send: 'Send the report',
+	sending: 'Sending…',
+	thanks: 'Thank you, the operator will look at it.',
+	failed: 'The report could not be sent just now. Please try again.',
+	cannot: 'The operator cannot read the file. It can only decide whether to take the link offline.',
+	honest:
+		'A host can take a link down. It cannot read what is in it, and it cannot remove the record of the document on QoreChain.',
+	unavailable: 'Reports cannot be sent from this page.'
+} as const;

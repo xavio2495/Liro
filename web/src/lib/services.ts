@@ -1,7 +1,7 @@
 // The services the Send and download screens talk to. While the real gateway, sealing engine and verifier are not
 // deployed, this is a set of in-memory test doubles, and the pages say so on screen (DemoBanner). Switching to the real
 // ones is this file only: `USING_MOCK` becomes false and the three factories below return the real implementations.
-import { policyFetch } from '@liro/envelope';
+import { policyFetch, profileFromEnv } from '@liro/envelope';
 import { type GatewayClient, httpGateway, mockGateway } from '@liro/gateway-client';
 import { mockDocSource } from './download/mockSource.ts';
 import type { DocSource } from './download/model.ts';
@@ -198,6 +198,15 @@ export function getDocSource(): DocSource {
 		}
 	};
 	return docSource;
+}
+
+/** The relay's address for this build (VITE_LIRO_RELAY, else the network profile's), or null when there is none. */
+export function relayBase(): string | null {
+	const profile = profileFromEnv({
+		LIRO_NETWORK: env.VITE_LIRO_NETWORK,
+		LIRO_I_UNDERSTAND_MAINNET: env.VITE_LIRO_I_UNDERSTAND_MAINNET
+	});
+	return env.VITE_LIRO_RELAY ?? profile.services.relay ?? null;
 }
 
 /** The email relay: the real one when a build names it (VITE_LIRO_RELAY), else an in-memory demo. */
