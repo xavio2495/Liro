@@ -2,7 +2,7 @@
 // (GatewayStore) and the same tests: only ids, sizes, expiry, counters and hashes of bearer tokens, never a token, key or
 // content. SQLite's single writer is replaced by a database-wide advisory lock taken by every read-modify-write
 // transaction (see Sql.tx), so counters and "limit reached" checks stay exact across instances.
-import { migrate, type Sql, type SqlRunner } from "@liro/service-kit";
+import { migrate, type Sql, type SqlRunner, STATE_MIGRATION } from "@liro/service-kit";
 import type { BlobClass } from "./storage/types.js";
 import {
   BLOB_COLS,
@@ -60,6 +60,8 @@ export const PG_MIGRATIONS: string[] = [
   CREATE TABLE voucher_issuers(
     issuer TEXT NOT NULL, day BIGINT NOT NULL, used_bytes BIGINT NOT NULL, PRIMARY KEY(issuer, day));
   `,
+  // counters and single-use marks shared by every instance (limits, spent proofs of work, used receipts)
+  STATE_MIGRATION,
 ];
 
 const DAY = 86_400;

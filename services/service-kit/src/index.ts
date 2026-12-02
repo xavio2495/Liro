@@ -25,3 +25,5 @@ export { Windows } from "./ratelimit.js";
 export { oneLine, safeMessage, scrubUrls } from "./scrub.js";
 export type { Sql, SqlDriver, SqlRow, SqlRunner } from "./sql.js";
 export { makeSql, migrate, numberPlaceholders } from "./sql.js";
+export type { Limiter, Once } from "./state.js";
+export { MemoryLimiter, MemoryOnce, PgLimiter, PgOnce, STATE_MIGRATION } from "./state.js";

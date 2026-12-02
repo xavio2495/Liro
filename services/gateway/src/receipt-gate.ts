@@ -13,7 +13,7 @@ import {
   periodsFor,
   type RotationTime,
 } from "@liro/receipt-check";
-import { ApiError, type Clock } from "@liro/service-kit";
+import { ApiError, type Clock, MemoryOnce, type Once, sha256Hex } from "@liro/service-kit";
 import type { ReceiptBundle } from "./api.js";
 
 const refused = (why: string) => new ApiError("FORBIDDEN", `the receipt was refused: ${why}`);
@@ -30,6 +30,8 @@ export interface ReceiptGateOptions {
    * gate takes a short window, unlike the sponsor (7 days: a device may hold a receipt offline). Default 300.
    */
   windowSeconds?: number;
+  /** Where used receipts are remembered: shared (Postgres) when more than one instance may run. Default: this process. */
+  once?: Once;
 }
 
 /** A receipt that passed, with the bytes the sponsor needs to batch it. */
@@ -43,8 +45,10 @@ export interface VerifiedReceipt {
 
 export class ReceiptGate {
   /** Receipt bodies already used for a download, until their window is over: one receipt buys one download. */
-  private readonly used = new Map<string, number>();
-  constructor(private readonly o: ReceiptGateOptions) {}
+  private readonly once: Once;
+  constructor(private readonly o: ReceiptGateOptions) {
+    this.once = o.once ?? new MemoryOnce();
+  }
 
   /** Throws ApiError (403 with the reason, or 503 when the chain cannot be asked); returns what passed. */
   async verify(
@@ -72,16 +76,14 @@ export class ReceiptGate {
       throw refused("too_old (check the device's clock)");
     if (receipt.ts > BigInt(now + window))
       throw refused("in_the_future (check the device's clock)");
-    for (const [k, until] of this.used) if (until <= now) this.used.delete(k);
-    const body = hex(v2.encodeReceiptBody(receipt));
-    if (this.used.has(body)) throw refused("already_used");
-    // Reserved NOW, before anything is awaited: requests that arrive together with the same receipt cannot all pass the look-up
-    // above. Released again if a later check refuses it, so a receipt refused for another reason can be fixed and sent again.
-    this.used.set(body, now + 2 * window + 1);
+    const key = `rcpt:${sha256Hex(hex(v2.encodeReceiptBody(receipt)))}`;
+    // Reserved NOW, before anything else is awaited: requests that arrive together with the same receipt cannot all pass.
+    // Released again if a later check refuses it, so a receipt refused for another reason can be fixed and sent again.
+    if (!(await this.once.claim(key, now + 2 * window + 1, now))) throw refused("already_used");
     try {
       return await this.check(b, receipt, bytes, cardBytes, card, list, certs, expect);
     } catch (e) {
-      this.used.delete(body);
+      await this.once.release(key);
       throw e;
     }
   }

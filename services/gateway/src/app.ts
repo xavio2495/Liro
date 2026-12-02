@@ -109,7 +109,7 @@ export function createApp(d: AppDeps): Hono {
   const clientOf = (c: Context): ClientId =>
     resolveClient(peerOf(c), c.req.header("x-forwarded-for"), config.trustedCidrs);
   /** Throttle for the cheap public endpoints. */
-  const throttle = (c: Context): void => guard.rate(clientOf(c));
+  const throttle = (c: Context): Promise<void> => guard.rate(clientOf(c));
   const origins = new Set(config.allowedOrigins);
   const metrics = d.metrics ?? nullMetrics;
   const log = d.log ?? (() => {});
@@ -182,12 +182,12 @@ export function createApp(d: AppDeps): Hono {
     }
   });
 
-  app.get("/v1/config", (c) => {
-    throttle(c);
+  app.get("/v1/config", async (c) => {
+    await throttle(c);
     return c.json(service.publicConfig(storageOrigins(config)));
   });
-  app.get("/v1/pow", (c) => {
-    throttle(c);
+  app.get("/v1/pow", async (c) => {
+    await throttle(c);
     const size = c.req.query("size");
     if (size !== undefined && !/^\d{1,15}$/.test(size))
       throw new ApiError("BAD_REQUEST", "bad size");
@@ -226,7 +226,7 @@ export function createApp(d: AppDeps): Hono {
 
   // ---- blobs ----
   app.post("/v1/blobs/:blobId/token", async (c) => {
-    throttle(c);
+    await throttle(c);
     return c.json(
       await service.mintToken(
         c.req.param("blobId"),
@@ -235,7 +235,7 @@ export function createApp(d: AppDeps): Hono {
     );
   });
   app.get("/v1/blobs/:blobId/meta", async (c) => {
-    throttle(c);
+    await throttle(c);
     return c.json(await service.meta(c.req.param("blobId")));
   });
   app.delete("/v1/blobs/:blobId", async (c) => {
@@ -249,11 +249,11 @@ export function createApp(d: AppDeps): Hono {
 
   // ---- documents by docId (SPEC-SERVICES §2.6) ----
   app.get("/v1/d/:docId", async (c) => {
-    throttle(c);
+    await throttle(c);
     return c.json(await docs.resolve(parseDocId(c.req.param("docId"))));
   });
   const publicBytes = (which: "envelope" | "roster") => async (c: Context) => {
-    throttle(c);
+    await throttle(c);
     const q = c.req.query("epoch");
     if (q !== undefined && !/^\d{1,7}$/.test(q)) throw new ApiError("BAD_REQUEST", "bad epoch");
     const r = await docs.blobOf(

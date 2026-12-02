@@ -77,6 +77,10 @@ export interface Config {
   dataDir: string;
   /** Postgres connection string (a secret): when set, the gateway keeps its metadata there instead of in a SQLite file. */
   databaseUrl: string | null;
+  /** Signs proof-of-work challenges and salts the client tags. Shared by every instance, so required with DATABASE_URL (a secret). */
+  abuseSecret: string | null;
+  /** `timers`: this process runs the sweeper, outbox and verifier itself. `tick`: an external scheduler calls the ops service instead (a host that scales to zero). */
+  background: "timers" | "tick";
   storage: StorageConfig;
   limits: {
     maxBlobBytes: number;
@@ -132,6 +136,19 @@ function databaseUrl(env: Env, profile: "dev" | "production"): string | null {
   if (profile === "production" && /sslmode=disable/.test(url) && !/[?&]host=\//.test(url))
     throw new ConfigError("DATABASE_URL must not turn TLS off (a unix socket host is fine)");
   return url;
+}
+
+function abuseSecret(env: Env, needed: boolean): string | null {
+  const v = read(env, "ABUSE_SECRET") ?? null;
+  if (v === null) {
+    if (needed)
+      throw new ConfigError(
+        "ABUSE_SECRET is required with DATABASE_URL (every instance must share it)",
+      );
+    return null;
+  }
+  if (v.length < 32) throw new ConfigError("ABUSE_SECRET must be at least 32 characters");
+  return v;
 }
 
 export function parseConfig(env: Env): Config {
@@ -386,6 +403,13 @@ export function parseConfig(env: Env): Config {
     chain,
     dataDir: read(env, "DATA_DIR") ?? "./data",
     databaseUrl: databaseUrl(env, profile),
+    abuseSecret: abuseSecret(env, databaseUrl(env, profile) !== null),
+    background: ((): "timers" | "tick" => {
+      const b = read(env, "BACKGROUND") ?? "timers";
+      if (b !== "timers" && b !== "tick")
+        throw new ConfigError('BACKGROUND must be "timers" or "tick"');
+      return b;
+    })(),
     storage,
     limits: {
       maxBlobBytes,

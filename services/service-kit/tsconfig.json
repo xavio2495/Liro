@@ -6,5 +6,5 @@
     "types": ["node"]
   },
   "include": ["src"],
-  "exclude": ["src/sql-postgres.ts", "src/sql-pglite.ts"]
+  "exclude": ["src/sql-pglite.ts"]
 }

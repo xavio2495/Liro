@@ -1,7 +1,14 @@
 // Wires config, store, storage, service and app. Used by main.ts and by tests.
 import { join } from "node:path";
 import { restAccountKey, restRotationTime } from "@liro/receipt-check";
-import { type Clock, Metrics, systemClock } from "@liro/service-kit";
+import {
+  type Clock,
+  type Limiter,
+  MemoryOnce,
+  Metrics,
+  type Once,
+  systemClock,
+} from "@liro/service-kit";
 import { AbuseGuard } from "./abuse.js";
 import { createApp } from "./app.js";
 import { type ChainReader, StubChainReader } from "./chain.js";
@@ -38,6 +45,9 @@ export interface GatewayOverrides {
   peerAddress?: (c: import("hono").Context) => string | undefined;
   /** The envelope hash function; `null` means none at all (registration is then off outside dev). */
   manifestHashOf?: ((envelope: Uint8Array) => string) | null;
+  /** Shared counters and single-use marks (Postgres) for a host that scales to zero or runs two copies. Default: this process. */
+  limiter?: Limiter;
+  once?: Once;
 }
 
 export function createGateway(config: Config, o: GatewayOverrides = {}) {
@@ -55,7 +65,15 @@ export function createGateway(config: Config, o: GatewayOverrides = {}) {
       : new S3Storage({ ...config.storage, clock, fetch: o.fetch }));
   const metrics = new Metrics();
   describeGatewayMetrics(metrics);
-  const guard = new AbuseGuard(config.abuse, store, clock, o.log);
+  const once = o.once ?? new MemoryOnce();
+  const guard = new AbuseGuard(
+    config.abuse,
+    store,
+    clock,
+    o.log,
+    config.abuseSecret ? Buffer.from(config.abuseSecret) : undefined,
+    { ...(o.limiter ? { limiter: o.limiter } : {}), once },
+  );
   const chain = o.chain ?? new StubChainReader();
   // receipts: checked here before a download is minted (needs the chain's REST API for account keys and rotations), then
   // passed on to the sponsor to be batched
@@ -64,6 +82,7 @@ export function createGateway(config: Config, o: GatewayOverrides = {}) {
         accountKey: restAccountKey(config.chainRest, o.fetch),
         rotationTime: restRotationTime(config.chainRest, o.fetch),
         clock,
+        once,
       })
     : undefined;
   const voucherGate = config.chainRest
@@ -139,7 +158,7 @@ export function createGateway(config: Config, o: GatewayOverrides = {}) {
     const started = Date.now();
     const blobs = await service.sweep();
     const documents = await docs.reconcile();
-    guard.gc();
+    await guard.gc();
     metrics.set("liro_gateway_sweep_seconds", (Date.now() - started) / 1000);
     metrics.set("liro_gateway_stored_bytes", await store.totalBytes("drop"), { class: "drop" });
     metrics.set("liro_gateway_stored_bytes", await store.totalBytes("room"), { class: "room" });
@@ -171,6 +190,7 @@ export function createGateway(config: Config, o: GatewayOverrides = {}) {
     storage,
     clock,
     chain,
+    once,
     sweepAll,
     deliver,
     metrics,
