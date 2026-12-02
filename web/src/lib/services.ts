@@ -38,6 +38,8 @@ export function getLiveChain(): LiveChain | null {
  * the real gateway with VITE_LIRO_GATEWAY=<url>, but the chain stays the in-memory model until the contract is deployed.
  */
 export const USING_MOCK = !env.VITE_LIRO_GATEWAY || !HAS_ROOMS_DEPLOYMENT;
+/** This build sends for real, so the demo is a path of its own, for a visitor with no signer. */
+export const CAN_TRY_DEMO = !USING_MOCK;
 
 let gateway: GatewayClient | undefined;
 const library = new MockLibrary();
@@ -71,10 +73,15 @@ export class LinkNeedsDropRoom extends Error {
 	}
 }
 
+let standIn: GatewayClient | undefined;
+/** The in-memory stand-in for the storage service, which the demo uses: nothing given to it leaves this tab. */
+export const getDemoGateway = (): GatewayClient =>
+	(standIn ??= mockGateway({ config: { partSize: 1024 * 1024 } }));
+
 export function getGateway(): GatewayClient {
 	if (!gateway) {
 		const base = USING_MOCK
-			? mockGateway({ config: { partSize: 1024 * 1024 } })
+			? getDemoGateway()
 			: httpGateway(env.VITE_LIRO_GATEWAY as string, policyFetch());
 		// one object for the whole page: each call goes to the real service only while a real people send is set up
 		gateway = new Proxy(base, {
@@ -130,6 +137,34 @@ function demoWorld() {
 let world: ReturnType<typeof demoWorld> | undefined;
 const demo = () => (world ??= demoWorld());
 
+/** Documents the demo path made in this tab: their pages read the demo's stand-ins, never the real service. */
+const demoDocs = new Set<string>();
+const isCanned = (docId: string) => docId.startsWith('demo-') || library.get(docId) !== undefined;
+/** Whether a document is a stand-in, so its pages say so. */
+export const isDemoDoc = (docId: string) => USING_MOCK || isCanned(docId) || demoDocs.has(docId);
+
+let demoEngine: SendEngine | undefined;
+/** The demo path's engine: the real sealing code over the stand-in service and room. It sends by link only. */
+export function getDemoEngine(): SendEngine {
+	if (demoEngine) return demoEngine;
+	const w = demo();
+	const link = realEngine({
+		chain: w.chain,
+		gateway: getDemoGateway(),
+		room: { ctx: w.ctx, relayer20: w.relayer20 }
+	});
+	demoEngine = {
+		needsRecord: true,
+		seal: link.seal,
+		record: async (sealed, signal, ctx) => {
+			const recorded = await link.record(sealed, signal, ctx);
+			demoDocs.add(sealed.docId);
+			return recorded;
+		}
+	};
+	return demoEngine;
+}
+
 export function getEngine(): SendEngine {
 	if (engine) return engine;
 	const mock = mockEngine({ recordDelayMs: 900, library });
@@ -158,6 +193,8 @@ export function getEngine(): SendEngine {
 	};
 	engine = {
 		needsRecord: true,
+		// a link send kept by a build that was all demo must not go on to the real service: it was promised not to be uploaded
+		...(USING_MOCK ? {} : { canResume: (sealed) => sealed.fragment === '' }),
 		seal: (req, signal, spool) => {
 			if (req.mode === 'link' && !USING_MOCK) throw new LinkNeedsDropRoom();
 			return req.mode === 'link'
@@ -177,49 +214,55 @@ export function getEngine(): SendEngine {
 
 export function getDocSource(): DocSource {
 	if (docSource) return docSource;
-	const mock = mockDocSource({ gateway: getGateway(), library });
+	const mock = mockDocSource({ gateway: getDemoGateway(), library });
 	const w = demo();
-	const real = realDocSource({
-		gateway: getGateway(),
-		reader: readerFromViews(w.chain, w.chain),
-		keys: { resolve: async () => null, account20: () => new Uint8Array(20) },
-		expected: {
-			chainId: w.ctx.chainId,
-			evmChainId: w.ctx.evmChainId,
-			appId: w.ctx.appId,
-			purpose: w.ctx.purpose
-		},
-		contract: { address: w.ctx.contract, codeHash: PIN, pinnedCodeHashes: [PIN] },
-		// the real chain, checked for its network and its contract each time, when the build has a real service and a deployment
-		...(USING_MOCK
-			? {}
-			: {
-					resolve: async () =>
-						await (liveChain() as NonNullable<ReturnType<typeof liveChain>>).verifyContext()
-				}),
-		// a document with no link opens through the person's own signer
-		member: { bridge: () => getPeopleSetup().session.bridge, vault: getVault },
-		// decrypted files are written to disk as they verify, so a very large download never sits in memory
-		outStore: () => (out ??= browserOutStore())
-	});
-	// the fixed demo ids and anything the mock engine "sent" stay on the mock; everything else is a real document
-	const isMock = (docId: string) => docId.startsWith('demo-') || library.get(docId) !== undefined;
+	// the real reading code, over the real service and chain, or over the demo's stand-ins
+	const reading = (gateway: GatewayClient, onChain: boolean) =>
+		realDocSource({
+			gateway,
+			reader: readerFromViews(w.chain, w.chain),
+			keys: { resolve: async () => null, account20: () => new Uint8Array(20) },
+			expected: {
+				chainId: w.ctx.chainId,
+				evmChainId: w.ctx.evmChainId,
+				appId: w.ctx.appId,
+				purpose: w.ctx.purpose
+			},
+			contract: { address: w.ctx.contract, codeHash: PIN, pinnedCodeHashes: [PIN] },
+			// the real chain, checked for its network and its contract each time
+			...(onChain
+				? {
+						resolve: async () =>
+							await (liveChain() as NonNullable<ReturnType<typeof liveChain>>).verifyContext()
+					}
+				: {}),
+			// a document with no link opens through the person's own signer
+			member: { bridge: () => getPeopleSetup().session.bridge, vault: getVault },
+			// decrypted files are written to disk as they verify, so a very large download never sits in memory
+			outStore: () => (out ??= browserOutStore())
+		});
+	const main = reading(getGateway(), !USING_MOCK);
+	// a document the demo path made is read where it was made (in an all-demo build that is the same place)
+	const demoRead = USING_MOCK ? main : reading(getDemoGateway(), false);
+	const real = (id: string) => (demoDocs.has(id) ? demoRead : main);
+	// the fixed demo ids and anything the mock engine "sent" stay on the mock; everything else goes through the real code
 	docSource = {
-		lookup: (id, f) => (isMock(id) ? mock.lookup(id, f) : real.lookup(id, f)),
-		unlock: (id, f, p) => (isMock(id) ? mock.unlock(id, f, p) : real.unlock(id, f, p)),
-		fetchFiles: (id, f, o) => (isMock(id) ? mock.fetchFiles(id, f, o) : real.fetchFiles(id, f, o)),
+		lookup: (id, f) => (isCanned(id) ? mock.lookup(id, f) : real(id).lookup(id, f)),
+		unlock: (id, f, p) => (isCanned(id) ? mock.unlock(id, f, p) : real(id).unlock(id, f, p)),
+		fetchFiles: (id, f, o) =>
+			isCanned(id) ? mock.fetchFiles(id, f, o) : real(id).fetchFiles(id, f, o),
 		// what only real documents can do (the demo's canned ones cannot): forwarded, never silently dropped
-		canFetchOne: (id) => !isMock(id),
+		canFetchOne: (id) => !isCanned(id),
 		fetchOne: (id, f, i, o) => {
-			if (isMock(id)) return Promise.reject(new Error('not available for a demo document'));
-			return (real.fetchOne as NonNullable<DocSource['fetchOne']>)(id, f, i, o);
+			if (isCanned(id)) return Promise.reject(new Error('not available for a demo document'));
+			return (real(id).fetchOne as NonNullable<DocSource['fetchOne']>)(id, f, i, o);
 		},
 		previews: (id, f) =>
-			isMock(id)
+			isCanned(id)
 				? Promise.resolve(new Map())
-				: (real.previews as NonNullable<DocSource['previews']>)(id, f),
+				: (real(id).previews as NonNullable<DocSource['previews']>)(id, f),
 		release: (id) => {
-			if (!isMock(id)) real.release?.(id);
+			if (!isCanned(id)) real(id).release?.(id);
 		}
 	};
 	return docSource;
@@ -233,6 +276,10 @@ export function relayBase(): string | null {
 	});
 	return env.VITE_LIRO_RELAY ?? profile.services.relay ?? null;
 }
+
+let demoRelay: RelayClient | undefined;
+/** The demo path's email service: a stand-in that sends nothing, whatever relay the build names. */
+export const getDemoRelay = (): RelayClient => (demoRelay ??= mockRelay());
 
 /** The email relay: the real one when a build names it (VITE_LIRO_RELAY), else an in-memory demo. */
 export function getRelay(): RelayClient {

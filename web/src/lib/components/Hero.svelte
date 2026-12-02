@@ -4,7 +4,9 @@
 -->
 <script lang="ts">
 	import CopyLine from '#lib/components/CopyLine.svelte';
+	import { sendCopy } from '#lib/copy/strings.ts';
 	import { nav } from '#lib/data/nav.ts';
+	import { CAN_TRY_DEMO } from '#lib/services.ts';
 
 	// the two hero buttons come from the nav data: moving `cta` to another entry changes the primary one
 	const primary = nav.find((l) => l.cta);
@@ -29,6 +31,9 @@
 			{/if}
 			{#if secondary}
 				<a class="cta ghost" href={secondary.href}>{secondary.heroLabel ?? secondary.label}</a>
+			{/if}
+			{#if CAN_TRY_DEMO}
+				<a class="try" href="/send/demo/">{sendCopy.tryDemo}</a>
 			{/if}
 		</div>
 
@@ -120,6 +125,19 @@
 	}
 	.cta.ghost:hover {
 		background: color-mix(in srgb, var(--surface-0) 75%, transparent);
+	}
+
+	/* a line of its own under the two buttons */
+	.try {
+		flex-basis: 100%;
+		display: inline-flex;
+		justify-content: center;
+		align-items: center;
+		min-height: 24px;
+		font: 600 0.8rem/1.4 var(--font-body);
+		color: var(--accent);
+		text-decoration: underline;
+		text-underline-offset: 3px;
 	}
 
 	.install {

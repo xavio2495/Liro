@@ -18,6 +18,7 @@ const SAMPLE: Record<string, unknown[]> = {
 	progress: [58],
 	timeLeft: [40],
 	recordedOn: ['3 Dec 2026, 14:02'],
+	recordedDemo: ['3 Dec 2026, 14:02'],
 	availableUntil: ['10 Dec 2026'],
 	tooLarge: ['50 GB'],
 	paused: [58],

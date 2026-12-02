@@ -10,9 +10,10 @@
 	import { DownloadFlow, verdictOf } from '#lib/download/model.ts';
 	import { fmtDate, fmtDateTime, fmtSize, shortAddress } from '#lib/format.ts';
 	import type { SignerSession, SignerState } from '#lib/send/signerSession.ts';
-	import { getDocSource, getPeopleSetup } from '#lib/services.ts';
+	import { getDocSource, getPeopleSetup, isDemoDoc } from '#lib/services.ts';
 
 	const docId = page.params.docId ?? '';
+	const standIn = isDemoDoc(docId);
 	// the secret in the link never leaves the browser: it is read here and not sent anywhere
 	const fragment = typeof location === 'undefined' ? '' : location.hash;
 	const flow = new DownloadFlow(getDocSource(), docId, fragment);
@@ -104,7 +105,7 @@
 	<meta name="referrer" content="no-referrer" />
 </svelte:head>
 
-<DemoBanner />
+<DemoBanner demo={standIn} reading />
 <h1 tabindex="-1" bind:this={heading} class:danger={s.phase === 'mismatch'}>{title}</h1>
 <div role="status" aria-live="polite" class="sr-only">
 	{#if s.phase === 'downloading'}{downloadCopy.downloading(
@@ -130,7 +131,9 @@
 				{downloadCopy.senderUnknown}
 			{/if}
 		</p>
-		<p>{downloadCopy.recordedOn(fmtDateTime(ok.recordedAt))}</p>
+		<p>
+			{(standIn ? downloadCopy.recordedDemo : downloadCopy.recordedOn)(fmtDateTime(ok.recordedAt))}
+		</p>
 		<p>{downloadCopy.notChanged}</p>
 		{#if ok.sharedWith !== null}<p>{downloadCopy.sharedWith(ok.sharedWith)}</p>{/if}
 		{#if ok.changedBy}<p>{downloadCopy.changedBy(ok.changedBy)}</p>{/if}

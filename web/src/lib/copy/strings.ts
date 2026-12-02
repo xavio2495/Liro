@@ -92,6 +92,13 @@ export const sendCopy = {
 	notifyWatching: 'We will tell you when someone opens it, and before it expires.',
 	notifyDemo: 'Demo: the code is 000000 and nothing is really sent.',
 	soleSender: 'Sender not identified',
+	tryDemo: 'Try it without a signer (demo, nothing is uploaded)',
+	sendForReal: 'Leave the demo and send for real',
+	demoLinkOnly:
+		'The demo sends by link. Sending to named people is a real send and needs your signer.',
+	recordedDemo: (date: string) => `Recorded by the demo’s stand-in, not on QoreChain · ${date}`,
+	openDemoLink: 'Open the demo link',
+	demoLinkNote: 'This link works only in this tab, until you reload.',
 	createId: 'Create your Liro ID',
 	createIdNote: 'Optional. It lets people see who sent this.'
 } as const;
@@ -125,6 +132,7 @@ export const downloadCopy = {
 	sentByAddress: (shortId: string) => `Sent by ${shortId}`,
 	senderUnknown: 'Sender not identified',
 	recordedOn: (date: string) => `Recorded on QoreChain on ${date}`,
+	recordedDemo: (date: string) => `Recorded by the demo’s stand-in, not on QoreChain, on ${date}`,
 	notChanged: 'Not changed since then',
 	previewNote: 'Small previews, made by the sender. They are not checked against the files.',
 	saveOne: 'Save',

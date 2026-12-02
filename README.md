@@ -143,7 +143,8 @@ Everything here uses our deployed contracts on the QoreChain diana testnet, so y
 pnpm install
 pnpm -r --workspace-concurrency=1 build      # once, a few minutes
 VITE_LIRO_GATEWAY=http://localhost:8787 pnpm --filter @liro/site build   # the web app, pointed at your local gateway
-                                             # (without the variable the page's send flow stays on the built-in demo)
+                                             # (without the variable the page's send flow stays on the built-in demo;
+                                             # with it, the demo stays reachable at /send/demo/)
                                              # a gateway that keeps files in a bucket needs the bucket's origin too, e.g.
                                              # VITE_LIRO_STORAGE=https://storage.googleapis.com
 pnpm liro:up                                 # gateway :8787, indexer :8790, web :4173 (if built)

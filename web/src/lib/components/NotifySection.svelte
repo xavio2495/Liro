@@ -4,7 +4,7 @@
 	import { USING_MOCK } from '#lib/services.ts';
 	import type { NotifyModel } from '#lib/share/notify.ts';
 
-	let { model }: { model: NotifyModel } = $props();
+	let { model, demo = USING_MOCK }: { model: NotifyModel; demo?: boolean } = $props();
 	// the parent makes a new model (and so a new section) for each finished send
 	// svelte-ignore state_referenced_locally
 	let s = $state(model.state);
@@ -39,7 +39,7 @@
 <details class="notify" bind:this={root}>
 	<summary>{sendCopy.notifyByEmail}</summary>
 	<p class="note">{sendCopy.notifyNote}</p>
-	{#if USING_MOCK}<p class="note">{sendCopy.notifyDemo}</p>{/if}
+	{#if demo}<p class="note">{sendCopy.notifyDemo}</p>{/if}
 
 	{#if s.step === 'email'}
 		<form

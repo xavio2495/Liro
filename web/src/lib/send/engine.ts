@@ -119,6 +119,8 @@ export interface RecordContext {
 export interface SendEngine {
 	/** True when a sealed send is useless without its `record` data (a saved send that lacks it can never be finished). */
 	readonly needsRecord?: boolean;
+	/** Whether this engine may finish a send the browser kept; absent means any. */
+	canResume?(sealed: SealedTransfer): boolean;
 	seal(req: SendRequest, signal?: AbortSignal, spool?: BlobSpool): Promise<SealedTransfer>;
 	/** Anchor the document on chain (through the sponsor) and wait until the page can read it back. */
 	record(sealed: SealedTransfer, signal?: AbortSignal, ctx?: RecordContext): Promise<Recorded>;
