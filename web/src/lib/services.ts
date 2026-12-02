@@ -9,6 +9,7 @@ import { FakeChain, FLAG } from './chain/fake.ts';
 import { readerFromViews } from './chain/views.ts';
 import { browserOutStore, type OutStore } from './download/outStore.ts';
 import { realDocSource } from './download/realSource.ts';
+import type { VerifyContextV2 } from './verify/v2page.ts';
 import { httpRelay, mockRelay, type RelayClient } from './relay/client.ts';
 import { MockLibrary } from './mock/library.ts';
 import { mockEngine, type SendEngine } from './send/engine.ts';
@@ -121,4 +122,20 @@ export function getDocSource(): DocSource {
 export function getRelay(): RelayClient {
 	relay ??= env.VITE_LIRO_RELAY ? httpRelay(env.VITE_LIRO_RELAY) : mockRelay();
 	return relay;
+}
+
+/** What the Verify page checks a version-2 file against: the demo world until the room contract is deployed. */
+export function getVerifyContext(): VerifyContextV2 {
+	const w = demo();
+	return {
+		reader: readerFromViews(w.chain, w.chain),
+		keys: { resolve: async () => null, account20: () => new Uint8Array(20) },
+		expected: {
+			chainId: w.ctx.chainId,
+			evmChainId: w.ctx.evmChainId,
+			appId: w.ctx.appId,
+			purpose: w.ctx.purpose
+		},
+		contract: { address: w.ctx.contract, codeHash: PIN, pinnedCodeHashes: [PIN] }
+	};
 }

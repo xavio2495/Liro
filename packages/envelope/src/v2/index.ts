@@ -131,6 +131,7 @@ export {
   decodePack,
   encodeHint,
   encodePack,
+  type ProfileHint,
   type Pack,
   type PackSource,
   readPackStreaming,

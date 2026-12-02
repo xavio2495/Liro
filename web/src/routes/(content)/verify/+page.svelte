@@ -1,7 +1,10 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import ScrollRegion from '#lib/components/ScrollRegion.svelte';
 	import { isDefaultContract, CONFIG } from '#lib/room/config.ts';
 	import { verifyInWorker } from '#lib/room/verify-client.ts';
+	import { getVerifyContext } from '#lib/services.ts';
+	import { plainVerdictV2, readV2Drop, runV2, sniff, type V2Result } from '#lib/verify/v2page.ts';
 	import {
 		type Dropped,
 		parseMaxAgeDays,
@@ -17,13 +20,38 @@
 	let error = $state<string | null>(null);
 	let maxAgeDays = $state('30');
 	let picker: HTMLInputElement | undefined = $state();
+	let v2res = $state<V2Result | null>(null);
+	let v2name = $state('');
 
 	const isDefault = isDefaultContract(CONFIG.contract);
 	const verdict = $derived(report ? plainVerdict(report) : null);
+	const verdict2 = $derived(v2res ? plainVerdictV2(v2res) : null);
 
 	async function run(files: FileList | File[]) {
 		error = null;
 		report = null;
+		v2res = null;
+		const list = Array.from(files);
+		// a .liro container or a version-2 envelope goes to the new checks; anything else is an older (version 1) file
+		const kinds = await Promise.all(list.map((f) => sniff(f)));
+		const first = kinds.findIndex((k) => k !== 'other');
+		if (first >= 0) {
+			busy = true;
+			try {
+				const file = list[first] as File;
+				v2name = file.name;
+				v2res = await runV2(
+					await readV2Drop(file, kinds[first] as 'pack' | 'envelope'),
+					getVerifyContext()
+				);
+				dropped = null;
+			} catch (e) {
+				error = e instanceof Error ? e.message : String(e);
+			} finally {
+				busy = false;
+			}
+			return;
+		}
 		const age = parseMaxAgeDays(maxAgeDays);
 		if (!age.ok) {
 			error = age.error;
@@ -49,6 +77,20 @@
 			busy = false;
 		}
 	}
+
+	// a .liro file opened from the desktop (the installed app's file handler) arrives through the launch queue
+	onMount(() => {
+		const q = (
+			window as unknown as {
+				launchQueue?: {
+					setConsumer(f: (p: { files: Array<{ getFile(): Promise<File> }> }) => void): void;
+				};
+			}
+		).launchQueue;
+		q?.setConsumer(async (p) => {
+			if (p.files.length > 0) void run(await Promise.all(p.files.map((h) => h.getFile())));
+		});
+	});
 
 	function onDrop(e: DragEvent) {
 		e.preventDefault();
@@ -78,22 +120,6 @@
 	</div>
 {/if}
 
-<div class="toolbar">
-	<label>
-		Card age limit (days, at most 365)
-		<input
-			type="text"
-			inputmode="decimal"
-			bind:value={maxAgeDays}
-			size="5"
-			aria-describedby="age-help"
-		/>
-	</label>
-</div>
-<p id="age-help" class="note">
-	Recipient cards carry only an issue date, so a maximum age is enforced; 30 days by default.
-</p>
-
 <div
 	class="drop"
 	class:over
@@ -106,7 +132,7 @@
 	ondragleave={() => (over = false)}
 	ondrop={onDrop}
 >
-	<p>Drop files here, or</p>
+	<p>Drop a <code>.liro</code> file (or an older <code>.envelope</code>) here, or</p>
 	<button type="button" class="btn primary" onclick={() => picker?.click()}>Choose files</button>
 	<input
 		bind:this={picker}
@@ -119,9 +145,36 @@
 	/>
 </div>
 
+<details class="legacy">
+	<summary>Older documents (version 1)</summary>
+	<p class="note">
+		Files from before version 2 (an <code>.envelope</code> with its optional <code>.body</code> and
+		card <code>.json</code> files) are checked the older way. Drop them above as usual; this only sets
+		how old a recipient card may be.
+	</p>
+	<div class="toolbar">
+		<label>
+			Card age limit (days, at most 365)
+			<input
+				type="text"
+				inputmode="decimal"
+				bind:value={maxAgeDays}
+				size="5"
+				aria-describedby="age-help"
+			/>
+		</label>
+	</div>
+	<p id="age-help" class="note">
+		Recipient cards carry only an issue date, so a maximum age is enforced; 30 days by default.
+	</p>
+</details>
+
 <div role="status" aria-live="polite">
 	{#if busy}
 		<p class="note">Verifying…</p>
+	{/if}
+	{#if v2name && v2res}
+		<p class="note">checked: {v2name}</p>
 	{/if}
 	{#if dropped}
 		<p class="note">
@@ -133,6 +186,49 @@
 </div>
 {#if error}
 	<div class="callout warn" role="alert"><p>{error}</p></div>
+{/if}
+
+{#if v2res && verdict2}
+	<section aria-labelledby="verdict2">
+		<h2 id="verdict2">
+			<span class="badge {verdict2.cls}">{verdict2.headline.toUpperCase()}</span>
+		</h2>
+		{#each verdict2.lines as line (line)}
+			<p>{line}</p>
+		{/each}
+		<details class="proof">
+			<summary>Show proof</summary>
+			<ScrollRegion label="The public checks">
+				<table>
+					<caption>The public checks, in order</caption>
+					<thead>
+						<tr>
+							<th scope="col">Result</th>
+							<th scope="col">Check</th>
+							<th scope="col">Detail</th>
+						</tr>
+					</thead>
+					<tbody>
+						{#each v2res.report.checks as c (c.id)}
+							<tr>
+								<td><span class="badge {c.status}">{c.status.toUpperCase()}</span></td>
+								<td>{c.title}</td>
+								<td class="mono">{c.detail}</td>
+							</tr>
+						{/each}
+					</tbody>
+				</table>
+			</ScrollRegion>
+			{#if v2res.report.notes.length > 0}
+				<ul class="note">
+					{#each v2res.report.notes as n (n)}<li>{n}</li>{/each}
+				</ul>
+			{/if}
+			<p class="note">
+				Not shown here, because it needs a key: that a copy unlocks and the document opens.
+			</p>
+		</details>
+	</section>
 {/if}
 
 {#if report && verdict}
@@ -183,6 +279,17 @@
 <style>
 	.proof {
 		margin-top: 14px;
+	}
+	.legacy {
+		margin: 0 0 16px;
+	}
+	.legacy summary {
+		cursor: pointer;
+		min-height: 44px;
+		display: flex;
+		align-items: center;
+		font-weight: 600;
+		color: var(--accent);
 	}
 	.proof summary {
 		cursor: pointer;
