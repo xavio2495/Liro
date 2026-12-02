@@ -1,5 +1,7 @@
 import { toBech32 } from "@cosmjs/encoding";
+import { v2 } from "@liro/envelope";
 import { ManualClock } from "@liro/service-kit";
+import { generatePqcKeypair } from "@qorechain/sdk";
 import { describe, expect, it } from "vitest";
 import { parseRelayConfig } from "../src/config.js";
 import { type AccountKeys, assertAddress } from "../src/directory.js";
@@ -84,5 +86,78 @@ describe("card directory", () => {
     }
     expect(asked).toBe(0);
     store.close();
+  });
+
+  // A real signed card: built by hand (the text format is the SDK's six canonical lines) and signed with a fresh ML-DSA key.
+  const T0 = 1_800_000_000n;
+  const hex = (b: number) => b.toString(16).padStart(2, "0").repeat(32);
+  function signedCard(
+    over: { seq?: bigint; issuedAt?: bigint; key?: { secretKey: Uint8Array } } = {},
+  ) {
+    const kp = generatePqcKeypair() as unknown as { publicKey: Uint8Array; secretKey: Uint8Array };
+    const text = [
+      "QoreSeal recipient card v1",
+      "Chain ID: qorechain-diana",
+      `Address: ${ADDR}`,
+      `ML-KEM-1024 key SHA3-256: ${hex(0x11)}`,
+      `X25519 key: ${hex(0x22)}`,
+      "Issued at: 2026-12-01T00:00:00Z",
+    ].join("\n");
+    const card = v2.signCardV2((over.key ?? kp).secretKey, {
+      account: ADDR,
+      chainId: "qorechain-diana",
+      evmChainId: 9800,
+      cardText: text,
+      kemKeyId: new Uint8Array(32).fill(0x11),
+      kemRegisteredHeight: 5n,
+      issuedAt: over.issuedAt ?? T0 - 100n,
+      expiresAt: T0 + 7n * 86_400n,
+      seq: over.seq ?? 1n,
+      displayName: "Alice",
+    });
+    return { kp, bytes: v2.encodeCardV2(card) };
+  }
+  const b64 = (b: Uint8Array) => Buffer.from(b).toString("base64url");
+
+  it("publishes a card the chain's key vouches for, serves it back, and refuses an older one", async () => {
+    const first = signedCard({ seq: 2n });
+    const { call, store } = mk({ accountKey: async () => first.kp.publicKey });
+    const put = await call("PUT", `/v1/directory/${ADDR}`, { cardV2: b64(first.bytes) });
+    expect(put.status).toBe(200);
+    const got = await call("GET", `/v1/directory/${ADDR}`);
+    expect(got.status).toBe(200);
+    expect(await got.json()).toMatchObject({ cardV2: b64(first.bytes), updatedAt: 1_800_000_000 });
+    // an older card (lower seq) cannot roll the newer one back, even when it is validly signed by the same key
+    const older = v2.signCardV2(first.kp.secretKey, { ...v2.decodeCardV2(first.bytes), seq: 1n });
+    const res = await call("PUT", `/v1/directory/${ADDR}`, { cardV2: b64(v2.encodeCardV2(older)) });
+    expect(res.status).toBe(409);
+    store.close();
+  });
+
+  it("refuses a card signed by a key other than the one registered, an account with no key, and a card for another address", async () => {
+    const card = signedCard();
+    const other = signedCard();
+    const a = mk({ accountKey: async () => other.kp.publicKey });
+    expect((await a.call("PUT", `/v1/directory/${ADDR}`, { cardV2: b64(card.bytes) })).status).toBe(
+      403,
+    );
+    const b = mk({ accountKey: async () => null });
+    expect((await b.call("PUT", `/v1/directory/${ADDR}`, { cardV2: b64(card.bytes) })).status).toBe(
+      403,
+    );
+    const c = mk({ accountKey: async () => card.kp.publicKey });
+    const elsewhere = toBech32("qor", new Uint8Array(20).fill(9));
+    expect(
+      (await c.call("PUT", `/v1/directory/${elsewhere}`, { cardV2: b64(card.bytes) })).status,
+    ).toBe(400);
+    const d = mk({
+      accountKey: async () => {
+        throw new Error("rpc down");
+      },
+    });
+    expect((await d.call("PUT", `/v1/directory/${ADDR}`, { cardV2: b64(card.bytes) })).status).toBe(
+      503,
+    );
+    for (const x of [a, b, c, d]) x.store.close();
   });
 });
