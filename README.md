@@ -83,7 +83,7 @@ node packages/signer/dist/cli.js keys backup my-backup.json    # a verified encr
 node packages/signer/dist/cli.js serve --origin http://localhost:4173 --dev   # the local bridge the page pairs with
 ```
 
-**Connecting the page.** The signer keeps your keys and asks you to confirm every action in its own terminal. To connect the page you can read the 8-word code the signer shows when the page asks to pair, and type it into the page. Or type `p` in the signer's terminal: it prints a one-click link for the page. Open it, answer the one prompt in the terminal, and type the four digits the terminal shows into the page; the digits prove the link came from your own terminal. The link carries a one-time secret, works once, and lasts two minutes. (The signer side is built and tested; the web app's support for opening such a link is still being added, so use the 8-word code until it lands.)
+**Connecting the page.** The signer keeps your keys and asks you to confirm every action in its own terminal. To connect the page you can read the 8-word code the signer shows when the page asks to pair, and type it into the page. Or type `p` in the signer's terminal: it prints a one-click link for the page. Open it, answer the one prompt in the terminal, and type the four digits the terminal shows into the page; the digits prove the link came from your own terminal. The link carries a one-time secret, works once, and lasts two minutes.
 
 `init` writes only the encrypted keystore (default `~/.config/liro/keystore.json`). The recovery words and any generated passphrase are shown once on the screen and never saved to a file. No `.env` editing is needed.
 
