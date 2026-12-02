@@ -226,3 +226,55 @@ describe("key-status ingestor: recovery after a node lied", () => {
     expect(["stored", "refused"]).toContain(out);
   });
 });
+
+describe("key-status ingestor: second views and idle polls", () => {
+  // KS-5: the witness's endpoint is read BEFORE it answers. A witness whose preferred node is down moves to another one
+  // while it fetches, and that may be the very node the first answer came from: compared as if independent.
+  it.fails("a witness that fails over onto the primary's node while fetching does not count as a second view", async () => {
+    const logs = [raised(A, 100n, 51)];
+    const store = new IndexerStore(":memory:");
+    const src = source(logs, 60);
+    src.endpointId = () => "node-1";
+    const witness = source(logs, 60);
+    let id = "node-2";
+    witness.endpointId = () => id;
+    const inner = witness.getLogs;
+    witness.getLogs = async (from, to) => {
+      id = "node-1"; // node-2 did not answer: the source moved on to node-1
+      return inner(from, to);
+    };
+    const ing = new KeyStatusIngestor({
+      store,
+      source: src,
+      state: stateOf(logs),
+      witnesses: [witness],
+      startBlock: START,
+    });
+    await ing.step();
+    expect(ing.status().unwitnessedRanges).toBe(1);
+  });
+
+  // KS-4: every poll re-reads the last 12 blocks and, since f1204b7, asks the contract for EVERY stored account again,
+  // even when nothing is new: one call per 256 accounts per poll, for ever.
+  it.fails("a poll that finds nothing new does not ask the contract about every account again", async () => {
+    const logs = [raised(A, 100n, 51), raised(B, 90n, 52)];
+    const store = new IndexerStore(":memory:");
+    let asks = 0;
+    const real = stateOf(logs);
+    const ing = new KeyStatusIngestor({
+      store,
+      source: source(logs, 60),
+      state: {
+        cardsNotBefore: async (a, b) => {
+          asks++;
+          return real.cardsNotBefore(a, b);
+        },
+      },
+      startBlock: START,
+    });
+    await ing.step();
+    asks = 0;
+    await ing.step(); // the same chain, nothing new
+    expect(asks).toBe(0);
+  });
+});
