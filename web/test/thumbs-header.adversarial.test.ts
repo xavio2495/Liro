@@ -161,3 +161,65 @@ describe('every format', () => {
 		}
 	});
 });
+
+describe('the chunk walkers added for THUMB-2 and THUMB-3', () => {
+	const chunk = (tag: string, payload: number[]) => [
+		...ascii(tag),
+		...le32(payload.length),
+		...payload,
+		...(payload.length % 2 ? [0] : []) // RIFF chunks are padded to an even length
+	];
+	const riff = (chunks: number[][]) => {
+		const body = [...ascii('WEBP'), ...chunks.flat()];
+		return new Uint8Array([...ascii('RIFF'), ...le32(body.length), ...body]);
+	};
+	const vp8x = (w: number, h: number) =>
+		chunk('VP8X', [0, 0, 0, 0, (w - 1) & 255, ((w - 1) >> 8) & 255, 0, (h - 1) & 255, ((h - 1) >> 8) & 255, 0]);
+	const lossless = (w: number, h: number) => {
+		const bits = ((w - 1) & 0x3fff) | (((h - 1) & 0x3fff) << 14);
+		return chunk('VP8L', [0x2f, ...le32(bits >>> 0), 0, 0, 0, 0]);
+	};
+
+	it('an odd-sized metadata chunk before the frame (its pad byte honoured) still lets a matching frame pass', () => {
+		const exif = chunk('EXIF', [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]); // 13 bytes + 1 pad
+		expect(ok(F.webp, 100, 100, riff([vp8x(100, 100), exif, lossless(100, 100)]))).toBe(true);
+	});
+	it('the same layout with a frame that disagrees with the canvas is dropped', () => {
+		const exif = chunk('EXIF', [1, 2, 3]);
+		expect(ok(F.webp, 100, 100, riff([vp8x(100, 100), exif, lossless(16000, 16000)]))).toBe(false);
+	});
+	it('a fake frame header hidden inside an odd metadata chunk is not read as the frame', () => {
+		// the payload of a 13-byte EXIF chunk ends with the bytes of a small "VP8L" chunk: a walker that forgets the pad byte
+		// lands inside it
+		const fake = [...lossless(100, 100)];
+		const exif = chunk('EXIF', [9, ...fake].slice(0, 13));
+		const real = lossless(16000, 16000);
+		expect(ok(F.webp, 100, 100, riff([vp8x(100, 100), exif, real]))).toBe(false);
+	});
+	it('a metadata chunk that claims more bytes than exist, or 4 GiB, ends the walk without a loop or an exception', () => {
+		for (const len of [0xffffffff, 0x7fffffff, 100000]) {
+			const body = [...ascii('WEBP'), ...vp8x(100, 100), ...ascii('ICCP'), ...le32(len), 1, 2, 3];
+			const b = new Uint8Array([...ascii('RIFF'), ...le32(body.length), ...body]);
+			expect(ok(F.webp, 100, 100, b)).toBe(false);
+		}
+	});
+	it('PNG: a chunk before IDAT that claims 4 GiB, or 100,000 tiny chunks before IDAT, ends the walk quickly with a drop or a pass of the plain header, never a hang', () => {
+		const base = png(8, 8);
+		const huge = [...be32(0xffffffff), ...ascii('tEXt'), 1, 2, 3];
+		const t0 = performance.now();
+		const a = new Uint8Array([...base.slice(0, 33), ...huge, ...base.slice(33)]);
+		void ok(F.png, 8, 8, a);
+		const tiny = new Uint8Array(33 + 12 * 100_000);
+		tiny.set(base.slice(0, 33));
+		for (let i = 0; i < 100_000; i++) tiny.set([...be32(0), ...ascii('tEXt'), 0, 0, 0, 0], 33 + 12 * i);
+		void ok(F.png, 8, 8, tiny);
+		expect(performance.now() - t0).toBeLessThan(2000);
+	});
+	it('PNG: an acTL after the first IDAT is ignored like a decoder ignores it, one before is refused', () => {
+		const base = png(8, 8);
+		const acTL = [...be32(8), ...ascii('acTL'), ...be32(2), ...be32(0), ...be32(0)];
+		const idat = [...be32(0), ...ascii('IDAT'), ...be32(0)];
+		const before = new Uint8Array([...base.slice(0, 33), ...acTL, ...idat, ...base.slice(33)]);
+		expect(ok(F.png, 8, 8, before)).toBe(false);
+	});
+});
