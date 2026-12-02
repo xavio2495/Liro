@@ -1,0 +1,117 @@
+import {
+  type Cidr,
+  ConfigError,
+  type Env,
+  int,
+  list,
+  origin,
+  parseCidr,
+  read,
+} from "@liro/service-kit";
+
+export const MSG_OPEN_EVM_WINDOW = "/qorechain.pqc.v1.MsgOpenEVMWindow";
+/** The defaults product-head and dev-1 fixed: both registrations, the V1 URL as a hedge. */
+export const DEFAULT_ALLOWED_MSGS = [
+  "/qorechain.pqc.v1.MsgRegisterPQCKeyV2",
+  "/qorechain.pqc.v1.MsgRegisterPQCKey",
+  "/qorechain.pqc.v1.MsgRegisterKEMKey",
+];
+/** Measured fees at 0.11 uqor/gas: grant 22k + two registrations 67k + revoke 19k. */
+export const COST_PER_ONBOARDING_UQOR = 108_000;
+
+export interface SponsorConfig {
+  profile: "dev" | "production";
+  host: string;
+  port: number;
+  metricsAddr: string;
+  allowedOrigins: string[];
+  trustedCidrs: Cidr[];
+  dataDir: string;
+  onboard: {
+    /** restricted: an AllowedMsgAllowance limited to `allowedMsgs`; basic: a plain allowance with the same limit. */
+    allowance: "restricted" | "basic";
+    allowedMsgs: string[];
+    spendLimitUqor: number;
+    /** Seconds the grant lives. */
+    ttl: number;
+    powBits: number;
+    perClientPerDay: number;
+    aggregateMultiplier: number;
+    perAddressPerDay: number;
+    maxPerDay: number;
+    /** Hard stop on what onboarding may cost in a day (grant + registrations + revoke, estimated per user). */
+    maxSpendPerDayUqor: number;
+  };
+}
+
+export function parseSponsorConfig(env: Env): SponsorConfig {
+  const profileRaw = read(env, "LIRO_PROFILE") ?? "production";
+  if (profileRaw !== "dev" && profileRaw !== "production") {
+    throw new ConfigError('LIRO_PROFILE must be "dev" or "production"');
+  }
+  const prod = profileRaw === "production";
+  const allowedOrigins = list(env, "ALLOWED_ORIGINS").map((o) => origin(o, "ALLOWED_ORIGINS"));
+  if (allowedOrigins.length === 0) throw new ConfigError("ALLOWED_ORIGINS is required");
+  if (prod && allowedOrigins.some((o) => !o.startsWith("https://"))) {
+    throw new ConfigError("ALLOWED_ORIGINS must be https in production");
+  }
+  const trustedCidrs = list(env, "TRUSTED_PROXIES").map((p) => {
+    const c = parseCidr(p);
+    if (!c) throw new ConfigError(`TRUSTED_PROXIES has an invalid entry: ${p}`);
+    return c;
+  });
+
+  const allowance = read(env, "ONBOARD_ALLOWANCE") ?? "restricted";
+  if (allowance !== "restricted" && allowance !== "basic") {
+    throw new ConfigError('ONBOARD_ALLOWANCE must be "restricted" or "basic"');
+  }
+  const allowedMsgs = read(env, "ONBOARD_ALLOWED_MSGS")
+    ? list(env, "ONBOARD_ALLOWED_MSGS")
+    : DEFAULT_ALLOWED_MSGS;
+  for (const m of allowedMsgs) {
+    if (!/^\/[A-Za-z0-9_.]+$/.test(m))
+      throw new ConfigError(`ONBOARD_ALLOWED_MSGS has an invalid type URL: ${m}`);
+  }
+  // A grant that also pays for a window needs room for it (a window open is about 21k uqor).
+  const minLimit = allowedMsgs.includes(MSG_OPEN_EVM_WINDOW) ? 110_000 : 100_000;
+  const spendLimitUqor = int(env, "ONBOARD_SPEND_LIMIT_UQOR", minLimit, 1, 10_000_000);
+  if (allowedMsgs.includes(MSG_OPEN_EVM_WINDOW) && spendLimitUqor < 110_000) {
+    throw new ConfigError(
+      "ONBOARD_SPEND_LIMIT_UQOR must be at least 110,000 when MsgOpenEVMWindow is allowed",
+    );
+  }
+  if (spendLimitUqor < 100_000) {
+    throw new ConfigError(
+      "ONBOARD_SPEND_LIMIT_UQOR must be at least 100,000: two registrations cost about 67,000 uqor plus margin",
+    );
+  }
+  const maxPerDay = int(env, "ONBOARD_MAX_PER_DAY", 200, 1, 100_000);
+  const maxSpend = int(env, "MAX_SPEND_PER_DAY_UQOR", 0, 0, Number.MAX_SAFE_INTEGER);
+  if (prod && maxSpend === 0 && read(env, "ALLOW_UNLIMITED_SPEND") !== "true") {
+    throw new ConfigError(
+      "MAX_SPEND_PER_DAY_UQOR must be set in production (the hard stop on what the sponsor may spend in a day)",
+    );
+  }
+
+  return {
+    profile: profileRaw,
+    host: read(env, "HOST") ?? "127.0.0.1",
+    port: int(env, "PORT", 8789, 1, 65535),
+    metricsAddr: read(env, "METRICS_ADDR") ?? "127.0.0.1:9466",
+    allowedOrigins,
+    trustedCidrs,
+    dataDir: read(env, "DATA_DIR") ?? "./sponsor-data",
+    onboard: {
+      allowance,
+      allowedMsgs,
+      spendLimitUqor,
+      ttl: int(env, "ONBOARD_TTL", 86_400, 60, 7 * 86_400),
+      powBits: int(env, "POW_BITS", prod ? 16 : 0, 0, 28),
+      perClientPerDay: int(env, "ONBOARD_PER_CLIENT_PER_DAY", 5, 1, 1000),
+      aggregateMultiplier: int(env, "AGGREGATE_MULTIPLIER", 8, 1, 1000),
+      perAddressPerDay: int(env, "ONBOARD_PER_ADDRESS_PER_DAY", 3, 1, 100),
+      maxPerDay,
+      maxSpendPerDayUqor: maxSpend || maxPerDay * COST_PER_ONBOARDING_UQOR,
+    },
+  };
+}
