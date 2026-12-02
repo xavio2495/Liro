@@ -7,12 +7,18 @@ export const COPY = {
 		'The arbiter can read for free. They have also bought this offer, so if they open a dispute on their own order they can resolve it fully back to themselves. Name a different arbiter.',
 	noIndependentArbiter:
 		'There is no independent arbiter. The arbiter of this offer is the seller, so a dispute is decided by the person who was paid.',
-	halfPrice: 'A dispute returns half the price.',
-	arbiterDecides: (who: string, days: string) =>
-		`${who} decides a dispute. If they do not decide within ${days}, the price is split in half.`,
+	halfPrice: (waiting: string | null) =>
+		waiting
+			? `A dispute returns half the price, but only after ${waiting}: then anyone can settle it and you withdraw your half.`
+			: 'A dispute returns half the price, but only after a waiting period: then anyone can settle it and you withdraw your half.',
+	arbiterDecides: (who: string, waiting: string | null) =>
+		waiting
+			? `${who} decides a dispute. If they do not decide within ${waiting}, the price is split in half and you withdraw your half.`
+			: `${who} decides a dispute. If they do not decide in time, the price is split in half and you withdraw your half.`,
 	confirmWindow: (window: string) =>
 		`You have ${window} after delivery to dispute. After that the seller can take the payment.`,
-	notDelivered: 'If the seller does not deliver in time, you are refunded automatically.'
+	notDelivered:
+		"If the seller does not deliver in time, you can get your money back without the seller's permission: anyone can trigger the refund, and then you withdraw it."
 } as const;
 
 export type Severity = 'warn' | 'note';
@@ -78,10 +84,14 @@ const shortAccount = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
 export function checkoutLines(offer: OfferTerms): string[] {
 	const lines = [COPY.notDelivered, COPY.confirmWindow(plainDuration(offer.confirmWindowSeconds))];
 	const arbiter = normalizeAccount(offer.arbiter);
-	if (!arbiter) lines.push(COPY.halfPrice);
-	else if (offer.disputeWindowSeconds !== undefined)
+	const waiting =
+		offer.disputeWindowSeconds === undefined ? null : plainDuration(offer.disputeWindowSeconds);
+	if (!arbiter) lines.push(COPY.halfPrice(waiting));
+	else {
+		const seller = arbiter === normalizeAccount(offer.payee);
 		lines.push(
-			COPY.arbiterDecides(shortAccount(arbiter), plainDuration(offer.disputeWindowSeconds))
+			COPY.arbiterDecides(`${shortAccount(arbiter)}${seller ? ' (the seller)' : ''}`, waiting)
 		);
+	}
 	return lines;
 }

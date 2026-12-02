@@ -61,21 +61,40 @@ describe('what checkout says about the windows', () => {
 		// 36 hours is not rounded to 2 days
 		expect(checkoutLines(offer({ confirmWindowSeconds: 36 * 3_600 }))[1]).toMatch(/36 hours/);
 	});
-	it('with no arbiter, tells the buyer a dispute returns half the price', () => {
+	it('with no arbiter, tells the buyer a dispute returns half the price, and when', () => {
 		for (const arbiter of [null, ZERO]) {
-			const lines = checkoutLines(offer({ arbiter }));
-			expect(lines).toContain('A dispute returns half the price.');
+			const lines = checkoutLines(offer({ arbiter, disputeWindowSeconds: 30 * 86_400 }));
+			expect(lines[2]).toBe(COPY.halfPrice('30 days'));
+			expect(lines[2]).toMatch(/half the price, but only after 30 days.*you withdraw your half/);
 		}
+		// the window unknown: still says there is a wait, never silent
+		expect(checkoutLines(offer({ arbiter: null, disputeWindowSeconds: undefined }))[2]).toMatch(
+			/half the price, but only after a waiting period/
+		);
 	});
 	it('with an arbiter, names them and says what happens if they do not decide', () => {
 		const lines = checkoutLines(offer());
-		expect(lines).not.toContain(COPY.halfPrice);
+		expect(lines.some((l) => l.includes('A dispute returns half'))).toBe(false);
 		expect(lines[2]).toBe(
-			'0xbbbb…bbbb decides a dispute. If they do not decide within 3 days, the price is split in half.'
+			'0xbbbb…bbbb decides a dispute. If they do not decide within 3 days, the price is split in half and you withdraw your half.'
+		);
+		// no window known: the fallback is still stated
+		expect(checkoutLines(offer({ disputeWindowSeconds: undefined }))[2]).toMatch(
+			/If they do not decide in time, the price is split in half/
 		);
 	});
-	it('always says a missed delivery refunds automatically', () => {
-		expect(checkoutLines(offer())[0]).toBe(COPY.notDelivered);
+	it('says when the arbiter is the seller', () => {
+		expect(checkoutLines(offer({ arbiter: A }))[2]).toMatch(
+			/^0xaaaa…aaaa \(the seller\) decides a dispute/
+		);
+		expect(checkoutLines(offer())[2]).not.toMatch(/the seller\)/);
+	});
+	it('does not call a missed-delivery refund automatic: anyone triggers it, then the buyer withdraws', () => {
+		const first = checkoutLines(offer())[0] as string;
+		expect(first).toBe(COPY.notDelivered);
+		expect(first).not.toMatch(/automatic/i);
+		expect(first).toMatch(/without the seller's permission/);
+		expect(first).toMatch(/anyone can trigger the refund, and then you withdraw it/);
 	});
 	it('refuses a window that is not a positive whole number of seconds', () => {
 		for (const bad of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY])
