@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, timingSafeEqual } from "node:crypto";
+import { createCipheriv, createDecipheriv, randomBytes, timingSafeEqual } from "node:crypto";
 import { v2 } from "@liro/envelope";
 import { kmac256 } from "@noble/hashes/sha3-addons.js";
 import { SignerError } from "../config.js";
@@ -80,16 +80,9 @@ export function responseMac(
 
 export type Direction = "c2s" | "s2c";
 
-const dirKey = (sessionKey: Uint8Array, dir: Direction): Uint8Array =>
-  kmac(sessionKey, te.encode(dir), "enc");
-
-/** 96-bit nonce: u32(direction: 0 = c2s, 1 = s2c) then u64(seq), big-endian. */
-export function sealNonce(dir: Direction, seq: bigint): Uint8Array {
-  return writer()
-    .u32(dir === "c2s" ? 0 : 1)
-    .u64(seq)
-    .done();
-}
+/** The key of one message in one direction: KMAC256(sessionKey, Writer{ str(dir), u64(seq) }, "enc"). */
+const messageKey = (sessionKey: Uint8Array, dir: Direction, seq: bigint): Uint8Array =>
+  kmac(sessionKey, writer().str(dir).u64(seq).done(), "enc");
 
 /** AAD of a REQUEST field: Writer{ str(path), u64(seq), str(sessionId) } (it cannot hold the request MAC: circular). */
 export const aadRequest = (path: string, seq: bigint, sessionId: string): Uint8Array =>
@@ -99,7 +92,11 @@ export const aadRequest = (path: string, seq: bigint, sessionId: string): Uint8A
 export const aadResponse = (path: string, seq: bigint, reqMac: Uint8Array): Uint8Array =>
   writer().str(path).u64(seq).fixed(reqMac, 32, "reqMac").done();
 
-/** AES-256-GCM under KMAC256(sessionKey, dir, "enc"); the result is ciphertext ‖ 16-byte tag, base64url. */
+/**
+ * AES-256-GCM under a key of its own for this direction and sequence number, with a RANDOM 96-bit nonce sent in front:
+ * the result is nonce ‖ ciphertext ‖ 16-byte tag, base64url. A message may carry any number of sealed fields and they
+ * never share a (key, nonce) pair, so no structure of an endpoint can ever make GCM leak plaintext XORs.
+ */
 export function sealField(
   sessionKey: Uint8Array,
   dir: Direction,
@@ -107,11 +104,12 @@ export function sealField(
   aad: Uint8Array,
   plaintext: Uint8Array,
 ): string {
-  const key = dirKey(sessionKey, dir);
+  const key = messageKey(sessionKey, dir, seq);
+  const nonce = randomBytes(12);
   try {
-    const c = createCipheriv("aes-256-gcm", key, sealNonce(dir, seq), { authTagLength: 16 });
+    const c = createCipheriv("aes-256-gcm", key, nonce, { authTagLength: 16 });
     c.setAAD(aad);
-    return b64u(Buffer.concat([c.update(plaintext), c.final(), c.getAuthTag()]));
+    return b64u(Buffer.concat([nonce, c.update(plaintext), c.final(), c.getAuthTag()]));
   } finally {
     key.fill(0);
   }
@@ -125,13 +123,13 @@ export function openField(
   sealed: unknown,
 ): Uint8Array {
   const raw = unb64u(sealed);
-  if (raw.length < 16) throw new SignerError("BAD_REQUEST", "a sealed field is too short");
-  const key = dirKey(sessionKey, dir);
+  if (raw.length < 12 + 16) throw new SignerError("BAD_REQUEST", "a sealed field is too short");
+  const key = messageKey(sessionKey, dir, seq);
   try {
-    const d = createDecipheriv("aes-256-gcm", key, sealNonce(dir, seq), { authTagLength: 16 });
+    const d = createDecipheriv("aes-256-gcm", key, raw.subarray(0, 12), { authTagLength: 16 });
     d.setAAD(aad);
     d.setAuthTag(raw.subarray(raw.length - 16));
-    return new Uint8Array(Buffer.concat([d.update(raw.subarray(0, raw.length - 16)), d.final()]));
+    return new Uint8Array(Buffer.concat([d.update(raw.subarray(12, raw.length - 16)), d.final()]));
   } catch {
     throw new SignerError("BAD_REQUEST", "a sealed field does not open");
   } finally {

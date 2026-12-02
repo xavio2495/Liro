@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { request as httpRequest } from "node:http";
 import { connect } from "node:net";
 import { generateMnemonic } from "@qorechain/sdk";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import {
   aadRequest,
   aadResponse,
@@ -106,6 +106,9 @@ beforeAll(async () => {
     now: () => clockMs,
   });
 });
+// the bridge keeps at most four live sessions: each test starts from none, as a real user would after ending theirs
+afterEach(() => bridge.sessions.endAll());
+
 afterAll(async () => {
   await bridge.close();
   handle?.lock();
@@ -218,9 +221,7 @@ describe("transport: framing games on one connection", () => {
 describe("sessions: what an outsider who knows only the session id can do", () => {
   // The session id is not a secret (it is in a header of every request); the MAC is the credential. So a request that has
   // no valid MAC must not be able to change the session's state.
-  // KNOWN GAP (reported to dev-1): `authenticate` ends the session as soon as the Origin differs from the paired one,
-  // before looking at the MAC. With two allowed origins, anyone who sees the session id ends the other origin's session.
-  it.fails("a request with the session id, another allowed origin and no valid MAC does not end the session", async () => {
+  it("a request with the session id, another allowed origin and no valid MAC does not end the session", async () => {
     const s = await pair(ORIGIN);
     const evil = await call(bridge.port, {
       method: "POST",
@@ -237,10 +238,7 @@ describe("sessions: what an outsider who knows only the session id can do", () =
     expect((await s.send("/v2/identity").go()).status).toBe(200);
   });
 
-  // KNOWN GAP (reported to dev-1): a replay of a request that carried a VALID MAC (a sniffer on loopback has one) counts
-  // as an authentication failure, so five replays a minute lock the real page out. A valid-MAC replay is refused either
-  // way; it does not need to be counted.
-  it.fails("replaying a captured request does not lock the real page out", async () => {
+  it("replaying a captured request does not lock the real page out", async () => {
     const s = await pair(ORIGIN);
     const first = s.send("/v2/identity");
     expect((await first.go()).status).toBe(200);
@@ -346,10 +344,7 @@ describe("sessions: what an outsider who knows only the session id can do", () =
 });
 
 describe("pairing: the prompt a stranger can start", () => {
-  // KNOWN GAP (reported to dev-1): `start` holds the only pairing slot while the "show a code?" prompt waits for the user,
-  // and the prompt has no timeout. A local process that starts a pairing (any Origin can be written in a header) and then
-  // does nothing blocks every real pairing until the user answers or closes the terminal.
-  it.fails("a start whose prompt is never answered does not block pairing for ever", async () => {
+  it("a start whose prompt is never answered does not block pairing for ever", async () => {
     let now = 1_000_000;
     const never = new Promise<boolean>(() => {});
     let ask = 0;
@@ -407,10 +402,7 @@ describe("sealed fields", () => {
     expect(new Set(outs).size).toBe(names.length);
   });
 
-  // KNOWN GAP (reported to dev-1, a hazard for the key endpoints): the nonce is direction and sequence number only, so a
-  // response (or request) carrying TWO sealed fields reuses one (key, nonce) pair; AES-GCM then reveals the XOR of the two
-  // plaintexts and the authentication key. Nothing in the API refuses the second seal or takes a field index.
-  it.fails("two fields sealed under one direction and sequence number never share a keystream", () => {
+  it("two fields sealed under one direction and sequence number never share a keystream", () => {
     const aad = aadResponse("/v2/x", 9n, randomBytes(32));
     const a = Buffer.from(sealField(key, "s2c", 9n, aad, pt("AAAAAAAAAAAAAAAA")), "base64url");
     const b = Buffer.from(sealField(key, "s2c", 9n, aad, pt("BBBBBBBBBBBBBBBB")), "base64url");

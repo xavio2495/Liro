@@ -34,6 +34,8 @@ export interface PairingOptions {
   address: () => string;
   ui: PairingUi;
   now?: () => number;
+  /** how long a terminal prompt may wait before it counts as "no" (default 120 s) */
+  promptTimeoutMs?: number;
   /** session lifetime in ms (default 12 h) */
   sessionTtlMs?: number;
   /** tests only: fixed randomness for known-answer vectors */
@@ -47,6 +49,8 @@ export interface PairingOptions {
 }
 
 export const PAIRING_TTL_MS = 120_000;
+/** the longest a terminal prompt may wait (SPEC-BRIDGE §4.3): no answer is a refusal */
+export const PROMPT_MAX_MS = 120_000;
 export const MAX_PAIRING_FAILURES = 5;
 const START_GAP_MS = 10_000;
 const START_PER_MINUTE = 3;
@@ -90,6 +94,9 @@ export function randomCode(): string {
 export class Pairings {
   private pending: Pending | undefined;
   private starting = false;
+  private startingSince = 0;
+  /** a start whose prompt went unanswered long enough is superseded by the next one */
+  private generation = 0;
   private starts: number[] = [];
   private readonly now: () => number;
 
@@ -98,7 +105,27 @@ export class Pairings {
   }
 
   get isPending(): boolean {
-    return this.live() !== undefined || this.starting;
+    return this.live() !== undefined || this.startingNow();
+  }
+
+  /** A "show a code?" prompt nobody answered stops holding the slot after the terminal's own timeout. */
+  private startingNow(): boolean {
+    return this.starting && this.now() - this.startingSince <= PROMPT_MAX_MS;
+  }
+
+  /** Ask the terminal, but never wait longer than the prompt may take: no answer is a no. */
+  private async prompt(ask: () => Promise<boolean>): Promise<boolean> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        ask(),
+        new Promise<boolean>((resolve) => {
+          timer = setTimeout(() => resolve(false), this.o.promptTimeoutMs ?? PROMPT_MAX_MS);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   private live(): Pending | undefined {
@@ -117,7 +144,8 @@ export class Pairings {
 
   async start(origin: string, np: Uint8Array): Promise<StartReply> {
     if (np.length !== 32) fail("BAD_REQUEST", "Np must be 32 bytes");
-    if (this.live() || this.starting) fail("PAIRING_PENDING", "a pairing is already in progress");
+    if (this.live() || this.startingNow())
+      fail("PAIRING_PENDING", "a pairing is already in progress");
     const t = this.now();
     this.starts = this.starts.filter((x) => t - x < 60_000);
     const last = this.starts[this.starts.length - 1];
@@ -126,10 +154,13 @@ export class Pairings {
     }
     this.starts.push(t);
     this.starting = true;
+    this.startingSince = t;
+    const gen = ++this.generation;
     try {
       // B-4: the origin is only a claim; nothing is generated or printed without the user saying yes
-      if (!(await this.o.ui.confirmShowCode(origin)))
-        fail("CONFIRM_REFUSED", "pairing was refused in the terminal");
+      const yes = await this.prompt(() => this.o.ui.confirmShowCode(origin));
+      if (gen !== this.generation) fail("PAIRING_PENDING", "a newer pairing request took over");
+      if (!yes) fail("CONFIRM_REFUSED", "pairing was refused in the terminal");
       const fx = this.o.fixed ?? {};
       const nb = fx.nb ?? new Uint8Array(randomBytes(32));
       const keys = sealKeysFromSeed(fx.kemSeed ?? new Uint8Array(randomBytes(32)));
@@ -150,7 +181,7 @@ export class Pairings {
       this.o.ui.showCode({ code, origin, bridgeId: this.o.bridgeId });
       return { pairingId, nb, pk: keys.mlkemPublicKey, bridgeId: this.o.bridgeId };
     } finally {
-      this.starting = false;
+      if (gen === this.generation) this.starting = false;
     }
   }
 
@@ -182,7 +213,7 @@ export class Pairings {
     ss.fill(0);
     let accepted = false;
     try {
-      accepted = await this.o.ui.confirmAccept(pending.origin);
+      accepted = await this.prompt(() => this.o.ui.confirmAccept(pending.origin));
     } finally {
       if (this.pending === pending) {
         pending.sk.fill(0);

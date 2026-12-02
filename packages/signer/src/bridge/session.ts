@@ -108,22 +108,27 @@ export class SessionTable {
       s.failures.push(t);
       throw new SignerError(code, message);
     };
-    if (facts.origin !== s.origin) {
-      this.end(s.id); // a session used from a second origin is revoked
-      throw new SignerError(
-        "TOKEN_ORIGIN",
-        "this session was used from another origin and has been ended",
-      );
-    }
     if (seqHeader === undefined || !/^[1-9][0-9]{0,15}$/.test(seqHeader)) {
       return bad("BAD_TOKEN", "a request needs a sequence number");
     }
     const seq = BigInt(seqHeader);
     if (!macHeader || macHeader.length !== 32) return bad("BAD_TOKEN", "a request needs a MAC");
+    // the MAC is checked FIRST, over the origin the request itself claims: the session id is not a secret (it is in every
+    // header), so nothing may change the session's state before the key holder has proved itself
     const expected = requestMac(s.key, { ...facts, seq });
     if (!equalCt(expected, macHeader)) return bad("BAD_TOKEN", "the request MAC does not verify");
-    // the sequence check comes AFTER the MAC: an attacker cannot probe the counter without the key
-    if (seq <= s.lastSeq) return bad("BAD_TOKEN", "a request was replayed or out of order");
+    if (facts.origin !== s.origin) {
+      // a VALID MAC from another origin means the key itself is being used elsewhere: the session is ended
+      this.end(s.id);
+      throw new SignerError(
+        "TOKEN_ORIGIN",
+        "this session was used from another origin and has been ended",
+      );
+    }
+    // a replay carries a valid MAC (a sniffer on loopback has such requests); it is refused but NOT counted, or replays
+    // would lock the real page out
+    if (seq <= s.lastSeq)
+      throw new SignerError("BAD_TOKEN", "a request was replayed or out of order");
     s.lastSeq = seq;
     return { session: s, seq, reqMac: expected };
   }
