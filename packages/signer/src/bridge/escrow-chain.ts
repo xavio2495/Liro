@@ -159,6 +159,16 @@ async function rpc<T>(read: () => Promise<T>): Promise<T> {
   }
 }
 
+/** A function the token may simply not have: its revert means "absent"; a node that does not answer is still a failure. */
+async function optional<T>(read: () => Promise<T>): Promise<T | undefined> {
+  try {
+    return await read();
+  } catch (err) {
+    if (classifyEvmError(err).kind === "revert") return undefined;
+    return rpc(() => Promise.reject(err));
+  }
+}
+
 /** The live escrow over viem. Nothing here writes. */
 export function liveEscrowContext(net: Network, target: EscrowTarget): EscrowContext {
   const client = evmPublicClient(net, chainFor(net));
@@ -216,13 +226,18 @@ export function liveEscrowContext(net: Network, target: EscrowTarget): EscrowCon
       return { allowed: r[0], minPrice: r[1], arbiterFloor: r[2] };
     },
     nativeQuantum: () => read("nativeQuantum"),
-    tokenInfo: (token) =>
-      rpc(async () => ({
-        symbol: await client.readContract({ address: token, abi: erc20, functionName: "symbol" }),
-        decimals: Number(
-          await client.readContract({ address: token, abi: erc20, functionName: "decimals" }),
-        ),
-      })),
+    // `symbol` and `decimals` are optional in ERC-20: a token without them is shown in its raw units, never guessed
+    tokenInfo: async (token) => {
+      const decimals = await optional(() =>
+        client.readContract({ address: token, abi: erc20, functionName: "decimals" }),
+      );
+      const symbol = await optional(() =>
+        client.readContract({ address: token, abi: erc20, functionName: "symbol" }),
+      );
+      return decimals === undefined
+        ? { symbol: "units", decimals: 0 }
+        : { symbol: symbol ?? "(no symbol)", decimals: Number(decimals) };
+    },
     tokenBalance: (token, account) =>
       rpc(() =>
         client.readContract({

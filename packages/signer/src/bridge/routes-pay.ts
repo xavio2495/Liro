@@ -498,7 +498,7 @@ export function createPayRoutes(deps: CallDeps = REAL): Record<string, KeyRoute>
           throw mismatch("this order does not belong to this offer");
         if (!same(order.reqCommit, hexOf(commit)))
           throw mismatch(
-            "the order was not paid for this member card and secret: nothing was signed",
+            "the order was not paid with this member card and this secret, so nothing was signed",
           );
         if (order.state !== ESCROW_ORDER_STATE.PAID)
           throw state("the seller is only asked while the order is paid and not yet delivered");
