@@ -8,6 +8,7 @@ import { evmPublicClient } from "../clients.js";
 import { type Network, SignerError } from "../config.js";
 import { chainFor } from "../evm.js";
 import { safeFetch } from "../http.js";
+import { v2Addresses } from "../v2-addresses.js";
 import { chainReaderV2 } from "./chain-v2.js";
 import type { ChainContext } from "./routes.js";
 
@@ -24,12 +25,13 @@ export function chainContextFrom(
   net: Network,
   env: NodeJS.ProcessEnv = process.env,
 ): (() => Promise<ChainContext>) | undefined {
-  const rooms = env.LIRO_ROOMS_ADDRESS?.trim();
+  const addrs = v2Addresses(net, env);
+  const rooms = addrs.rooms;
   if (!rooms) return undefined;
   if (!isAddress(rooms, { strict: true })) {
     throw new SignerError("INVALID_ARGUMENT", "LIRO_ROOMS_ADDRESS is not a valid 0x address");
   }
-  const status = env.LIRO_KEY_STATUS_ADDRESS?.trim();
+  const status = addrs.keyStatus;
   if (status && !isAddress(status, { strict: true })) {
     throw new SignerError("INVALID_ARGUMENT", "LIRO_KEY_STATUS_ADDRESS is not a valid 0x address");
   }

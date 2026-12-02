@@ -16,6 +16,7 @@ import { assertDeployWindow, type DeployPlan, hasCode, planDeploy, sendDeploy } 
 import { READ_LIMITS, readJsonBounded } from "./files.js";
 import type { FeeMode } from "./gas.js";
 import type { Identity } from "./keys.js";
+import { v2Addresses } from "./v2-addresses.js";
 
 /**
  * Deploying the three V2 contracts (SPEC-CONTRACT-V2 §6). Everything that decides WHAT is deployed lives here and is pure:
@@ -367,14 +368,14 @@ export async function deployV2(o: DeployV2Options, d: DeployV2Deps = {}) {
   const plan = await (d.plan ?? planDeploy)(o.net, o.id, build.data, o.feeMode);
   const window = await (d.window ?? assertDeployWindow)(o.net, o.id, plan);
   const envName = SINGLETON_ENV[build.descriptor.name];
-  const env = o.env ?? process.env;
-  const existing = (
+  // the singletons already deployed on this network: named by the environment, else pinned in the network profile
+  const known = v2Addresses(o.net, o.env ?? process.env);
+  const existing =
     build.descriptor.name === "LiroRooms"
-      ? env.LIRO_ROOMS_ADDRESS
+      ? known.rooms
       : build.descriptor.name === "LiroKeyStatus"
-        ? env.LIRO_KEY_STATUS_ADDRESS
-        : undefined
-  )?.trim();
+        ? known.keyStatus
+        : undefined;
   const alreadyDeployed = existing ? await (d.hasCode ?? hasCode)(o.net, existing) : false;
   const report = {
     dryRun: !o.live,

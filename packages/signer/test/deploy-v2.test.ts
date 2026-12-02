@@ -287,13 +287,23 @@ describe("deployV2: a dry run changes nothing, a broadcast verifies", () => {
   });
 
   it("says plainly when the singleton guard is not active", async () => {
-    const off = (await deployV2({ ...base, live: false }, deps())) as Record<string, unknown>;
+    // a network with no pinned V2 deployment and no variable: the guard cannot tell, and says so
+    const other = { ...base, net: { ...base.net, profile: "vladi" } as never };
+    const off = (await deployV2({ ...other, live: false }, deps())) as Record<string, unknown>;
     expect(String(off.singletonGuard)).toMatch(/NOT ACTIVE: LIRO_KEY_STATUS_ADDRESS is not set/);
+    // the variable names it...
     const on = (await deployV2(
-      { ...base, live: false, env: { LIRO_KEY_STATUS_ADDRESS: `0x${"ee".repeat(20)}` } },
+      { ...other, live: false, env: { LIRO_KEY_STATUS_ADDRESS: `0x${"ee".repeat(20)}` } },
       deps(),
     )) as Record<string, unknown>;
     expect(on.singletonGuard).toBe("active");
+    // ...and so does the diana profile, which pins the deployed LiroKeyStatus: a second one is refused by default
+    const diana = (await deployV2(
+      { ...base, live: false },
+      deps({ hasCode: async () => true }),
+    )) as Record<string, unknown>;
+    expect(diana.singletonGuard).toBe("active");
+    expect(diana.alreadyDeployed).toBe(true);
   });
 
   it("broadcast: sends once and returns the verified code hash and read-backs", async () => {

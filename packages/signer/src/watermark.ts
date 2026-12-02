@@ -3,6 +3,7 @@ import { type Hex, isAddress, keccak256 } from "viem";
 import { evmPublicClient } from "./clients.js";
 import { type Network, SignerError } from "./config.js";
 import { chainFor } from "./evm.js";
+import { v2Addresses } from "./v2-addresses.js";
 
 /**
  * The cards watermark (`LiroKeyStatus.cardsNotBefore`, SPEC-KEYS §6): a card issued before it is void for readers. The
@@ -68,13 +69,13 @@ export async function ensureAboveWatermark(
   return { checked: true, watermark: again ?? w, waitedSeconds: gap + 1 };
 }
 
-/** The real reader: LIRO_KEY_STATUS_ADDRESS names the contract; unset means "not configured", not "zero". */
+/** The real reader: LIRO_KEY_STATUS_ADDRESS (else the profile's pinned deployment) names the contract; none means "not configured", not "zero". */
 export function keyStatusReader(
   net: Network,
   evmAddress: string,
   env: NodeJS.ProcessEnv = process.env,
 ): () => Promise<bigint | null> {
-  const addr = env.LIRO_KEY_STATUS_ADDRESS?.trim();
+  const addr = v2Addresses(net, env).keyStatus;
   return async () => {
     if (!addr) return null;
     if (!isAddress(addr, { strict: true })) {

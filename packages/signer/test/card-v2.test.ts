@@ -195,7 +195,12 @@ describe("issueCardV2", () => {
 describe("keys card", () => {
   it("advances the card sequence number in the keystore before the card leaves, and every card is distinct", async () => {
     const f = await fixture("cmd");
-    const deps = { readState: async () => f.state(), now: () => NOW };
+    // hermetic: the diana profile now pins a LiroKeyStatus, so say plainly that no watermark is read here
+    const deps = {
+      readState: async () => f.state(),
+      now: () => NOW,
+      readWatermark: async () => null,
+    };
     const out = join(f.dir, "card.bin");
     const a = await keysCard({ io: io(), path: f.path, allowWeakKdf: true, net: NET, out, deps });
     expect(a.seq).toBe("1");
@@ -208,7 +213,11 @@ describe("keys card", () => {
     expect(b.hash).not.toBe(a.hash);
     expect(f.read().counters.cardSeq).toBe(2);
     // a refused issue does not burn a sequence number
-    const bad = { readState: async () => f.state({ kem: { registered: false } }), now: () => NOW };
+    const bad = {
+      readState: async () => f.state({ kem: { registered: false } }),
+      now: () => NOW,
+      readWatermark: async () => null,
+    };
     await expect(
       keysCard({ io: io(), path: f.path, allowWeakKdf: true, net: NET, deps: bad }),
     ).rejects.toMatchObject({ code: "ORDER_NEEDS_KEM_KEY" });
