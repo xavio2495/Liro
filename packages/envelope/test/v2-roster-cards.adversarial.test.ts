@@ -296,8 +296,8 @@ describe("verifyV2: the member-side check of the roster cards", () => {
     expect(st(await run([makeMember()], { watermark: T0 - 99n }), "cards")?.status).toBe("fail");
   });
 
-  // Known gap (review ROSTER-1): today this is a "fail". it.fails keeps CI green and flips red the day the verdict becomes "skip".
-  it.fails("a member whose ACCOUNT key was rotated since is 'not checked', not a forgery (a member must not be able to turn the roster check red for everyone by rotating)", async () => {
+  // Regression (ROSTER-1, fixed): a rotation by one member must not turn everybody's roster check red.
+  it("a member whose ACCOUNT key was rotated since is 'not checked', not a forgery (a member must not be able to turn the roster check red for everyone by rotating)", async () => {
     // the card was signed by the member's earlier key; the chain now resolves a different current key
     const newKey = mldsa87.keygen().publicKey;
     const r = await run([makeMember()], { oldKeyFor: () => newKey });
