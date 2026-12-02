@@ -4,6 +4,8 @@
 // account (a MsgRotatePQCKey whose sender is the certificate's account), so a random successful transaction cannot stand in
 // for one. What it adds is the block's time, so a receipt, which carries a time and not a block, can be judged against it.
 const MAX_BODY_BYTES = 256 * 1024;
+/** The type URL the chain's PQC module gives a rotation (read from diana's answer for a real one). */
+export const ROTATE_TYPE = "/qorechain.pqc.v1.MsgRotatePQCKey";
 
 export interface RotationRef {
   account: string;
@@ -42,7 +44,7 @@ export function restRotationTime(rest: string, f: typeof fetch = fetch): Rotatio
     if (!t || t.code !== 0 || !/^\d{1,18}$/.test(t.height ?? "")) return null;
     if (BigInt(t.height as string) !== cert.rotationHeight) return null;
     const rotates = (j.tx?.body?.messages ?? []).some(
-      (m) => String(m["@type"] ?? "").endsWith("MsgRotatePQCKey") && m.sender === cert.account,
+      (m) => m["@type"] === ROTATE_TYPE && m.sender === cert.account,
     );
     if (!rotates) return null;
     const ms = Date.parse(t.timestamp ?? "");

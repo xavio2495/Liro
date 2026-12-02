@@ -47,6 +47,8 @@ export interface SponsorConfig {
   trustedCidrs: Cidr[];
   dataDir: string;
   anchor: AnchorConfig | null;
+  /** The relay that mails operator alerts (budget warnings); null: the sponsor only logs them. */
+  alerts: { url: string; secret: string } | null;
   onboard: {
     /** restricted: an AllowedMsgAllowance limited to `allowedMsgs`; basic: a plain allowance with the same limit. */
     allowance: "restricted" | "basic";
@@ -172,8 +174,30 @@ export function parseSponsorConfig(env: Env): SponsorConfig {
     };
   }
 
+  let alerts: SponsorConfig["alerts"] = null;
+  const alertUrl = read(env, "ALERT_RELAY_URL");
+  if (alertUrl) {
+    let u: URL;
+    try {
+      u = new URL(alertUrl);
+    } catch {
+      throw new ConfigError("ALERT_RELAY_URL is not a URL");
+    }
+    if (u.protocol !== "https:" && !(profileRaw === "dev" && u.protocol === "http:"))
+      throw new ConfigError("ALERT_RELAY_URL must be https (http only in the dev profile)");
+    if (u.username || u.password)
+      throw new ConfigError("ALERT_RELAY_URL must not carry credentials");
+    const secret = read(env, "ALERT_RELAY_SECRET");
+    if (!secret || secret.length < 32)
+      throw new ConfigError(
+        "ALERT_RELAY_SECRET (at least 32 characters) is required with ALERT_RELAY_URL",
+      );
+    alerts = { url: alertUrl, secret };
+  }
+
   return {
     profile: profileRaw,
+    alerts,
     anchor,
     host: read(env, "HOST") ?? "127.0.0.1",
     port: int(env, "PORT", 8789, 1, 65535),

@@ -5,10 +5,11 @@ import { readFileSync, statSync } from "node:fs";
 import { fromBech32 } from "@cosmjs/encoding";
 import { serve } from "@hono/node-server";
 import { ViemChainReader } from "@liro/chain-reader";
-import { ConfigError, read } from "@liro/service-kit";
+import { ConfigError, RelayAlertSink, read } from "@liro/service-kit";
 import * as signer from "@liro/signer";
 import { SignerChainPort, type SignerLib, SignerTxPort } from "./adapters.js";
 import { type AnchorSignerLib, SignerAnchorTx } from "./anchor-tx.js";
+import { BudgetAlerts } from "./budget-alerts.js";
 import { parseSponsorConfig } from "./config.js";
 import { EnvelopePrecheck } from "./precheck.js";
 import { restRotationTime } from "./rotation-time.js";
@@ -160,6 +161,14 @@ async function start(): Promise<void> {
   );
   m.describe("liro_sponsor_receipts_total", "counter", "Access receipts anchored or given up on");
   m.describe("liro_sponsor_anchor_ops_total", "counter", "Anchor ops finished, by outcome");
+  const budgetAlerts = config.alerts
+    ? new BudgetAlerts({
+        sink: new RelayAlertSink(config.alerts.url, config.alerts.secret, {
+          allowHttp: config.profile === "dev",
+        }),
+        log,
+      })
+    : undefined;
   const anchorTimer = sponsor.anchor
     ? setInterval(() => {
         sponsor.anchor
@@ -185,6 +194,7 @@ async function start(): Promise<void> {
               m.set("liro_sponsor_receipts_pending", sponsor.receipts.stats().pending);
             const b = sponsor.anchor?.budget();
             if (!b) return;
+            void budgetAlerts?.check(b);
             m.set("liro_sponsor_anchor_queued", b.queued);
             m.set("liro_sponsor_anchor_spent_uqor", b.spentUqor);
             m.set("liro_sponsor_anchor_budget_ratio", b.ratio);

@@ -521,7 +521,7 @@ describe("the chain's confirmation of a rotation", () => {
     ).toBe(1_796_119_200n);
   });
 
-  it.fails("does not take a message type that only ends the same way", async () => {
+  it("does not take a message type that only ends the same way", async () => {
     // any module could name a message "...MsgRotatePQCKey"; the exact type URL is the one the PQC module defines
     expect(
       await restRotationTime("https://r.example", answer("/evil.v1.NotMsgRotatePQCKey"))(cert),
