@@ -5,6 +5,7 @@ import { ManualClock } from "@liro/service-kit";
 import type { Hex } from "viem";
 import { describe, expect, it } from "vitest";
 import { type ChainLog, Ingestor } from "../src/ingest.js";
+import { topicOf } from "../src/logfold.js";
 import { IndexerStore } from "../src/store.js";
 import { type Alert, type AlertSink, Watcher, WebhookSink } from "../src/watcher.js";
 
@@ -66,6 +67,7 @@ const ALERTING = new Set([
   "CompromiseProposed",
   "AccountCompromised",
   "AdminProposed",
+  "AdminChangeCancelled",
   "AdminAccepted",
   "MigrationProposed",
   "MigrationExecuted",
@@ -80,7 +82,7 @@ describe("Watcher: events", () => {
   it("does not flood on its first run, then alerts once for each new event an operator cares about", async () => {
     const store = new IndexerStore(":memory:");
     const sink = new Sink();
-    const w = new Watcher({ store, sink, rooms: "all" });
+    const w = new Watcher({ store, sink, rooms: "all", maxPerRoomPerHour: 1000 });
     await ingest(store, 15);
     expect(await w.scan()).toEqual({ sent: 0 }); // primed at what exists
     await ingest(store, logs.length);
@@ -240,5 +242,77 @@ describe("WebhookSink", () => {
     await expect(bad.send({ kind: "k", severity: "info", message: "m" })).rejects.toThrow(/500/);
     expect(() => new WebhookSink("http://hooks.example.eu/x")).toThrow(/https/);
     expect(() => new WebhookSink("https://u:p@hooks.example.eu/x")).toThrow(/credentials/);
+  });
+});
+
+describe("Watcher: details and flood control", () => {
+  it("names the account in a compromise alert and tells a cancelled admin change", () => {
+    const w = new Watcher({ store: new IndexerStore(":memory:"), sink: new Sink(), rooms: "all" });
+    const base = {
+      roomId: "a".repeat(64),
+      seq: 1,
+      block: 1,
+      logIndex: 0,
+      blockHash: "",
+      txHash: "",
+      head: "",
+    };
+    const acct = "ab".repeat(20);
+    const mk = (name: string, topics: string[], data: string) => ({
+      ...base,
+      topics: [topicOf(name), ...topics],
+      data,
+    });
+    const room = `0x${"a".repeat(64)}`;
+    const word = `0x${"0".repeat(24)}${acct}${"0".repeat(64)}`;
+    expect(
+      w.describe(mk("AccountCompromised", [room, `0x${"0".repeat(24)}${acct}`], "0x"))?.message,
+    ).toContain(`account 0x${acct}`);
+    expect(
+      w.describe(mk("CompromiseProposed", [`0x${"9".repeat(64)}`, room], word))?.message,
+    ).toContain(`account 0x${acct}`);
+    expect(
+      w.describe(mk("AdminChangeCancelled", [room, `0x${"0".repeat(24)}${acct}`], "0x"))?.kind,
+    ).toBe("admin_change_cancelled");
+  });
+
+  it("caps alerts per room per hour with one summary, and the cap resets with the hour", async () => {
+    const store = new IndexerStore(":memory:");
+    const sink = new Sink();
+    const clock = new ManualClock(1_800_000_000);
+    const w = new Watcher({ store, sink, rooms: "all", clock, maxPerRoomPerHour: 3 });
+    await ingest(store, 0);
+    await w.scan();
+    await ingest(store, logs.length);
+    await w.scan();
+    const byRoom = new Map<string, number>();
+    for (const a of sink.sent) if (a.roomId) byRoom.set(a.roomId, (byRoom.get(a.roomId) ?? 0) + 1);
+    for (const [room, n] of byRoom) expect(n, room).toBeLessThanOrEqual(4); // 3 alerts + 1 summary at most
+    const busy = fixture.events
+      .filter((e) => ALERTING.has(e.name))
+      .reduce((m, e) => m.set(e.roomId, (m.get(e.roomId) ?? 0) + 1), new Map<string, number>());
+    expect([...busy.values()].some((n) => n > 3)).toBe(true); // the fixture has a room over the cap
+    expect(sink.sent.some((a) => a.kind === "alerts_suppressed")).toBe(true);
+  });
+
+  it("a failed send is not counted against the cap twice", async () => {
+    const store = new IndexerStore(":memory:");
+    const sink = new Sink();
+    const w = new Watcher({
+      store,
+      sink,
+      rooms: "all",
+      clock: new ManualClock(1_800_000_000),
+      maxPerRoomPerHour: 1000,
+    });
+    await ingest(store, 0);
+    await w.scan();
+    await ingest(store, logs.length);
+    sink.failing = true;
+    for (let i = 0; i < 5; i++) await w.scan();
+    sink.failing = false;
+    await w.scan();
+    const expected = fixture.events.filter((e) => ALERTING.has(e.name)).length;
+    expect(sink.sent.length).toBe(expected);
   });
 });

@@ -8,6 +8,7 @@ import {
   type Clock,
   Metrics,
   resolveClient,
+  scrubUrls,
   systemClock,
   Windows,
 } from "@liro/service-kit";
@@ -149,7 +150,7 @@ export function createIndexerApp(d: IndexerAppDeps): Hono {
         indexedBlock: s.cursor,
         lagBlocks: s.lagBlocks,
         suspectRooms: s.suspectRooms.length,
-        ...(s.lastError ? { error: s.lastError.slice(0, 200) } : {}),
+        ...(s.lastError ? { error: scrubUrls(s.lastError).slice(0, 200) } : {}),
       },
       ok ? 200 : 503,
     );

@@ -2,7 +2,7 @@
 // It runs on the indexer's verified events (a range is stored only after the contract's own log head agrees with it), so
 // it cannot be talked out of an alert by a node that hides an event, and it holds no private data: every alert is public
 // chain data (a room id, an account address, a role mask) or an operational fact about the indexer itself.
-import { type Clock, systemClock } from "@liro/service-kit";
+import { type Clock, safeMessage, scrubUrls, systemClock } from "@liro/service-kit";
 import type { IngestStatus } from "./ingest.js";
 import { topicOf } from "./logfold.js";
 import type { IndexerStore, StoredEvent } from "./store.js";
@@ -51,6 +51,12 @@ const RULES: { event: string; kind: string; severity: Alert["severity"]; say: st
     say: "an account was marked compromised",
   },
   {
+    event: "AdminChangeCancelled",
+    kind: "admin_change_cancelled",
+    severity: "info",
+    say: "a proposed admin change was cancelled",
+  },
+  {
     event: "AdminProposed",
     kind: "admin_proposed",
     severity: "warning",
@@ -97,6 +103,8 @@ export interface WatcherOptions {
   clock?: Clock;
   /** An operational alert that is still true is sent again after this many seconds. */
   renotifySeconds?: number;
+  /** At most this many alerts per room per hour reach the sink; the rest are counted in one summary (a flood in a room anyone can create). */
+  maxPerRoomPerHour?: number;
   /** Blocks of lag that count as an alert. */
   maxLagBlocks?: number;
   log?: (event: string, fields?: Record<string, string | number>) => void;
@@ -106,11 +114,13 @@ export class Watcher {
   private readonly clock: Clock;
   private readonly renotify: number;
   private readonly maxLag: number;
+  private readonly perRoom: number;
 
   constructor(private readonly o: WatcherOptions) {
     this.clock = o.clock ?? systemClock;
     this.renotify = o.renotifySeconds ?? 86_400;
     this.maxLag = o.maxLagBlocks ?? 100;
+    this.perRoom = o.maxPerRoomPerHour ?? 10;
   }
 
   /** What an event means, or null when it is not one an operator is told about. */
@@ -122,6 +132,10 @@ export class Watcher {
       const account = `0x${e.topics[2].slice(-40)}`;
       const mask = Number.parseInt(e.data.slice(-2) || "0", 16);
       detail = ` (account ${account}, mask ${mask})`;
+    } else if (rule.event === "AccountCompromised" && e.topics[2]) {
+      detail = ` (account 0x${e.topics[2].slice(-40)})`;
+    } else if (rule.event === "CompromiseProposed") {
+      detail = ` (account 0x${e.data.slice(26, 66)})`; // the first word of the data
     } else if (rule.event === "MigrationProposed" || rule.event === "MigrationExecuted") {
       detail = ` (to 0x${e.data.slice(26, 66)})`;
     }
@@ -147,11 +161,7 @@ export class Watcher {
     };
     // the first run starts at what exists now: an operator is not flooded with the whole history
     if (store.getMeta("watch_pos") === undefined) {
-      const last = store.eventsAfterPosition(-1, -1, 1_000_000).at(-1);
-      store.setMeta(
-        "watch_pos",
-        JSON.stringify(last ? { block: last.block, logIndex: last.logIndex } : saved),
-      );
+      store.setMeta("watch_pos", JSON.stringify(store.lastPosition() ?? saved));
       return { sent: 0 };
     }
     let sent = 0;
@@ -164,7 +174,24 @@ export class Watcher {
           const alert = this.describe(e);
           if (alert) {
             try {
-              await sink.send(alert);
+              const capped = await this.capped(e.roomId);
+              if (capped === "drop") {
+                this.bumpCap(e.roomId);
+                pos = { block: e.block, logIndex: e.logIndex };
+                store.setMeta("watch_pos", JSON.stringify(pos));
+                continue;
+              }
+              await sink.send(
+                capped === "summary"
+                  ? {
+                      kind: "alerts_suppressed",
+                      severity: "warning",
+                      message: `Room ${short(e.roomId)}: more than ${this.perRoom} alerts this hour; the rest are not sent (see the indexer for the events).`,
+                      roomId: e.roomId,
+                    }
+                  : alert,
+              );
+              this.bumpCap(e.roomId);
               sent++;
             } catch {
               this.o.log?.("alert_delivery_failed", { kind: alert.kind });
@@ -177,6 +204,31 @@ export class Watcher {
       }
     }
     return { sent };
+  }
+
+  /**
+   * Per-room, per-hour cap: "ok" while under it, one "summary" alert when it is first passed, "drop" after. The count
+   * is in the store, so a restart does not reset it.
+   */
+  private async capped(roomId: string): Promise<"ok" | "summary" | "drop"> {
+    const bucket = Math.floor(this.clock.now() / 3600);
+    const count = this.capCount(roomId, bucket);
+    if (count < this.perRoom) return "ok";
+    return count === this.perRoom ? "summary" : "drop";
+  }
+
+  private capCount(roomId: string, bucket: number): number {
+    const [b, n] = (this.o.store.getMeta(`cap:${roomId}`) ?? "0:0").split(":").map(Number) as [
+      number,
+      number,
+    ];
+    return b === bucket ? n : 0;
+  }
+
+  /** Counted only once an alert was delivered (or dropped), so a retry after a failed send is not counted twice. */
+  private bumpCap(roomId: string): void {
+    const bucket = Math.floor(this.clock.now() / 3600);
+    this.o.store.setMeta(`cap:${roomId}`, `${bucket}:${this.capCount(roomId, bucket) + 1}`);
   }
 
   /** An alert about the service itself; sent when it starts, then again only after the renotify period. */
@@ -219,7 +271,7 @@ export class Watcher {
         {
           kind: "indexer_stopped",
           severity: "critical",
-          message: `Ingestion is failing: ${(s.lastError ?? "").slice(0, 120)}`,
+          message: `Ingestion is failing: ${scrubUrls(s.lastError ?? "").slice(0, 120)}`,
         },
       ],
       [
@@ -250,7 +302,7 @@ export class Watcher {
       await this.operational("identity", {
         kind: "contract_identity",
         severity: "critical",
-        message: `The contract or chain is not the pinned one: ${(e instanceof Error ? e.message : "unknown").slice(0, 160)}`,
+        message: `The contract or chain is not the pinned one: ${safeMessage(e, 160)}`,
       });
       return false;
     }

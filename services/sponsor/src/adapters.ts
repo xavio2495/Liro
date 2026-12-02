@@ -1,6 +1,8 @@
 // The real adapters for the sponsor's two ports. Everything that touches the signer or the chain goes through the small
 // `SignerLib` interface, so tests inject fakes and the unit never needs a key, a network or a chain; main.ts passes the
 // real `@liro/signer` functions. The sponsor's own key arrives as a KeyHandle (keystore or fd), never as a mnemonic.
+
+import { scrubUrls } from "@liro/service-kit";
 import { AllowedMsgAllowance, BasicAllowance } from "cosmjs-types/cosmos/feegrant/v1beta1/feegrant";
 import { Any } from "cosmjs-types/google/protobuf/any";
 import type { AllowanceState, ChainPort, GrantRequest, KeyState, TxPort } from "./ports.js";
@@ -120,7 +122,7 @@ export class SignerTxPort implements TxPort {
     if (plan.simulation.status === "refused") {
       throw new SponsorTxError(
         "SIMULATION_REFUSED",
-        `the node refused the transaction: ${plan.simulation.message ?? "no reason given"}`,
+        `the node refused the transaction: ${scrubUrls(plan.simulation.message ?? "no reason given").slice(0, 200)}`,
       );
     }
     const res = await this.o.lib.broadcastNative(req, plan);

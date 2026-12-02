@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { serve } from "@hono/node-server";
 import { ViemChainReader } from "@liro/chain-reader";
-import { ConfigError, Metrics } from "@liro/service-kit";
+import { ConfigError, Metrics, safeMessage } from "@liro/service-kit";
 import { createIndexerApp } from "./app.js";
 import { ViemLogSource } from "./chain-source.js";
 import { parseIndexerConfig } from "./config.js";
@@ -85,7 +85,7 @@ async function start(): Promise<void> {
       if (r.events > 0) log("ingested", { events: r.events, rooms: r.rooms });
       if (watcher) await watcher.scan();
     } catch (e) {
-      log("ingest_error", { error: e instanceof Error ? e.message.slice(0, 160) : "unknown" });
+      log("ingest_error", { error: safeMessage(e, 160) });
     } finally {
       const s = ingestor.status();
       if (watcher) await watcher.checkHealth(s).catch(() => log("watch_error"));
@@ -142,7 +142,7 @@ async function start(): Promise<void> {
 
 start().catch((e) => {
   process.stderr.write(
-    `${e instanceof ConfigError || (e instanceof Error && e.name === "ChainIdentityError") ? e.message : "the indexer could not start"}\n`,
+    `${e instanceof ConfigError || (e instanceof Error && e.name === "ChainIdentityError") ? safeMessage(e, 300) : "the indexer could not start"}\n`,
   );
   process.exit(1);
 });

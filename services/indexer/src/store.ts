@@ -183,6 +183,14 @@ export class IndexerStore {
     ).map(toEvent);
   }
 
+  /** The chain position of the newest stored event, or null when there is none. */
+  lastPosition(): { block: number; logIndex: number } | null {
+    const r = this.db
+      .prepare("SELECT block, log_index FROM events ORDER BY block DESC, log_index DESC LIMIT 1")
+      .get() as R | undefined;
+    return r ? { block: r.block as number, logIndex: r.log_index as number } : null;
+  }
+
   getMeta(k: string): string | undefined {
     const r = this.db.prepare("SELECT v FROM meta WHERE k = ?").get(k) as R | undefined;
     return r?.v as string | undefined;

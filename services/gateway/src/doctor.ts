@@ -3,7 +3,7 @@
 // and deletes it. Warnings are things that are legal but weak.
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { randomId } from "@liro/service-kit";
+import { randomId, safeMessage } from "@liro/service-kit";
 import type { PresignedRequest } from "./api.js";
 import type { Config } from "./config.js";
 import type { BlobStorage } from "./storage/types.js";
@@ -173,7 +173,7 @@ export async function probeStorage(
       );
     }
   } catch (e) {
-    out.push(fail("storage probe", `${e instanceof Error ? e.message.slice(0, 120) : "failed"}`));
+    out.push(fail("storage probe", safeMessage(e, 120, "failed")));
   } finally {
     await storage.delete(key).catch(() => {});
     const gone = await storage.head(key).catch(() => ({ size: -1 }));

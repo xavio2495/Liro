@@ -169,12 +169,21 @@ importers:
 
   services/indexer:
     dependencies:
+      '@hono/node-server':
+        specifier: 2.1.11
+        version: 2.1.11(hono@4.13.23)
       '@liro/abi':
         specifier: workspace:*
         version: link:../../packages/abi
+      '@liro/chain-reader':
+        specifier: workspace:*
+        version: link:../chain-reader
       '@liro/service-kit':
         specifier: workspace:*
         version: link:../service-kit
+      hono:
+        specifier: 4.13.23
+        version: 4.13.23
       viem:
         specifier: 2.58.8
         version: 2.58.8(typescript@6.0.3)

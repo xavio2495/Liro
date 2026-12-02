@@ -2,6 +2,7 @@
 // Process entry: env → config → gateway → HTTP server plus the sweeper. Exits non-zero on a bad configuration.
 import { serve } from "@hono/node-server";
 import { ViemChainReader } from "@liro/chain-reader";
+import { safeMessage } from "@liro/service-kit";
 import { ConfigError, parseConfig } from "./config.js";
 import { createGateway } from "./gateway.js";
 
@@ -57,7 +58,7 @@ if (config.chain) {
     await chainReader.verifyIdentity();
     log("chain_verified", { chainId: config.chain.chainId ?? 0 });
   } catch (e) {
-    process.stderr.write(`${e instanceof Error ? e.message : "chain check failed"}\n`);
+    process.stderr.write(`${safeMessage(e, 300, "chain check failed")}\n`);
     process.exit(1); // never serve against a chain or contract that is not the pinned one
   }
 }

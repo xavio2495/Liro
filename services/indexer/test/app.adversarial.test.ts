@@ -89,7 +89,7 @@ describe("what a failing pass says in public", () => {
     return { store, ing };
   };
 
-  it.fails("the public health answer does not carry an endpoint URL or key", async () => {
+  it("the public health answer does not carry an endpoint URL or key", async () => {
     const { store, ing } = await failing();
     const a = createIndexerApp({
       store,
@@ -104,7 +104,7 @@ describe("what a failing pass says in public", () => {
     expect(text).not.toContain("SECRETKEY123");
   });
 
-  it.fails("the alert for a failing pass does not carry an endpoint URL or key", async () => {
+  it("the alert for a failing pass does not carry an endpoint URL or key", async () => {
     const { store, ing } = await failing();
     const sent: string[] = [];
     const w = new Watcher({

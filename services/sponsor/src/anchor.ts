@@ -3,7 +3,7 @@
 // transaction itself, so the queue logic is tested with no chain and no key. Rows are persisted before 202, and a
 // batch is persisted as `submitted` before it is sent, so a crash never loses an op or double-sends it unnoticed.
 import { randomBytes } from "node:crypto";
-import { ApiError, type ClientId, type Clock, Windows } from "@liro/service-kit";
+import { ApiError, type ClientId, type Clock, safeMessage, Windows } from "@liro/service-kit";
 import { type AnchorOp, type AnchorRow, type AnchorState, AnchorStore } from "./anchor-store.js";
 
 export { type AnchorOp, type AnchorRow, type AnchorState, AnchorStore };
@@ -303,7 +303,7 @@ export class AnchorService {
       return;
     } catch (e) {
       const kind: AnchorFailure = e instanceof AnchorSubmitError ? e.kind : "unavailable";
-      const message = e instanceof Error ? e.message.slice(0, 200) : "unknown error";
+      const message = safeMessage(e, 200);
       if (kind === "too_large" || kind === "revert") {
         if (rows.length > 1) {
           // one bad op must not take the others down: halve and try each half

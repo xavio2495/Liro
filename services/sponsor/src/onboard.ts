@@ -2,7 +2,15 @@
 // the sponsor revokes what is left. The sponsor never sends QOR and never sees a key: it only grants a bounded, restricted,
 // short-lived allowance to an address the client names.
 import { fromBech32 } from "@cosmjs/encoding";
-import { ApiError, type ClientId, type Clock, Pow, requiredBits, Windows } from "@liro/service-kit";
+import {
+  ApiError,
+  type ClientId,
+  type Clock,
+  Pow,
+  requiredBits,
+  safeMessage,
+  Windows,
+} from "@liro/service-kit";
 import type { SponsorConfig } from "./config.js";
 import { COST_PER_ONBOARDING_UQOR } from "./config.js";
 import type { ChainPort, TxPort } from "./ports.js";
@@ -263,5 +271,5 @@ export class OnboardService {
 }
 
 function messageOf(e: unknown): string {
-  return e instanceof Error ? e.message : "unknown error";
+  return safeMessage(e, 200);
 }

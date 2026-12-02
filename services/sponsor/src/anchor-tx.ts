@@ -2,6 +2,7 @@
 // planner (pinned by code hash and selector, simulated first) under a scoped window the sponsor keeps open. The signer
 // library is injected (`AnchorSignerLib`) so this unit is tested with fakes and never holds a key.
 import { liroRoomsAbi } from "@liro/abi";
+import { safeMessage, scrubUrls } from "@liro/service-kit";
 import { encodeFunctionData, type Hex, toFunctionSelector } from "viem";
 import type { SponsorKey } from "./adapters.js";
 import { type AnchorOp, AnchorSubmitError, type AnchorTxPort } from "./anchor.js";
@@ -106,7 +107,7 @@ export function encodeAnchor(ops: readonly AnchorOp[]): Hex {
 /** What kind of failure a signer error is, for the queue's retry logic. */
 function classify(e: unknown): AnchorSubmitError {
   const code = (e as { code?: string }).code ?? "";
-  const msg = e instanceof Error ? e.message.slice(0, 200) : "unknown error";
+  const msg = safeMessage(e, 200);
   if (e instanceof AnchorSubmitError) return e;
   if (code === "WOULD_REVERT" || code === "TX_REVERTED")
     return new AnchorSubmitError("revert", msg);
@@ -152,7 +153,7 @@ export class SignerAnchorTx implements AnchorTxPort {
         if (open.plan.simulation.status === "refused") {
           throw new AnchorSubmitError(
             "unavailable",
-            `the window cannot be opened: ${open.plan.simulation.message ?? "refused"}`,
+            `the window cannot be opened: ${scrubUrls(open.plan.simulation.message ?? "refused").slice(0, 160)}`,
           );
         }
         const res = await this.o.lib.broadcastWindow(

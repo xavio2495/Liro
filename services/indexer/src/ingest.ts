@@ -1,6 +1,7 @@
 // Pulls the contract's events from the chain, folds each room's log head as the contract does, stores them, and checks the
 // result against the contract's own `logHeadOf`. Nothing here trusts a node: a head that disagrees with the chain's marks
 // the room suspect, an unknown event or a changed block hash stops ingestion, and the cursor moves only with its range.
+import { safeMessage } from "@liro/service-kit";
 import { LogFold, LogFoldError, topicOf } from "./logfold.js";
 import type { IndexerStore, StoredEvent } from "./store.js";
 
@@ -146,7 +147,7 @@ export class Ingestor {
       this.lastError = null;
       return out;
     } catch (e) {
-      this.lastError = e instanceof Error ? e.message : "unknown error";
+      this.lastError = safeMessage(e, 200);
       throw e;
     }
   }
@@ -221,7 +222,7 @@ export class Ingestor {
         r = fold.add({ topics: log.topics, data: log.data });
       } catch (e) {
         if (e instanceof LogFoldError)
-          this.o.log?.("fold_refused", { reason: e.message.slice(0, 120) });
+          this.o.log?.("fold_refused", { reason: safeMessage(e, 120) });
         throw e;
       }
       const roomId = bare(r.roomId);

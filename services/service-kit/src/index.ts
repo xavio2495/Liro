@@ -20,3 +20,4 @@ export { bearerOf, readJsonBody } from "./http.js";
 export { Metrics, nullMetrics } from "./metrics.js";
 export { leadingZeroBits, Pow, requiredBits, solve } from "./pow.js";
 export { Windows } from "./ratelimit.js";
+export { safeMessage, scrubUrls } from "./scrub.js";
