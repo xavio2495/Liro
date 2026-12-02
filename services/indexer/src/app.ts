@@ -1,0 +1,179 @@
+// The indexer's public, read-only API. Everything it serves is public chain data; the answer is a HINT: a client recomputes
+// the log head from the events and compares it with the contract's own `logHeadOf` before relying on any of it.
+import { randomBytes } from "node:crypto";
+import { getConnInfo } from "@hono/node-server/conninfo";
+import {
+  ApiError,
+  type Cidr,
+  type Clock,
+  Metrics,
+  resolveClient,
+  systemClock,
+  Windows,
+} from "@liro/service-kit";
+import type { Context } from "hono";
+import { Hono } from "hono";
+import type { IngestStatus } from "./ingest.js";
+import type { IndexerStore } from "./store.js";
+
+const ZERO = "0".repeat(64);
+const HEX32 = /^[0-9a-f]{64}$/;
+
+export interface IndexerAppDeps {
+  store: IndexerStore;
+  status: () => IngestStatus;
+  maxLagBlocks: number;
+  trustedCidrs: Cidr[];
+  perClientPerMinute: number;
+  clock?: Clock;
+  metrics?: Metrics;
+  peerAddress?: (c: Context) => string | undefined;
+  log?: (event: string, fields?: Record<string, string | number>) => void;
+}
+
+const hexParam = (v: string, what: string): string => {
+  if (!HEX32.test(v))
+    throw new ApiError("BAD_REQUEST", `${what} must be 64 lowercase hex characters`);
+  return v;
+};
+const intParam = (
+  v: string | undefined,
+  def: number,
+  min: number,
+  max: number,
+  what: string,
+): number => {
+  if (v === undefined) return def;
+  if (!/^\d{1,12}$/.test(v)) throw new ApiError("BAD_REQUEST", `${what} must be a whole number`);
+  const n = Number(v);
+  if (n < min || n > max) throw new ApiError("BAD_REQUEST", `${what} must be ${min} to ${max}`);
+  return n;
+};
+
+export function createIndexerApp(d: IndexerAppDeps): Hono {
+  const app = new Hono();
+  const clock = d.clock ?? systemClock;
+  const metrics = d.metrics ?? new Metrics();
+  const w = new Windows();
+  const peerOf =
+    d.peerAddress ??
+    ((c: Context) => {
+      try {
+        return getConnInfo(c).remote.address;
+      } catch {
+        return undefined;
+      }
+    });
+
+  app.use("*", async (c, next) => {
+    const reqId = randomBytes(8).toString("hex");
+    // public data, GET only: any origin may read it
+    if (c.req.method === "OPTIONS") {
+      return new Response(null, {
+        status: 204,
+        headers: {
+          "access-control-allow-origin": "*",
+          "access-control-allow-methods": "GET, OPTIONS",
+          "access-control-max-age": "600",
+          "x-liro-request-id": reqId,
+        },
+      });
+    }
+    if (c.req.method !== "GET") throw new ApiError("BAD_REQUEST", "this service only answers GET");
+    const client = resolveClient(peerOf(c), c.req.header("x-forwarded-for"), d.trustedCidrs);
+    const now = clock.now();
+    if (c.req.path !== "/health") {
+      const wait = w.wait(`c:${client.key}`, 1, 60, d.perClientPerMinute, now);
+      if (wait > 0) throw new ApiError("RATE_LIMITED", "too many requests, slow down", wait);
+      w.add(`c:${client.key}`, 1, 60, now);
+    }
+    await next();
+    metrics.inc("liro_indexer_http_requests_total", {
+      route: c.req.routePath === "/*" ? "unmatched" : c.req.routePath,
+      status: `${Math.floor(c.res.status / 100)}xx`,
+    });
+    const r = c.res;
+    r.headers.set("x-liro-request-id", reqId);
+    r.headers.set("x-content-type-options", "nosniff");
+    r.headers.set("referrer-policy", "no-referrer");
+    r.headers.set("cache-control", "no-store");
+    r.headers.set("access-control-allow-origin", "*");
+  });
+
+  app.onError((err, c) => {
+    if (err instanceof ApiError) {
+      return c.json(
+        {
+          error: {
+            code: err.code,
+            message: err.message,
+            ...(err.retryAfter !== undefined ? { retryAfter: err.retryAfter } : {}),
+          },
+        },
+        err.status as 400,
+        err.retryAfter !== undefined ? { "retry-after": String(err.retryAfter) } : {},
+      );
+    }
+    d.log?.("unhandled_error", { name: err instanceof Error ? err.name : "unknown" });
+    return c.json({ error: { code: "INTERNAL", message: "internal error" } }, 500);
+  });
+  app.notFound((c) => c.json({ error: { code: "NOT_FOUND", message: "not found" } }, 404));
+
+  const headOf = (roomId: string) => {
+    const r = d.store.room(roomId);
+    const s = d.status();
+    return {
+      // false: this indexer has no event for the room (it may be new, or events were withheld): check the contract's logHeadOf
+      known: r !== undefined,
+      seq: r?.seq ?? 0,
+      logHead: r?.head ?? ZERO,
+      block: r ? d.store.lastBlock(roomId) : 0,
+      indexedBlock: s.cursor,
+      // the head folded here disagreed with the contract's: do not rely on this room's data
+      ...(r?.suspect ? { suspect: true } : {}),
+    };
+  };
+
+  app.get("/health", (c) => {
+    const s = d.status();
+    const ok = s.lastError === null && s.lagBlocks <= d.maxLagBlocks && s.suspectRooms.length === 0;
+    return c.json(
+      {
+        ok,
+        indexedBlock: s.cursor,
+        lagBlocks: s.lagBlocks,
+        suspectRooms: s.suspectRooms.length,
+        ...(s.lastError ? { error: s.lastError.slice(0, 200) } : {}),
+      },
+      ok ? 200 : 503,
+    );
+  });
+
+  app.get("/v1/rooms/:roomId/head", (c) =>
+    c.json(headOf(hexParam(c.req.param("roomId"), "roomId"))),
+  );
+
+  app.get("/v1/rooms/:roomId/events", (c) => {
+    const roomId = hexParam(c.req.param("roomId"), "roomId");
+    const afterSeq = intParam(c.req.query("afterSeq"), 0, 0, 2 ** 48, "afterSeq");
+    const limit = intParam(c.req.query("limit"), 500, 1, 1000, "limit");
+    const events = d.store.events(roomId, afterSeq, limit).map((e) => ({
+      seq: e.seq,
+      block: e.block,
+      logIndex: e.logIndex,
+      txHash: e.txHash,
+      topics: e.topics,
+      data: e.data,
+      head: e.head,
+    }));
+    return c.json({ events, head: headOf(roomId) });
+  });
+
+  app.get("/v1/docs/:docId", (c) => {
+    const room = d.store.roomOfDoc(hexParam(c.req.param("docId"), "docId"));
+    if (!room) throw new ApiError("NOT_FOUND", "no event names that document");
+    return c.json({ roomId: room });
+  });
+
+  return app;
+}

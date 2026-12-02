@@ -2,7 +2,7 @@
 // result against the contract's own `logHeadOf`. Nothing here trusts a node: a head that disagrees with the chain's marks
 // the room suspect, an unknown event or a changed block hash stops ingestion, and the cursor moves only with its range.
 import { LogFold, LogFoldError, topicOf } from "./logfold.js";
-import type { IndexerStore } from "./store.js";
+import type { IndexerStore, StoredEvent } from "./store.js";
 
 export interface ChainLog {
   block: number;
@@ -18,6 +18,24 @@ export interface LogSource {
   blockHash(block: number): Promise<string>;
   /** Every log of the contract between the blocks, inclusive. May refuse a range that is too large or too full. */
   getLogs(from: number, to: number): Promise<ChainLog[]>;
+  /** Called when what this source returned was disproved: prefer another endpoint next time. */
+  penalize?(): void;
+}
+
+/** A pass that made the node answer something the contract's own state disproves: nothing was stored. */
+export class VerificationFailedError extends Error {
+  constructor(readonly rooms: string[]) {
+    super(`the events read do not add up to the contract's log head (${rooms.length} room(s))`);
+    this.name = "VerificationFailedError";
+  }
+}
+
+/** The contract could not be asked, so the range was not stored (it is read again on the next pass). */
+export class VerificationUnavailableError extends Error {
+  constructor() {
+    super("the contract's log head could not be read, so the events were not stored yet");
+    this.name = "VerificationUnavailableError";
+  }
 }
 
 export interface HeadSource {
@@ -153,79 +171,133 @@ export class Ingestor {
       for (const [k, logs] of fetched.entries()) {
         const [, end] = group[k] as [number, number];
         const hash = await source.blockHash(end);
-        events += this.apply(logs, end, hash, touched);
+        events += await this.apply(logs, end, hash, touched);
       }
     }
-    // rooms already marked suspect are asked again every pass, so a room clears once the contract agrees
-    for (const r of store.rooms()) if (r.suspect) touched.add(r.roomId);
-    await this.verify(touched, this.latest);
     return { events, rooms: touched.size };
   }
 
-  /** Stores one range whole or not at all; returns how many events were new. */
-  private apply(logs: ChainLog[], endBlock: number, endHash: string, touched: Set<string>): number {
-    const { store } = this.o;
+  /**
+   * Folds one range on a copy, checks every room it touched against the contract's head at the range's last block, and
+   * only then stores it whole with the cursor. A range the contract disproves (a node that left an event out, or changed
+   * one) is never stored, so a bad answer cannot leave the store wrong: the next pass reads the range again.
+   */
+  private async apply(
+    logs: ChainLog[],
+    endBlock: number,
+    endHash: string,
+    touched: Set<string>,
+  ): Promise<number> {
+    const { store, heads } = this.o;
     const ordered = [...logs].sort((a, b) => a.block - b.block || a.logIndex - b.logIndex);
-    let added = 0;
+    const fold = this.fold.clone();
+    const entries: {
+      event: StoredEvent;
+      proposal?: { id: string; roomId: string };
+      doc?: string;
+    }[] = [];
     const inRange = new Set<string>();
-    try {
-      store.tx(() => {
-        for (const log of ordered) {
-          const seen = store.at(log.block, log.logIndex);
-          if (seen) {
-            // a re-read: it must be the very same event, or the chain's history is not what we stored
-            if (seen.blockHash !== bare(log.blockHash) || seen.txHash !== bare(log.txHash)) {
-              throw new HistoryChangedError(`block ${log.block} differs from what was stored`);
-            }
-            continue;
-          }
-          const r = this.fold.add({ topics: log.topics, data: log.data });
-          const roomId = bare(r.roomId);
-          store.insert({
-            roomId,
-            seq: r.seq,
-            block: log.block,
-            logIndex: log.logIndex,
-            blockHash: bare(log.blockHash),
-            txHash: bare(log.txHash),
-            topics: [...log.topics],
-            data: log.data,
-            head: bare(r.head),
-          });
-          if (r.proposal) store.saveProposal(bare(r.proposal.id), bare(r.proposal.roomId));
-          const t0 = log.topics[0]?.toLowerCase();
-          if (t0 && this.docTopics.has(t0) && log.topics[2])
-            store.saveDoc(bare(log.topics[2]), roomId);
-          inRange.add(roomId);
-          added++;
+    for (const log of ordered) {
+      const seen = store.at(log.block, log.logIndex);
+      if (seen) {
+        // a re-read: it must be the very same event, or the chain's history is not what we stored
+        if (
+          seen.blockHash !== bare(log.blockHash) ||
+          seen.txHash !== bare(log.txHash) ||
+          seen.data !== log.data ||
+          JSON.stringify(seen.topics) !== JSON.stringify([...log.topics])
+        ) {
+          throw new HistoryChangedError(`block ${log.block} differs from what was stored`);
         }
-        store.setCursor(endBlock, bare(endHash));
-      });
-    } catch (e) {
-      this.reload(); // the fold ran ahead of what committed
-      if (e instanceof LogFoldError)
-        this.o.log?.("fold_refused", { reason: e.message.slice(0, 120) });
-      throw e;
-    }
-    for (const r of inRange) touched.add(r);
-    return added;
-  }
-
-  /** Compares each touched room's folded head with the contract's, at the block just ingested. */
-  private async verify(rooms: Set<string>, block: number): Promise<void> {
-    const { heads, store } = this.o;
-    if (!heads) return;
-    for (const roomId of rooms) {
+        continue;
+      }
+      let r: ReturnType<LogFold["add"]>;
       try {
-        const onChain = await heads.logHeadOf(roomId, BigInt(block));
-        const mine = store.room(roomId);
-        if (!mine) continue;
-        const same = mine.head === bare(onChain.head) && BigInt(mine.seq) === onChain.seq;
-        if (!same) this.o.log?.("head_mismatch", { room: roomId.slice(0, 12) });
-        store.markSuspect(roomId, !same);
-      } catch {
-        this.verifyErrors++; // the chain could not be asked: neither proof nor accusation
+        r = fold.add({ topics: log.topics, data: log.data });
+      } catch (e) {
+        if (e instanceof LogFoldError)
+          this.o.log?.("fold_refused", { reason: e.message.slice(0, 120) });
+        throw e;
+      }
+      const roomId = bare(r.roomId);
+      const t0 = log.topics[0]?.toLowerCase();
+      entries.push({
+        event: {
+          roomId,
+          seq: r.seq,
+          block: log.block,
+          logIndex: log.logIndex,
+          blockHash: bare(log.blockHash),
+          txHash: bare(log.txHash),
+          topics: [...log.topics],
+          data: log.data,
+          head: bare(r.head),
+        },
+        ...(r.proposal
+          ? { proposal: { id: bare(r.proposal.id), roomId: bare(r.proposal.roomId) } }
+          : {}),
+        ...(t0 && this.docTopics.has(t0) && log.topics[2] ? { doc: bare(log.topics[2]) } : {}),
+      });
+      inRange.add(roomId);
+    }
+    if (heads && inRange.size > 0) {
+      const bad: string[] = [];
+      for (const roomId of inRange) {
+        let onChain: { head: string; seq: bigint };
+        try {
+          onChain = await heads.logHeadOf(roomId, BigInt(endBlock));
+        } catch {
+          this.verifyErrors++;
+          throw new VerificationUnavailableError();
+        }
+        const mine = fold.headOf(`0x${roomId}`);
+        if (bare(mine.head) !== bare(onChain.head) || BigInt(mine.seq) !== onChain.seq)
+          bad.push(roomId);
+      }
+      if (bad.length > 0) {
+        this.o.source.penalize?.();
+        this.o.log?.("head_mismatch", { rooms: bad.length });
+        throw new VerificationFailedError(bad);
       }
     }
+    store.tx(() => {
+      for (const e of entries) {
+        store.insert(e.event);
+        if (e.proposal) store.saveProposal(e.proposal.id, e.proposal.roomId);
+        if (e.doc) store.saveDoc(e.doc, e.event.roomId);
+      }
+      store.setCursor(endBlock, bare(endHash));
+    });
+    this.fold = fold;
+    for (const r of inRange) touched.add(r);
+    return entries.length;
+  }
+
+  /**
+   * Checks every stored room against the contract's head at the cursor block and marks the ones that differ. Stored data
+   * only gets this wrong if the store itself was damaged, so a suspect room means: do not serve it, rebuild.
+   */
+  async audit(): Promise<{ checked: number; suspect: string[] }> {
+    const { heads, store } = this.o;
+    const cursor = store.cursor();
+    if (!heads || !cursor) return { checked: 0, suspect: [] };
+    let checked = 0;
+    for (const r of store.rooms()) {
+      try {
+        const onChain = await heads.logHeadOf(r.roomId, BigInt(cursor.block));
+        const same = r.head === bare(onChain.head) && BigInt(r.seq) === onChain.seq;
+        store.markSuspect(r.roomId, !same);
+        checked++;
+      } catch {
+        this.verifyErrors++;
+      }
+    }
+    return {
+      checked,
+      suspect: store
+        .rooms()
+        .filter((x) => x.suspect)
+        .map((x) => x.roomId),
+    };
   }
 }

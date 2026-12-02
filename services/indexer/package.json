@@ -17,11 +17,18 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json"
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json",
+    "start": "node ./dist/main.js"
   },
   "dependencies": {
+    "@hono/node-server": "2.1.11",
     "@liro/abi": "workspace:*",
+    "@liro/chain-reader": "workspace:*",
     "@liro/service-kit": "workspace:*",
+    "hono": "4.13.23",
     "viem": "2.58.8"
+  },
+  "bin": {
+    "liro-indexer": "./dist/main.js"
   }
 }

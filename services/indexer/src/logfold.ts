@@ -165,6 +165,14 @@ export class LogFold {
     return { roomId, seq, head, ...(proposal ? { proposal } : {}) };
   }
 
+  /** An independent copy: a range is folded on the copy, checked against the chain, and only then adopted. */
+  clone(): LogFold {
+    const c = new LogFold(this.t);
+    for (const [k, v] of this.heads) c.heads.set(k, { ...v });
+    for (const [k, v] of this.pending) c.pending.set(k, v);
+    return c;
+  }
+
   /** Puts back what a restart lost: the head and sequence of a room, and the room of an open proposal. */
   restore(roomId: string, state: { seq: number; head: Hex }): void {
     this.heads.set(roomId.toLowerCase(), { seq: state.seq, head: state.head });

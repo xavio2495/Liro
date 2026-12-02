@@ -3,7 +3,13 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Hex } from "viem";
 import { describe, expect, it } from "vitest";
-import { type ChainLog, type HeadSource, Ingestor, type LogSource } from "../src/ingest.js";
+import {
+  type ChainLog,
+  type HeadSource,
+  Ingestor,
+  type LogSource,
+  VerificationFailedError,
+} from "../src/ingest.js";
 import { IndexerStore } from "../src/store.js";
 
 interface FixtureEvent {
@@ -75,7 +81,7 @@ const suspects = (store: IndexerStore) =>
     .map((r) => r.roomId);
 
 describe("a node that does not tell the whole truth", () => {
-  it("control: an event the node leaves out makes its room suspect, never silently accepted", async () => {
+  it("an event the node leaves out is never stored: the range is refused, not accepted and flagged", async () => {
     const store = new IndexerStore(":memory:");
     const skip = LOGS[7] as ChainLog;
     const ing = new Ingestor({
@@ -84,11 +90,12 @@ describe("a node that does not tell the whole truth", () => {
       heads,
       startBlock: START,
     });
-    await ing.step();
-    expect(suspects(store).length).toBeGreaterThan(0);
+    await expect(ing.step()).rejects.toBeInstanceOf(VerificationFailedError);
+    expect(store.rooms()).toHaveLength(0);
+    expect(store.cursor()).toBeNull();
   });
 
-  it("control: a changed event body that keeps its hashes is caught by the head check", async () => {
+  it("a changed event body that keeps its hashes is refused by the head check before anything is stored", async () => {
     const store = new IndexerStore(":memory:");
     const target = LOGS[9] as ChainLog;
     const altered = {
@@ -101,20 +108,20 @@ describe("a node that does not tell the whole truth", () => {
       heads,
       startBlock: START,
     });
-    await ing.step();
-    expect(suspects(store).length).toBeGreaterThan(0);
+    await expect(ing.step()).rejects.toBeInstanceOf(VerificationFailedError);
+    expect(store.rooms()).toHaveLength(0);
   });
 
-  // KNOWN GAP (reported to dev-3): nothing repairs a store that took one bad answer. The viem source takes each call from
+  // Fixed (IDX-2): a range is checked against the contract before it is stored, so a bad answer leaves nothing behind (reported to dev-3): nothing repairs a store that took one bad answer. The viem source takes each call from
   // "the first endpoint that answers", so the block number can come from a node that is ahead and the logs from one that
   // lags; the cursor then moves past blocks whose logs were never read. Once that is more than the 12 re-read blocks
   // behind, the missing events are never fetched, and every later event of those rooms folds at the wrong sequence number:
   // the rooms stay suspect for ever (the chain agrees with itself, the indexer does not).
-  it.fails("a room recovers once an honest node answers: events missed by a lagging node are fetched later", async () => {
+  it("a room recovers once an honest node answers: events missed by a lagging node are fetched later", async () => {
     const store = new IndexerStore(":memory:");
     const lagging = source((l) => (l.block <= START ? l : null)); // sees only the first block, claims the latest height
     const ing = new Ingestor({ store, source: lagging, heads, startBlock: START });
-    await ing.step();
+    await expect(ing.step()).rejects.toBeInstanceOf(VerificationFailedError);
     lagging.view = (l) => l; // the node catches up (or the next call goes to a healthy one)
     lagging.latest = LAST_BLOCK + 200;
     await ing.step();
@@ -123,7 +130,7 @@ describe("a node that does not tell the whole truth", () => {
       expect(store.room(bare(f.roomId))).toMatchObject({ seq: f.seq, head: bare(f.head) });
   });
 
-  it.fails("a suspect room recovers once the node tells the truth about the event it changed", async () => {
+  it("a suspect room recovers once the node tells the truth about the event it changed", async () => {
     const store = new IndexerStore(":memory:");
     const target = LOGS[9] as ChainLog;
     const altered = {
@@ -132,8 +139,7 @@ describe("a node that does not tell the whole truth", () => {
     };
     const s = source((l) => (l === target ? altered : l));
     const ing = new Ingestor({ store, source: s, heads, startBlock: START });
-    await ing.step();
-    expect(suspects(store).length).toBeGreaterThan(0);
+    await expect(ing.step()).rejects.toBeInstanceOf(VerificationFailedError);
     s.view = (l) => l;
     s.latest = LAST_BLOCK + 5;
     await ing.step(); // the stored copy is within the re-read window and is now honestly re-read

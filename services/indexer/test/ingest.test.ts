@@ -9,8 +9,10 @@ import {
   HistoryChangedError,
   Ingestor,
   type LogSource,
+  VerificationFailedError,
+  VerificationUnavailableError,
 } from "../src/ingest.js";
-import { IndexerStore } from "../src/store.js";
+import { IndexerStore, type StoredEvent } from "../src/store.js";
 
 interface FixtureEvent {
   index: number;
@@ -132,7 +134,7 @@ describe("Ingestor", () => {
     expect(ing.status().getLogsErrors).toBeGreaterThan(0);
   });
 
-  it("marks a room suspect when its head differs from the contract's, and clears it when it agrees again", async () => {
+  it("refuses to store a range whose heads the contract disproves, and stores it once they agree", async () => {
     const store = new IndexerStore(":memory:");
     const room = fixture.finalHeads[0] as { roomId: Hex; seq: number; head: Hex };
     let lie = true;
@@ -147,25 +149,71 @@ describe("Ingestor", () => {
           : { head: f.head, seq: BigInt(f.seq) };
       },
     };
-    const logs = chain();
-    const s = source(logs);
+    const s = source(chain());
+    let penalised = 0;
+    s.penalize = () => {
+      penalised++;
+    };
     const ing = new Ingestor({ store, source: s, heads: liar, startBlock: START });
-    await ing.step();
-    expect(store.room(bare(room.roomId))?.suspect).toBe(true);
-    expect(ing.status().suspectRooms).toEqual([bare(room.roomId)]);
+    await expect(ing.step()).rejects.toBeInstanceOf(VerificationFailedError);
+    expect(store.rooms()).toHaveLength(0);
+    expect(store.cursor()).toBeNull();
+    expect(penalised).toBe(1); // the source is told to prefer another endpoint
+    expect(ing.status().lastError).toMatch(/log head/);
     lie = false;
-    // a pass that touches the room again re-checks it
-    const again = source(logs);
-    again.latest = s.latest + 5;
-    await new Ingestor({
-      store,
-      source: again,
-      heads: liar,
-      startBlock: START,
-      reread: 1000,
-    }).step();
-    // a suspect room is asked about again on every pass, even with nothing new stored
-    expect(store.room(bare(room.roomId))?.suspect).toBe(false);
+    await ing.step();
+    expect(ing.status().lastError).toBeNull();
+    expect(store.room(bare(room.roomId))).toMatchObject({ seq: room.seq, head: bare(room.head) });
+  });
+
+  it("a contract that cannot be asked means nothing is stored yet, not that the range is trusted", async () => {
+    const store = new IndexerStore(":memory:");
+    let down = true;
+    const flaky: HeadSource = {
+      async logHeadOf(r) {
+        if (down) throw new Error("rpc down");
+        const f = fixture.finalHeads.find((x) => bare(x.roomId) === r) as {
+          seq: number;
+          head: Hex;
+        };
+        return { head: f.head, seq: BigInt(f.seq) };
+      },
+    };
+    const ing = new Ingestor({ store, source: source(chain()), heads: flaky, startBlock: START });
+    await expect(ing.step()).rejects.toBeInstanceOf(VerificationUnavailableError);
+    expect(store.rooms()).toHaveLength(0);
+    expect(ing.status().verifyErrors).toBe(1);
+    down = false;
+    await ing.step();
+    expect(store.rooms().length).toBe(fixture.finalHeads.length);
+  });
+
+  it("audit marks a damaged stored room suspect and clears it when the chain agrees", async () => {
+    const store = new IndexerStore(":memory:");
+    const ing = new Ingestor({ store, source: source(chain()), heads: heads(), startBlock: START });
+    await ing.step();
+    const room = bare((fixture.finalHeads[0] as { roomId: string }).roomId);
+    expect(await ing.audit()).toEqual({ checked: fixture.finalHeads.length, suspect: [] });
+    // damage: the stored head of one room no longer matches the contract's
+    store.insert({
+      ...(store.events(room, 0, 1)[0] as StoredEvent),
+      seq: 9999,
+      block: 1,
+      logIndex: 99,
+      head: "5".repeat(64),
+    });
+    expect((await ing.audit()).suspect).toEqual([room]);
+    expect(ing.status().suspectRooms).toEqual([room]);
+  });
+
+  it("a re-read event with the same hashes but another body is a changed history", async () => {
+    const store = new IndexerStore(":memory:");
+    await new Ingestor({ store, source: source(chain()), startBlock: START }).step();
+    const altered = chain().map((l, i) =>
+      i === 4 ? { ...l, data: `0x${"00".repeat(32)}` as Hex } : l,
+    );
+    const ing = new Ingestor({ store, source: source(altered), startBlock: START, reread: 1000 });
+    await expect(ing.step()).rejects.toBeInstanceOf(HistoryChangedError);
   });
 
   it("an unknown event stops ingestion and leaves nothing half-stored", async () => {
