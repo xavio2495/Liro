@@ -30,7 +30,8 @@ export const DEFAULT_WINDOW_MARGIN_PCT = 10n;
 /** fewer blocks than this left (about 15 minutes) counts as "about to expire" */
 export const DEFAULT_MIN_BLOCKS_LEFT = 600n;
 
-type PlanLike = Pick<CallPlan, "contract" | "windowCostUqor">;
+type PlanLike = Pick<CallPlan, "contract" | "windowCostUqor"> &
+  Pick<Partial<CallPlan>, "windowNeedUqor">;
 
 export interface WindowNeed {
   maxTxs: number;
@@ -54,7 +55,8 @@ export function windowNeed(
   if (marginPct < 0n || marginPct > 100n) {
     throw new SignerError("INVALID_ARGUMENT", "the margin is a percentage from 0 to 100");
   }
-  const sum = plans.reduce((a, p) => a + p.windowCostUqor, 0n);
+  // a call that sends value needs the value in the window too (SPEC-PAYMENT F2: assumed, not measured)
+  const sum = plans.reduce((a, p) => a + (p.windowNeedUqor ?? p.windowCostUqor), 0n);
   return {
     maxTxs: plans.length,
     maxValueUqor: (sum * (100n + marginPct) + 99n) / 100n,

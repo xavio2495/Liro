@@ -8,6 +8,7 @@ import {
   createWalletClient,
   defineChain,
   type Hex,
+  hexToBytes,
   isAddress,
   keccak256,
   parseAbi,
@@ -254,6 +255,30 @@ export async function hasCode(net: Network, address: string): Promise<boolean> {
 export const DEFAULT_CONTRACT: string = DEFAULT_DEPLOYMENT.contract;
 /** keccak256 of that contract's runtime code (owner is an immutable, so this pins THIS deployment). */
 export const DEFAULT_CODE_HASH: string = DEFAULT_DEPLOYMENT.codeHash;
+
+/** keccak256 of runtime code with the given [start, length] byte ranges zeroed (a contract whose constructor sets immutables). */
+export function maskedKeccak(code: Hex, ranges: readonly (readonly [number, number])[]): string {
+  const bytes = hexToBytes(code);
+  for (const [start, length] of ranges) bytes.fill(0, start, start + length);
+  return keccak256(bytes);
+}
+
+/** `contractCodeHash` for a contract with immutables: the ranges the compiler reported are zeroed first. */
+export async function maskedContractCodeHash(
+  net: Network,
+  address: string,
+  ranges: readonly (readonly [number, number])[],
+): Promise<string> {
+  if (!isAddress(address, { strict: true })) {
+    throw new SignerError("INVALID_ARGUMENT", "contract is not a valid 0x address");
+  }
+  const pub = evmPublicClient(net, chainFor(net));
+  const code = await pub.getCode({ address: address as Hex });
+  if (!code || code === "0x") {
+    throw new SignerError("NO_CONTRACT", `no contract code at ${address}`);
+  }
+  return maskedKeccak(code, ranges);
+}
 
 /** keccak256 of the runtime code at `address`; throws if there is no code. */
 export async function contractCodeHash(net: Network, address: string): Promise<string> {

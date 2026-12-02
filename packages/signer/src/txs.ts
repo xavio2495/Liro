@@ -27,6 +27,7 @@ import {
   feeUqor,
   parseFeeMode,
   quoteFees,
+  weiToUqorCeil,
 } from "./gas.js";
 import { safeFetch } from "./http.js";
 import type { Identity } from "./keys.js";
@@ -182,6 +183,10 @@ export interface CallPlan {
   expectedFeeUqor: bigint;
   /** uqor at the ceiling: gasLimit x the max price. The window must hold at least this. */
   windowCostUqor: bigint;
+  /** Native value (wei) the call carries; absent or 0 for a call that sends none. */
+  valueWei?: bigint;
+  /** What the window must hold for this call: the fee ceiling plus the value, when the window counts the value (assumed). */
+  windowNeedUqor?: bigint;
   /** Set when the node says the call would revert right now (wrong caller, no grant, bad epoch...). */
   wouldRevert?: string;
   window: {
@@ -228,13 +233,13 @@ export interface PlanRpc {
     args: readonly unknown[];
     account: Hex;
   }): Promise<void>;
-  estimateGas(args: { account: Hex; to: Hex; data: Hex }): Promise<bigint>;
+  estimateGas(args: { account: Hex; to: Hex; data: Hex; value?: bigint }): Promise<bigint>;
   gasPrice(): Promise<bigint>;
   /** eth_maxPriorityFeePerGas: only read for --fee-mode eip1559. */
   maxPriorityFeePerGas(): Promise<bigint>;
   window(address: string): Promise<EvmWindow>;
   /** raw-calldata simulation for callers that hold calldata, not an ABI call (a service) */
-  simulateRaw?(a: { account: Hex; to: Hex; data: Hex }): Promise<void>;
+  simulateRaw?(a: { account: Hex; to: Hex; data: Hex; value?: bigint }): Promise<void>;
 }
 
 export function viemPlanRpc(net: Network): PlanRpc {
@@ -251,7 +256,12 @@ export function viemPlanRpc(net: Network): PlanRpc {
       });
     },
     simulateRaw: async (a) => {
-      await pub.call({ account: a.account, to: a.to, data: a.data });
+      await pub.call({
+        account: a.account,
+        to: a.to,
+        data: a.data,
+        ...(a.value ? { value: a.value } : {}),
+      });
     },
     estimateGas: (a) => pub.estimateGas(a),
     gasPrice: () => pub.getGasPrice(),
@@ -326,6 +336,7 @@ export async function planCallData(
   simulate: () => Promise<unknown>,
   rpc: PlanRpc,
   feeMode: FeeMode = DEFAULT_FEE_MODE,
+  valueWei = 0n,
 ): Promise<CallPlan> {
   const account = id.evmAddress as Hex;
   // "Would revert" is a statement about the CONTRACT, so only a decoded revert may say it. An RPC that failed
@@ -348,7 +359,12 @@ export async function planCallData(
   let gasSource: CallPlan["gasSource"] = "fallback";
   if (!wouldRevert) {
     try {
-      const est = await rpc.estimateGas({ account, to: contract, data });
+      const est = await rpc.estimateGas({
+        account,
+        to: contract,
+        data,
+        ...(valueWei > 0n ? { value: valueWei } : {}),
+      });
       estimated = est;
       gasLimit = evmCallGasLimit(est);
       gasSource = "estimated";
@@ -384,9 +400,12 @@ export async function planCallData(
     problems.push("window is scoped to other contracts");
   }
   if (w.remainingTxs < 1n) problems.push("window has no txs left");
-  if (w.remainingValue < windowCostUqor) {
+  // A value the call sends is assumed to count against the window's cap too (SPEC-PAYMENT F2: not measured yet), so the
+  // window must hold the fee ceiling plus the value. Assuming it does can only make the check stricter.
+  const windowNeedUqor = windowCostUqor + (valueWei > 0n ? weiToUqorCeil(valueWei) : 0n);
+  if (w.remainingValue < windowNeedUqor) {
     problems.push(
-      `window has ${w.remainingValue} uqor left, this call needs up to ${windowCostUqor}`,
+      `window has ${w.remainingValue} uqor left, this call needs up to ${windowNeedUqor}`,
     );
   }
   return {
@@ -401,6 +420,7 @@ export async function planCallData(
     gasPriceWei,
     expectedFeeUqor,
     windowCostUqor,
+    ...(valueWei > 0n ? { valueWei, windowNeedUqor } : {}),
     ...(wouldRevert ? { wouldRevert } : {}),
     window: {
       ok: problems.length === 0,
@@ -430,6 +450,7 @@ export function describePlan(p: CallPlan) {
       : {}),
     expectedFeeUqor: p.expectedFeeUqor.toString(),
     windowCostUqor: p.windowCostUqor.toString(),
+    ...(p.valueWei ? { valueWei: p.valueWei.toString() } : {}),
     ...(p.wouldRevert ? { wouldRevert: p.wouldRevert } : {}),
     window: p.window,
   };
@@ -463,6 +484,7 @@ export async function sendCall(net: Network, id: Identity, plan: CallPlan, abi: 
     chain,
     to: plan.contract,
     data: plan.data,
+    ...(plan.valueWei ? { value: plan.valueWei } : {}),
     gas: plan.gasLimit,
     ...(plan.fees.mode === "eip1559"
       ? {

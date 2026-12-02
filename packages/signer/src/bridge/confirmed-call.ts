@@ -1,5 +1,5 @@
 import { liroRoomsAbi } from "@liro/abi";
-import type { Hex } from "viem";
+import type { Abi, Hex } from "viem";
 import { SignerError } from "../config.js";
 import type { planEvmCall, sendEvmCall } from "../evm-call.js";
 import type { broadcastWindow, planWindowFor } from "../window-plan.js";
@@ -37,6 +37,15 @@ export interface ConfirmedCall {
   chain: ChainContext;
   data: Hex;
   selector: string;
+  /** another contract than LiroRooms (the escrow): its address and the code hashes it may have; the ABI names the events */
+  target?: {
+    to: Hex;
+    codeHashes: readonly string[];
+    abi: Abi;
+    maskRanges?: readonly (readonly [number, number])[];
+  };
+  /** native value in wei the call sends */
+  value?: bigint;
   /** "anchor", "revocation": how the failure messages name the call */
   what: string;
   title: string;
@@ -59,10 +68,12 @@ export async function confirmedCall(i: ConfirmedCall) {
   const req = {
     net,
     handle,
-    to: `0x${Buffer.from(chain.contract.address).toString("hex")}` as Hex,
+    to: i.target?.to ?? (`0x${Buffer.from(chain.contract.address).toString("hex")}` as Hex),
     data: i.data,
-    codeHashes: chain.contract.pinnedCodeHashes,
+    codeHashes: i.target?.codeHashes ?? chain.contract.pinnedCodeHashes,
     allowedSelectors: [i.selector],
+    ...(i.value ? { value: i.value } : {}),
+    ...(i.target?.maskRanges ? { maskRanges: i.target.maskRanges } : {}),
   };
   const refusal = (why: string) =>
     new SignerError(
@@ -116,7 +127,10 @@ export async function confirmedCall(i: ConfirmedCall) {
     for (;;) {
       attempts += 1;
       try {
-        sent = (await deps.sendCall(req, plan, liroRoomsAbi)) as { txHash: string; block: string };
+        sent = (await deps.sendCall(req, plan, i.target?.abi ?? liroRoomsAbi)) as {
+          txHash: string;
+          block: string;
+        };
         break;
       } catch (err) {
         const transient = err instanceof SignerError && err.code === "NETWORK_UNAVAILABLE";

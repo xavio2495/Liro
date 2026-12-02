@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { type Network, SignerError } from "../src/config.js";
+import { maskedKeccak } from "../src/evm.js";
 import {
   type EvmCallRequest,
   MAX_EVM_CALLDATA_BYTES,
@@ -188,5 +189,61 @@ describe("sendEvmCall refuses before any network call", () => {
     expect(await code(sendEvmCall(req({ to: `0x${"21".repeat(20)}` }), plan))).toBe(
       "INVALID_ARGUMENT",
     );
+  });
+});
+
+describe("a call that sends native value", () => {
+  const ONE_QOR = 10n ** 18n;
+  it("simulates and estimates with the value, records it, and asks the window for the fee ceiling PLUS the value", async () => {
+    const r = rpc();
+    const plan = await planEvmCall(req({ value: ONE_QOR }), deps(r));
+    expect(r.simulateRaw).toHaveBeenCalledWith({
+      account: id.evmAddress,
+      to: TO,
+      data: DATA,
+      value: ONE_QOR,
+    });
+    expect(r.estimateGas).toHaveBeenCalledWith({
+      account: id.evmAddress,
+      to: TO,
+      data: DATA,
+      value: ONE_QOR,
+    });
+    expect(plan.valueWei).toBe(ONE_QOR);
+    expect(plan.windowNeedUqor).toBe(plan.windowCostUqor + 1_000_000n); // 1 QOR = 1e6 uqor
+    expect(plan.window.ok).toBe(true);
+  });
+
+  it("a window that holds the fee but not the price is not ready", async () => {
+    const small = { ...WINDOW, remainingValue: 500_000n } as unknown as EvmWindow;
+    const plan = await planEvmCall(
+      req({ value: ONE_QOR }),
+      deps(rpc({ window: vi.fn(async () => small) })),
+    );
+    expect(plan.window.ok).toBe(false);
+    expect(plan.window.problems.join(" ")).toMatch(/window has 500000 uqor left/);
+    const noValue = await planEvmCall(req(), deps(rpc({ window: vi.fn(async () => small) })));
+    expect(noValue.window.ok).toBe(true);
+    expect(noValue.valueWei).toBeUndefined();
+  });
+
+  it("a call without value sends no value field at all, and a plan is refused for a request with another value", async () => {
+    const r = rpc();
+    await planEvmCall(req(), deps(r));
+    expect(r.estimateGas.mock.calls[0]?.[0]).not.toHaveProperty("value");
+    const plan = await planEvmCall(req({ value: ONE_QOR }), deps());
+    expect(await code(sendEvmCall(req({ value: ONE_QOR + 1n }), plan))).toBe("INVALID_ARGUMENT");
+    expect(await code(sendEvmCall(req(), plan))).toBe("INVALID_ARGUMENT");
+    expect(await code(planEvmCall(req({ value: -1n }), deps()))).toBe("INVALID_ARGUMENT");
+  });
+});
+
+describe("a contract with immutables is pinned by its masked code", () => {
+  it("zeroes exactly the named ranges before hashing", () => {
+    const a = `0x${"11".repeat(10)}` as `0x${string}`;
+    const b = `0x${"11".repeat(3)}${"ff".repeat(2)}${"11".repeat(5)}` as `0x${string}`;
+    expect(maskedKeccak(a, [[3, 2]])).toBe(maskedKeccak(b, [[3, 2]]));
+    expect(maskedKeccak(a, [[3, 2]])).not.toBe(maskedKeccak(a, []));
+    expect(maskedKeccak(a, [[4, 2]])).not.toBe(maskedKeccak(b, [[4, 2]]));
   });
 });

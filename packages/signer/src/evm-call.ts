@@ -1,7 +1,7 @@
 import type { Abi, Hex } from "viem";
 import { isAddress } from "viem";
 import { assertSendAllowed, type Network, SignerError } from "./config.js";
-import { contractCodeHash } from "./evm.js";
+import { contractCodeHash, maskedContractCodeHash } from "./evm.js";
 import type { FeeMode } from "./gas.js";
 import type { KeyHandle } from "./keystore/handle.js";
 import { type CallPlan, type PlanRpc, planCallData, sendCall, viemPlanRpc } from "./txs.js";
@@ -26,6 +26,10 @@ export interface EvmCallRequest {
   /** 0x + 8 hex: the function selectors this service may send */
   allowedSelectors: readonly string[];
   feeMode?: FeeMode;
+  /** native value in wei the call sends (only a payment does); absent = none */
+  value?: bigint;
+  /** [start, length] byte ranges of `to`'s runtime code that hold immutables: zeroed before the code is hashed */
+  maskRanges?: readonly (readonly [number, number])[];
 }
 
 export interface EvmCallDeps {
@@ -70,6 +74,9 @@ function check(req: EvmCallRequest): string {
       `calldata is over ${MAX_EVM_CALLDATA_BYTES} bytes: split the batch`,
     );
   }
+  if (req.value !== undefined && (req.value < 0n || req.value >= 2n ** 128n)) {
+    throw new SignerError("INVALID_ARGUMENT", "the value to send is out of range");
+  }
   const selector = req.data.slice(0, 10).toLowerCase();
   if (!req.allowedSelectors.some((s) => s.toLowerCase() === selector)) {
     throw new SignerError(
@@ -85,7 +92,11 @@ export async function planEvmCall(req: EvmCallRequest, deps: EvmCallDeps = {}): 
   const selector = check(req);
   const id = req.handle.identity();
   // trust root first: the code at `to` must be exactly a pinned release, before anything else is asked of it
-  const actual = (await (deps.codeHash ?? contractCodeHash)(req.net, req.to)).toLowerCase();
+  const ranges = req.maskRanges;
+  const hashOf =
+    deps.codeHash ??
+    (ranges ? (n: Network, a: string) => maskedContractCodeHash(n, a, ranges) : contractCodeHash);
+  const actual = (await hashOf(req.net, req.to)).toLowerCase();
   if (!req.codeHashes.some((h) => h.toLowerCase() === actual)) {
     throw new SignerError(
       "CODEHASH_MISMATCH",
@@ -103,9 +114,16 @@ export async function planEvmCall(req: EvmCallRequest, deps: EvmCallDeps = {}): 
     req.data,
     selector,
     {} as Parameters<typeof planCallData>[4],
-    () => simulateRaw({ account: id.evmAddress as Hex, to: req.to, data: req.data }),
+    () =>
+      simulateRaw({
+        account: id.evmAddress as Hex,
+        to: req.to,
+        data: req.data,
+        ...(req.value ? { value: req.value } : {}),
+      }),
     rpc,
     req.feeMode,
+    req.value ?? 0n,
   );
 }
 
@@ -114,7 +132,8 @@ export async function sendEvmCall(req: EvmCallRequest, plan: CallPlan, abi: Abi 
   check(req);
   if (
     plan.contract.toLowerCase() !== req.to.toLowerCase() ||
-    plan.data.toLowerCase() !== req.data.toLowerCase()
+    plan.data.toLowerCase() !== req.data.toLowerCase() ||
+    (plan.valueWei ?? 0n) !== (req.value ?? 0n)
   ) {
     throw new SignerError("INVALID_ARGUMENT", "this plan does not belong to this request");
   }
