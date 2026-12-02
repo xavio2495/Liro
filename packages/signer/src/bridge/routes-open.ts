@@ -58,10 +58,9 @@ export const openUnwrap: KeyRoute = {
     const envelope = reqBytes(b, "envelope");
     const chain = await ctx.chain();
     const handle = ctx.ks.handle;
-    let out: v2.UnwrappedForPage | undefined;
-    try {
+    const verify = async (): Promise<v2.UnwrappedForPage> => {
       try {
-        out = await v2.unwrapForPage({
+        return await v2.unwrapForPage({
           envelopeBytes: envelope,
           docId: Uint8Array.from(Buffer.from(docIdHex, "hex")),
           reader: chain.reader,
@@ -72,9 +71,13 @@ export const openUnwrap: KeyRoute = {
           generations: handle.sealKeysToTry(),
         });
       } catch (err) {
-        mapOpenError(err);
+        return mapOpenError(err);
       }
-      const done = out as v2.UnwrappedForPage;
+    };
+    let out: v2.UnwrappedForPage | undefined;
+    try {
+      out = await verify();
+      let done = out;
       const m = done.manifest;
       const passed = done.report.checks.filter((c) => c.status === "pass").length;
       const skipped = done.report.checks.filter((c) => c.status === "skip").map((c) => c.id);
@@ -84,7 +87,8 @@ export const openUnwrap: KeyRoute = {
         lines: [
           `account       ${handle.address}`,
           `room          ${hex(m.roomId)}`,
-          `document      ${docIdHex}  (version ${m.epoch})`,
+          // the short id first: the page shows the same eight characters, so the person can tell WHICH document is asked for
+          `document      ${docIdHex.slice(0, 8)}  (full id ${docIdHex}, version ${m.epoch})`,
           `written by    ${describeSigner(m.signer)}`,
           `checked       ${passed} checks passed${skipped.length > 0 ? `; NOT checked: ${skipped.join(", ")}` : ""}`,
           done.report.isCurrent
@@ -93,6 +97,18 @@ export const openUnwrap: KeyRoute = {
           "this gives the page the key to decrypt this one document",
         ],
       });
+      // the person may have taken a while: verify again NOW and use that result, so what is returned is as fresh as the yes
+      const fresh = await verify();
+      if (done.report.isCurrent && !fresh.report.isCurrent) {
+        v2.wipePageKeys(fresh.keys);
+        throw new SignerError(
+          "VERIFY_FAILED",
+          "a newer version of this document appeared while you were deciding: ask again",
+        );
+      }
+      v2.wipePageKeys(done.keys);
+      out = fresh;
+      done = fresh;
       const k = done.keys;
       const wireSchedule = (s: { encKey: Uint8Array; noncePrefix: Uint8Array }) => ({
         encKey: b64u(s.encKey),

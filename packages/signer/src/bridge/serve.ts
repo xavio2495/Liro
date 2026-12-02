@@ -132,6 +132,7 @@ export async function runServe(o: ServeOptions, d: ServeDeps): Promise<Serving> 
   const lock = (): void => {
     ks?.lock();
     ks = undefined;
+    bridge.seals.wipeAll(); // documents waiting to be finished hold keys
     bridge.sessions.endAll();
   };
   const unlock = async (): Promise<void> => {
@@ -175,7 +176,9 @@ export async function runServe(o: ServeOptions, d: ServeDeps): Promise<Serving> 
       })),
     kill: (i) => {
       const s = bridge.sessions.list()[i];
-      return s ? bridge.sessions.end(s.id) : false;
+      if (!s) return false;
+      bridge.seals.wipeSession(s.id);
+      return bridge.sessions.end(s.id);
     },
     lock,
     unlock,

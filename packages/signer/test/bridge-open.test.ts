@@ -142,7 +142,7 @@ const REQ_MAC = rnd(32);
 function routeCtx(
   ks: KeystoreSession,
   chain: ChainContext | undefined,
-  answer: boolean | (() => never) = true,
+  answer: boolean | (() => void) = true,
 ) {
   const asked: Operation[] = [];
   const ctx: RouteCtx = {
@@ -242,6 +242,24 @@ describe("open/unwrap", () => {
     // the secret is not in the clear part of the answer
     const clear = JSON.stringify({ ...out, sealed: "…" });
     expect(clear).not.toContain(keys.body.encKey);
+  });
+
+  it("the prompt leads with the short document id, and a change between the prompt and the yes is caught", async () => {
+    const w = await world(me);
+    const first = routeCtx(me, w.chain);
+    await openUnwrap.run(first.ctx, { docId: hex(w.d.docId), envelope: b64u(w.d.envelopeBytes) });
+    const doc = (first.asked[0]?.lines ?? []).find((l) => l.startsWith("document")) as string;
+    expect(doc).toContain(hex(w.d.docId).slice(0, 8)); // a person can compare these eight characters with the page's
+    expect(doc.indexOf(hex(w.d.docId).slice(0, 8))).toBeLessThan(doc.indexOf(hex(w.d.docId)));
+    // while the person is deciding, the chain stops agreeing about this document
+    const w2 = await world(me);
+    const { ctx } = routeCtx(me, w2.chain, () => {
+      w2.reader.wrongHash = true;
+    });
+    const err = await openUnwrap
+      .run(ctx, { docId: hex(w2.d.docId), envelope: b64u(w2.d.envelopeBytes) })
+      .catch((e: SignerError) => e);
+    expect((err as SignerError).code).toBe("VERIFY_FAILED"); // the second verification, after the yes, refuses
   });
 
   it("a refusal returns nothing", async () => {

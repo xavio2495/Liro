@@ -447,8 +447,10 @@ describe("idle and secrets", () => {
   it("no response of a key operation carries a secret: not the mnemonic words, a seed or a key of the account", async () => {
     const s = await pair();
     const r = await s.send("/v2/certify-device", deviceReq(41));
-    for (const word of ["mnemonic", "seed", "secret", "private", "passphrase"])
-      expect(r.res.text.toLowerCase()).not.toContain(word);
+    // structural, not a substring search: random base64 text can spell any short word by chance
+    const body = r.json();
+    expect(Object.keys(body).sort()).toEqual(["network", "ok", "result"]);
+    expect(Object.keys(body.result).sort()).toEqual(["card", "hash"]);
     expect(r.res.text).not.toContain(PASS);
   });
 

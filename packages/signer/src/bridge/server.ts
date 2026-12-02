@@ -16,6 +16,8 @@ import { Pairings, type PairingUi } from "./pairing.js";
 import type { ChainContext, KeyRoute, RouteCtx } from "./routes.js";
 import { DEVICE_ROUTES } from "./routes-device.js";
 import { OPEN_ROUTES } from "./routes-open.js";
+import { SEAL_ROUTES } from "./routes-seal.js";
+import { SealStore } from "./seal-store.js";
 import { type BridgeSession, SessionTable } from "./session.js";
 import type { Operation } from "./terminal.js";
 
@@ -66,6 +68,8 @@ export interface RunningBridge {
   bridgeId: string;
   sessions: SessionTable;
   pairings: Pairings;
+  /** seal states waiting for `seal/finish`; the owner wipes them on lock */
+  seals: SealStore;
   /** the last time an authenticated request or a completed pairing was seen (ms, the bridge clock) */
   lastActivityAt(): number;
   close(): Promise<void>;
@@ -90,6 +94,8 @@ const STATUS: Record<string, number> = {
   TOO_MANY_SESSIONS: 409,
   NETWORK_MISMATCH: 409,
   NOT_FOUND: 404,
+  NOT_AN_UPLOADER: 409,
+  WRONG_EPOCH: 409,
   NOT_CONFIGURED: 409,
   VERIFY_FAILED: 409,
   NOT_A_RECIPIENT: 409,
@@ -179,6 +185,7 @@ export async function startBridge(o: BridgeOptions): Promise<RunningBridge> {
   const origins = new Set(o.origins);
   const bridgeId = b64u(randomBytes(4));
   const sessions = new SessionTable(now);
+  const seals = new SealStore(now);
   let boundPort = 0;
   const pairings = new Pairings({
     bridgeId,
@@ -192,7 +199,7 @@ export async function startBridge(o: BridgeOptions): Promise<RunningBridge> {
     now,
   });
   const recent: number[] = [];
-  const routes = o.routes ?? { ...DEVICE_ROUTES, ...OPEN_ROUTES };
+  const routes = o.routes ?? { ...DEVICE_ROUTES, ...OPEN_ROUTES, ...SEAL_ROUTES };
   let activity = now();
 
   const server: Server = createServer(
@@ -420,6 +427,7 @@ export async function startBridge(o: BridgeOptions): Promise<RunningBridge> {
         const body = ok({ ended: true });
         const bytes = new TextEncoder().encode(JSON.stringify(body));
         const rmac = b64u(sessions.respondMac(session, reqMac, 200, bytes)); // computed BEFORE the key is wiped
+        seals.wipeSession(session.id);
         sessions.end(session.id);
         send(res, 200, body, { ...cors, "x-liro-rmac": rmac });
         o.ui.log(`${method} ${path} ${origin} -> 200`);
@@ -451,6 +459,9 @@ export async function startBridge(o: BridgeOptions): Promise<RunningBridge> {
           ks,
           id: ks.handle.identity(),
           ui: o.ui,
+          sessionId: session.id,
+          sessionAlive: (id) => sessions.list().some((s) => s.id === id),
+          seals,
           chain: async () => {
             if (!o.chain) {
               throw new SignerError(
@@ -511,9 +522,11 @@ export async function startBridge(o: BridgeOptions): Promise<RunningBridge> {
     bridgeId,
     sessions,
     pairings,
+    seals,
     lastActivityAt: () => activity,
     close: () =>
       new Promise<void>((resolve) => {
+        seals.wipeAll();
         sessions.endAll();
         server.close(() => resolve());
         server.closeAllConnections();

@@ -3,6 +3,7 @@ import { SignerError } from "../config.js";
 import type { Identity } from "../keys.js";
 import type { KeystoreSession } from "../keystore/session.js";
 import { unb64u } from "./crypto.js";
+import type { SealStore } from "./seal-store.js";
 import type { BridgeUi } from "./server.js";
 
 /**
@@ -33,6 +34,11 @@ export interface RouteCtx {
   ui: BridgeUi;
   /** The chain this bridge verifies against; throws NOT_CONFIGURED when no V2 contract is configured. */
   chain(): Promise<ChainContext>;
+  /** The session this request belongs to, and whether a given session id is still open. */
+  sessionId: string;
+  sessionAlive(id: string): boolean;
+  /** Seal states opened by `seal/begin` and waiting for `seal/finish` (wiped on lock, session end and expiry). */
+  seals: SealStore;
   /** Seal a secret result for the page: AES-GCM under this message's key, bound to this path, sequence and request MAC. */
   sealResult(plaintext: Uint8Array): string;
   /** Ask in the terminal. Resolves on a yes; throws CONFIRM_REFUSED on a no or no answer, LOCKED if the bridge locked meanwhile. */
