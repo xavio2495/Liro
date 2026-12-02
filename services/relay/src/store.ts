@@ -68,6 +68,15 @@ const MIGRATIONS = [
   ALTER TABLE email_index ADD COLUMN box TEXT;
   CREATE INDEX email_index_box ON email_index(box);
   `,
+  // the paid-access request mailbox: sealed bytes filed under a hash of the payee, and the signed requests already used
+  `
+  CREATE TABLE pay_requests(
+    box TEXT NOT NULL, order_id TEXT NOT NULL, item_id TEXT NOT NULL, sealed BLOB NOT NULL,
+    at INTEGER NOT NULL, expires_at INTEGER NOT NULL, PRIMARY KEY(box, order_id, item_id));
+  CREATE INDEX pay_requests_expiry ON pay_requests(expires_at);
+  CREATE TABLE pay_nonces(box TEXT NOT NULL, nonce TEXT NOT NULL, expires_at INTEGER NOT NULL, PRIMARY KEY(box, nonce));
+  CREATE INDEX pay_nonces_expiry ON pay_nonces(expires_at);
+  `,
 ];
 
 export interface DirectoryRow {
@@ -379,6 +388,92 @@ export class RelayStore {
   }
   emailIndexCount(): number {
     return (this.db.prepare("SELECT COUNT(*) AS n FROM email_index").get() as { n: number }).n;
+  }
+
+  // ---- paid-access request mailbox ----
+  /** The expiry of an item that is already held, or undefined. */
+  payGet(box: string, orderId: string, itemId: string): number | undefined {
+    const r = this.db
+      .prepare("SELECT expires_at FROM pay_requests WHERE box = ? AND order_id = ? AND item_id = ?")
+      .get(box, orderId, itemId) as Row | undefined;
+    return r?.expires_at as number | undefined;
+  }
+  payPut(
+    box: string,
+    orderId: string,
+    itemId: string,
+    sealed: Uint8Array,
+    at: number,
+    expiresAt: number,
+  ): void {
+    this.db
+      .prepare(
+        "INSERT INTO pay_requests(box, order_id, item_id, sealed, at, expires_at) VALUES(?,?,?,?,?,?)",
+      )
+      .run(box, orderId, itemId, sealed, at, expiresAt);
+  }
+  payOrderCount(box: string, orderId: string): number {
+    return (
+      this.db
+        .prepare("SELECT COUNT(*) AS n FROM pay_requests WHERE box = ? AND order_id = ?")
+        .get(box, orderId) as { n: number }
+    ).n;
+  }
+  payBoxSize(box: string): { items: number; bytes: number } {
+    return this.db
+      .prepare(
+        "SELECT COUNT(*) AS items, COALESCE(SUM(LENGTH(sealed)), 0) AS bytes FROM pay_requests WHERE box = ?",
+      )
+      .get(box) as { items: number; bytes: number };
+  }
+  payTotalBytes(): number {
+    return (
+      this.db.prepare("SELECT COALESCE(SUM(LENGTH(sealed)), 0) AS n FROM pay_requests").get() as {
+        n: number;
+      }
+    ).n;
+  }
+  /** Oldest first. */
+  payList(
+    box: string,
+    limit: number,
+  ): { orderId: string; itemId: string; sealed: Uint8Array; at: number }[] {
+    return (
+      this.db
+        .prepare(
+          "SELECT order_id, item_id, sealed, at FROM pay_requests WHERE box = ? ORDER BY at, rowid LIMIT ?",
+        )
+        .all(box, limit) as Row[]
+    ).map((r) => ({
+      orderId: r.order_id as string,
+      itemId: r.item_id as string,
+      sealed: r.sealed as Uint8Array,
+      at: r.at as number,
+    }));
+  }
+  /** Deletes the item(s) with these bytes in a box, or only the one filed under `orderId`. Returns how many went. */
+  payDelete(box: string, itemId: string, orderId?: string): number {
+    const r =
+      orderId === undefined
+        ? this.db.prepare("DELETE FROM pay_requests WHERE box = ? AND item_id = ?").run(box, itemId)
+        : this.db
+            .prepare("DELETE FROM pay_requests WHERE box = ? AND item_id = ? AND order_id = ?")
+            .run(box, itemId, orderId);
+    return Number(r.changes);
+  }
+  /** True the first time a (box, nonce) is seen within its lifetime. Kept on disk, so a restart does not forget it. */
+  payClaimNonce(box: string, nonce: string, now: number, expiresAt: number): boolean {
+    this.db.prepare("DELETE FROM pay_nonces WHERE expires_at <= ?").run(now);
+    return (
+      Number(
+        this.db
+          .prepare("INSERT OR IGNORE INTO pay_nonces(box, nonce, expires_at) VALUES(?,?,?)")
+          .run(box, nonce, expiresAt).changes,
+      ) === 1
+    );
+  }
+  payPurge(now: number): void {
+    this.db.prepare("DELETE FROM pay_requests WHERE expires_at <= ?").run(now);
   }
 
   /** A cheap read: throws when the database cannot be used (for the readiness probe). */

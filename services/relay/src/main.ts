@@ -37,6 +37,11 @@ const server = serve(
 );
 const timer = setInterval(() => {
   relay.service.flush().catch(() => log("flush_error"));
+  try {
+    relay.payBox?.purge();
+  } catch {
+    log("pay_purge_error");
+  }
   // entries whose card has expired are removed (a cheap delete on an index)
   try {
     relay.directory.purge();

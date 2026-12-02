@@ -14,6 +14,7 @@ import type { Context } from "hono";
 import { Hono } from "hono";
 import type { RelayConfig } from "./config.js";
 import { assertAddress, type Directory } from "./directory.js";
+import { PAY_MAX_ITEM_BYTES, PAY_MIN_ITEM_BYTES, type PayBox } from "./paybox.js";
 import type { RelayService } from "./service.js";
 import {
   parseAbuse,
@@ -23,6 +24,9 @@ import {
   parseEmailWithdraw,
   parseEvents,
   parseNotify,
+  parsePayAck,
+  parsePayFetch,
+  parsePayPost,
   parseVerify,
   parseWatch,
 } from "./validate.js";
@@ -30,6 +34,8 @@ import {
 export interface RelayAppDeps {
   service: RelayService;
   directory?: Directory;
+  /** The paid-access request mailbox; absent (no way to read account keys, or switched off): its routes do not exist. */
+  payBox?: PayBox;
   config: RelayConfig;
   metrics?: Metrics;
   /** Readiness (/readyz): throws when the database cannot be used. */
@@ -176,6 +182,29 @@ export function createRelayApp(d: RelayAppDeps): Hono {
     app.put("/v1/directory/:addr", async (c) => {
       const body = await readJsonBody(c.req.raw, 96 * 1024);
       return c.json(await dir.put(c.req.param("addr"), body, clientOf(c)));
+    });
+  }
+
+  // The paid-access request mailbox: sealed bytes in, only the payee takes them out (SPEC-SERVICES §3.5).
+  if (d.payBox) {
+    const box = d.payBox;
+    app.get("/v1/pay/config", (c) => c.json(box.describe()));
+    app.get("/v1/pay/pow", (c) => c.json(box.issuePow()));
+    app.post("/v1/pay/requests", async (c) => {
+      const body = await readJsonBody(c.req.raw, 48 * 1024);
+      const req = parsePayPost(body, box.describe().chainId, {
+        min: PAY_MIN_ITEM_BYTES,
+        max: PAY_MAX_ITEM_BYTES,
+      });
+      return c.json(await box.post(req, clientOf(c)), 201);
+    });
+    app.post("/v1/pay/inbox/fetch", async (c) => {
+      const req = parsePayFetch(await readJsonBody(c.req.raw, 12 * 1024));
+      return c.json(await box.fetch(req, clientOf(c)));
+    });
+    app.post("/v1/pay/inbox/ack", async (c) => {
+      const req = parsePayAck(await readJsonBody(c.req.raw, 16 * 1024));
+      return c.json(await box.ack(req, clientOf(c)));
     });
   }
 

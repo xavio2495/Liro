@@ -48,6 +48,17 @@ export interface RelayConfig {
     /** Email lookups per client (IP/64) per hour. */
     emailLookupsPerHour: number;
   };
+  /** The paid-access request mailbox (served only when account keys can be read, i.e. QORE_REST is set). */
+  pay: {
+    enabled: boolean;
+    chainId: number;
+    powBits: number;
+    ttlSeconds: number;
+    postsPerHour: number;
+    fetchAttemptsPerHour: number;
+    boxFetchesPerHour: number;
+    maxTotalBytes: number;
+  };
   limits: {
     maxRecipients: number;
     recipientsPerSenderPerDay: number;
@@ -201,6 +212,17 @@ export function parseRelayConfig(env: Env): RelayConfig {
       newEntriesPerHour: int(env, "DIRECTORY_NEW_PER_HOUR", 3, 1, 1000),
       emailSalt,
       emailLookupsPerHour: int(env, "DIRECTORY_EMAIL_LOOKUPS_PER_HOUR", 10, 1, 100_000),
+    },
+    pay: {
+      enabled: bool(env, "PAY_INBOX", true),
+      chainId: int(env, "CHAIN_ID", 9800, 1, Number.MAX_SAFE_INTEGER),
+      // 0 turns the proof of work off: only in the dev profile
+      powBits: int(env, "PAY_POW_BITS", 16, prod ? 1 : 0, 28),
+      ttlSeconds: int(env, "PAY_TTL_DAYS", 31, 1, 90) * 86_400,
+      postsPerHour: int(env, "PAY_POSTS_PER_HOUR", 20, 1, 10_000),
+      fetchAttemptsPerHour: int(env, "PAY_FETCH_ATTEMPTS_PER_HOUR", 120, 1, 100_000),
+      boxFetchesPerHour: int(env, "PAY_BOX_FETCHES_PER_HOUR", 60, 1, 100_000),
+      maxTotalBytes: int(env, "PAY_MAX_TOTAL_MB", 256, 1, 1_000_000) * 1024 * 1024,
     },
     limits: {
       maxRecipients: int(env, "MAX_RECIPIENTS", 20, 1, 100),

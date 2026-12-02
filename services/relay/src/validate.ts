@@ -204,3 +204,92 @@ export function parseEmailWithdraw(b: unknown): { email: string; code: string } 
   if (typeof o.code !== "string" || !/^\d{6}$/.test(o.code)) return bad("code is invalid");
   return { email: normaliseEmail(o.email), code: o.code };
 }
+
+// ---- the paid-access request mailbox ----
+const PAYEE = /^0x[0-9a-f]{40}$/;
+const ORDER_ID = /^0x[0-9a-f]{64}$/;
+
+/** Canonical base64url of `min` to `max` bytes. */
+function b64Bytes(v: unknown, what: string, min: number, max: number): Uint8Array {
+  if (typeof v !== "string" || v.length > Math.ceil((max * 4) / 3) || !/^[A-Za-z0-9_-]+$/.test(v))
+    return bad(`${what} must be base64url of ${min} to ${max} bytes`);
+  const b = new Uint8Array(Buffer.from(v, "base64url"));
+  if (b.length < min || b.length > max || Buffer.from(b).toString("base64url") !== v)
+    return bad(`${what} must be base64url of ${min} to ${max} bytes`);
+  return b;
+}
+
+const payee = (v: unknown): string =>
+  typeof v === "string" && PAYEE.test(v) ? v : bad("payee must be 0x and 40 lowercase hex");
+
+export function parsePayPost(
+  b: unknown,
+  chainId: number,
+  size: { min: number; max: number },
+): { payee: string; orderId: string; sealed: Uint8Array; pow?: { challenge: string; x: string } } {
+  const o = rec(b, "request", ["payee", "orderId", "sealed", "pow", "chainId"]);
+  // a client may say which chain it means (the signer's answer carries it): a request for another one is refused
+  if (o.chainId !== undefined && o.chainId !== chainId)
+    return bad("this relay serves another chain");
+  if (typeof o.orderId !== "string" || !ORDER_ID.test(o.orderId))
+    return bad("orderId must be 0x and 64 lowercase hex");
+  let pow: { challenge: string; x: string } | undefined;
+  if (o.pow !== undefined) {
+    const p = rec(o.pow, "pow", ["challenge", "x"]);
+    if (
+      typeof p.challenge !== "string" ||
+      typeof p.x !== "string" ||
+      p.challenge.length > 256 ||
+      p.x.length > 64
+    )
+      return bad("pow is invalid");
+    pow = { challenge: p.challenge, x: p.x };
+  }
+  return {
+    payee: payee(o.payee),
+    orderId: o.orderId,
+    sealed: b64Bytes(o.sealed, "sealed", size.min, size.max),
+    ...(pow ? { pow } : {}),
+  };
+}
+
+function signed(o: Record<string, unknown>): {
+  payee: string;
+  ts: number;
+  nonce: Uint8Array;
+  sig: Uint8Array;
+} {
+  if (typeof o.ts !== "number" || !Number.isSafeInteger(o.ts) || o.ts < 0)
+    return bad("ts must be Unix seconds");
+  if (typeof o.nonce !== "string" || !/^[0-9a-f]{32}$/.test(o.nonce))
+    return bad("nonce must be 32 lowercase hex");
+  return {
+    payee: payee(o.payee),
+    ts: o.ts,
+    nonce: new Uint8Array(Buffer.from(o.nonce, "hex")),
+    sig: b64Bytes(o.sig, "sig", 4627, 4627),
+  };
+}
+
+export function parsePayFetch(b: unknown) {
+  const o = rec(b, "request", ["payee", "ts", "nonce", "sig", "limit", "consume"]);
+  const limit = o.limit ?? 50;
+  const consume = o.consume ?? false;
+  if (typeof limit !== "number" || !Number.isInteger(limit) || limit < 1 || limit > 50)
+    return bad("limit is 1 to 50");
+  if (typeof consume !== "boolean") return bad("consume is true or false");
+  return { ...signed(o), limit, consume };
+}
+
+export function parsePayAck(b: unknown) {
+  const o = rec(b, "request", ["payee", "ts", "nonce", "sig", "itemIds"]);
+  const ids = o.itemIds;
+  if (
+    !Array.isArray(ids) ||
+    ids.length < 1 ||
+    ids.length > 50 ||
+    !ids.every((i) => typeof i === "string" && /^[0-9a-f]{64}$/.test(i))
+  )
+    return bad("itemIds is a list of 1 to 50 item ids (64 lowercase hex)");
+  return { ...signed(o), itemIds: ids as string[] };
+}
