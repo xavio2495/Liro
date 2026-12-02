@@ -24,7 +24,6 @@ import {
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = join(here, "..", "..", "..");
 const rooms = readFileSync(join(repo, "contracts/src/v2/LiroRooms.sol"), "utf8");
-const haveArtifacts = existsSync(join(repo, "contracts/out-v2/LiroRooms.sol/LiroRooms.json"));
 
 type Item = { type: string; name?: string };
 const names = (abi: readonly Item[], type: string) =>
@@ -57,7 +56,7 @@ function solPure(name: string): number {
 }
 
 describe("generated ABIs", () => {
-  it.skipIf(!haveArtifacts)("match the Foundry artifacts exactly", () => {
+  it("match the Foundry artifacts exactly", () => {
     // gen.mjs --check exits 1 when src/generated.ts differs from contracts/out-v2
     execFileSync("node", [join(repo, "packages/abi/scripts/gen.mjs"), "--check"], {
       stdio: "pipe",
@@ -187,10 +186,8 @@ describe("deploy descriptors", () => {
       "LiroRooms",
       "LiroCouncil",
     ]);
-    if (haveArtifacts) {
-      for (const d of DEPLOY_DESCRIPTORS)
-        expect(existsSync(join(repo, d.artifactPath)), d.name).toBe(true);
-    }
+    for (const d of DEPLOY_DESCRIPTORS)
+      expect(existsSync(join(repo, d.artifactPath)), d.name).toBe(true);
   });
 
   it("take the constructor inputs from the ABI", () => {
@@ -293,7 +290,7 @@ describe("code pins", () => {
     expect(new Set(Object.values(RUNTIME_CODE_HASHES)).size).toBe(3);
   });
 
-  it.runIf(haveArtifacts)("the pins are the hashes of the built artifacts", () => {
+  it("the pins are the hashes of the built artifacts", () => {
     for (const name of ["LiroRooms", "LiroKeyStatus", "LiroCouncil"] as const) {
       const a = JSON.parse(
         readFileSync(join(repo, `contracts/out-v2/${name}.sol/${name}.json`), "utf8"),
