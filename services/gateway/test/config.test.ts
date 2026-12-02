@@ -8,6 +8,7 @@ const prod = {
   LIRO_PROFILE: "production",
   PUBLIC_BASE_URL: "https://gw.example.eu",
   ALLOWED_ORIGINS: "https://app.example.eu",
+  MAX_TOTAL_BYTES: "1000000000",
 };
 const s3 = {
   STORAGE: "s3",
@@ -108,5 +109,16 @@ describe("config", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it("refuses unlimited capacity in production unless explicitly allowed [DEP-1]", () => {
+    const { MAX_TOTAL_BYTES: _omit, ...noCap } = prod;
+    expect(() => parseConfig({ ...noCap, ...s3 })).toThrow(/MAX_TOTAL_BYTES must be set/);
+    expect(() => parseConfig({ ...noCap, ...s3, MAX_TOTAL_BYTES: "0" })).toThrow(/MAX_TOTAL_BYTES/);
+    expect(
+      parseConfig({ ...noCap, ...s3, ALLOW_UNLIMITED_CAPACITY: "true" }).abuse.maxTotalBytes,
+    ).toBe(0);
+    expect(parseConfig({ ...prod, ...s3 }).abuse.maxTotalBytes).toBe(1_000_000_000);
+    expect(parseConfig({ LIRO_PROFILE: "dev" }).abuse.maxTotalBytes).toBe(0); // dev may be unlimited
   });
 });

@@ -56,6 +56,9 @@ describe("deploy/.env.example", () => {
     expect(compose).not.toMatch(/ports:[^\n]*9464/);
     expect(compose).toContain("read_only: true");
     expect(compose).toContain("cap_drop: [ALL]");
+    expect(compose).toContain("mem_limit");
+    expect(compose).toContain("pids_limit");
+    expect(compose).not.toContain("172.16.0.0/12"); // only the proxy address is trusted
     expect(compose).not.toMatch(/SECRET[A-Z_]*:\s*["']?[A-Za-z0-9]{16,}/);
   });
 });

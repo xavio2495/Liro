@@ -1,5 +1,6 @@
 # Blob gateway image. Build from the repository root:  docker build -f deploy/Dockerfile.gateway -t liro-gateway .
-# Pin BASE by digest before a release (docker buildx imagetools inspect node:24-bookworm-slim) so the build is reproducible.
+# BEFORE A RELEASE pin BASE by digest (docker buildx imagetools inspect node:24-bookworm-slim, then BASE=node:24-bookworm-slim@sha256:...)
+# so the build is reproducible; the same for the caddy image in compose.selfhost.yml. Not pinned yet: it needs a network lookup.
 ARG BASE=node:24-bookworm-slim
 
 FROM ${BASE} AS build
@@ -13,7 +14,9 @@ RUN pnpm install --frozen-lockfile --filter @liro/gateway...
 COPY tsconfig.base.json ./
 COPY services/gateway/tsconfig.json services/gateway/
 COPY services/gateway/src services/gateway/src
-RUN pnpm --filter @liro/gateway build && pnpm prune --prod --filter @liro/gateway... || true
+RUN pnpm --filter @liro/gateway build
+# pruning dev dependencies is an optimisation: if it fails the image is only larger, so only this step may fail quietly
+RUN pnpm prune --prod --filter @liro/gateway... || true
 
 FROM ${BASE} AS runtime
 # non-root, read-only root filesystem (set at run time), writable only /data

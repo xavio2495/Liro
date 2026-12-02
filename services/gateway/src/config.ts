@@ -222,6 +222,18 @@ export function parseConfig(env: Env): Config {
   const relayWebhook =
     webhookUrl && webhookSecret ? { url: webhookUrl, secret: webhookSecret } : null;
 
+  // Unlimited capacity lets a flood of anonymous drops fill the disk or the bucket bill: production must say how much.
+  const maxTotal = int(env, "MAX_TOTAL_BYTES", 0, 0, Number.MAX_SAFE_INTEGER);
+  if (
+    profile === "production" &&
+    maxTotal === 0 &&
+    read(env, "ALLOW_UNLIMITED_CAPACITY") !== "true"
+  ) {
+    throw new ConfigError(
+      "MAX_TOTAL_BYTES must be set in the production profile (the disk or bucket budget in bytes); ALLOW_UNLIMITED_CAPACITY=true overrides",
+    );
+  }
+
   const ttlDays = { drop: [1, 3, 7, 15, 30], room: [90, 180, 365] };
   const defaultTtlDays = int(env, "DEFAULT_TTL_DAYS", 7, 1, 30);
   if (!ttlDays.drop.includes(defaultTtlDays))
@@ -245,7 +257,7 @@ export function parseConfig(env: Env): Config {
       aggregateMultiplier: int(env, "AGGREGATE_MULTIPLIER", 8, 1, 1000),
       globalUploadsPerMinute: int(env, "GLOBAL_UPLOADS_PER_MINUTE", 300, 1, 1_000_000),
       publicRequestsPerMinute: int(env, "PUBLIC_REQUESTS_PER_MINUTE", 120, 1, 1_000_000),
-      maxTotalBytes: int(env, "MAX_TOTAL_BYTES", 0, 0, Number.MAX_SAFE_INTEGER),
+      maxTotalBytes: maxTotal,
       anonymousShare: int(env, "ANON_POOL_PERCENT", 50, 1, 100) / 100,
     },
     networkId: read(env, "NETWORK_ID") ?? "qorechain-diana",

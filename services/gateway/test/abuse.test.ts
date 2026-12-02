@@ -331,6 +331,7 @@ describe("proof of work", () => {
         ALLOWED_ORIGINS: "https://a.eu",
         STORAGE: "fs",
         ALLOW_FS_IN_PRODUCTION: "true",
+        MAX_TOTAL_BYTES: "1000000000",
       }).abuse.powBits,
     ).toBe(16);
     expect(parseConfig({ LIRO_PROFILE: "dev" }).abuse.powBits).toBe(0);

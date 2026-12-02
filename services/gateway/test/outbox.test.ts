@@ -132,6 +132,7 @@ describe("outbox delivery to the relay", () => {
       ALLOWED_ORIGINS: "https://a.eu",
       STORAGE: "fs",
       ALLOW_FS_IN_PRODUCTION: "true",
+      MAX_TOTAL_BYTES: "1000000000",
       RELAY_WEBHOOK_SECRET: "x".repeat(40),
     };
     expect(() => parseConfig({ ...prod, RELAY_WEBHOOK_URL: "http://r.eu/x" })).toThrow(/https/);
