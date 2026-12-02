@@ -1,11 +1,19 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import HeaderCheck from '#lib/components/HeaderCheck.svelte';
 	import ScrollRegion from '#lib/components/ScrollRegion.svelte';
 	import { isDefaultContract, CONFIG } from '#lib/room/config.ts';
 	import { verifyInWorker } from '#lib/room/verify-client.ts';
 	import { getVerifyContextFor } from '#lib/services.ts';
 	import { proofCopy } from '#lib/copy/strings.ts';
-	import { plainVerdictV2, readV2Drop, runV2, sniff, type V2Result } from '#lib/verify/v2page.ts';
+	import {
+		plainVerdictV2,
+		readV2Drop,
+		runV2,
+		sniff,
+		type V2Drop,
+		type V2Result
+	} from '#lib/verify/v2page.ts';
 	import {
 		type Dropped,
 		parseMaxAgeDays,
@@ -24,6 +32,8 @@
 	let v2res = $state<V2Result | null>(null);
 	let v2name = $state('');
 	let v2demo = $state(false);
+	// the file the header check runs over: only for one checked against the live chain
+	let v2drop = $state.raw<V2Drop | null>(null);
 
 	const isDefault = isDefaultContract(CONFIG.contract);
 	const verdict = $derived(report ? plainVerdict(report) : null);
@@ -33,6 +43,7 @@
 		error = null;
 		report = null;
 		v2res = null;
+		v2drop = null;
 		const list = Array.from(files);
 		// a .liro container or a version-2 envelope goes to the new checks; anything else is an older (version 1) file
 		const kinds = await Promise.all(list.map((f) => sniff(f)));
@@ -45,6 +56,7 @@
 				const drop = await readV2Drop(file, kinds[first] as 'pack' | 'envelope');
 				const where = await getVerifyContextFor(drop.envelope);
 				v2demo = where.demo;
+				v2drop = where.demo ? null : drop;
 				v2res = await runV2(drop, where.ctx);
 				dropped = null;
 			} catch (e) {
@@ -201,6 +213,9 @@
 		{#each verdict2.lines as line (line)}
 			<p>{line}</p>
 		{/each}
+		{#if v2drop}
+			{#key v2drop}<HeaderCheck drop={v2drop} />{/key}
+		{/if}
 		<details class="proof">
 			<summary>Show proof</summary>
 			<ScrollRegion label="The public checks">

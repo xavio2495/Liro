@@ -21,6 +21,7 @@
 		"@liro/abi": "workspace:*",
 		"@liro/envelope": "workspace:*",
 		"@liro/gateway-client": "workspace:*",
+		"@liro/lightproof": "workspace:*",
 		"viem": "^2.21.0"
 	},
 	"devDependencies": {

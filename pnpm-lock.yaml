@@ -306,6 +306,9 @@ importers:
       '@liro/gateway-client':
         specifier: workspace:*
         version: link:../services/gateway-client
+      '@liro/lightproof':
+        specifier: workspace:*
+        version: link:../packages/lightproof
       viem:
         specifier: ^2.21.0
         version: 2.58.8(typescript@6.0.3)

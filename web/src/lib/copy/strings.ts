@@ -300,3 +300,13 @@ export const vaultCopy = {
 	done: 'The vault is set up. You can open with it now.',
 	failed: 'That did not work. Nothing was changed.'
 } as const;
+
+/** The block-header check on the Verify page. */
+export const headerCopy = {
+	lede: 'The checks above ask a public node for the chain’s records. You can check those records against signed block headers instead, so a node that lies about them is caught.',
+	button: 'Check against block headers',
+	running: 'Checking block headers…',
+	against: 'with the chain’s records proven from block headers',
+	notCovered: 'What this does not cover:',
+	failed: 'The block headers could not be checked. Nothing was checked against headers.'
+} as const;

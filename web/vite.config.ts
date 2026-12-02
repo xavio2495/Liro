@@ -21,6 +21,8 @@ const origin = (url: string | undefined): `${string}://${string}` | undefined =>
 const gateways = [
 	origin(process.env.VITE_EVM_RPC ?? profile.endpoints.evmRpc),
 	origin(process.env.VITE_REST ?? profile.endpoints.rest),
+	// block headers and state proofs (the header check)
+	origin(profile.endpoints.rpc),
 	// the email relay, when the build names one
 	origin(process.env.VITE_LIRO_RELAY ?? profile.services.relay),
 	// the storage service, when the build names one
