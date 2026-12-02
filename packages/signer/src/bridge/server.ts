@@ -379,8 +379,14 @@ export async function startBridge(o: BridgeOptions): Promise<RunningBridge> {
       if (method === "POST" && path === "/v2/pair/start") {
         if (!o.handle())
           throw new SignerError("LOCKED", "the bridge is locked: unlock it in the terminal first");
-        const b = parseObject(bodyBytes, ["Np"]);
-        const r = await pairings.start(origin, unb64u(b.Np, 32));
+        const b = parseObject(bodyBytes, ["Np", "mode"]);
+        if (b.mode !== undefined && b.mode !== "link" && b.mode !== "words")
+          throw new SignerError("BAD_REQUEST", "mode is link or words");
+        const r = await pairings.start(
+          origin,
+          unb64u(b.Np, 32),
+          b.mode === "link" ? "link" : "words",
+        );
         return answer(
           200,
           ok({ pairingId: r.pairingId, Nb: b64u(r.nb), pk: b64u(r.pk), bridgeId: r.bridgeId }),

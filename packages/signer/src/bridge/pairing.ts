@@ -6,9 +6,12 @@ import { b64u, equalCt } from "./crypto.js";
 import {
   bridgeProof,
   CODE_WORDS,
+  confirmDigits,
+  LINK_SECRET_BYTES,
   type PairReply,
   pageProof,
   pairKey,
+  pairKeyLink,
   sessionKeyOf,
 } from "./transcript.js";
 
@@ -23,8 +26,11 @@ export interface PairingUi {
   confirmShowCode(origin: string): Promise<boolean>;
   /** prints the code, the origin that asked and the short bridge id */
   showCode(info: { code: string; origin: string; bridgeId: string }): void;
-  /** "accept this pairing from <origin>? [y/N]", asked only after a valid proof */
-  confirmAccept(origin: string): Promise<boolean>;
+  /**
+   * "accept this pairing from <origin>? [y/N]", asked only after a valid proof. A link pairing also gives four digits the
+   * page shows too (a check that this is the pairing in front of the person, not an authenticator).
+   */
+  confirmAccept(origin: string, confirmation?: string): Promise<boolean>;
   note(message: string): void;
 }
 
@@ -43,6 +49,8 @@ export interface PairingOptions {
     nb?: Uint8Array;
     kemSeed?: Uint8Array;
     code?: string;
+    /** a link pairing's secret */
+    secret?: Uint8Array;
     pairingId?: string;
     sessionId?: string;
   };
@@ -63,7 +71,10 @@ interface Pending {
   nb: Uint8Array;
   pk: Uint8Array;
   sk: Uint8Array;
+  /** the eight words (words pairing); empty for a link pairing */
   code: string;
+  /** the 16-byte secret of a link pairing (SPEC-BRIDGE §4.4) */
+  secret: Uint8Array | undefined;
   startedAt: number;
   failures: number;
   /** a valid proof was seen and the user is being asked: nothing else may use this pairing */
@@ -91,8 +102,18 @@ export function randomCode(): string {
   return Array.from({ length: CODE_WORDS }, () => WORDLIST[randomInt(WORDLIST.length)]).join(" ");
 }
 
+/** A link the person asked for in the terminal (`p`): waits for the page that opens it. One at a time, single use. */
+interface Armed {
+  secret: Uint8Array;
+  origin: string;
+  at: number;
+}
+
+export type PairMode = "words" | "link";
+
 export class Pairings {
   private pending: Pending | undefined;
+  private armed: Armed | undefined;
   private starting = false;
   private startingSince = 0;
   /** a start whose prompt went unanswered long enough is superseded by the next one */
@@ -134,15 +155,39 @@ export class Pairings {
     return this.pending;
   }
 
+  /**
+   * `p` in the terminal: make the secret for one link, for `origin` (one of the bridge's configured origins). It replaces any
+   * earlier link and ends a link pairing still waiting for its proof, so a process that claims the origin and burns a link
+   * only costs the person one more `p`. Returns a copy; the caller prints it and wipes it.
+   */
+  armLink(origin: string): { secret: Uint8Array; expiresAt: number } {
+    this.armed?.secret.fill(0);
+    if (this.pending?.secret) this.close("a new link was made");
+    const secret = this.o.fixed?.secret ?? new Uint8Array(randomBytes(LINK_SECRET_BYTES));
+    const at = this.now();
+    this.armed = { secret: new Uint8Array(secret), origin, at };
+    return { secret: new Uint8Array(secret), expiresAt: at + PAIRING_TTL_MS };
+  }
+
+  private liveArmed(): Armed | undefined {
+    const a = this.armed;
+    if (a && this.now() - a.at > PAIRING_TTL_MS) {
+      a.secret.fill(0);
+      this.armed = undefined;
+    }
+    return this.armed;
+  }
+
   private close(why: string): void {
     const p = this.pending;
     if (!p) return;
     p.sk.fill(0);
+    p.secret?.fill(0);
     this.pending = undefined;
     this.o.ui.note(`pairing closed: ${why}`);
   }
 
-  async start(origin: string, np: Uint8Array): Promise<StartReply> {
+  async start(origin: string, np: Uint8Array, mode: PairMode = "words"): Promise<StartReply> {
     if (np.length !== 32) fail("BAD_REQUEST", "Np must be 32 bytes");
     if (this.live() || this.startingNow())
       fail("PAIRING_PENDING", "a pairing is already in progress");
@@ -157,14 +202,29 @@ export class Pairings {
     this.startingSince = t;
     const gen = ++this.generation;
     try {
-      // B-4: the origin is only a claim; nothing is generated or printed without the user saying yes
-      const yes = await this.prompt(() => this.o.ui.confirmShowCode(origin));
-      if (gen !== this.generation) fail("PAIRING_PENDING", "a newer pairing request took over");
-      if (!yes) fail("CONFIRM_REFUSED", "pairing was refused in the terminal");
+      let linkSecret: Uint8Array | undefined;
+      if (mode === "link") {
+        // the person asked for this link in the terminal, so there is no "show a code?" question; but the link is for ONE
+        // origin and one use. Starting uses it up, so a stranger that claims the origin costs one more `p`, not a pairing.
+        const a = this.liveArmed();
+        if (!a || a.origin !== origin) {
+          fail(
+            "PAIRING_FAILED",
+            "no link is waiting for this page: type p in the terminal and open the new link",
+          );
+        }
+        linkSecret = (a as Armed).secret;
+        this.armed = undefined;
+      } else {
+        // B-4: the origin is only a claim; nothing is generated or printed without the user saying yes
+        const yes = await this.prompt(() => this.o.ui.confirmShowCode(origin));
+        if (gen !== this.generation) fail("PAIRING_PENDING", "a newer pairing request took over");
+        if (!yes) fail("CONFIRM_REFUSED", "pairing was refused in the terminal");
+      }
       const fx = this.o.fixed ?? {};
       const nb = fx.nb ?? new Uint8Array(randomBytes(32));
       const keys = sealKeysFromSeed(fx.kemSeed ?? new Uint8Array(randomBytes(32)));
-      const code = fx.code ?? randomCode();
+      const code = linkSecret ? "" : (fx.code ?? randomCode());
       const pairingId = fx.pairingId ?? b64u(randomBytes(16));
       this.pending = {
         pairingId,
@@ -174,11 +234,12 @@ export class Pairings {
         pk: keys.mlkemPublicKey,
         sk: keys.mlkemSecretKey,
         code,
+        secret: linkSecret,
         startedAt: this.now(),
         failures: 0,
         consumed: false,
       };
-      this.o.ui.showCode({ code, origin, bridgeId: this.o.bridgeId });
+      if (!linkSecret) this.o.ui.showCode({ code, origin, bridgeId: this.o.bridgeId });
       return { pairingId, nb, pk: keys.mlkemPublicKey, bridgeId: this.o.bridgeId };
     } finally {
       if (gen === this.generation) this.starting = false;
@@ -200,7 +261,9 @@ export class Pairings {
     }
     if (origin !== pending.origin) return this.wrong(pending, "a different origin answered");
     const ss = mlkemDecapsulate(pending.sk, req.ct); // implicit rejection: a bad ct gives an unrelated secret, no throw
-    const k0 = pairKey(pending.code, pending.np, pending.nb, pending.pk, pending.origin);
+    const k0 = pending.secret
+      ? pairKeyLink(pending.secret, pending.np, pending.nb, pending.pk, pending.origin)
+      : pairKey(pending.code, pending.np, pending.nb, pending.pk, pending.origin);
     const expected = pageProof(k0, req.ct, pending.np, pending.nb);
     if (!equalCt(expected, req.proofP)) {
       k0.fill(0);
@@ -208,15 +271,19 @@ export class Pairings {
       return this.wrong(pending, "wrong code");
     }
     pending.consumed = true;
+    const confirmation = pending.secret
+      ? confirmDigits(k0, req.ct, pending.np, pending.nb)
+      : undefined;
     const sessionKey = sessionKeyOf(k0, ss, req.ct, pending.np, pending.nb);
     k0.fill(0);
     ss.fill(0);
     let accepted = false;
     try {
-      accepted = await this.prompt(() => this.o.ui.confirmAccept(pending.origin));
+      accepted = await this.prompt(() => this.o.ui.confirmAccept(pending.origin, confirmation));
     } finally {
       if (this.pending === pending) {
         pending.sk.fill(0);
+        pending.secret?.fill(0);
         this.pending = undefined; // single use, accepted or not
       }
     }

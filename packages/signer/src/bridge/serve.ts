@@ -4,9 +4,10 @@ import { acquireBridgeLock } from "../keystore/lock.js";
 import { type KeystoreSession, openKeystoreSession } from "../keystore/session.js";
 import type { PassphraseReader } from "../keystore/sources.js";
 import { chainContextFrom } from "./chain-context.js";
+import { b64u } from "./crypto.js";
 import type { ChainContext } from "./routes.js";
 import { type RunningBridge, startBridge } from "./server.js";
-import { Terminal } from "./terminal.js";
+import { COMMANDS_HELP, Terminal } from "./terminal.js";
 
 /**
  * `liro-signer serve` (SPEC-BRIDGE §2): the bridge in the user's terminal. It starts locked, reads the keystore
@@ -24,6 +25,8 @@ export interface ServeOptions {
   dev?: boolean;
   keystorePath?: string;
   idleLockMs?: number;
+  /** print a one-click pairing link at start (the same as typing `p`) */
+  pairLink?: boolean;
   /** tests only: accept the cheap KDF parameters of test keystores */
   allowWeakKdf?: boolean;
 }
@@ -189,6 +192,20 @@ export async function runServe(o: ServeOptions, d: ServeDeps): Promise<Serving> 
     },
     lock,
     unlock,
+    pairLink: (n) => {
+      const i = n === undefined ? 0 : n - 1;
+      const origin = o.origins[i];
+      if (!Number.isInteger(i) || origin === undefined) {
+        throw new SignerError(
+          "BAD_REQUEST",
+          `there is no origin number ${n}: ${o.origins.length} configured`,
+        );
+      }
+      const a = bridge.pairings.armLink(origin);
+      const link = `${origin}/#liro-pair=${b64u(a.secret)}&port=${bridge.port}`;
+      a.secret.fill(0);
+      return { origin, link, seconds: Math.round((a.expiresAt - now()) / 1000) };
+    },
     quit: () => void stop(),
   };
 
@@ -197,6 +214,13 @@ export async function runServe(o: ServeOptions, d: ServeDeps): Promise<Serving> 
   );
   d.terminal.note(`account ${ks.handle.address}`);
   d.terminal.note(`allowed origins: ${o.origins.join(", ")}`);
-  d.terminal.note("commands: s (sessions)  k <n> (end session n)  l (lock)  u (unlock)  q (quit)");
+  d.terminal.note(COMMANDS_HELP);
+  if (o.pairLink) {
+    const r = d.terminal.commands.pairLink();
+    d.terminal.note(
+      `pairing link for ${r.origin} (open it in the browser; works once, ${r.seconds} s):`,
+    );
+    d.terminal.note(`  ${r.link}`);
+  }
   return { bridge, isLocked: () => ks === undefined, lock, unlock, stop, done };
 }

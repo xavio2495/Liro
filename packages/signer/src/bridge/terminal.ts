@@ -13,11 +13,16 @@ export const PROMPT_TIMEOUT_MS = 120_000;
 /** a "y" typed for a prompt that just timed out must not answer the next one: a quiet gap in which input is discarded */
 export const PROMPT_GAP_MS = 1_500;
 
+export const COMMANDS_HELP =
+  "commands: s (sessions)  k <n> (end session n)  p [n] (pairing link)  l (lock)  u (unlock)  q (quit)";
+
 export interface TerminalCommands {
   sessions(): Array<{ id: string; origin: string; createdAt: number; expiresAt: number }>;
   kill(index: number): boolean;
   lock(): void;
   unlock(): Promise<void>;
+  /** `p [n]`: a one-click pairing link for the n-th configured origin (SPEC-BRIDGE §4.4) */
+  pairLink(n?: number): { origin: string; link: string; seconds: number };
   quit(): void;
 }
 
@@ -102,10 +107,23 @@ export class Terminal implements BridgeUi {
           `could not unlock: ${err instanceof Error ? escapeControl(err.message) : "failed"}`,
         );
       }
+    } else if (cmd === "p") {
+      try {
+        const n = arg === undefined ? undefined : Number(arg);
+        const r = c.pairLink(n);
+        this.print("");
+        this.print(
+          `  pairing link for ${escapeControl(r.origin)} (open it in the browser, it works once, ${r.seconds} s):`,
+        );
+        this.print(`    ${r.link}`);
+        this.print("");
+      } catch (err) {
+        this.print(`no link: ${err instanceof Error ? escapeControl(err.message) : "failed"}`);
+      }
     } else if (cmd === "q") {
       c.quit();
     } else {
-      this.print("commands: s (sessions)  k <n> (end session n)  l (lock)  u (unlock)  q (quit)");
+      this.print(COMMANDS_HELP);
     }
   }
 
@@ -166,7 +184,12 @@ export class Terminal implements BridgeUi {
     this.print("");
   }
 
-  confirmAccept(origin: string): Promise<boolean> {
+  confirmAccept(origin: string, confirmation?: string): Promise<boolean> {
+    if (confirmation !== undefined) {
+      return this.ask(
+        `pairing from ${escapeControl(origin)} (the page shows ${confirmation} too): accept? [y/N]`,
+      );
+    }
     return this.ask(`the code was right. Accept the pairing with ${escapeControl(origin)}? [y/N]`);
   }
 

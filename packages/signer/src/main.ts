@@ -714,7 +714,7 @@ async function main(argv: string[]) {
     case "serve": {
       // The localhost bridge: foreground, in this terminal. Confirmations are asked here, so a terminal is required.
       const p = parseArgs(args, {
-        flags: ["--dev"],
+        flags: ["--dev", "--pair-link"],
         options: ["--port", "--keystore", "--idle-lock"],
         repeatable: ["--origin"],
       });
@@ -740,6 +740,7 @@ async function main(argv: string[]) {
           origins: p.lists.get("--origin") ?? [],
           port,
           dev: p.flags.has("--dev"),
+          pairLink: p.flags.has("--pair-link"),
           idleLockMs,
           ...(p.options.get("--keystore")
             ? { keystorePath: resolve(p.options.get("--keystore") as string) }
