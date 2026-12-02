@@ -21,4 +21,20 @@ describe("scrubUrls", () => {
     expect(safeMessage("not an error")).toBe("unknown error");
     expect(safeMessage(new Error("see https://a.example/KEY"))).toBe("see [url]");
   });
+
+  it("removes bare host names, the resolver's own wording, and a path that has spaces or brackets", () => {
+    expect(scrubUrls("getaddrinfo ENOTFOUND KEY123.rpc.example")).not.toMatch(
+      /KEY123|rpc\.example/,
+    );
+    expect(scrubUrls("connect ECONNREFUSED node-7.example.eu:8545")).not.toMatch(/node-7|8545/);
+    expect(scrubUrls("fetch failed for key.rpc.example:443/path")).not.toMatch(/key\.rpc|443/);
+    expect(scrubUrls("https://h.example/a b/SECRET")).not.toMatch(/SECRET/);
+    expect(scrubUrls("https://h.example/a]b)c/SECRET")).not.toMatch(/SECRET/);
+  });
+  it("keeps the words that explain what went wrong", () => {
+    expect(scrubUrls("getaddrinfo ENOTFOUND a.b.example")).toMatch(/ENOTFOUND/);
+    expect(scrubUrls("the endpoint answered 429 (rate limited)")).toBe(
+      "the endpoint answered 429 (rate limited)",
+    );
+  });
 });
