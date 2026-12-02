@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   fromHex,
   latestHeight,
+  rpcLightBlockSource,
   rpcProofSource,
   storeProofFromEthGetProof,
   verifyStoreProof,
@@ -99,5 +100,78 @@ describe("the RPC proof source", () => {
     expect(() => storeProofFromEthGetProof(addr, slot, { value: "0x2", proof: ["0x00"] })).toThrow(
       /two proofs/,
     );
+  });
+});
+
+describe("the light block source asks once for what never changes", () => {
+  function counted(): { f: typeof fetch; urls: string[]; fail: { next: boolean } } {
+    const urls: string[] = [];
+    const fail = { next: false };
+    const f = (async (url: string) => {
+      urls.push(url);
+      if (fail.next) {
+        fail.next = false;
+        return new Response("down", { status: 500 });
+      }
+      const u = new URL(url);
+      if (u.pathname === "/status")
+        return Response.json({ result: { sync_info: { latest_block_height: "77" } } });
+      if (u.pathname === "/commit")
+        return Response.json({ result: { signed_header: { header: {}, commit: {} } } });
+      return Response.json({ result: { validators: [], total: "0" } });
+    }) as unknown as typeof fetch;
+    return { f, urls, fail };
+  }
+
+  it("a header and a validator set of a height are fetched once, however often they are asked for", async () => {
+    const c = counted();
+    const src = rpcLightBlockSource({ cometRpc: "https://rpc.example", fetch: c.f });
+    await Promise.all([
+      src.signedHeader(5),
+      src.signedHeader(5),
+      src.validatorSet(5),
+      src.validatorSet(5),
+    ]);
+    await src.signedHeader(5);
+    await src.validatorSet(5);
+    expect(c.urls.filter((u) => u.includes("/commit")).length).toBe(1);
+    expect(c.urls.filter((u) => u.includes("/validators")).length).toBe(1);
+    await src.signedHeader(6);
+    expect(c.urls.filter((u) => u.includes("/commit")).length).toBe(2);
+  });
+
+  it("a failed fetch is not remembered", async () => {
+    const c = counted();
+    const src = rpcLightBlockSource({ cometRpc: "https://rpc.example", fetch: c.f });
+    c.fail.next = true;
+    await expect(src.signedHeader(5)).rejects.toThrow(/500/);
+    await expect(src.signedHeader(5)).resolves.toBeDefined();
+  });
+
+  it("the latest height is shared for a moment inside one verification, and asked again after it", async () => {
+    const c = counted();
+    const src = rpcLightBlockSource({
+      cometRpc: "https://rpc.example",
+      fetch: c.f,
+      latestTtlMs: 40,
+    });
+    await Promise.all([src.latestHeight(), src.latestHeight()]);
+    await src.latestHeight();
+    expect(c.urls.filter((u) => u.includes("/status")).length).toBe(1);
+    await new Promise((r) => setTimeout(r, 60));
+    await src.latestHeight();
+    expect(c.urls.filter((u) => u.includes("/status")).length).toBe(2);
+  });
+
+  it("with no waiting allowed every call asks the node", async () => {
+    const c = counted();
+    const src = rpcLightBlockSource({
+      cometRpc: "https://rpc.example",
+      fetch: c.f,
+      latestTtlMs: 0,
+    });
+    await src.latestHeight();
+    await src.latestHeight();
+    expect(c.urls.filter((u) => u.includes("/status")).length).toBe(2);
   });
 });

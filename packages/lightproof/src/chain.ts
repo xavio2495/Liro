@@ -215,10 +215,16 @@ export class TrustedHeaderChain implements HeaderSource {
     signed: SignedHeader,
     hash: string,
     warnings: HeaderWarning[],
+    own?: ValidatorSet,
   ): Promise<Trusted> {
     const header = signed.header;
     const height = Number(header.height);
-    const nextValidators = await this.fetchSet(height + 1);
+    // when the header says its next set has the same hash as its own, the set it signs with is the next one too: no
+    // second fetch (the hash check below still verifies the set that is used)
+    const nextValidators =
+      own && lower(header.next_validators_hash) === lower(header.validators_hash)
+        ? own
+        : await this.fetchSet(height + 1);
     if (
       bytesToHex(this.o.verifier.validatorSetHash(nextValidators)) !==
       lower(header.next_validators_hash)
@@ -283,7 +289,11 @@ export class TrustedHeaderChain implements HeaderSource {
       );
     }
     const signed = await this.fetchSigned(height);
-    const own = await this.fetchSet(height);
+    // the set that signs this block is the one the trusted header announced when the hashes agree: reuse it, no fetch
+    const own =
+      lower(signed.header.validators_hash) === lower(trusted.header.next_validators_hash)
+        ? trusted.nextValidators
+        : await this.fetchSet(height);
     const header = signed.header;
     this.checkHeaderBasics(header, height);
     if (height <= trusted.height)
@@ -333,7 +343,7 @@ export class TrustedHeaderChain implements HeaderSource {
         );
       }
     }
-    return this.makeTrusted(signed, bytesToHex(hash), warnings);
+    return this.makeTrusted(signed, bytesToHex(hash), warnings, own);
   }
 
   // ---------------------------------------------------------------- witnesses

@@ -119,6 +119,15 @@ export function isStale(
 /** The contracts whose Foundry artifacts the abi package, its generator and the signer's deploy tests read. */
 export const V2_CONTRACTS = ["LiroRooms", "LiroKeyStatus", "LiroCouncil"] as const;
 
+/** The Solidity files the three V2 artifacts above are compiled from. */
+export const V2_SOURCES = [
+  "LiroRooms.sol",
+  "ILiroRooms.sol",
+  "LiroKeyStatus.sol",
+  "ILiroKeyStatus.sol",
+  "LiroCouncil.sol",
+] as const;
+
 /** Newest modification time (ms) of any .sol file under `dir`; 0 when there is none. */
 export function newestSolidityMtime(dir: string): number {
   if (!existsSync(dir)) return 0;
@@ -133,7 +142,15 @@ export function newestSolidityMtime(dir: string): number {
 
 /** Why the V2 artifacts cannot be used as they are, or "" when they can: missing, stripped of code, or older than the source. */
 export function artifactProblem(root: string): "" | "missing" | "stale" | "stripped" {
-  const newestSource = newestSolidityMtime(join(root, "contracts/src/v2"));
+  // only the sources these three contracts are built from count: another contract in src/v2 (an escrow, say) is rebuilt
+  // on its own and must not make the unchanged artifacts of these three look stale
+  const newestSource = Math.max(
+    0,
+    ...V2_SOURCES.map((f) => {
+      const p = join(root, "contracts/src/v2", f);
+      return existsSync(p) ? statSync(p).mtimeMs : 0;
+    }),
+  );
   for (const name of V2_CONTRACTS) {
     const path = join(root, "contracts/out-v2", `${name}.sol`, `${name}.json`);
     if (!existsSync(path)) return "missing";

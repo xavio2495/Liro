@@ -133,9 +133,29 @@ export function storeProofFromEthGetProof(
   };
 }
 
-/** A light block source over CometBFT's `/commit`, `/validators` and `/status` (read-only). Untrusted: verify it. */
-export function rpcLightBlockSource(opts: RpcOptions): LightBlockSource {
+/** A small cache of promises that forgets failures, so a retry asks again. */
+function memo<K, V>(limit: number): (key: K, make: () => Promise<V>) => Promise<V> {
+  const m = new Map<K, Promise<V>>();
+  return (key, make) => {
+    const hit = m.get(key);
+    if (hit) return hit;
+    const p = make();
+    m.set(key, p);
+    if (m.size > limit) m.delete(m.keys().next().value as K);
+    p.catch(() => m.delete(key));
+    return p;
+  };
+}
+
+/**
+ * A light block source over CometBFT's `/commit`, `/validators` and `/status` (read-only). Untrusted: verify it.
+ * What a committed height says never changes (a header, its commit, its validator set), so those answers are kept for
+ * the life of the source and asked once; the latest height is the exception, and is reused for `latestTtlMs`
+ * (default one second) only, so a verification asks the node once and a later one asks again.
+ */
+export function rpcLightBlockSource(opts: RpcOptions & { latestTtlMs?: number }): LightBlockSource {
   const doFetch = opts.fetch ?? fetch;
+  const ttl = opts.latestTtlMs ?? 1000;
   async function get<T>(path: string): Promise<T> {
     const res = await doFetch(`${opts.cometRpc}${path}`);
     if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`);
@@ -144,22 +164,38 @@ export function rpcLightBlockSource(opts: RpcOptions): LightBlockSource {
       throw new Error(`${path}: ${body.error?.data ?? body.error?.message ?? "no result"}`);
     return body.result;
   }
+  const headers = memo<number, SignedHeader>(512);
+  const sets = memo<number, ValidatorSet>(512);
+  let latest: { at: number; value: Promise<number> } | undefined;
   return {
-    async signedHeader(height) {
-      const r = await get<{ signed_header: SignedHeader }>(`/commit?height=${height}`);
-      return r.signed_header;
-    },
-    async validatorSet(height): Promise<ValidatorSet> {
-      const validators: RpcValidator[] = [];
-      for (let page = 1; page <= 20; ++page) {
-        const r = await get<{ validators: RpcValidator[]; total: string }>(
-          `/validators?height=${height}&page=${page}&per_page=100`,
-        );
-        validators.push(...r.validators);
-        if (validators.length >= Number(r.total)) return { validators };
+    signedHeader: (height) =>
+      headers(
+        height,
+        async () =>
+          (await get<{ signed_header: SignedHeader }>(`/commit?height=${height}`)).signed_header,
+      ),
+    validatorSet: (height) =>
+      sets(height, async (): Promise<ValidatorSet> => {
+        const validators: RpcValidator[] = [];
+        for (let page = 1; page <= 20; ++page) {
+          const r = await get<{ validators: RpcValidator[]; total: string }>(
+            `/validators?height=${height}&page=${page}&per_page=100`,
+          );
+          validators.push(...r.validators);
+          if (validators.length >= Number(r.total)) return { validators };
+        }
+        throw new Error("validators: too many pages");
+      }),
+    latestHeight() {
+      const now = Date.now();
+      if (!latest || now - latest.at >= ttl) {
+        const value = latestHeight(opts);
+        latest = { at: now, value };
+        value.catch(() => {
+          if (latest?.value === value) latest = undefined;
+        });
       }
-      throw new Error("validators: too many pages");
+      return (latest as { value: Promise<number> }).value;
     },
-    latestHeight: () => latestHeight(opts),
   };
 }

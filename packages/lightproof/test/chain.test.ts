@@ -67,8 +67,9 @@ describe("the header chain moves from a checkpoint by the light-client rules", (
     const fake = stable();
     const chain = chainOver(fake);
     await chain.headerAt(300);
-    // checkpoint (header + next set), then the target (header + its set + its next set): no bisection
-    expect(fake.fetches).toBeLessThanOrEqual(6);
+    // the checkpoint (its header and its next set) and the target's header: the set that signs it and the set after it
+    // are the one the trusted header announced (same hash), so neither is fetched again
+    expect(fake.fetches).toBe(3);
     expect(chain.trustedHeight).toBe(300);
   });
 
@@ -191,6 +192,20 @@ describe("it fails closed", () => {
   });
 
   it("validators that are not the header's validators hash", async () => {
+    // a rotating chain, so the set of block 250 is not one the chain already holds and must come from the node
+    const fake = rotating();
+    fake.sets.set(250, {
+      validators: vals(900, 10).map((v) => ({
+        address: v.address,
+        pub_key: { type: "fake", value: "" },
+        voting_power: "10",
+      })),
+    });
+    const chain = chainOver(fake);
+    expect(await code(chain.headerAt(250))).toBe("INVALID");
+  });
+
+  it("a wrong set offered for a block whose validators the chain already holds is never used", async () => {
     const fake = stable();
     fake.sets.set(150, {
       validators: vals(50, 10).map((v) => ({
@@ -200,7 +215,9 @@ describe("it fails closed", () => {
       })),
     });
     const chain = chainOver(fake);
-    expect(await code(chain.headerAt(150))).toBe("INVALID");
+    // the header says its validators are the set announced earlier (same hash): the announced set verifies the commit
+    expect((await chain.headerAt(150)).height).toBe(150);
+    expect(fake.fetches).toBe(3);
   });
 
   it("an adjacent block whose validators are not the announced next set", async () => {
