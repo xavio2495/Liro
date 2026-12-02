@@ -44,7 +44,14 @@ export interface Config {
   /** `chain`: a token also needs a proof the chain agrees with (member in the current version, not revoked, room live). */
   accessPolicy: "verifier" | "chain";
   /** Room-signed vouchers: who is honoured (null: any room admin or uploader, short class only) and what one issuer may hand out a day. */
-  voucher: { issuers: string[] | null; issuerBytesPerDay: number };
+  voucher: {
+    issuers: string[] | null;
+    issuerBytesPerDay: number;
+    /** Bytes all vouchers of unnamed issuers may pay for per UTC day together. */
+    openBytesPerDay: number;
+    /** Take vouchers of issuers nobody named at all (production: only with VOUCHER_OPEN=1). */
+    open: boolean;
+  };
   /** The chain's REST endpoint: the account keys and key rotations that decide whether a receipt is believed. */
   chainRest: string | null;
   /** Where verified receipts go to be batched (the sponsor's /v1/receipts), and how often the queue is sent. */
@@ -230,6 +237,20 @@ export function parseConfig(env: Env): Config {
   for (const a of voucherIssuers)
     if (!/^qor1[02-9ac-hj-np-z]{20,80}$/.test(a))
       throw new ConfigError("VOUCHER_ISSUERS is a list of qor1… addresses");
+  const anonBytesPerDay = int(
+    env,
+    "ANON_BYTES_PER_DAY",
+    2 * 1024 * MIB,
+    1,
+    Number.MAX_SAFE_INTEGER,
+  );
+  const voucherIssuerBytes = int(
+    env,
+    "VOUCHER_ISSUER_BYTES_PER_DAY",
+    2 * anonBytesPerDay,
+    1,
+    Number.MAX_SAFE_INTEGER,
+  );
   const forwardRaw = read(env, "RECEIPT_FORWARD_URL");
   if (forwardRaw) {
     let u: URL;
@@ -309,13 +330,16 @@ export function parseConfig(env: Env): Config {
     accessPolicy: policyRaw,
     voucher: {
       issuers: voucherIssuers.length > 0 ? voucherIssuers : null,
-      issuerBytesPerDay: int(
+      issuerBytesPerDay: voucherIssuerBytes,
+      openBytesPerDay: int(
         env,
-        "VOUCHER_ISSUER_BYTES_PER_DAY",
-        2 * int(env, "ANON_BYTES_PER_DAY", 2 * 1024 ** 3, 1, Number.MAX_SAFE_INTEGER),
+        "VOUCHER_OPEN_BYTES_PER_DAY",
+        voucherIssuerBytes + anonBytesPerDay,
         1,
         Number.MAX_SAFE_INTEGER,
       ),
+      // an issuer is any room admin, and rooms are cheap: without a named list, production takes vouchers only when told to
+      open: profile !== "production" || read(env, "VOUCHER_OPEN") === "1",
     },
     chainRest: chainRestRaw,
     receiptForward: forwardRaw

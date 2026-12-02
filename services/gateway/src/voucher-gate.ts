@@ -14,6 +14,8 @@ const B64URL = /^[A-Za-z0-9_-]+$/;
 /** What a checked voucher gives: who issued it, whether its uploads go into the long storage class, and its budget. */
 export interface CheckedVoucher {
   issuer: string;
+  /** The operator did not name this issuer: the service-wide ceiling for such vouchers applies. */
+  unnamed: boolean;
   longClass: boolean;
   id: string;
   maxBytes: number;
@@ -25,6 +27,10 @@ export interface VoucherGateOptions {
   issuers: ReadonlySet<string> | null;
   /** Bytes all the vouchers of one issuer may pay for per UTC day. */
   issuerBytesPerDay: number;
+  /** Bytes all vouchers of issuers nobody named may pay for per UTC day together. */
+  openBytesPerDay: number;
+  /** Without a named list: take vouchers of any room admin or uploader at all. */
+  open: boolean;
   accountKey: AccountKey;
   chain: ChainReader;
   store: Pick<GatewayStore, "takeVoucherBytes">;
@@ -45,6 +51,8 @@ export class VoucherGate {
     } catch {
       throw new ApiError("FORBIDDEN", "the voucher is not valid: malformed");
     }
+    if (!this.o.issuers && !this.o.open)
+      throw new ApiError("FORBIDDEN", "this gateway does not take vouchers");
     if (this.o.issuers && !this.o.issuers.has(issuer))
       throw new ApiError("FORBIDDEN", "this gateway does not honour that issuer's vouchers");
     let key: Uint8Array | null;
@@ -74,6 +82,7 @@ export class VoucherGate {
     const v = verdict.voucher;
     return {
       issuer,
+      unnamed: this.o.issuers === null,
       // the long class costs the operator storage for a year: only for issuers the operator named
       longClass: this.o.issuers !== null,
       id: `${issuer}:${Buffer.from(v.voucherId).toString("hex")}`,
@@ -92,6 +101,7 @@ export class VoucherGate {
       bytes,
       this.o.clock.now(),
       { name: v.issuer, bytesPerDay: this.o.issuerBytesPerDay },
+      v.unnamed ? { bytesPerDay: this.o.openBytesPerDay } : undefined,
     );
     if (!ok)
       throw new ApiError("QUOTA_EXCEEDED", "this voucher or its issuer has no bytes left today");

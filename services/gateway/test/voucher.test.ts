@@ -157,3 +157,61 @@ describe("a room-signed voucher at the gateway", () => {
     expect((await init(h, { roomId: ROOM, voucher: voucher() })).status).toBe(503);
   });
 });
+
+describe("vouchers of issuers nobody named", () => {
+  it("are bounded all together per day, and production takes none unless told to", async () => {
+    const { parseConfig } = await import("../src/config.js");
+    const env = {
+      LIRO_PROFILE: "dev",
+      PUBLIC_BASE_URL: "http://localhost:8787",
+      ALLOWED_ORIGINS: "https://app.example.eu",
+    };
+    expect(parseConfig(env).voucher.open).toBe(true);
+    const prod = {
+      ...env,
+      LIRO_PROFILE: "production",
+      PUBLIC_BASE_URL: "https://gw.example.eu",
+      MAX_TOTAL_BYTES: "1000000000",
+      POW_BITS: "16",
+      TRUSTED_PROXIES: "10.0.0.0/8",
+      RELAY_WEBHOOK_URL: "https://relay.example.eu/v1/internal/events",
+      RELAY_WEBHOOK_SECRET: "s".repeat(40),
+      STORAGE: "s3",
+      S3_ENDPOINT: "https://s3.example.eu",
+      S3_REGION: "eu",
+      S3_BUCKET: "b",
+      S3_ACCESS_KEY_ID: "k",
+      S3_SECRET_ACCESS_KEY: "s",
+    };
+    const open = (extra: Record<string, string> = {}) => {
+      try {
+        return parseConfig({ ...prod, ...extra }).voucher.open;
+      } catch (e) {
+        return `refused: ${(e as Error).message.slice(0, 60)}`;
+      }
+    };
+    expect(open()).toBe(false);
+    expect(open({ VOUCHER_OPEN: "1" })).toBe(true);
+    // the service-wide ceiling for unnamed issuers is a bit over one issuer's cap by default
+    const d = parseConfig(env).voucher;
+    expect(d.openBytesPerDay).toBeGreaterThan(d.issuerBytesPerDay);
+    expect(d.openBytesPerDay).toBeLessThan(2 * d.issuerBytesPerDay);
+  });
+
+  it("a gate that is not open and has no named issuers takes no voucher", async () => {
+    const { VoucherGate } = await import("../src/voucher-gate.js");
+    const gate = new VoucherGate({
+      issuers: null,
+      issuerBytesPerDay: 1000,
+      openBytesPerDay: 1500,
+      open: false,
+      accountKey: async () => kp.publicKey,
+      chain: new StubChainReader(),
+      store: { takeVoucherBytes: async () => true },
+      clock: { now: () => T0 },
+    });
+    await expect(gate.inspect(voucher(), ROOM)).rejects.toMatchObject({
+      message: expect.stringContaining("does not take vouchers"),
+    });
+  });
+});

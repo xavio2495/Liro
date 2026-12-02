@@ -100,6 +100,8 @@ export class AnchorStore {
     expiresAt: number,
     now: number,
     issuer?: { name: string; perDay: number },
+    /** A voucher of an issuer nobody named: all of them together are bounded too (an issuer is any room admin: accounts are cheap). */
+    open?: { perDay: number },
   ): boolean {
     this.db.exec("BEGIN IMMEDIATE");
     try {
@@ -110,6 +112,16 @@ export class AnchorStore {
       if (r && r.used >= maxOps) {
         this.db.exec("COMMIT");
         return false;
+      }
+      if (open) {
+        const day = Math.floor(now / 86_400);
+        const u = this.db
+          .prepare("SELECT used FROM voucher_issuers WHERE issuer = '*' AND day = ?")
+          .get(day) as { used: number } | undefined;
+        if ((u?.used ?? 0) >= open.perDay) {
+          this.db.exec("COMMIT");
+          return false;
+        }
       }
       if (issuer) {
         // the issuer's whole day, over all its vouchers
@@ -127,6 +139,13 @@ export class AnchorStore {
             "INSERT INTO voucher_issuers(issuer, day, used) VALUES(?, ?, 1) ON CONFLICT(issuer, day) DO UPDATE SET used = used + 1",
           )
           .run(issuer.name, day);
+      }
+      if (open) {
+        this.db
+          .prepare(
+            "INSERT INTO voucher_issuers(issuer, day, used) VALUES('*', ?, 1) ON CONFLICT(issuer, day) DO UPDATE SET used = used + 1",
+          )
+          .run(Math.floor(now / 86_400));
       }
       if (r) this.db.prepare("UPDATE vouchers SET used = used + 1 WHERE id = ?").run(id);
       else

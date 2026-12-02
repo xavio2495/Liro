@@ -70,6 +70,8 @@ export function createGateway(config: Config, o: GatewayOverrides = {}) {
     ? new VoucherGate({
         issuers: config.voucher.issuers ? new Set(config.voucher.issuers) : null,
         issuerBytesPerDay: config.voucher.issuerBytesPerDay,
+        openBytesPerDay: config.voucher.openBytesPerDay,
+        open: config.voucher.open,
         accountKey: restAccountKey(config.chainRest, o.fetch),
         chain,
         store,

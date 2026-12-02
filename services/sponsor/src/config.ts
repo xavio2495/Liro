@@ -38,6 +38,10 @@ export interface AnchorConfig {
   voucherIssuers: string[] | null;
   /** Operations all the vouchers of one issuer may pay for per UTC day. */
   voucherIssuerPerDay: number;
+  /** Operations all vouchers of unnamed issuers may pay for per UTC day together. */
+  voucherOpenPerDay: number;
+  /** Whether vouchers of issuers nobody named are taken at all (production: only with ANCHOR_VOUCHER_OPEN=1). */
+  voucherOpen: boolean;
   /** Leading zero bits of work an anonymous signer must show (0: none, development only). */
   anonPowBits: number;
   /** Access receipts (anchored with the same account and budget); null when switched off. */
@@ -184,6 +188,9 @@ export function parseSponsorConfig(env: Env): SponsorConfig {
         return l.length > 0 ? l : null;
       })(),
       voucherIssuerPerDay: int(env, "ANCHOR_VOUCHER_ISSUER_PER_DAY", 600, 1, 10_000_000),
+      voucherOpenPerDay: int(env, "ANCHOR_VOUCHER_OPEN_PER_DAY", 800, 1, 10_000_000),
+      // an issuer is any room admin, and rooms are cheap: without a named list, production takes vouchers only when told to
+      voucherOpen: !prod || read(env, "ANCHOR_VOUCHER_OPEN") === "1",
       receipts:
         read(env, "RECEIPTS_ENABLED") === "false"
           ? null

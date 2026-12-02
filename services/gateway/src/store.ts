@@ -152,6 +152,8 @@ export interface GatewayStore {
     bytes: number,
     now: number,
     issuer?: { name: string; bytesPerDay: number },
+    /** Vouchers of issuers nobody named: all of them together are bounded too (accounts and rooms are cheap to make). */
+    open?: { bytesPerDay: number },
   ): Promise<boolean>;
   hasLiveSession(
     blobId: string,
@@ -663,6 +665,7 @@ export class SqliteStore implements GatewayStore {
     bytes: number,
     now: number,
     issuer?: { name: string; bytesPerDay: number },
+    open?: { bytesPerDay: number },
   ): Promise<boolean> {
     return this.tx(() => {
       // a voucher that expired more than a day ago is forgotten
@@ -672,6 +675,13 @@ export class SqliteStore implements GatewayStore {
         | undefined;
       const used = r?.used_bytes ?? 0;
       if (used + bytes > maxBytes) return false;
+      if (open) {
+        const day = Math.floor(now / 86_400);
+        const u = this.db
+          .prepare("SELECT used_bytes FROM voucher_issuers WHERE issuer = '*' AND day = ?")
+          .get(day) as { used_bytes: number } | undefined;
+        if ((u?.used_bytes ?? 0) + bytes > open.bytesPerDay) return false;
+      }
       if (issuer) {
         // the issuer's whole day over all its vouchers: a room is cheap to make, one issuer must not mint unlimited budget
         const day = Math.floor(now / 86_400);
@@ -685,6 +695,13 @@ export class SqliteStore implements GatewayStore {
             "INSERT INTO voucher_issuers(issuer, day, used_bytes) VALUES(?, ?, ?) ON CONFLICT(issuer, day) DO UPDATE SET used_bytes = used_bytes + excluded.used_bytes",
           )
           .run(issuer.name, day, bytes);
+      }
+      if (open) {
+        this.db
+          .prepare(
+            "INSERT INTO voucher_issuers(issuer, day, used_bytes) VALUES('*', ?, ?) ON CONFLICT(issuer, day) DO UPDATE SET used_bytes = used_bytes + excluded.used_bytes",
+          )
+          .run(Math.floor(now / 86_400), bytes);
       }
       if (r)
         this.db

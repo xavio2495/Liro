@@ -182,7 +182,7 @@ describe("who may give out budget", () => {
   // SPN-V2: the issuer's own cap (and, at the gateway, the long class) is per ISSUER, and an issuer is just an account that is
   // admin of some room. With no list of honoured issuers (the default) a client simply makes more accounts, so the per-issuer
   // cap stops nothing: the only ceiling left is the whole-day cap of the sponsor, which one client can then take alone.
-  it.fails("many issuers without a list cannot together take the day from everyone else", async () => {
+  it("many issuers without a list cannot together take the day from everyone else", async () => {
     const r = rigMany(8);
     let taken = 0;
     for (const [i, e] of r.e.entries()) {

@@ -131,7 +131,7 @@ describe("who may give out budget", () => {
   // GVC-V2: the issuer's daily cap is per issuer, and with no VOUCHER_ISSUERS list (the default) any account that is admin of
   // any room is an issuer. A client makes more accounts and rooms, and each brings a fresh cap: nothing is left to bound the
   // total but the gateway-wide upload rate.
-  it.fails("many issuers without a list cannot together buy more than one issuer could", async () => {
+  it("many issuers without a list cannot together buy more than one issuer could", async () => {
     const h = mk();
     const issuerVoucher = (n: number) => {
       const evm = `0x${n.toString(16).padStart(2, "0").repeat(20)}`;

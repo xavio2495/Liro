@@ -28,6 +28,8 @@ export interface AnchorSettings {
   recoveryGraceSeconds: number;
   /** Operations all the vouchers of ONE issuer may pay for per UTC day (a room is cheap to make: one issuer must not mint unlimited budget). */
   voucherIssuerPerDay: number;
+  /** Operations ALL vouchers of issuers nobody named may pay for per UTC day together (accounts and rooms are cheap to make). */
+  voucherOpenPerDay: number;
   /** Fees the sponsor may spend per UTC day on anchoring (uqor); 0 means no limit (development only). */
   maxSpendPerDayUqor: number;
   /** The share of the day's budget at which a warning is logged. */
@@ -46,6 +48,7 @@ export const DEFAULT_ANCHOR_SETTINGS: AnchorSettings = {
   recoveryGraceSeconds: 60,
   maxSpendPerDayUqor: 0,
   voucherIssuerPerDay: 600,
+  voucherOpenPerDay: 800,
   spendWarnPct: 80,
 };
 
@@ -58,7 +61,7 @@ export interface AnchorPrecheck {
   /** The voucher a checked request carried (a room-paid budget), if any. */
   voucherOf?(
     op: AnchorOp,
-  ): { issuer: string; key: string; maxOps: number; expiresAt: number } | undefined;
+  ): { issuer: string; open?: boolean; key: string; maxOps: number; expiresAt: number } | undefined;
 }
 
 export type AnchorFailure = "too_large" | "revert" | "unavailable";
@@ -138,6 +141,8 @@ export class AnchorService {
     // unless set, one issuer's vouchers together may pay for a few times what one client could do alone in a day
     if (d.settings?.voucherIssuerPerDay === undefined)
       this.s.voucherIssuerPerDay = 3 * this.s.perClientPerDay;
+    if (d.settings?.voucherOpenPerDay === undefined)
+      this.s.voucherOpenPerDay = this.s.voucherIssuerPerDay + this.s.perClientPerDay;
   }
 
   /** One writer: drains never overlap, so the sponsor account's nonces and window are used in order. */
@@ -199,10 +204,14 @@ export class AnchorService {
     }
     if (
       voucher &&
-      !store.takeVoucher(voucher.key, voucher.maxOps, voucher.expiresAt, now, {
-        name: voucher.issuer,
-        perDay: this.s.voucherIssuerPerDay,
-      })
+      !store.takeVoucher(
+        voucher.key,
+        voucher.maxOps,
+        voucher.expiresAt,
+        now,
+        { name: voucher.issuer, perDay: this.s.voucherIssuerPerDay },
+        voucher.open ? { perDay: this.s.voucherOpenPerDay } : undefined,
+      )
     )
       throw new ApiError(
         "QUOTA_EXCEEDED",

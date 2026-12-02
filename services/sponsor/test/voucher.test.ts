@@ -148,6 +148,7 @@ describe("a room-signed voucher", () => {
     const op = await up.p.check({ ...e.body, voucher: voucher(e.roomId) }, client);
     expect(up.p.voucherOf(op)).toEqual({
       issuer: ISSUER,
+      open: true,
       key: `${ISSUER}:${"01".repeat(16)}`,
       maxOps: 2,
       expiresAt: NOW + 3600,
@@ -269,5 +270,47 @@ describe("what one issuer may hand out", () => {
     await expect(
       gated.check({ ...e.body, voucher: voucher(e.roomId) }, client),
     ).rejects.toMatchObject({ message: expect.stringContaining("does not honour") });
+  });
+});
+
+describe("vouchers of issuers nobody named", () => {
+  it("are bounded all together per day, and not taken at all in production unless told to", async () => {
+    const s = new AnchorStore(":memory:");
+    const open = { perDay: 2 };
+    expect(s.takeVoucher("a", 5, NOW + 9999, NOW, { name: "i1", perDay: 9 }, open)).toBe(true);
+    expect(s.takeVoucher("b", 5, NOW + 9999, NOW, { name: "i2", perDay: 9 }, open)).toBe(true);
+    // a third issuer finds the shared ceiling spent
+    expect(s.takeVoucher("c", 5, NOW + 9999, NOW, { name: "i3", perDay: 9 }, open)).toBe(false);
+    // a named issuer is not under the open ceiling
+    expect(s.takeVoucher("d", 5, NOW + 9999, NOW, { name: "i4", perDay: 9 })).toBe(true);
+    const e = make();
+    const off = setup();
+    (off.p as unknown as { o: { voucherOpen: boolean } }).o.voucherOpen = false;
+    await expect(
+      off.p.check({ ...e.body, voucher: voucher(e.roomId) }, client),
+    ).rejects.toMatchObject({
+      message: expect.stringContaining("does not take vouchers"),
+    });
+  });
+
+  it("production takes none without a named list or ANCHOR_VOUCHER_OPEN=1", async () => {
+    const { parseSponsorConfig } = await import("../src/config.js");
+    const base = {
+      LIRO_PROFILE: "production",
+      ALLOWED_ORIGINS: "https://app.example.eu",
+      MAX_SPEND_PER_DAY_UQOR: "1000000",
+      ANCHOR_MAX_SPEND_PER_DAY_UQOR: "1000000",
+      ONBOARD_SPEND_LIMIT_UQOR: "200000",
+      RELAY_SECRET: "x".repeat(40),
+      ROOMS_ADDRESS: `0x${"11".repeat(20)}`,
+      CHAIN_RPC_URLS: "https://rpc.example",
+      ROOMS_CODE_HASHES: `0x${"ab".repeat(32)}`,
+      CHAIN_ID: "9800",
+    };
+    const get = (extra: Record<string, string> = {}) =>
+      parseSponsorConfig({ ...base, ...extra }).anchor;
+    expect(get()?.voucherOpen).toBe(false);
+    expect(get({ ANCHOR_VOUCHER_OPEN: "1" })?.voucherOpen).toBe(true);
+    expect(parseSponsorConfig({ ...base, LIRO_PROFILE: "dev" }).anchor?.voucherOpen).toBe(true);
   });
 });
