@@ -55,6 +55,14 @@ export async function sealStream(
 }
 
 export interface OpenOptions {
+  /**
+   * A sink: called with each decrypted chunk as it verifies (write to a temporary file, rename after success). When
+   * given, plaintext is not kept in memory and `openStream` resolves to an empty list. Everything a sink has seen is
+   * PROVISIONAL until the promise resolves; on rejection the caller deletes it.
+   */
+  onChunk?: (plaintext: Uint8Array, index: number) => void | Promise<void>;
+  /** For tests: replaces the AES-GCM decryption (to count calls). */
+  decrypt?: typeof gcmDecrypt;
   /** From the signed manifest. */
   chunkCount: number;
   expectedRoot: Uint8Array;
@@ -72,6 +80,7 @@ export async function openStream(
 ): Promise<Uint8Array[]> {
   const chunkSize = o.chunkSize ?? CHUNK_SIZE;
   const full = chunkSize + GCM_TAG;
+  const decrypt = o.decrypt ?? gcmDecrypt;
   const out: Uint8Array[] = [];
   const leaves: Uint8Array[] = [];
   let i = 0;
@@ -82,13 +91,15 @@ export async function openStream(
     if (ct.length > full || ct.length <= GCM_TAG || (!last && ct.length !== full)) {
       throw new V2Error("MALFORMED", "a chunk has the wrong size", { chunk: i });
     }
+    let pt: Uint8Array;
     try {
-      out.push(
-        await gcmDecrypt(keys.encKey, streamNonce(keys.noncePrefix, i, last), keys.bodyCtx, ct),
-      );
+      pt = await decrypt(keys.encKey, streamNonce(keys.noncePrefix, i, last), keys.bodyCtx, ct);
     } catch {
       throw new V2Error("CHUNK_AUTH_FAILED", "a chunk failed authentication", { chunk: i });
     }
+    // a failure of the sink is the caller's, not an authentication failure
+    if (o.onChunk) await o.onChunk(pt, i);
+    else out.push(pt);
     leaves.push(chunkLeaf(i, ct));
     i++;
   }

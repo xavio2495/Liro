@@ -101,6 +101,16 @@ describe("member entries", () => {
     ).toBeNull();
   });
 
+  it('a malformed entry is an error, not "not for me"; a bad key argument is rethrown', () => {
+    expect(() =>
+      openEntry({ chainId: CHAIN, docCtx, address: "a", keys, entry: new Uint8Array(50) }),
+    ).toThrow(/not a QoreSeal envelope/);
+    const e = sealEntry({ chainId: CHAIN, docCtx, address: "a", recipient, plaintext: plain() });
+    expect(() =>
+      openEntry({ chainId: CHAIN, docCtx, address: "a", keys: {} as typeof keys, entry: e }),
+    ).toThrow();
+  });
+
   it("two seals of the same plaintext differ (fresh ephemeral keys)", () => {
     const p = plain();
     const a = sealEntry({ chainId: CHAIN, docCtx, address: "a", recipient, plaintext: p });

@@ -70,3 +70,8 @@ export function equalCt(a: Uint8Array, b: Uint8Array): boolean {
   for (let i = 0; i < a.length; i++) d |= (a[i] as number) ^ (b[i] as number);
   return d === 0;
 }
+
+/** Best-effort zeroisation of secret buffers (SEC-17): JavaScript gives no guarantee about copies, but live buffers are cleared. */
+export function wipe(...buffers: Array<Uint8Array | undefined>): void {
+  for (const b of buffers) b?.fill(0);
+}

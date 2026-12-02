@@ -5,6 +5,7 @@
 // told apart by bit 255 of the X25519 part.
 import {
   generateSealKeys,
+  isQoreSealError,
   parseEnvelope,
   open as qsOpen,
   seal as qsSeal,
@@ -146,8 +147,14 @@ export function openEntry(i: OpenEntryInput): EntryPlaintext | null {
       keys: i.keys,
     });
     return decodeEntryPlaintext(pt);
-  } catch {
-    return null;
+  } catch (e) {
+    // Only "this entry is not for this key" is a normal answer. A malformed envelope or a bad argument is a bug or an
+    // attack and must not look like "not mine".
+    if (isQoreSealError(e, "DECRYPTION_FAILED") || isQoreSealError(e, "NOT_A_RECIPIENT"))
+      return null;
+    if (isQoreSealError(e, "MALFORMED_ENVELOPE"))
+      throw new V2Error("MALFORMED", "an entry is not a QoreSeal envelope");
+    throw e;
   }
 }
 
