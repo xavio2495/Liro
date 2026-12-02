@@ -14,11 +14,20 @@ import { httpRelay, mockRelay, type RelayClient } from './relay/client.ts';
 import { MockLibrary } from './mock/library.ts';
 import { mockEngine, type SendEngine } from './send/engine.ts';
 import { realEngine } from './send/realEngine.ts';
+import { liveChain, type LiveChain } from './chain/live.ts';
 
 const env = import.meta.env as Record<string, string | undefined>;
 
-/** Flip when the room contract is deployed and the page reads it: until then the chain is the in-memory model. */
+/**
+ * Flip when a real room exists on the deployed contract and the send side can anchor into it: until then the chain the
+ * pages use is the in-memory model. The deployed contract itself is already readable (`getLiveChain`, chain/live.ts).
+ */
 const HAS_ROOMS_DEPLOYMENT = false;
+
+/** The real chain, read-only, for this build's network profile (null while the profile has no V2 deployment). */
+export function getLiveChain(): LiveChain | null {
+	return liveChain();
+}
 
 /**
  * True while any of the services is a stand-in (the gateway or the chain): the pages say so on screen. A build can force
