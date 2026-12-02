@@ -115,27 +115,24 @@ describe('duration wording at the boundaries', () => {
 });
 
 describe('what the buyer reads at checkout', () => {
-	it.fails(
-		'with an arbiter and no dispute window the buyer is told nothing about how a dispute ends',
-		() => {
-			const lines = checkoutLines(offer({ disputeWindowSeconds: undefined }));
-			// GAP (ESC-UI-3): the fallback (split in half if the arbiter does not decide) is silently omitted
-			expect(lines.some((l) => /half/.test(l))).toBe(true);
-		}
-	);
-	it.fails('the half-price line says when the buyer gets it back', () => {
+	it('with an arbiter and no dispute window the buyer is told nothing about how a dispute ends', () => {
+		const lines = checkoutLines(offer({ disputeWindowSeconds: undefined }));
+		// was ESC-UI-3: the fallback (split in half if the arbiter does not decide) is silently omitted
+		expect(lines.some((l) => /half/.test(l))).toBe(true);
+	});
+	it('the half-price line says when the buyer gets it back', () => {
 		const lines = checkoutLines(offer({ arbiter: null, disputeWindowSeconds: 30 * 86_400 }));
-		// GAP (ESC-UI-4): "A dispute returns half the price." omits that it arrives only after the dispute window
+		// was ESC-UI-4: "A dispute returns half the price." omits that it arrives only after the dispute window
 		expect(lines.join(' ')).toMatch(/30 days/);
 	});
-	it.fails('a missed delivery is not described as automatic', () => {
+	it('a missed delivery is not described as automatic', () => {
 		const first = checkoutLines(offer())[0] as string;
-		// GAP (ESC-UI-5): the contract credits the refund only when someone calls refund(), and the buyer then withdraws
+		// was ESC-UI-5: the contract credits the refund only when someone calls refund(), and the buyer then withdraws
 		expect(first).not.toMatch(/automatic/i);
 	});
-	it.fails('a seller who is the arbiter is told to the buyer at checkout too', () => {
+	it('a seller who is the arbiter is told to the buyer at checkout too', () => {
 		const lines = checkoutLines(offer({ arbiter: A }));
-		// GAP (ESC-UI-6): checkoutLines says "<seller> decides a dispute" with no word that this is the seller
+		// was ESC-UI-6: checkoutLines says "<seller> decides a dispute" with no word that this is the seller
 		expect(lines[2] ?? '').toMatch(/seller/i);
 	});
 });
