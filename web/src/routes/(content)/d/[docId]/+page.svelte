@@ -2,11 +2,13 @@
 	import { page } from '$app/state';
 	import { onMount } from 'svelte';
 	import DemoBanner from '#lib/components/DemoBanner.svelte';
+	import SignerConnect from '#lib/components/SignerConnect.svelte';
 	import ScrollRegion from '#lib/components/ScrollRegion.svelte';
-	import { downloadCopy, proofCopy } from '#lib/copy/strings.ts';
+	import { downloadCopy, peopleCopy, proofCopy } from '#lib/copy/strings.ts';
 	import { DownloadFlow, verdictOf } from '#lib/download/model.ts';
 	import { fmtDate, fmtDateTime, fmtSize, shortAddress } from '#lib/format.ts';
-	import { getDocSource } from '#lib/services.ts';
+	import type { SignerSession, SignerState } from '#lib/send/signerSession.ts';
+	import { getDocSource, getPeopleSetup } from '#lib/services.ts';
 
 	const docId = page.params.docId ?? '';
 	// the secret in the link never leaves the browser: it is read here and not sent anywhere
@@ -27,11 +29,21 @@
 		};
 	});
 
+	// a document shared with named people opens through the person's own signer
+	let signer = $state<SignerSession | null>(null);
+	let signerPhase = $state<SignerState['phase']>('idle');
+	let opening = $state(false);
+
 	onMount(() => {
+		const session = getPeopleSetup().session;
+		signer = session;
+		signerPhase = session.state.phase;
+		const offSigner = session.subscribe((x) => (signerPhase = x.phase));
 		const off = flow.subscribe(() => (s = flow.state));
 		void flow.open();
 		return () => {
 			off();
+			offSigner();
 			flow.dispose();
 		};
 	});
@@ -71,6 +83,11 @@
 			a.remove();
 			setTimeout(() => URL.revokeObjectURL(url), 10_000);
 		}
+	}
+	async function openWithSigner() {
+		opening = true;
+		await flow.unlockWithSigner();
+		opening = false;
 	}
 	function unlock(e: SubmitEvent) {
 		e.preventDefault();
@@ -165,7 +182,25 @@
 	</details>
 {/if}
 
-{#if s.phase === 'locked'}
+{#if s.phase === 'locked' && ok?.requiresSigner}
+	<section class="pw" aria-labelledby="member-h">
+		<h2 id="member-h">{peopleCopy.memberTitle}</h2>
+		<p class="note">{peopleCopy.memberNote}</p>
+		{#if signer}<SignerConnect session={signer} />{/if}
+		{#if opening}<p role="status">{peopleCopy.waitingOpen}</p>{/if}
+		{#if s.error}<p class="err" role="alert">{s.error}</p>{/if}
+		<p>
+			<button
+				type="button"
+				class="btn primary"
+				disabled={signerPhase !== 'paired' || opening}
+				onclick={openWithSigner}
+			>
+				{peopleCopy.openWithSigner}
+			</button>
+		</p>
+	</section>
+{:else if s.phase === 'locked'}
 	<form class="pw" onsubmit={unlock}>
 		<h2>{downloadCopy.passwordTitle}</h2>
 		<label>

@@ -21,6 +21,8 @@ const schedule = (w: unknown, what: string): v2.KeySchedule => {
 
 export interface UnwrapResult {
 	keys: v2.PageKeys;
+	/** The member's own leaf in the manifest's member tree (the storage service asks for it); checked to be one of the manifest's leaves. */
+	memberLeaf?: Uint8Array;
 	/** The body context the streams are bound to, checked against the envelope. */
 	bodyCtx: Uint8Array;
 	/** Checked by the signer against the document key; the page can only see it equals the signed manifest's. */
@@ -64,6 +66,7 @@ export async function unwrapDocument(
 		sealed: string;
 		bodyCtx: string;
 		bodyCommit: string;
+		memberLeaf?: unknown;
 		verified: UnwrapResult['verified'];
 	}>(
 		'/v2/open/unwrap',
@@ -95,7 +98,23 @@ export async function unwrapDocument(
 			throw bad('the signer sent a malformed member fetch token');
 		}
 	}
-	return { keys, bodyCtx, bodyCommit, verified: r.result.verified };
+	let memberLeaf: Uint8Array | undefined;
+	const ml = r.result.memberLeaf;
+	if (ml !== undefined) {
+		if (typeof ml !== 'string' || !/^[0-9a-f]{64}$/.test(ml))
+			throw bad('the signer sent a member leaf that is not 64 hex characters');
+		memberLeaf = v2.fromHex(ml);
+		// the leaf must be one the signed manifest lists: the signer cannot point the storage request anywhere else
+		if (!m.leaves.some((l) => equalCt(l, memberLeaf as Uint8Array)))
+			throw bad('the signer named a place in the document that the document does not have');
+	}
+	return {
+		keys,
+		...(memberLeaf ? { memberLeaf } : {}),
+		bodyCtx,
+		bodyCommit,
+		verified: r.result.verified
+	};
 }
 
 export interface SealBeginResult {

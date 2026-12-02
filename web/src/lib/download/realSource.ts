@@ -15,6 +15,8 @@ import {
 	WrongPassword
 } from './model.ts';
 import { previewHeaderOk } from '../thumbs/header.ts';
+import { unwrapDocument } from '../bridge/documents.ts';
+import type { BridgeClient } from '../bridge/client.ts';
 import { deriveLinkSecretOffThread } from '../crypto/argon.ts';
 import { memoryOutStore, type OutFile, type OutStore } from './outStore.ts';
 import { ZipStream } from './zipStream.ts';
@@ -32,6 +34,39 @@ export interface RealSourceDeps {
 	outStore?: () => Promise<OutStore>;
 	deriveSecret?: (i: Parameters<typeof v2.deriveLinkSecret>[0]) => Promise<Uint8Array> | Uint8Array;
 	now?: () => number;
+	/** Documents the person is a MEMBER of (they have no link): opened through the paired signer, which holds their key. */
+	member?: { bridge(): BridgeClient | null };
+	/**
+	 * The chain context, resolved at the moment of use (the live chain checks its contract and network first). When present it
+	 * replaces `reader`, `keys`, `expected` and `contract`.
+	 */
+	resolve?: () => Promise<Pick<RealSourceDeps, 'reader' | 'keys' | 'expected' | 'contract'>>;
+}
+
+/** The person must connect their signer before this can be opened. */
+export class MemberNeedsSigner extends Error {
+	get userMessage(): string {
+		return this.message;
+	}
+	constructor() {
+		super(
+			'Connect your signer to open this. It holds the key that opens documents shared with you.'
+		);
+		this.name = 'MemberNeedsSigner';
+	}
+}
+
+/** The signer did not say which leaf of the member tree is the person's, so the storage service cannot be asked. */
+export class MemberLeafMissing extends Error {
+	get userMessage(): string {
+		return this.message;
+	}
+	constructor() {
+		super(
+			'Your signer did not say which place in the document is yours, so the file cannot be fetched. Update the signer and try again.'
+		);
+		this.name = 'MemberLeafMissing';
+	}
 }
 
 /** `#l=<linkId>&k=<key>` (either part may be missing: a password link has no key; an old demo link has only `k=`). */
@@ -82,6 +117,15 @@ export function realDocSource(deps: RealSourceDeps): DocSource {
 	const now = deps.now ?? (() => Math.floor(Date.now() / 1000));
 	const derive = deps.deriveSecret ?? deriveLinkSecretOffThread;
 	const sessions = new Map<string, Session>();
+	let cx: Pick<RealSourceDeps, 'reader' | 'keys' | 'expected' | 'contract'> = {
+		reader: deps.reader,
+		keys: deps.keys,
+		expected: deps.expected,
+		contract: deps.contract
+	};
+	const refresh = async () => {
+		if (deps.resolve) cx = await deps.resolve();
+	};
 
 	async function envelopeOf(docId: string) {
 		const res = await deps.gateway.resolveDoc(docId);
@@ -103,14 +147,20 @@ export function realDocSource(deps: RealSourceDeps): DocSource {
 			);
 			return item ? v2.decodeDeviceCard(item.bytes).manifestKey : null;
 		}
-		return deps.keys.resolve(s);
+		return cx.keys.resolve(s);
 	}
 
 	/** What one person's opening of one document keeps between `unlock` and `fetchFiles`. */
 	interface Session {
 		bytes: Uint8Array;
 		manifest: v2.ManifestV2;
-		rec: v2.ManifestV2['links'][number];
+		/** Absent for a member, who has no link. */
+		rec: v2.ManifestV2['links'][number] | undefined;
+		/** Opens the whole body with keys the signer gave (a member); links use their secret. */
+		openBody?: (
+			chunks: AsyncIterable<Uint8Array>,
+			sink: v2.BodySink
+		) => Promise<{ header: v2.OpenedDocument['header'] }>;
 		epoch: Awaited<ReturnType<GatewayClient['resolveDoc']>>['epochs'][number];
 		signerKey: Uint8Array | null;
 		secret: Uint8Array;
@@ -135,63 +185,23 @@ export function realDocSource(deps: RealSourceDeps): DocSource {
 		return out;
 	};
 	const expectedFor = (m: v2.ManifestV2) => ({
-		chainId: deps.expected.chainId,
-		evmChainId: deps.expected.evmChainId,
-		contract: deps.contract.address,
+		chainId: cx.expected.chainId,
+		evmChainId: cx.expected.evmChainId,
+		contract: cx.contract.address,
 		roomId: m.roomId,
-		appId: deps.expected.appId,
-		purpose: deps.expected.purpose
+		appId: cx.expected.appId,
+		purpose: cx.expected.purpose
 	});
 
-	async function begin(docId: string, fragment: string, password?: string): Promise<Session> {
-		const link = parseLinkFragment(fragment);
-		if (!link) throw new Error('bad link');
-		const { res, bytes } = await envelopeOf(docId);
-		const env = v2.decodeEnvelopeV2(bytes);
-		const manifest = v2.decodeManifest(env.manifestBytes);
-		const rec = pickRecord(manifest.links, link);
-		if (!rec) throw new Error('bad link');
-		const epoch =
-			res.epochs.find((e) => e.epoch === res.current) ?? res.epochs[res.epochs.length - 1];
-		if (!epoch) throw new Error('not found');
-
-		// one Argon2 run: the secret gives the fetch token now and opens the wrap below
-		const secret = await (async () => {
-			if (rec.mode !== v2.LINK_MODE.key && rec.mode !== v2.LINK_MODE.password && !link.key)
-				return null;
-			if (rec.mode === v2.LINK_MODE.key)
-				return await derive({ mode: rec.mode, ...(link.key ? { linkKey: link.key } : {}) });
-			if (!password) return null;
-			return await derive({
-				mode: rec.mode,
-				...(link.key ? { linkKey: link.key } : {}),
-				password: v2.passwordBytes(password),
-				...(rec.argon2 ? { params: rec.argon2 } : {})
-			});
-		})();
-		if (!secret) throw new WrongPassword();
-		const fetchToken = v2.linkFetchToken(secret, rec.linkId);
-		const token = toBase64Url(fetchToken);
-		// what the gateway needs to grant this link a blob when it checks the chain: the link's own leaf in the manifest's tree
-		// (its expiry is not checked there, it is hidden in the salted leaf, so the client keeps checking it), the link's id so
-		// its public expiry can be read, and the epoch and document as hints
-		const proof = {
-			leaf: v2.toHex(
-				v2.leafHash(v2.LEAF_KIND.link, v2.linkCommit(rec.linkId, fetchToken), rec.expiresAt)
-			),
-			linkId: v2.toHex(rec.linkId),
-			epoch: epoch.epoch,
-			docId
-		};
-		const signerKey = await signerKeyFor(manifest, env.trailer);
-
+	/** Mints access for a blob and reads it by range: for a link (its fetch token) or a member (the signer's token and leaf proof). */
+	function makeTransport(kind: 'link' | 'member', token: string, proof: unknown) {
 		// one download session per blob, so a download limit counts a person once however many ranges they read
 		const sessionIds = new Map<string, string>();
 		const links = new Map<string, Awaited<ReturnType<GatewayClient['mintToken']>>>();
 		const mint = async (blobId: string) => {
 			const sid = sessionIds.get(blobId);
 			const r = await deps.gateway.mintToken(blobId, {
-				kind: 'link',
+				kind,
 				token,
 				proof,
 				...(sid ? { session: sid } : {})
@@ -236,6 +246,96 @@ export function realDocSource(deps: RealSourceDeps): DocSource {
 			}
 			return out;
 		};
+		return { readRange, readAll };
+	}
+
+	async function beginMember(
+		docId: string,
+		bytes: Uint8Array,
+		env: ReturnType<typeof v2.decodeEnvelopeV2>,
+		manifest: v2.ManifestV2,
+		epoch: Session['epoch']
+	): Promise<Session> {
+		const bridge = deps.member?.bridge();
+		if (!bridge) throw new MemberNeedsSigner();
+		// the signer verifies the document against the chain, finds this person's entry and hands over keys for this one document
+		const un = await unwrapDocument(bridge, { docId: v2.fromHex(docId), envelope: bytes });
+		if (!un.keys.memberFetchToken) throw new MemberLeafMissing();
+		if (!un.memberLeaf) throw new MemberLeafMissing();
+		const token = toBase64Url(un.keys.memberFetchToken);
+		const proof = { leaf: v2.toHex(un.memberLeaf), epoch: epoch.epoch, docId };
+		const { readRange, readAll } = makeTransport('member', token, proof);
+		const signerKey = await signerKeyFor(manifest, env.trailer);
+		return {
+			bytes,
+			manifest,
+			rec: undefined,
+			epoch,
+			signerKey,
+			secret: new Uint8Array(0),
+			// the whole body is read and checked (no separate index path for a member yet)
+			indexRef: undefined,
+			indexToken: () => token,
+			readRange,
+			readAll: (blobId, size, t) => readAll(blobId, size, t),
+			openBody: (chunks, sink) =>
+				v2.openBodyStreamingWithKeys({
+					keys: un.keys.body,
+					bodyCtx: un.bodyCtx,
+					manifest,
+					bodyChunks: chunks,
+					sink
+				}),
+			close: () => v2.wipePageKeys(un.keys)
+		};
+	}
+
+	async function begin(docId: string, fragment: string, password?: string): Promise<Session> {
+		await refresh();
+		const link = parseLinkFragment(fragment);
+		if (!link) throw new Error('bad link');
+		const { res, bytes } = await envelopeOf(docId);
+		const env = v2.decodeEnvelopeV2(bytes);
+		const manifest = v2.decodeManifest(env.manifestBytes);
+		const epoch =
+			res.epochs.find((e) => e.epoch === res.current) ?? res.epochs[res.epochs.length - 1];
+		if (!epoch) throw new Error('not found');
+		// a document with no link is for named members: it opens through the person's signer
+		if (manifest.links.length === 0) return beginMember(docId, bytes, env, manifest, epoch);
+		const rec = pickRecord(manifest.links, link);
+		if (!rec) throw new Error('bad link');
+
+		// one Argon2 run: the secret gives the fetch token now and opens the wrap below
+		const secret = await (async () => {
+			if (rec.mode !== v2.LINK_MODE.key && rec.mode !== v2.LINK_MODE.password && !link.key)
+				return null;
+			if (rec.mode === v2.LINK_MODE.key)
+				return await derive({ mode: rec.mode, ...(link.key ? { linkKey: link.key } : {}) });
+			if (!password) return null;
+			return await derive({
+				mode: rec.mode,
+				...(link.key ? { linkKey: link.key } : {}),
+				password: v2.passwordBytes(password),
+				...(rec.argon2 ? { params: rec.argon2 } : {})
+			});
+		})();
+		if (!secret) throw new WrongPassword();
+		const fetchToken = v2.linkFetchToken(secret, rec.linkId);
+		const token = toBase64Url(fetchToken);
+		// what the gateway needs to grant this link a blob when it checks the chain: the link's own leaf in the manifest's tree
+		// (its expiry is not checked there, it is hidden in the salted leaf, so the client keeps checking it), the link's id so
+		// its public expiry can be read, and the epoch and document as hints
+		const proof = {
+			leaf: v2.toHex(
+				v2.leafHash(v2.LEAF_KIND.link, v2.linkCommit(rec.linkId, fetchToken), rec.expiresAt)
+			),
+			linkId: v2.toHex(rec.linkId),
+			epoch: epoch.epoch,
+			docId
+		};
+		const signerKey = await signerKeyFor(manifest, env.trailer);
+
+		const { readRange, readAll } = makeTransport('link', token, proof);
 		const session: Session = {
 			bytes,
 			manifest,
@@ -256,7 +356,7 @@ export function realDocSource(deps: RealSourceDeps): DocSource {
 		envelopeBytes: s.bytes,
 		expected: expectedFor(s.manifest),
 		signerKey: () => s.signerKey,
-		linkId: s.rec.linkId,
+		linkId: (s.rec as NonNullable<Session['rec']>).linkId,
 		// the secret was derived once; the opener wipes what it is given, so it gets a copy
 		deriveSecret: () => s.secret.slice()
 	});
@@ -372,11 +472,13 @@ export function realDocSource(deps: RealSourceDeps): DocSource {
 			}
 		};
 		try {
-			const r = await v2.openDocumentViaLinkStreaming({
-				...linkOpen(s),
-				bodyChunks: chunks(),
-				sink
-			});
+			const r = s.openBody
+				? await s.openBody(chunks(), sink)
+				: await v2.openDocumentViaLinkStreaming({
+						...linkOpen(s),
+						bodyChunks: chunks(),
+						sink
+					});
 			if (s.indexHeader && !sameHeader(s.indexHeader, r.header))
 				throw new v2.V2Error('MALFORMED', 'the file list does not match the file');
 			const h = r.header;
@@ -412,6 +514,20 @@ export function realDocSource(deps: RealSourceDeps): DocSource {
 		async lookup(docId, fragment): Promise<DocView> {
 			const link = parseLinkFragment(fragment);
 			if (!link) return { kind: 'incomplete' };
+			try {
+				await refresh();
+			} catch {
+				return {
+					kind: 'unreachable',
+					proof: [
+						{
+							title: 'Reach the chain',
+							status: 'fail',
+							detail: 'the chain could not be reached or is not the expected one'
+						}
+					]
+				};
+			}
 			let env: Awaited<ReturnType<typeof envelopeOf>>;
 			try {
 				env = await envelopeOf(docId);
@@ -430,10 +546,10 @@ export function realDocSource(deps: RealSourceDeps): DocSource {
 				report = await v2.verifyV2({
 					envelopeBytes: env.bytes,
 					docId: v2.fromHex(docId),
-					reader: deps.reader,
-					keys: deps.keys,
-					contract: deps.contract,
-					expected: deps.expected,
+					reader: cx.reader,
+					keys: cx.keys,
+					contract: cx.contract,
+					expected: cx.expected,
 					epoch0Envelope: async () => {
 						try {
 							return await deps.gateway.docBytes(docId, 'envelope', 0);
@@ -458,11 +574,13 @@ export function realDocSource(deps: RealSourceDeps): DocSource {
 			} catch {
 				return { kind: 'mismatch', proof };
 			}
-			const rec = pickRecord(manifest.links, link);
-			if (!rec) return { kind: 'incomplete' };
-			if (rec.expiresAt !== 0n && BigInt(now()) >= rec.expiresAt) return { kind: 'expired' };
+			// a document with no link is for named members and opens through their signer
+			const isMember = manifest.links.length === 0;
+			const rec = isMember ? undefined : pickRecord(manifest.links, link);
+			if (!isMember && !rec) return { kind: 'incomplete' };
+			if (rec && rec.expiresAt !== 0n && BigInt(now()) >= rec.expiresAt) return { kind: 'expired' };
 			// a link with a key part needs it; a password-only link does not
-			if (rec.mode !== v2.LINK_MODE.password && !link.key) return { kind: 'incomplete' };
+			if (rec && rec.mode !== v2.LINK_MODE.password && !link.key) return { kind: 'incomplete' };
 
 			const skippedRequired = report.checks.filter(
 				(c) => c.status === 'skip' && v2.REQUIRED_CHECKS.includes(c.id)
@@ -477,8 +595,9 @@ export function realDocSource(deps: RealSourceDeps): DocSource {
 				kind: 'ok',
 				sender: signer.kind === 3 ? null : { address: signer.account },
 				recordedAt: Number(report.anchoredAt ?? 0n),
-				availableUntil: rec.expiresAt === 0n ? null : Number(rec.expiresAt),
-				requiresPassword: rec.mode !== v2.LINK_MODE.key,
+				availableUntil: !rec || rec.expiresAt === 0n ? null : Number(rec.expiresAt),
+				requiresPassword: rec ? rec.mode !== v2.LINK_MODE.key : false,
+				...(isMember ? { requiresSigner: true } : {}),
 				sharedWith: manifest.roster.kind === 0 ? null : manifest.bucket,
 				...(onlyRightsSkipped && !report.ok ? { rightsNote: 'unchecked' as const } : {}),
 				...(report.notes.some((n) => /lost the uploader role|since lost/i.test(n))
@@ -606,7 +725,7 @@ export function realDocSource(deps: RealSourceDeps): DocSource {
 				envelopeBytes: s.bytes,
 				expected: expectedFor(s.manifest),
 				signerKey: () => s.signerKey,
-				linkId: s.rec.linkId,
+				linkId: (s.rec as NonNullable<Session['rec']>).linkId,
 				deriveSecret: () => s.secret.slice(),
 				fileCount: s.list.header.files.length,
 				chunksFor: async (i) => fetched.get(i) ?? null

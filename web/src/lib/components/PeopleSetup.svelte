@@ -6,25 +6,19 @@
 	import { onMount } from 'svelte';
 	import { peopleCopy as t } from '#lib/copy/strings.ts';
 	import type { PeopleSetup } from '#lib/send/peopleSetup.ts';
-	import { DEFAULT_SIGNER_PORT, type SignerState } from '#lib/send/signerSession.ts';
+	import SignerConnect from './SignerConnect.svelte';
 
 	let { setup }: { setup: PeopleSetup } = $props();
 
-	let sig = $state<SignerState>({ phase: 'idle', address: null, network: null, error: null });
 	let version = $state(0);
-	let words = $state('');
-	let port = $state(String(DEFAULT_SIGNER_PORT));
 	let roomText = $state('');
 	let roomError = $state<string | null>(null);
 	let cardErrors = $state<string[]>([]);
 
 	onMount(() => {
-		sig = setup.session.state;
 		roomText = setup.roomText;
-		const a = setup.session.subscribe((s) => (sig = s));
 		const b = setup.subscribe(() => version++);
 		return () => {
-			a();
 			b();
 		};
 	});
@@ -38,16 +32,6 @@
 		return setup.blockers();
 	});
 
-	function connect(e: Event) {
-		e.preventDefault();
-		void setup.session.connect(Number(port));
-	}
-	function pair(e: Event) {
-		e.preventDefault();
-		void setup.session.submitCode(words).then(() => {
-			if (setup.session.state.phase === 'paired') words = '';
-		});
-	}
 	function room(e: Event & { currentTarget: HTMLInputElement }) {
 		roomText = e.currentTarget.value;
 		roomError = setup.setRoom(roomText);
@@ -75,49 +59,7 @@
 
 	<div class="block">
 		<h4>{t.signer}</h4>
-		<div aria-live="polite">
-			{#if sig.phase === 'paired'}
-				<p class="ok">
-					{t.connected(sig.address ?? '')}
-					<button type="button" class="btn" onclick={() => void setup.session.disconnect()}>
-						{t.disconnect}
-					</button>
-				</p>
-			{:else if sig.phase === 'starting'}
-				<p>{t.connecting}</p>
-			{:else if sig.phase === 'finishing'}
-				<p>{t.finishing}</p>
-			{/if}
-			{#if sig.error}<p class="err" role="alert">{sig.error}</p>{/if}
-		</div>
-
-		{#if sig.phase === 'idle' || sig.phase === 'failed'}
-			<form onsubmit={connect}>
-				<button type="submit" class="btn primary">{t.connect}</button>
-				<details class="adv">
-					<summary>{t.portLabel}</summary>
-					<label>
-						{t.portLabel}
-						<input type="number" min="1" max="65535" inputmode="numeric" bind:value={port} />
-					</label>
-				</details>
-			</form>
-		{:else if sig.phase === 'needCode'}
-			<form onsubmit={pair}>
-				<label for="ps-words">{t.enterWords}</label>
-				<input
-					id="ps-words"
-					type="text"
-					autocomplete="off"
-					autocapitalize="none"
-					spellcheck="false"
-					bind:value={words}
-					aria-describedby="ps-words-hint"
-				/>
-				<p id="ps-words-hint" class="note">{t.wordsHint}</p>
-				<button type="submit" class="btn primary" disabled={!words.trim()}>{t.pair}</button>
-			</form>
-		{/if}
+		<SignerConnect session={setup.session} />
 	</div>
 
 	<div class="block">
@@ -204,23 +146,7 @@
 		padding-left: 8px;
 		margin: 6px 0;
 	}
-	.ok {
-		margin: 0 0 6px;
-	}
 	input[type='text'],
-	input[type='number'] {
-		width: 100%;
-		max-width: 34rem;
-		padding: 8px 10px;
-		border: 1px solid var(--control-edge);
-		border-radius: var(--radius-sm);
-		background: transparent;
-		color: inherit;
-		font: inherit;
-	}
-	.adv {
-		margin-top: 8px;
-	}
 	.cards {
 		list-style: none;
 		padding: 0;

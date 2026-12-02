@@ -213,6 +213,12 @@ export const peopleCopy = {
 	missing: 'Still needed',
 	realNote:
 		'This sends for real on the QoreChain test network. The file is uploaded, and each step is recorded on the chain. Nothing is sent until you confirm it in the signer’s terminal.',
+	memberTitle: 'This was shared with you',
+	memberNote:
+		'It opens with your signer, which holds your key. This page never sees the key, and nothing opens until you confirm in the signer’s terminal.',
+	openWithSigner: 'Open with my signer',
+	waitingOpen:
+		'Look at the signer’s terminal: it shows the document and what it checked. Confirm to open it.',
 	waitingSeal:
 		'Look at the signer’s terminal: it shows who this is for and what it contains. Confirm only if it is right.',
 	waitingAnchor:

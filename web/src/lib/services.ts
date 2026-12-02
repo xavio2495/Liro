@@ -22,10 +22,10 @@ import { SignerSession } from './send/signerSession.ts';
 const env = import.meta.env as Record<string, string | undefined>;
 
 /**
- * Flip when a real room exists on the deployed contract and the send side can anchor into it: until then the chain the
- * pages use is the in-memory model. The deployed contract itself is already readable (`getLiveChain`, chain/live.ts).
+ * The network profile has a deployed V2 contract. With a storage service named by the build (VITE_LIRO_GATEWAY) the pages read
+ * the REAL chain and the REAL service; without either, they stay on the in-memory demo and say so.
  */
-const HAS_ROOMS_DEPLOYMENT = false;
+const HAS_ROOMS_DEPLOYMENT = liveChain() !== null;
 
 /** The real chain, read-only, for this build's network profile (null while the profile has no V2 deployment). */
 export function getLiveChain(): LiveChain | null {
@@ -57,6 +57,17 @@ let sendingForReal = false;
 /** The send page asks for the real storage service while a people send is fully set up; everything else stays on the demo. */
 export function setSendingForReal(on: boolean) {
 	sendingForReal = on && HAS_REAL_GATEWAY;
+}
+
+/** Sending by link needs a room that takes anonymous drops, which this network does not have yet. */
+export class LinkNeedsDropRoom extends Error {
+	get userMessage(): string {
+		return this.message;
+	}
+	constructor() {
+		super('Sending by link is not set up on this network yet. Choose specific people instead.');
+		this.name = 'LinkNeedsDropRoom';
+	}
 }
 
 export function getGateway(): GatewayClient {
@@ -146,8 +157,12 @@ export function getEngine(): SendEngine {
 	};
 	engine = {
 		needsRecord: true,
-		seal: (req, signal, spool) =>
-			req.mode === 'link' ? real.seal(req, signal, spool) : toPeople().seal(req, signal, spool),
+		seal: (req, signal, spool) => {
+			if (req.mode === 'link' && !USING_MOCK) throw new LinkNeedsDropRoom();
+			return req.mode === 'link'
+				? real.seal(req, signal, spool)
+				: toPeople().seal(req, signal, spool);
+		},
 		// the mock's links carry `#k=` only; the real engine's carry `#l=`; a send to people has no fragment
 		record: (sealed, signal, ctx) =>
 			sealed.fragment.startsWith('#l=')
@@ -174,6 +189,15 @@ export function getDocSource(): DocSource {
 			purpose: w.ctx.purpose
 		},
 		contract: { address: w.ctx.contract, codeHash: PIN, pinnedCodeHashes: [PIN] },
+		// the real chain, checked for its network and its contract each time, when the build has a real service and a deployment
+		...(USING_MOCK
+			? {}
+			: {
+					resolve: async () =>
+						await (liveChain() as NonNullable<ReturnType<typeof liveChain>>).verifyContext()
+				}),
+		// a document with no link opens through the person's own signer
+		member: { bridge: () => getPeopleSetup().session.bridge },
 		// decrypted files are written to disk as they verify, so a very large download never sits in memory
 		outStore: () => (out ??= browserOutStore())
 	});

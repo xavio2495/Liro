@@ -34,6 +34,8 @@ export type DocView =
 			/** Unix seconds; null when the document has no end date. */
 			availableUntil: number | null;
 			requiresPassword: boolean;
+			/** A document for named members: it opens through the person's own signer, which holds their key. */
+			requiresSigner?: boolean;
 			/** The bucketed member count for a room document; null for a link-only document. */
 			sharedWith: number | null;
 			/** Set when a newer version is on chain but not validly signed: the version shown instead. */
@@ -180,7 +182,7 @@ export class DownloadFlow {
 		if (view.kind === 'incomplete') return this.set({ phase: 'incomplete', view });
 		if (view.kind === 'mismatch') return this.set({ phase: 'mismatch', view });
 		if (view.kind === 'unreachable') return this.set({ phase: 'unreachable', view });
-		if (view.requiresPassword) return this.set({ phase: 'locked', view });
+		if (view.requiresPassword || view.requiresSigner) return this.set({ phase: 'locked', view });
 		try {
 			const contents = await this.source.unlock(this.docId, this.fragment);
 			this.set({ phase: 'ready', view, contents });
@@ -195,6 +197,22 @@ export class DownloadFlow {
 					]
 				}
 			});
+		}
+	}
+
+	/** A document for named members: opens it through the person's own signer (it asks them at its terminal). */
+	async unlockWithSigner() {
+		if (this.s.phase !== 'locked' || this.s.view?.kind !== 'ok' || !this.s.view.requiresSigner)
+			return;
+		this.set({ error: null });
+		try {
+			const contents = await this.source.unlock(this.docId, this.fragment);
+			this.set({ phase: 'ready', contents });
+			void this.loadPreviews();
+		} catch (e) {
+			// a refusal or a missing signer says so in its own words; anything else gets one plain sentence
+			const said = (e as { userMessage?: unknown }).userMessage;
+			this.set({ error: typeof said === 'string' && said ? said : downloadCopy.passwordWrong });
 		}
 	}
 
