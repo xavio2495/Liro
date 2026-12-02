@@ -106,6 +106,7 @@ export class GatewayService {
       downloadSessionTtl: l.downloadSessionTtl,
       storageOrigins,
       powRequired: this.guard?.powEnabled ?? false,
+      enforcePaddedSizes: l.enforcePaddedSizes,
     };
   }
 

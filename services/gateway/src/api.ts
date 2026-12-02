@@ -26,6 +26,8 @@ export interface ConfigResponse {
   /** Every origin a browser talks to for this gateway (API plus bucket), for the build-time CSP. */
   storageOrigins: string[];
   powRequired: boolean;
+  /** Blob sizes must be valid padded sizes (init answers 400 SIZE_NOT_PADDED otherwise). */
+  enforcePaddedSizes: boolean;
 }
 
 export interface FetchVerifier {

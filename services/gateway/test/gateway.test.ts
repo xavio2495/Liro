@@ -40,6 +40,7 @@ describe("public surface", () => {
     expect(r.json.storageOrigins).toEqual(["http://gw.test"]);
     expect(r.json.ttlDays).toEqual([1, 3, 7, 15, 30]);
     expect(r.json.partSize).toBe(PART);
+    expect(r.json.enforcePaddedSizes).toBe(false); // dev profile
     const s3 = mk({ s3: true });
     expect((await s3.call("GET", "/v1/config")).json.storageOrigins).toEqual([
       "http://gw.test",

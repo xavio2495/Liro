@@ -99,6 +99,7 @@ export function mockGateway(opts: MockOptions = {}): MockGateway {
     downloadSessionTtl: 86_400,
     storageOrigins: ["mock://storage"],
     powRequired: false,
+    enforcePaddedSizes: false,
     ...opts.config,
   };
   const verifyAbove = opts.verifyAbove ?? 256 * 1024 * 1024;
