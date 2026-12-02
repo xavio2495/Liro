@@ -85,16 +85,20 @@ export function encodeBundle(input: BundleInput): {
   return { plaintext, header, unpaddedLength: unpadded.length };
 }
 
-/** Parses a padded bundle: header checks, contiguous files, per-file SHA3-256, and padding that is all zero. */
-export function decodeBundle(plaintext: Uint8Array): {
+/**
+ * Parses `u32 headerLen ‖ header` at the start of `bytes`: the same checks as `decodeBundle` makes on its header (names,
+ * contiguous offsets). `total` is the size of the whole bundle's file data announced by the header.
+ */
+export function decodeBundlePrefix(bytes: Uint8Array): {
   header: BundleHeader;
-  files: Array<{ info: BundleFileInfo; data: Uint8Array }>;
+  prefixLength: number;
+  total: bigint;
 } {
-  const r = new R(plaintext);
+  const r = new R(bytes);
   const hl = r.u32();
-  if (hl > plaintext.length)
+  if (hl > bytes.length)
     throw new V2Error("MALFORMED", "the bundle header is longer than the bundle");
-  const hr = new R(plaintext.subarray(4, 4 + hl));
+  const hr = new R(bytes.subarray(4, 4 + hl));
   r.skip(hl);
   if (hr.str(64) !== domain("TAG_BUNDLE")) throw new V2Error("MALFORMED", "not a bundle");
   const title = hr.str(4096);
@@ -121,7 +125,16 @@ export function decodeBundle(plaintext: Uint8Array): {
     infos.push(info);
   }
   hr.end();
-  const dataStart = 4 + hl;
+  return { header: { title, message, files: infos }, prefixLength: 4 + hl, total: expected };
+}
+
+/** Parses a padded bundle: header checks, contiguous files, per-file SHA3-256, and padding that is all zero. */
+export function decodeBundle(plaintext: Uint8Array): {
+  header: BundleHeader;
+  files: Array<{ info: BundleFileInfo; data: Uint8Array }>;
+} {
+  const { header, prefixLength: dataStart, total: expected } = decodeBundlePrefix(plaintext);
+  const infos = header.files;
   if (BigInt(dataStart) + expected > BigInt(plaintext.length))
     throw new V2Error("MALFORMED", "the files are longer than the bundle");
   const files = infos.map((info) => {
@@ -136,7 +149,7 @@ export function decodeBundle(plaintext: Uint8Array): {
     throw new V2Error("MALFORMED", "the bundle is not padded to its size class");
   if (!plaintext.subarray(used).every((b) => b === 0))
     throw new V2Error("PADDING_NOT_ZERO", "the padding is not all zero");
-  return { header: { title, message, files: infos }, files };
+  return { header, files };
 }
 
 /**

@@ -45,6 +45,9 @@ def topic_kmac():
     sc = spec.sidecar_schedule(dek, ctx, 2, 3)
     cases.append(case("sidecar-schedule-thumbnail", "thumbnail: okm = KMAC256(DEK, bodyCtx||2||index, 312 bits, liro/v2/sidecar)",
                       {"dek": hx(dek), "bodyCtx": hx(ctx), "kind": 2, "index": 3}, {k: hx(v) for k, v in sc.items()}))
+    fi = spec.sidecar_schedule(dek, ctx, 3, 0)
+    cases.append(case("sidecar-schedule-file-index", "file index: okm = KMAC256(DEK, bodyCtx||3||0, 312 bits, liro/v2/sidecar)",
+                      {"dek": hx(dek), "bodyCtx": hx(ctx), "kind": 3, "index": 0}, {k: hx(v) for k, v in fi.items()}))
     rk = spec.seeded("kmac/rk", 32)
     rs = spec.roster_schedule(rk, ctx)
     cases.append(case("roster-schedule", "roster: okm = KMAC256(RK, bodyCtx||1||0, 312 bits, liro/v2/roster); keyed by RK, not the DEK",

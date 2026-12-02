@@ -2,10 +2,18 @@
 // key commitment in constant time BEFORE any chunk is decrypted, so a non-committing AEAD cannot be used to present one
 // ciphertext under two keys. `openStream` and `sealStream` stay internal: nothing outside this package opens a body
 // without the commitment check.
-import { wipe } from "./crypto.js";
+import { gcmDecrypt } from "../native.js";
+import { concat, wipe } from "./crypto.js";
 import { V2Error } from "./errors.js";
+import { CHUNK_SIZE, GCM_TAG } from "./padding.js";
 import { type BodySchedule, bodySchedule, checkBodyCommit } from "./schedule.js";
-import { type OpenOptions, openStream, type SealedStream, sealStream } from "./stream.js";
+import {
+  type OpenOptions,
+  openStream,
+  type SealedStream,
+  sealStream,
+  streamNonce,
+} from "./stream.js";
 
 export interface SealBodyInput {
   dek: Uint8Array;
@@ -72,6 +80,50 @@ export async function openBody(i: OpenBodyInput): Promise<Uint8Array[]> {
         ...(i.decrypt ? { decrypt: i.decrypt } : {}),
       },
     );
+  } finally {
+    wipe(s.encKey, s.noncePrefix, s.bodyCommit);
+  }
+}
+
+/**
+ * Decrypts the first chunks of a body (enough to cover its header) after the key commitment checks, WITHOUT the chunk root:
+ * every chunk is authenticated under the committed key with its position and last-flag, so it is the sender's chunk i of n,
+ * but a missing or swapped later chunk is only found by `openBody`. Callers label the result "checked against the file", never
+ * "verified". `chunks` are the ciphertext chunks 0..k, in order.
+ */
+export async function openLeadingChunks(i: {
+  dek: Uint8Array;
+  bodyCtx: Uint8Array;
+  salt16: Uint8Array;
+  bodyCommit: Uint8Array;
+  chunkCount: number;
+  chunks: readonly Uint8Array[];
+  chunkSize?: number;
+}): Promise<Uint8Array> {
+  if (!checkBodyCommit(i.bodyCommit, i.dek, i.bodyCtx, i.salt16)) {
+    throw new V2Error(
+      "KEY_COMMITMENT_MISMATCH",
+      "the key does not match the document's key commitment",
+    );
+  }
+  if (i.chunks.length < 1 || i.chunks.length > i.chunkCount)
+    throw new V2Error("MALFORMED", "the leading chunks do not fit the announced chunk count");
+  const full = (i.chunkSize ?? CHUNK_SIZE) + GCM_TAG;
+  const s = bodySchedule(i.dek, i.bodyCtx, i.salt16);
+  try {
+    const out: Uint8Array[] = [];
+    for (let k = 0; k < i.chunks.length; k++) {
+      const ct = i.chunks[k] as Uint8Array;
+      const last = k === i.chunkCount - 1;
+      if (ct.length > full || ct.length <= GCM_TAG || (!last && ct.length !== full))
+        throw new V2Error("MALFORMED", "a chunk has the wrong size", { chunk: k });
+      try {
+        out.push(await gcmDecrypt(s.encKey, streamNonce(s.noncePrefix, k, last), i.bodyCtx, ct));
+      } catch {
+        throw new V2Error("CHUNK_AUTH_FAILED", "a chunk failed authentication", { chunk: k });
+      }
+    }
+    return concat(...out);
   } finally {
     wipe(s.encKey, s.noncePrefix, s.bodyCommit);
   }

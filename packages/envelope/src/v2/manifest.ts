@@ -7,7 +7,7 @@ import { R, W } from "./codec.js";
 import { ENTRY_LEN } from "./constants.js";
 import { V2Error } from "./errors.js";
 import { hashPure } from "./hash.js";
-import { CHUNK_SIZE } from "./padding.js";
+import { CHUNK_SIZE, isPaddedSize } from "./padding.js";
 import { compareLeaves, memberRootCommitment } from "./tree.js";
 
 export const FORMAT_VERSION = 2;
@@ -377,8 +377,18 @@ export function validateManifest(m: ManifestV2): void {
     if (a.kind > b.kind || (a.kind === b.kind && a.index >= b.index))
       throw bad("NON_CANONICAL", "sidecars must be in ascending (kind, index) order");
   }
-  for (const s of m.sidecars)
-    if (s.kind !== 2) throw bad("MALFORMED", "only thumbnail sidecars are listed here");
+  let indexes = 0;
+  for (const s of m.sidecars) {
+    if (s.kind !== 2 && s.kind !== 3)
+      throw bad("MALFORMED", "a sidecar is a thumbnail (2) or the file index (3)");
+    if (s.kind === 3) {
+      indexes++;
+      if (s.index !== 0) throw bad("MALFORMED", "the file index is sidecar 0");
+      if (!isPaddedSize("index", Number(s.sizePadded)))
+        throw bad("MALFORMED", "the file index is not one of the allowed sizes");
+    }
+  }
+  if (indexes > 1) throw bad("MALFORMED", "a document has one file index");
   if (
     m.roster.kind === 0 &&
     (m.roster.uris.length !== 0 ||

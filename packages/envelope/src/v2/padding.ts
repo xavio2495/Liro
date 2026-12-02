@@ -21,7 +21,13 @@ export const chunkCount = (paddedPlain: number): number =>
 export const sizePadded = (paddedPlain: number): number =>
   paddedPlain + GCM_TAG * chunkCount(paddedPlain);
 
-export type SizeRole = "body" | "sidecar" | "roster" | "envelope" | "request";
+/** Plaintext size classes of the file index (SPEC-ENVELOPE-V2 §6.1): coarse on purpose, because the size is public. */
+export const INDEX_CLASSES = [4096, 16_384, 65_536, 262_144, 1 << 20, 4 << 20] as const;
+/** The class a header of `4 + headerLen` bytes is padded to, or null when it is too large. */
+export const indexClass = (prefixLength: number): number | null =>
+  INDEX_CLASSES.find((c) => c >= prefixLength) ?? null;
+
+export type SizeRole = "body" | "sidecar" | "roster" | "envelope" | "request" | "index";
 
 /** Whether `size` is a valid ciphertext size for the role. A coarse-size policy hint, not a security check. */
 export function isPaddedSize(role: SizeRole, size: number): boolean {
@@ -31,6 +37,7 @@ export function isPaddedSize(role: SizeRole, size: number): boolean {
     const p = size - GCM_TAG * n;
     return n >= 1 && p >= 16 && Math.ceil(p / CHUNK_SIZE) === n && padme(p) === p;
   }
+  if (role === "index") return INDEX_CLASSES.some((c) => size === sizePadded(c));
   if (role === "envelope" || role === "request") return size >= 1 && size <= MAX_ENVELOPE_BYTES;
   throw new RangeError("unknown role");
 }

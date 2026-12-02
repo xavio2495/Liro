@@ -4,7 +4,7 @@
 import { sha3_256 } from "@noble/hashes/sha3.js";
 import type { SealKeyPair, SealRecipient } from "@qorechain/qoreseal";
 import { qorToEvmAddress } from "../encoding.js";
-import { openBody, sealBody } from "./body.js";
+import { openBody, openLeadingChunks, sealBody } from "./body.js";
 import {
   type BundleInput,
   decodeBundle,
@@ -25,6 +25,7 @@ import {
 } from "./entries.js";
 import { decodeEnvelopeV2, encodeEnvelopeV2, type TrailerItem } from "./envelope.js";
 import { V2Error } from "./errors.js";
+import { checkAgainstBody, openFileIndex, sealFileIndex } from "./fileIndex.js";
 import { docIdEpoch0, bodyCtx as makeBodyCtx, docCtx as makeDocCtx } from "./ids.js";
 import { linkFetchToken, unwrapLink, wrapLink } from "./links.js";
 import {
@@ -106,6 +107,9 @@ export interface SealDocumentV2Input {
   prior?: { epoch: bigint; docId: Uint8Array; prevManifestHash: Uint8Array; docNonce: Uint8Array };
   chunkSize?: number;
   trailer?: TrailerItem[];
+  /** Also publish the file list as a small sidecar (SPEC-ENVELOPE-V2 §6.1), so a page can list names before the body. */
+  fileIndex?: boolean;
+  sidecarUris?: string[];
 }
 
 export interface SealedDocumentV2 {
@@ -117,6 +121,8 @@ export interface SealedDocumentV2 {
   bodyChunks: Uint8Array[];
   /** Sealed (hidden roster) or the plain bytes (open roster); absent when the document has no roster. */
   rosterBlob?: { chunks: Uint8Array[] } | { plain: Uint8Array };
+  /** The file index sidecar's ciphertext chunks, when one was made. */
+  fileIndexBlob?: { chunks: Uint8Array[] };
   /** The secrets the sender keeps: they let it re-wrap links and find its members' tags next time. */
   secrets: {
     dek: Uint8Array;
@@ -141,6 +147,8 @@ interface BodyOut {
   bodyCommit: Uint8Array;
   /** Empty when the chunks went to a sink. */
   chunks: Uint8Array[];
+  /** `u32 headerLen ‖ header`: what the file index repeats. */
+  prefix: Uint8Array;
 }
 type BodyMaker = (dek: Uint8Array, bodyCtx: Uint8Array, salt16: Uint8Array) => Promise<BodyOut>;
 
@@ -161,6 +169,10 @@ export async function sealDocumentV2(i: SealDocumentV2Input): Promise<SealedDocu
       indexHash: b.indexHash,
       bodyCommit: b.bodyCommit,
       chunks: b.chunks,
+      prefix: plaintext.subarray(
+        0,
+        4 + new DataView(plaintext.buffer, plaintext.byteOffset).getUint32(0),
+      ),
     };
   });
 }
@@ -236,6 +248,7 @@ export async function sealDocumentV2Streaming(
       indexHash: r.indexHash,
       bodyCommit: r.bodyCommit,
       chunks: [],
+      prefix: plan.prefix,
     };
   });
 }
@@ -256,6 +269,14 @@ async function sealCore(
   const sHash = signerHash(i.signer.ref);
   const ctx = makeBodyCtx({ ...i.ctx, docNonce, contentId, bodyAuthor: sHash });
   const body = await makeBody(dek, ctx, bodySalt);
+  const fileIndex = i.fileIndex
+    ? await sealFileIndex({
+        dek,
+        bodyCtx: ctx,
+        prefix: body.prefix,
+        ...(i.chunkSize !== undefined ? { chunkSize: i.chunkSize } : {}),
+      })
+    : undefined;
 
   // leaves: members, link commitments, dummies
   const recs = i.recipients.map((r) => {
@@ -433,7 +454,17 @@ async function sealCore(
       indexHash: body.indexHash,
       uris: i.bodyUris,
     },
-    sidecars: [],
+    sidecars: fileIndex
+      ? [
+          {
+            kind: 3,
+            index: 0,
+            sizePadded: BigInt(fileIndex.sizePadded),
+            root: fileIndex.root,
+            uris: i.sidecarUris ?? [],
+          },
+        ]
+      : [],
     roster,
     rosterRoot: rosterRootValue,
     rosterKeyCommit: rosterKeyCommitValue,
@@ -454,6 +485,7 @@ async function sealCore(
     docId,
     bodyChunks: body.chunks,
     ...(rosterBlob ? { rosterBlob } : {}),
+    ...(fileIndex ? { fileIndexBlob: { chunks: fileIndex.chunks } } : {}),
     secrets: { dek, rk, roomTagKeys, linkFetchTokens: links.map((l) => l.fetchToken) },
   };
   return out;
@@ -486,6 +518,8 @@ export interface OpenCommon {
   signerKey: (ref: SignerRef) => Uint8Array | null;
   bodyChunks: Iterable<Uint8Array> | AsyncIterable<Uint8Array>;
   rosterChunks?: Iterable<Uint8Array> | AsyncIterable<Uint8Array>;
+  /** The file index sidecar's chunks, when the caller has them: after the body opens, the two must agree (§6.1). */
+  fileIndexChunks?: Iterable<Uint8Array> | AsyncIterable<Uint8Array>;
   chunkSize?: number;
 }
 
@@ -496,7 +530,7 @@ export interface OpenedDocument {
   roster?: RosterRecord[];
 }
 
-function checkEnvelope(c: OpenCommon): {
+function checkEnvelope(c: Pick<OpenCommon, "envelopeBytes" | "expected" | "signerKey">): {
   manifest: ManifestV2;
   manifestBytes: Uint8Array;
   env: ReturnType<typeof decodeEnvelopeV2>;
@@ -522,6 +556,19 @@ function checkEnvelope(c: OpenCommon): {
     throw new V2Error("SIGNATURE_INVALID", "the signature does not verify");
   return { manifest: m, manifestBytes: env.manifestBytes, env };
 }
+
+const bodyCtxOf = (m: ManifestV2): Uint8Array =>
+  makeBodyCtx({
+    chainId: m.chainId,
+    evmChainId: Number(m.evmChainId),
+    contract: m.contract,
+    roomId: m.roomId,
+    docNonce: m.docNonce,
+    contentId: m.body.contentId,
+    bodyAuthor: m.body.bodyAuthor,
+    appId: m.appId,
+    purpose: m.purpose,
+  });
 
 async function openWithDek(
   c: OpenCommon,
@@ -550,7 +597,20 @@ async function openWithDek(
     expectedRoot: m.body.root,
     ...(c.chunkSize !== undefined ? { chunkSize: c.chunkSize } : {}),
   });
-  const bundle = decodeBundle(concat(...chunks));
+  const plain = concat(...chunks);
+  const bundle = decodeBundle(plain);
+  const indexRef = m.sidecars.find((x) => x.kind === 3);
+  if (indexRef && c.fileIndexChunks) {
+    const idx = await openFileIndex({
+      dek,
+      bodyCtx: ctx,
+      chunks: c.fileIndexChunks,
+      chunkCount: Math.ceil(Number(indexRef.sizePadded) / ((c.chunkSize ?? CHUNK_SIZE) + 16)),
+      root: indexRef.root,
+      ...(c.chunkSize !== undefined ? { chunkSize: c.chunkSize } : {}),
+    });
+    checkAgainstBody(idx.prefix, plain);
+  }
   let roster: RosterRecord[] | undefined;
   if (rk && m.roster.kind === 2 && c.rosterChunks) {
     roster = await openRoster({
@@ -566,19 +626,23 @@ async function openWithDek(
   return { manifest: m, header: bundle.header, files: bundle.files, ...(roster ? { roster } : {}) };
 }
 
-export interface OpenAsMember extends OpenCommon {
+export interface MemberSearch {
   address: string;
   /** Active generation first. */
   generations: readonly SealKeyPair[];
   roomTagKey?: Uint8Array;
 }
+export interface OpenAsMember extends OpenCommon, MemberSearch {}
 
 /**
- * Opens as a member: entry search, then the BINDING check (my leaf, recomputed from my own data, is in the signed root).
+ * Finds this member's entry and hands the DEK and roster key to `f`: entry search, then the BINDING check (my leaf, recomputed from my own data, is in the signed root).
  * It does NOT judge whether the membership is still valid today (`expiresAt` is evaluated at the document's `anchoredAt`
  * by the public verifier): "opened" is never "still allowed".
  */
-export async function openDocumentAsMember(o: OpenAsMember): Promise<OpenedDocument> {
+async function withMemberDek<T>(
+  o: MemberSearch & Pick<OpenCommon, "envelopeBytes" | "expected" | "signerKey">,
+  f: (m: ManifestV2, dek: Uint8Array, rk: Uint8Array, ctx: Uint8Array) => Promise<T>,
+): Promise<T> {
   const { manifest: m } = checkEnvelope(o);
   for (const e of m.members) validateEntry(e.entry);
   const mroot = m.memberRoot;
@@ -644,13 +708,19 @@ export async function openDocumentAsMember(o: OpenAsMember): Promise<OpenedDocum
     throw new V2Error("MEMBER_BINDING_FAILED", "the roster key does not match its commitment");
   }
   try {
-    return await openWithDek(o, m, p.dek, p.rk);
+    return await f(m, p.dek, p.rk, bodyCtxOf(m));
   } finally {
     wipe(p.dek, p.rk, p.roomTagKey);
   }
 }
 
-export interface OpenViaLink extends OpenCommon {
+/** Opens as a member (see `withMemberDek`) and decrypts the body. */
+export const openDocumentAsMember = (o: OpenAsMember): Promise<OpenedDocument> =>
+  withMemberDek(o, (m, dek, rk) => openWithDek(o, m, dek, rk));
+
+export interface OpenViaLink extends OpenCommon, LinkSearch {}
+
+export interface LinkSearch {
   /** Derives the link secret for one link record, or null when this holder cannot (wrong mode, missing key or password). */
   deriveSecret: (rec: LinkRecord) => Uint8Array | null;
   /**
@@ -664,8 +734,11 @@ export interface OpenViaLink extends OpenCommon {
   argonBudgetKiB?: number;
 }
 
-/** Opens as a link holder: the record named by `linkId`, or else a bounded search; the first wrap that opens gives the DEK. */
-export async function openDocumentViaLink(o: OpenViaLink): Promise<OpenedDocument> {
+/** Finds the link record that opens (the one named by `linkId`, or a bounded search) and hands its DEK to `f`. */
+async function withLinkDek<T>(
+  o: LinkSearch & Pick<OpenCommon, "envelopeBytes" | "expected" | "signerKey">,
+  f: (m: ManifestV2, dek: Uint8Array, ctx: Uint8Array) => Promise<T>,
+): Promise<T> {
   const { manifest: m } = checkEnvelope(o);
   const dctx = makeDocCtx({
     chainId: m.chainId,
@@ -705,10 +778,75 @@ export async function openDocumentViaLink(o: OpenViaLink): Promise<OpenedDocumen
       wipe(s);
     }
     try {
-      return await openWithDek(o, m, dek); // a link holder never gets RK: no roster
+      return await f(m, dek, bodyCtxOf(m)); // a link holder never gets RK: no roster
     } finally {
       wipe(dek);
     }
   }
   throw new V2Error("BAD_PASSWORD", "no link of this document opens with this secret");
 }
+
+/** Opens as a link holder: the record named by `linkId`, or else a bounded search; the first wrap that opens gives the DEK. */
+export const openDocumentViaLink = (o: OpenViaLink): Promise<OpenedDocument> =>
+  withLinkDek(o, (m, dek) => openWithDek(o, m, dek));
+
+// ---- the file index, without the body (SPEC-ENVELOPE-V2 §6.1) ---------------------------------------------------------------
+export interface OpenIndexCommon {
+  envelopeBytes: Uint8Array;
+  expected: ExpectedContext;
+  signerKey: (ref: SignerRef) => Uint8Array | null;
+  fileIndexChunks: Iterable<Uint8Array> | AsyncIterable<Uint8Array>;
+  /**
+   * The first ciphertext chunks of the body (0..k, enough to cover the header), when the caller has them: the index is then
+   * compared with the body's own start, which makes it "checked against the file".
+   */
+  leadingBodyChunks?: readonly Uint8Array[];
+  chunkSize?: number;
+}
+export interface FileList {
+  header: ReturnType<typeof decodeBundle>["header"];
+  /** True when the leading body chunks were decrypted and the index matched them. Still not "verified": the root is unchecked. */
+  checkedAgainstFile: boolean;
+  manifest: ManifestV2;
+}
+
+async function listFiles(
+  c: OpenIndexCommon,
+  m: ManifestV2,
+  dek: Uint8Array,
+  ctx: Uint8Array,
+): Promise<FileList> {
+  const ref = m.sidecars.find((x) => x.kind === 3);
+  if (!ref) throw new V2Error("MALFORMED", "this document has no file index");
+  const idx = await openFileIndex({
+    dek,
+    bodyCtx: ctx,
+    chunks: c.fileIndexChunks,
+    chunkCount: Math.ceil(Number(ref.sizePadded) / ((c.chunkSize ?? CHUNK_SIZE) + 16)),
+    root: ref.root,
+    ...(c.chunkSize !== undefined ? { chunkSize: c.chunkSize } : {}),
+  });
+  const total = idx.header.files.reduce((n, f) => n + f.size, 0n);
+  if (total > m.body.sizePadded)
+    throw new V2Error("MALFORMED", "the file list is longer than the file");
+  let checkedAgainstFile = false;
+  if (c.leadingBodyChunks) {
+    const start = await openLeadingChunks({
+      dek,
+      bodyCtx: ctx,
+      salt16: m.body.salt,
+      bodyCommit: m.bodyCommit,
+      chunkCount: m.body.chunkCount,
+      chunks: c.leadingBodyChunks,
+      ...(c.chunkSize !== undefined ? { chunkSize: c.chunkSize } : {}),
+    });
+    checkAgainstBody(idx.prefix, start);
+    checkedAgainstFile = true;
+  }
+  return { header: idx.header, checkedAgainstFile, manifest: m };
+}
+
+export const openFileIndexViaLink = (o: OpenIndexCommon & LinkSearch): Promise<FileList> =>
+  withLinkDek(o, (m, dek, ctx) => listFiles(o, m, dek, ctx));
+export const openFileIndexAsMember = (o: OpenIndexCommon & MemberSearch): Promise<FileList> =>
+  withMemberDek(o, (m, dek, _rk, ctx) => listFiles(o, m, dek, ctx));

@@ -44,6 +44,21 @@
       }
     },
     {
+      "description": "file index: okm = KMAC256(DEK, bodyCtx||3||0, 312 bits, liro/v2/sidecar)",
+      "expected": {
+        "encKey": "932b0a06de70b6815afc4323600439060989b67721018f2c4ee24a928cb4fea9",
+        "noncePrefix": "11fe3aaef9d71a",
+        "okm": "932b0a06de70b6815afc4323600439060989b67721018f2c4ee24a928cb4fea911fe3aaef9d71a"
+      },
+      "id": "sidecar-schedule-file-index",
+      "inputs": {
+        "bodyCtx": "86b178c8fdd0503ea6cbb29283328a69bd77a48a79e23be8a66c5415e3c71bcf",
+        "dek": "09d171b0ca62dff685a37314f71d8e7f6216a90ba9a22bb20b4b9b397e1cee58",
+        "index": 0,
+        "kind": 3
+      }
+    },
+    {
       "description": "roster: okm = KMAC256(RK, bodyCtx||1||0, 312 bits, liro/v2/roster); keyed by RK, not the DEK",
       "expected": {
         "encKey": "e0a872d7902723bbace2d022ff94fc8035592df60cfb5426cc07f3e7a85c1f5d",

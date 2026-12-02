@@ -39,6 +39,12 @@ export function thumbnailSchedule(
   return { encKey: okm.slice(0, 32), noncePrefix: okm.slice(32, 39) };
 }
 
+/** The file index (kind 3), keyed by the DEK: KMAC256(DEK, bodyCtx ‖ 3 ‖ 0, 312 bits, "liro/v2/sidecar"). */
+export function fileIndexSchedule(dek: Uint8Array, bodyCtx: Uint8Array): SidecarSchedule {
+  const okm = kmac("SIDECAR", dek, concat(bodyCtx, u8(3), u32(0)), 39);
+  return { encKey: okm.slice(0, 32), noncePrefix: okm.slice(32, 39) };
+}
+
 /** The sealed roster (kind 1), keyed by the member-only roster key RK, never by the DEK. */
 export function rosterSchedule(rk: Uint8Array, bodyCtx: Uint8Array): SidecarSchedule {
   if (rk.length !== 32) throw new RangeError("the roster key is 32 bytes");

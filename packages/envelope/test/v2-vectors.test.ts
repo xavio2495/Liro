@@ -8,6 +8,7 @@ import { bodyCtx, docIdEpoch0 } from "../src/v2/ids.js";
 import { chunkCount, isPaddedSize, padme, sizePadded } from "../src/v2/padding.js";
 import {
   bodySchedule,
+  fileIndexSchedule,
   rosterKeyCommit,
   rosterSchedule,
   thumbnailSchedule,
@@ -52,6 +53,12 @@ describe("kmac.json", () => {
         const s = thumbnailSchedule(hx(i.dek), hx(i.bodyCtx), i.index);
         expect(toHex(s.encKey)).toBe(e.encKey);
         expect(toHex(s.noncePrefix)).toBe(e.noncePrefix);
+      } else if (c.id === "sidecar-schedule-file-index") {
+        const s = fileIndexSchedule(hx(i.dek), hx(i.bodyCtx));
+        expect(toHex(s.encKey)).toBe(e.encKey);
+        expect(toHex(s.noncePrefix)).toBe(e.noncePrefix);
+        // a different kind under the same key and context never gives the same schedule
+        expect(toHex(thumbnailSchedule(hx(i.dek), hx(i.bodyCtx), 0).encKey)).not.toBe(e.encKey);
       } else if (c.id === "roster-schedule") {
         const s = rosterSchedule(hx(i.rk), hx(i.bodyCtx));
         expect(toHex(s.encKey)).toBe(e.encKey);
