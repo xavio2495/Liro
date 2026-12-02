@@ -14,11 +14,13 @@ import { parseRelayConfig } from "../../relay/src/config.js";
 import { MemoryMailer } from "../../relay/src/mail.js";
 import { createRelay } from "../../relay/src/relay.js";
 import { RelayStore } from "../../relay/src/store.js";
+import { restore, takedown } from "../../relay/src/takedown.js";
 import { AnchorStore } from "../../sponsor/src/anchor.js";
 import { parseSponsorConfig } from "../../sponsor/src/config.js";
 import { EnvelopePrecheck } from "../../sponsor/src/precheck.js";
 import { createSponsor } from "../../sponsor/src/sponsor.js";
 import { SponsorStore } from "../../sponsor/src/store.js";
+import { createAdminApp } from "../src/admin.js";
 import { StubChainReader } from "../src/chain.js";
 import { bytes, type Harness, makeHarness, T0, token } from "./support/harness.js";
 
@@ -162,7 +164,7 @@ function world() {
     relayStore.close();
   });
   gw.clock.set(T0);
-  return { chain, clock, roomId, room, mailer, relay, gw, sponsor };
+  return { chain, clock, roomId, room, mailer, relay, relayStore, gw, sponsor };
 }
 type World = ReturnType<typeof world>;
 
@@ -436,5 +438,81 @@ describe("stop sharing, end to end", () => {
     expect(old.json.error.message).toContain("replaced");
     // the new version serves a member of it
     expect((await mint(w, s2, rekey.leaf)).status).toBe(200);
+  });
+});
+
+describe("an operator takedown, end to end", () => {
+  it("the operator's command (relay) -> the gateway's private endpoint -> the file is gone -> the sender is mailed; restore reverses it", async () => {
+    const w = world();
+    const doc = document(w.room);
+    const s = await send(w, doc);
+    await anchorRequest(w, doc);
+    await w.sponsor.anchor?.drain();
+    w.gw.clock.advance(120);
+    await w.gw.gw.docs.reconcile();
+    expect((await mint(w, s, doc.leaf)).status).toBe(200);
+
+    // the sender watches the body through the relay
+    await w.relay.app.fetch(
+      new Request("http://relay.test/v1/senders/verify", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ email: "alice@example.org" }),
+      }),
+    );
+    const code = /(\d{6})/.exec(w.mailer.sent.at(-1)?.text ?? "")?.[1];
+    const conf = (await (
+      await w.relay.app.fetch(
+        new Request("http://relay.test/v1/senders/confirm", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ email: "alice@example.org", code }),
+        }),
+      )
+    ).json()) as { senderToken: string };
+    await w.relay.app.fetch(
+      new Request("http://relay.test/v1/watch", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${conf.senderToken}`,
+        },
+        body: JSON.stringify({
+          blobId: s.bodyBlobId,
+          watchToken: s.watch.token,
+          events: ["download"],
+        }),
+      }),
+    );
+
+    // the operator acts through the relay's command, which signs a request to the gateway's private app
+    const secret = "o".repeat(40);
+    const admin = createAdminApp({ store: w.gw.gw.store, secret, clock: w.gw.clock });
+    const deps = {
+      config: { gatewayAdmin: { url: "http://gw-admin.test", secret } },
+      store: w.relayStore,
+      now: () => w.gw.clock.now(),
+      operator: "ops",
+      fetchImpl: ((u: string, init: RequestInit) =>
+        admin.fetch(new Request(u, init))) as unknown as typeof fetch,
+    };
+    const res = await takedown(deps, doc.docId, "phishing");
+    expect(res.gateway).toMatchObject({ docs: 1 });
+    expect((await mint(w, s, doc.leaf)).status).toBe(410);
+    expect((await w.gw.call("GET", `/v1/d/${doc.docId}`)).status).toBe(404);
+
+    // the gateway's outbox carries it to the relay, which mails the sender with the kind of report
+    const before = w.mailer.sent.length;
+    await w.gw.gw.deliver();
+    w.clock.advance(700);
+    await w.relay.service.flush();
+    const told = w.mailer.sent.slice(before).find((m) => m.to === "alice@example.org");
+    expect(told?.subject).toBe("A file you shared was taken offline");
+    expect(told?.text).toContain("reported as phishing");
+
+    // and restore puts it back
+    w.gw.clock.advance(5);
+    expect((await restore(deps, doc.docId)).gateway).toMatchObject({ docs: 1 });
+    expect((await mint(w, s, doc.leaf)).status).toBe(200);
   });
 });
