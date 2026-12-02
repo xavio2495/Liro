@@ -205,6 +205,7 @@ describe("open/unwrap", () => {
       sealed: string;
       bodyCtx: string;
       bodyCommit: string;
+      memberLeaf: string;
       verified: { epoch: string; passed: number };
     };
     expect(asked).toHaveLength(1);
@@ -240,6 +241,8 @@ describe("open/unwrap", () => {
     expect(keys.body.encKey).toBe(b64u(direct.keys.body.encKey));
     expect(keys.body.noncePrefix).toBe(b64u(direct.keys.body.noncePrefix));
     expect(out.bodyCommit).toBe(b64u(direct.bodyCommit));
+    expect(out.memberLeaf).toMatch(/^[0-9a-f]{64}$/);
+    expect(out.memberLeaf).toBe(hex(direct.memberLeaf));
     expect((keys as { memberFetchToken: string }).memberFetchToken).toBe(
       b64u(direct.keys.memberFetchToken),
     );

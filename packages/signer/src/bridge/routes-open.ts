@@ -137,6 +137,9 @@ export const openUnwrap: KeyRoute = {
           bodyCtx: b64u(done.bodyCtx),
           // the manifest's own value, checked against the DEK by this bridge: the page can only compare it with the manifest
           bodyCommit: b64u(done.bodyCommit),
+          // this member's own leaf in the manifest's tree, from the entry that was opened (not a secret): the gateway's chain
+          // policy wants it with a member token request, and only the signer can make it (the page cannot unwrap the entry)
+          memberLeaf: hex(done.memberLeaf),
           verified: {
             epoch: m.epoch.toString(),
             isCurrent: done.report.isCurrent,
