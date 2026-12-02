@@ -23,6 +23,7 @@ import {
 import {
 	BridgeClient,
 	BridgeError,
+	bridgeUnreachable,
 	NotYourBridge,
 	pageBegin,
 	pageFinish
@@ -378,6 +379,22 @@ describe('the client, against a bridge that follows the same transcript', () => 
 					}),
 				base
 			).toThrow();
+	});
+
+	it('a failed fetch (the signer is not running, or the browser permission was refused) is said in plain words', async () => {
+		const c = new BridgeClient({
+			base: 'http://127.0.0.1:7777',
+			origin: 'https://app.example',
+			fetch: (async () => {
+				throw new TypeError('Failed to fetch');
+			}) as never
+		});
+		for (const f of [() => c.status(), () => c.pair(V.code)])
+			await expect(f()).rejects.toMatchObject({
+				code: 'UNREACHABLE',
+				message: bridgeUnreachable,
+				status: 0
+			});
 	});
 
 	it('pageBegin makes a fresh 32-byte nonce each time', () => {

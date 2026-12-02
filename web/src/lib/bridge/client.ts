@@ -13,6 +13,10 @@ import {
 	sessionKeyOf
 } from './transcript.ts';
 
+/** Said when the browser could not reach the signer: not running, or the browser's permission was refused. */
+export const bridgeUnreachable =
+	'The browser could not reach the signer on this computer. Check that it is running. If your browser asked to allow access to devices on your network, allow it, then try again.';
+
 export class NotYourBridge extends Error {
 	constructor(message = "the bridge's proof did not verify: this is not your bridge") {
 		super(message);
@@ -144,19 +148,26 @@ export class BridgeClient {
 		body: Uint8Array,
 		extra: Record<string, string> = {}
 	) {
-		const res = await this.f(`${this.o.base}${path}`, {
-			method,
-			headers: {
-				'X-Liro-Bridge': '2',
-				...(method === 'POST' ? { 'Content-Type': 'application/json' } : {}),
-				...extra
-			},
-			...(method === 'POST' ? { body: body as BodyInit } : {}),
-			cache: 'no-store',
-			credentials: 'omit',
-			referrerPolicy: 'no-referrer',
-			redirect: 'error'
-		});
+		let res: Response;
+		try {
+			res = await this.f(`${this.o.base}${path}`, {
+				method,
+				headers: {
+					'X-Liro-Bridge': '2',
+					...(method === 'POST' ? { 'Content-Type': 'application/json' } : {}),
+					...extra
+				},
+				...(method === 'POST' ? { body: body as BodyInit } : {}),
+				cache: 'no-store',
+				credentials: 'omit',
+				referrerPolicy: 'no-referrer',
+				redirect: 'error'
+			});
+		} catch {
+			// a refused browser permission ("allow access to devices on your network") and a signer that is not running both
+			// arrive as a failed fetch, not a status
+			throw new BridgeError('UNREACHABLE', bridgeUnreachable, 0);
+		}
 		return { res, bytes: new Uint8Array(await res.arrayBuffer()) };
 	}
 
