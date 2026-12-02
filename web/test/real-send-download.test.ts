@@ -6,6 +6,7 @@ import { readerFromViews } from '../src/lib/chain/views.ts';
 import { DownloadFlow, verdictOf } from '../src/lib/download/model.ts';
 import { realDocSource } from '../src/lib/download/realSource.ts';
 import { memoryCursor, SendFlow } from '../src/lib/send/flow.ts';
+import { webpOfSize } from './support/images.ts';
 import { noSleep, PIN, send, text, world } from './support/world.ts';
 
 const open = async (w: ReturnType<typeof world>, docId: string, fragment: string) => {
@@ -211,7 +212,7 @@ describe('previews of images, end to end', () => {
 			format: 1 as const,
 			width: w,
 			height: h,
-			bytes: new Uint8Array(n).fill(9)
+			bytes: webpOfSize(w, h, n)
 		});
 	const sendFiles = async (
 		w: ReturnType<typeof world>,
@@ -281,5 +282,48 @@ describe('previews of images, end to end', () => {
 		expect(f.state.previews.size).toBe(0);
 		await f.download();
 		expect(await f.state.files[0]?.blob.text()).toBe('plain');
+	});
+});
+
+describe('a preview that lies about its size never becomes an image on the page', () => {
+	it('is dropped, and the rest of the document is untouched', async () => {
+		const w = world();
+		const flow = new SendFlow({
+			gateway: w.gateway,
+			engine: w.engine,
+			cursor: memoryCursor(),
+			sleep: noSleep
+		});
+		await flow.init();
+		flow.addFiles([
+			{
+				name: 'bomb.png',
+				size: 3,
+				type: 'image/png',
+				read: async () => text('abc'),
+				// declares 100 x 100 but the bytes' own header says 16384 x 16384
+				preview: async () => ({
+					format: 1,
+					width: 100,
+					height: 100,
+					bytes: webpOfSize(16384, 16384, 600)
+				})
+			},
+			{
+				name: 'honest.png',
+				size: 3,
+				type: 'image/png',
+				read: async () => text('def'),
+				preview: async () => ({ format: 1, width: 64, height: 64, bytes: webpOfSize(64, 64, 600) })
+			}
+		]);
+		await flow.send();
+		const r = flow.state.result as NonNullable<typeof flow.state.result>;
+		const m = /^\/d\/([0-9a-f]{64})(#.*)$/.exec(r.path) as RegExpExecArray;
+		const f = await open(w, m[1] as string, m[2] as string);
+		await new Promise((res) => setTimeout(res, 50));
+		expect([...f.state.previews.keys()]).toEqual([1]);
+		await f.download();
+		expect(f.state.phase).toBe('saved');
 	});
 });

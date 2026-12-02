@@ -14,6 +14,7 @@ import {
 	type ProofRow,
 	WrongPassword
 } from './model.ts';
+import { previewHeaderOk } from '../thumbs/header.ts';
 import { deriveLinkSecretOffThread } from '../crypto/argon.ts';
 import { memoryOutStore, type OutFile, type OutStore } from './outStore.ts';
 import { ZipStream } from './zipStream.ts';
@@ -599,8 +600,12 @@ export function realDocSource(deps: RealSourceDeps): DocSource {
 			});
 			const out = new Map<number, Blob>();
 			const mime = { 1: 'image/webp', 2: 'image/jpeg', 3: 'image/png' } as const;
-			for (const [i, t] of r.thumbs)
+			for (const [i, t] of r.thumbs) {
+				// the sender's bytes go to the browser's decoder: only an image whose own header matches what was declared, and
+				// is at most 512 px, ever becomes a blob: address (a few bytes can declare a gigapixel picture)
+				if (!previewHeaderOk(t)) continue;
 				out.set(i, new Blob([t.bytes as BlobPart], { type: mime[t.format] }));
+			}
 			void fragment;
 			return out;
 		},
