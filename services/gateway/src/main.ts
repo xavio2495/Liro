@@ -3,6 +3,7 @@
 import { serve } from "@hono/node-server";
 import { ViemChainReader } from "@liro/chain-reader";
 import { safeMessage } from "@liro/service-kit";
+import { createAdminApp } from "./admin.js";
 import { ConfigError, parseConfig } from "./config.js";
 import { createGateway } from "./gateway.js";
 
@@ -84,6 +85,26 @@ const forwardTimer = gw.receiptForwarder
     )
   : undefined;
 
+// The operator's takedown listener: private (a loopback or internal address), never the public port.
+const adminServer = config.admin
+  ? (() => {
+      const i = config.admin.addr.lastIndexOf(":");
+      return serve(
+        {
+          fetch: createAdminApp({
+            store: gw.store,
+            secret: config.admin.secret,
+            clock: gw.clock,
+            log,
+          }).fetch,
+          port: Number(config.admin.addr.slice(i + 1)),
+          hostname: config.admin.addr.slice(0, i),
+        },
+        () => log("admin_listening", { addr: config.admin?.addr ?? "" }),
+      );
+    })()
+  : undefined;
+
 const outboxTimer = setInterval(() => {
   gw.deliver().catch(() => log("outbox_error"));
 }, 10_000);
@@ -110,6 +131,7 @@ const metricsServer = serve(
 function shutdown(): void {
   clearInterval(timer);
   clearInterval(outboxTimer);
+  adminServer?.close();
   if (forwardTimer) clearInterval(forwardTimer);
   metricsServer.close();
   server.close(() => {

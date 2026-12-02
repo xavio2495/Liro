@@ -70,6 +70,8 @@ export interface DocRow {
   /** An unanchored registration is dropped at this time. */
   expiresAt: number;
   checkedAt: number;
+  /** Set when the operator took the document down: the kind of report. */
+  takedown?: string | null;
 }
 
 export interface VerifierRow {
@@ -91,9 +93,11 @@ export type MintResult =
 
 export interface OutboxEvent {
   seq: number;
-  kind: "download" | "expiring" | "expired" | "deleted";
+  kind: "download" | "expiring" | "expired" | "deleted" | "withdrawn" | "restored";
   blobId: string;
   at: number;
+  /** For `withdrawn` and `restored`: the kind of report (never who reported). */
+  detail?: string | null;
   /** The blob's watch verifier (a hash), so the relay can tell a real owner's watch from a stranger's. */
   watch: string | null;
 }
@@ -155,6 +159,10 @@ export interface GatewayStore {
     /** Vouchers of issuers nobody named: all of them together are bounded too (accounts and rooms are cheap to make). */
     open?: { bytesPerDay: number },
   ): Promise<boolean>;
+  /** Takes a document down: its blobs become `withdrawn` (nothing is deleted) and its registrations are hidden. */
+  takedownDoc(docId: string, kind: string, now: number): Promise<{ blobs: number; docs: number }>;
+  /** Lifts a takedown (blobs that have not expired since become `ready` again). */
+  restoreDoc(docId: string, now: number): Promise<{ blobs: number; docs: number }>;
   hasLiveSession(
     blobId: string,
     verifierHash: string,
@@ -215,6 +223,10 @@ const MIGRATIONS: string[] = [
   `,
   `ALTER TABLE blobs ADD COLUMN watch_hash TEXT;`,
   // bytes each room-signed voucher has paid for (keyed by issuer and voucherId)
+  // an operator takedown: which kind of report, on the blobs and the registrations of a document, and what the outbox tells the sender
+  `ALTER TABLE blobs ADD COLUMN takedown TEXT;
+   ALTER TABLE docs ADD COLUMN takedown TEXT;
+   ALTER TABLE events_outbox ADD COLUMN detail TEXT;`,
   `CREATE TABLE vouchers(id TEXT PRIMARY KEY, used_bytes INTEGER NOT NULL, expires_at INTEGER NOT NULL);
    CREATE TABLE voucher_issuers(issuer TEXT NOT NULL, day INTEGER NOT NULL, used_bytes INTEGER NOT NULL, PRIMARY KEY(issuer, day));`,
 ];
@@ -284,6 +296,7 @@ const toDoc = (r: Row): DocRow => ({
   createdAt: r.created_at as number,
   expiresAt: r.expires_at as number,
   checkedAt: r.checked_at as number,
+  takedown: (r.takedown as string | null) ?? null,
 });
 
 const toUpload = (r: Row): UploadRow => ({
@@ -593,7 +606,7 @@ export class SqliteStore implements GatewayStore {
     return (
       this.db
         .prepare(
-          "SELECT e.seq, e.kind, e.blob_id, e.at, b.watch_hash FROM events_outbox e LEFT JOIN blobs b ON b.blob_id = e.blob_id WHERE e.delivered_at IS NULL ORDER BY e.seq LIMIT ?",
+          "SELECT e.seq, e.kind, e.blob_id, e.at, e.detail, b.watch_hash FROM events_outbox e LEFT JOIN blobs b ON b.blob_id = e.blob_id WHERE e.delivered_at IS NULL ORDER BY e.seq LIMIT ?",
         )
         .all(limit) as Row[]
     ).map((r) => ({
@@ -601,6 +614,7 @@ export class SqliteStore implements GatewayStore {
       kind: r.kind as OutboxEvent["kind"],
       blobId: r.blob_id as string,
       at: r.at as number,
+      ...(r.detail ? { detail: r.detail as string } : {}),
       watch: (r.watch_hash as string | null) ?? null,
     }));
   }
@@ -712,6 +726,84 @@ export class SqliteStore implements GatewayStore {
           .prepare("INSERT INTO vouchers(id, used_bytes, expires_at) VALUES(?, ?, ?)")
           .run(id, bytes, expiresAt);
       return true;
+    });
+  }
+
+  async takedownDoc(
+    docId: string,
+    kind: string,
+    now: number,
+  ): Promise<{ blobs: number; docs: number }> {
+    return this.tx(() => {
+      const rows = this.db.prepare("SELECT * FROM docs WHERE doc_id = ?").all(docId) as Row[];
+      const ids = new Set<string>();
+      for (const r of rows.map(toDoc)) {
+        ids.add(r.envelopeBlob);
+        ids.add(r.bodyBlob);
+        if (r.rosterBlob) ids.add(r.rosterBlob);
+        for (const sc of r.sidecars) ids.add(sc);
+      }
+      let blobs = 0;
+      for (const id of ids) {
+        const res = this.db
+          .prepare(
+            "UPDATE blobs SET state = 'withdrawn', takedown = ? WHERE blob_id = ? AND state IN ('ready','withdrawn') AND takedown IS NULL",
+          )
+          .run(kind, id);
+        if (Number(res.changes) === 1) {
+          blobs++;
+          this.db
+            .prepare(
+              "INSERT INTO events_outbox(kind, blob_id, at, detail) VALUES('withdrawn', ?, ?, ?)",
+            )
+            .run(id, now, kind);
+        }
+      }
+      const d = this.db
+        .prepare("UPDATE docs SET takedown = ? WHERE doc_id = ? AND takedown IS NULL")
+        .run(kind, docId);
+      return { blobs, docs: Number(d.changes) };
+    });
+  }
+
+  async restoreDoc(docId: string, now: number): Promise<{ blobs: number; docs: number }> {
+    return this.tx(() => {
+      const rows = (this.db.prepare("SELECT * FROM docs WHERE doc_id = ?").all(docId) as Row[]).map(
+        toDoc,
+      );
+      const ids = new Set<string>();
+      for (const r of rows) {
+        ids.add(r.envelopeBlob);
+        ids.add(r.bodyBlob);
+        if (r.rosterBlob) ids.add(r.rosterBlob);
+        for (const sc of r.sidecars) ids.add(sc);
+      }
+      let blobs = 0;
+      for (const id of ids) {
+        const b = this.db
+          .prepare("SELECT takedown, expires_at FROM blobs WHERE blob_id = ?")
+          .get(id) as { takedown: string | null; expires_at: number | null } | undefined;
+        if (!b?.takedown) continue;
+        // a blob whose time ran out while it was held does not come back: the sweeper retires it as usual
+        const live = b.expires_at === null || b.expires_at > now;
+        this.db
+          .prepare(
+            "UPDATE blobs SET takedown = NULL, state = CASE WHEN ? THEN 'ready' ELSE state END WHERE blob_id = ?",
+          )
+          .run(live ? 1 : 0, id);
+        if (live) {
+          blobs++;
+          this.db
+            .prepare(
+              "INSERT INTO events_outbox(kind, blob_id, at, detail) VALUES('restored', ?, ?, ?)",
+            )
+            .run(id, now, b.takedown);
+        }
+      }
+      const d = this.db
+        .prepare("UPDATE docs SET takedown = NULL WHERE doc_id = ? AND takedown IS NOT NULL")
+        .run(docId);
+      return { blobs, docs: Number(d.changes) };
     });
   }
 

@@ -43,6 +43,8 @@ export interface Config {
   /** The V2 contract the gateway reads (anchors, roles, revocations). Without it registrations never anchor. */
   /** `chain`: a token also needs a proof the chain agrees with (member in the current version, not revoked, room live). */
   accessPolicy: "verifier" | "chain";
+  /** The operator's private takedown listener (off unless ADMIN_SECRET is set). */
+  admin: { secret: string; addr: string } | null;
   /** Room-signed vouchers: who is honoured (null: any room admin or uploader, short class only) and what one issuer may hand out a day. */
   voucher: {
     issuers: string[] | null;
@@ -251,6 +253,18 @@ export function parseConfig(env: Env): Config {
     1,
     Number.MAX_SAFE_INTEGER,
   );
+  const adminSecret = read(env, "ADMIN_SECRET") ?? null;
+  if (adminSecret !== null && adminSecret.length < 32)
+    throw new ConfigError("ADMIN_SECRET must be at least 32 characters");
+  const adminAddr = read(env, "ADMIN_ADDR") ?? "127.0.0.1:8791";
+  if (adminSecret !== null && !/^[^:]+:\d{2,5}$/.test(adminAddr))
+    throw new ConfigError("ADMIN_ADDR must be host:port");
+  if (
+    adminSecret !== null &&
+    profile === "production" &&
+    /^(0\.0\.0\.0|::|\[::\]):/.test(adminAddr)
+  )
+    throw new ConfigError("ADMIN_ADDR must not listen on every interface in production");
   const forwardRaw = read(env, "RECEIPT_FORWARD_URL");
   if (forwardRaw) {
     let u: URL;
@@ -328,6 +342,7 @@ export function parseConfig(env: Env): Config {
     relayWebhook,
     gatewayId: gatewayIdOf(env),
     accessPolicy: policyRaw,
+    admin: adminSecret ? { secret: adminSecret, addr: adminAddr } : null,
     voucher: {
       issuers: voucherIssuers.length > 0 ? voucherIssuers : null,
       issuerBytesPerDay: voucherIssuerBytes,

@@ -229,7 +229,10 @@ export class DocService {
   }
 
   async resolve(docId: string): Promise<ResolveDocResponse> {
-    const picked = this.pick(await this.d.store.getDocRows(docId), this.d.clock.now());
+    const rows = await this.d.store.getDocRows(docId);
+    // a document the operator took down answers like one that does not exist
+    if (rows.some((r) => r.takedown)) throw notFound();
+    const picked = this.pick(rows, this.d.clock.now());
     if (picked.size === 0) throw notFound();
     const epochs: ResolvedEpoch[] = [...picked.values()]
       .sort((a, b) => a.epoch - b.epoch)
