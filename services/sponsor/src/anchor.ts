@@ -26,6 +26,10 @@ export interface AnchorSettings {
   failuresPerHour: number;
   /** Seconds a recovered in-flight op waits before it may be sent again (its first transaction may still be in the mempool). */
   recoveryGraceSeconds: number;
+  /** Fees the sponsor may spend per UTC day on anchoring (uqor); 0 means no limit (development only). */
+  maxSpendPerDayUqor: number;
+  /** The share of the day's budget at which a warning is logged. */
+  spendWarnPct: number;
 }
 
 export const DEFAULT_ANCHOR_SETTINGS: AnchorSettings = {
@@ -38,6 +42,8 @@ export const DEFAULT_ANCHOR_SETTINGS: AnchorSettings = {
   attemptsPerHour: 120,
   failuresPerHour: 20,
   recoveryGraceSeconds: 60,
+  maxSpendPerDayUqor: 0,
+  spendWarnPct: 80,
 };
 
 /** The checks that need no user key: the manifest's signature, the uploader's role, epoch order, voucher or PoW. */
@@ -52,6 +58,8 @@ export class AnchorSubmitError extends Error {
   constructor(
     readonly kind: AnchorFailure,
     message: string,
+    /** Fees already spent before the failure (for example a window that was opened), so the budget still counts them. */
+    readonly spentUqor?: number,
   ) {
     super(message);
     this.name = "AnchorSubmitError";
@@ -60,7 +68,7 @@ export class AnchorSubmitError extends Error {
 
 export interface AnchorTxPort {
   /** Sends one `anchor` (one op) or `anchorBatch` (several) and returns once it is included. */
-  submit(ops: AnchorOp[]): Promise<{ txHash: string; block: number }>;
+  submit(ops: AnchorOp[]): Promise<{ txHash: string; block: number; feeUqor?: number }>;
   /** True when the chain already holds this op's manifest at its epoch (a duplicate or a crash-recovery check). */
   isAnchored(op: AnchorOp): Promise<boolean>;
 }
@@ -98,7 +106,18 @@ const publicStatus = (r: AnchorRow): AnchorStatus => ({
   ...(r.reason ? { reason: r.reason } : {}),
 });
 
+export interface AnchorBudget {
+  spentUqor: number;
+  limitUqor: number;
+  /** 0 to 1 and above; 0 when there is no limit. */
+  ratio: number;
+  /** True while the day's budget is used up: queued ops wait for the next UTC day. */
+  stopped: boolean;
+  queued: number;
+}
+
 export class AnchorService {
+  private warnedDay = -1;
   private readonly s: AnchorSettings;
   private readonly w = new Windows();
   private gate: Promise<void> = Promise.resolve();
@@ -187,6 +206,33 @@ export class AnchorService {
     return publicStatus(row);
   }
 
+  private day(): number {
+    return Math.floor(this.d.clock.now() / DAY);
+  }
+
+  /** What the sponsor has spent today against its limit. */
+  budget(): AnchorBudget {
+    const spent = this.d.store.spentOn(this.day());
+    const limit = this.s.maxSpendPerDayUqor;
+    return {
+      spentUqor: spent,
+      limitUqor: limit,
+      ratio: limit > 0 ? spent / limit : 0,
+      stopped: limit > 0 && spent >= limit,
+      queued: this.d.store.queuedCount(),
+    };
+  }
+
+  private recordSpend(feeUqor: number | undefined): void {
+    if (!feeUqor || feeUqor <= 0) return;
+    this.d.store.addSpend(this.day(), feeUqor);
+    const b = this.budget();
+    if (b.limitUqor > 0 && b.ratio * 100 >= this.s.spendWarnPct && this.warnedDay !== this.day()) {
+      this.warnedDay = this.day();
+      this.d.log?.("anchor_budget_warning", { spentUqor: b.spentUqor, limitUqor: b.limitUqor });
+    }
+  }
+
   status(id: string): AnchorStatus {
     if (!/^[0-9a-f]{24}$/.test(id)) throw new ApiError("NOT_FOUND", "no such anchor request");
     const r = this.d.store.get(id);
@@ -231,6 +277,11 @@ export class AnchorService {
       }
       for (;;) {
         const now = clock.now();
+        // the day's fee budget is a hard stop: what is queued waits for the next UTC day
+        if (this.budget().stopped) {
+          this.d.log?.("anchor_budget_stopped");
+          break;
+        }
         const due = store.due(now, this.s.maxBatch);
         if (due.length === 0) break;
         const startedIncluded = tally.included;
@@ -299,9 +350,11 @@ export class AnchorService {
     for (const r of rows) store.update(r.id, { state: "submitted" });
     try {
       const res = await tx.submit(rows.map((r) => r.op));
+      this.recordSpend(res.feeUqor);
       for (const r of rows) this.markIncluded(r, res.txHash, res.block, tally);
       return;
     } catch (e) {
+      if (e instanceof AnchorSubmitError) this.recordSpend(e.spentUqor);
       const kind: AnchorFailure = e instanceof AnchorSubmitError ? e.kind : "unavailable";
       const message = safeMessage(e, 200);
       if (kind === "too_large" || kind === "revert") {

@@ -36,6 +36,8 @@ const MIGRATIONS = [
     tx_hash TEXT, block INTEGER, reason TEXT,
     UNIQUE(room, doc, epoch, manifest_hash));
    CREATE INDEX anchors_due ON anchors(state, next_at, created_at);`,
+  // what the sponsor spent on fees, per UTC day: the hard stop must survive a restart
+  "CREATE TABLE spend(day INTEGER PRIMARY KEY, uqor INTEGER NOT NULL);",
 ];
 
 type R = Record<string, unknown>;
@@ -140,6 +142,19 @@ export class AnchorStore {
         .prepare("SELECT * FROM anchors WHERE state = 'submitted' ORDER BY created_at")
         .all() as R[]
     ).map(toRow);
+  }
+
+  spentOn(day: number): number {
+    const r = this.db.prepare("SELECT uqor FROM spend WHERE day = ?").get(day) as R | undefined;
+    return (r?.uqor as number | undefined) ?? 0;
+  }
+
+  addSpend(day: number, uqor: number): void {
+    this.db
+      .prepare(
+        "INSERT INTO spend(day, uqor) VALUES(?, ?) ON CONFLICT(day) DO UPDATE SET uqor = uqor + excluded.uqor",
+      )
+      .run(day, Math.max(0, Math.ceil(uqor)));
   }
 
   queuedCount(): number {

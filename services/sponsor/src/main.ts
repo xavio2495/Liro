@@ -78,6 +78,7 @@ async function start(): Promise<void> {
         maxQueueAge: a.maxQueueAge,
         maxPerDay: a.maxPerDay,
         perClientPerDay: a.perClientPerDay,
+        maxSpendPerDayUqor: a.maxSpendPerDayUqor,
       },
     };
     log("anchoring_enabled", { contract: a.roomsAddress, chainId: a.evmChainId });
@@ -98,9 +99,35 @@ async function start(): Promise<void> {
   const timer = setInterval(() => {
     sponsor.onboard.sweep().catch(() => log("sweep_error"));
   }, 60_000);
+  const m = sponsor.metrics;
+  m.describe("liro_sponsor_anchor_queued", "gauge", "Anchor ops waiting or in flight");
+  m.describe(
+    "liro_sponsor_anchor_spent_uqor",
+    "gauge",
+    "Fees spent on anchoring today (UTC), uqor",
+  );
+  m.describe("liro_sponsor_anchor_budget_ratio", "gauge", "Share of today's anchoring budget used");
+  m.describe("liro_sponsor_anchor_budget_stopped", "gauge", "1 while the day's budget is used up");
+  m.describe("liro_sponsor_anchor_ops_total", "counter", "Anchor ops finished, by outcome");
   const anchorTimer = sponsor.anchor
     ? setInterval(() => {
-        sponsor.anchor?.drain().catch(() => log("anchor_drain_error"));
+        sponsor.anchor
+          ?.drain()
+          .then((t) => {
+            if (t.included > 0)
+              m.inc("liro_sponsor_anchor_ops_total", { outcome: "included" }, t.included);
+            if (t.failed > 0)
+              m.inc("liro_sponsor_anchor_ops_total", { outcome: "failed" }, t.failed);
+          })
+          .catch(() => log("anchor_drain_error"))
+          .finally(() => {
+            const b = sponsor.anchor?.budget();
+            if (!b) return;
+            m.set("liro_sponsor_anchor_queued", b.queued);
+            m.set("liro_sponsor_anchor_spent_uqor", b.spentUqor);
+            m.set("liro_sponsor_anchor_budget_ratio", b.ratio);
+            m.set("liro_sponsor_anchor_budget_stopped", b.stopped ? 1 : 0);
+          });
       }, 10_000)
     : undefined;
 

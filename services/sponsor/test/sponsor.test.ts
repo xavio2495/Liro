@@ -123,6 +123,18 @@ describe("anchoring configuration", () => {
       return e;
     };
     expect(() => parseSponsorConfig(without("CHAIN_ID"))).toThrow(/CHAIN_ID/);
+    // in production anchoring needs its own spend ceiling
+    expect(() =>
+      parseSponsorConfig({ ...on, LIRO_PROFILE: "production", MAX_SPEND_PER_DAY_UQOR: "1000000" }),
+    ).toThrow(/ANCHOR_MAX_SPEND_PER_DAY_UQOR/);
+    expect(
+      parseSponsorConfig({
+        ...on,
+        LIRO_PROFILE: "production",
+        MAX_SPEND_PER_DAY_UQOR: "1000000",
+        ANCHOR_MAX_SPEND_PER_DAY_UQOR: "5000000",
+      }).anchor?.maxSpendPerDayUqor,
+    ).toBe(5_000_000);
     expect(() => parseSponsorConfig(without("ROOMS_CODE_HASHES"))).toThrow(/ROOMS_CODE_HASHES/);
     expect(() => parseSponsorConfig(without("CHAIN_RPC_URLS"))).toThrow(/CHAIN_RPC_URLS/);
     expect(() => parseSponsorConfig({ ...on, ROOMS_ADDRESS: "0x12" })).toThrow(/ROOMS_ADDRESS/);

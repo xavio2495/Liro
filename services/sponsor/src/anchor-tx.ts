@@ -17,6 +17,8 @@ export const ANCHOR_BATCH_SELECTOR = toFunctionSelector(
 interface PlanLike {
   contract: string;
   windowCostUqor: bigint;
+  /** What the call is expected to cost in fees at today's price. */
+  expectedFeeUqor?: bigint;
   wouldRevert?: string;
   data: string;
 }
@@ -56,11 +58,11 @@ export interface AnchorSignerLib {
     window: WindowLike,
     next: readonly PlanLike[],
   ): { open: boolean; reason: string };
-  planWindowFor(req: {
-    net: unknown;
-    handle: SponsorKey;
-    plans: readonly PlanLike[];
-  }): Promise<{ plan: { simulation: { status: string; message?: string } } }>;
+  planWindowFor(req: { net: unknown; handle: SponsorKey; plans: readonly PlanLike[] }): Promise<{
+    plan: { simulation: { status: string; message?: string } };
+    /** What opening costs in uqor (a native transaction). */
+    openFeeUqor?: bigint;
+  }>;
   broadcastWindow(
     req: { net: unknown; handle: SponsorKey },
     plan: unknown,
@@ -135,7 +137,8 @@ export class SignerAnchorTx implements AnchorTxPort {
     };
   }
 
-  async submit(ops: AnchorOp[]): Promise<{ txHash: string; block: number }> {
+  async submit(ops: AnchorOp[]): Promise<{ txHash: string; block: number; feeUqor: number }> {
+    let opened = 0; // fees spent on opening a window, counted even when the call itself then fails
     try {
       const req = this.req(encodeAnchor(ops));
       let plan = await this.o.lib.planEvmCall(req);
@@ -160,6 +163,7 @@ export class SignerAnchorTx implements AnchorTxPort {
           { net: this.o.net, handle: this.o.key },
           open.plan,
         );
+        opened = Number(open.openFeeUqor ?? 0n);
         if (res.code !== 0)
           throw new AnchorSubmitError(
             "unavailable",
@@ -169,9 +173,16 @@ export class SignerAnchorTx implements AnchorTxPort {
         if (plan.wouldRevert) throw new AnchorSubmitError("revert", plan.wouldRevert.slice(0, 200));
       }
       const sent = await this.o.lib.sendEvmCall(req, plan);
-      return { txHash: sent.txHash, block: Number(sent.block) };
+      return {
+        txHash: sent.txHash,
+        block: Number(sent.block),
+        feeUqor: opened + Number(plan.expectedFeeUqor ?? plan.windowCostUqor),
+      };
     } catch (e) {
-      throw classify(e);
+      const c = classify(e);
+      throw opened > 0 && c.spentUqor === undefined
+        ? new AnchorSubmitError(c.kind, c.message, opened)
+        : c;
     }
   }
 

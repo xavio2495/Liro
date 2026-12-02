@@ -32,6 +32,8 @@ export interface AnchorConfig {
   maxQueueAge: number;
   maxPerDay: number;
   perClientPerDay: number;
+  /** Fees the sponsor may spend per UTC day on anchoring (uqor); 0 only in development. */
+  maxSpendPerDayUqor: number;
 }
 
 export interface SponsorConfig {
@@ -137,6 +139,12 @@ export function parseSponsorConfig(env: Env): SponsorConfig {
       throw new ConfigError(
         "ROOMS_CODE_HASHES is required: the sponsor only calls pinned releases",
       );
+    const spendLimit = int(env, "ANCHOR_MAX_SPEND_PER_DAY_UQOR", 0, 0, Number.MAX_SAFE_INTEGER);
+    if (prod && spendLimit === 0 && read(env, "ALLOW_UNLIMITED_SPEND") !== "true") {
+      throw new ConfigError(
+        "ANCHOR_MAX_SPEND_PER_DAY_UQOR must be set in production (the hard stop on what anchoring may cost in a day)",
+      );
+    }
     const evmChainId = int(env, "CHAIN_ID", 0, 0, 2 ** 31);
     if (evmChainId === 0)
       throw new ConfigError("CHAIN_ID (the EVM chain id) is required to anchor");
@@ -150,6 +158,7 @@ export function parseSponsorConfig(env: Env): SponsorConfig {
       maxQueueAge: int(env, "ANCHOR_MAX_QUEUE_AGE", 6 * 3600, 60, 7 * 86_400),
       maxPerDay: int(env, "ANCHOR_MAX_PER_DAY", 5000, 1, 1_000_000),
       perClientPerDay: int(env, "ANCHOR_PER_CLIENT_PER_DAY", 200, 1, 100_000),
+      maxSpendPerDayUqor: spendLimit,
     };
   }
 

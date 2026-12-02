@@ -87,7 +87,7 @@ describe("encoding", () => {
 describe("SignerAnchorTx", () => {
   it("plans, checks the window, sends, and returns the hash and block", async () => {
     const { lib, calls } = fakeLib();
-    expect(await port(lib).submit([op(1)])).toEqual({ txHash: "0xabc", block: 77 });
+    expect(await port(lib).submit([op(1)])).toMatchObject({ txHash: "0xabc", block: 77 });
     expect(calls).toEqual(["plan", "window", "send"]);
   });
 
@@ -147,5 +147,31 @@ describe("SignerAnchorTx", () => {
     expect(await port(lib, `0x${"B".repeat(64)}`).isAnchored(op(1))).toBe(true);
     expect(await port(lib, "e".repeat(64)).isAnchored(op(1))).toBe(false);
     expect(await port(lib, null).isAnchored(op(1))).toBe(false);
+  });
+
+  it("returns the fee it paid, including a window it opened, and reports a window fee when the call then fails", async () => {
+    const { lib } = fakeLib({
+      windowNeedsRotation: () => ({ open: true, reason: "none" }),
+      async planEvmCall(req) {
+        return { contract: req.to, windowCostUqor: 9n, expectedFeeUqor: 4_000n, data: req.data };
+      },
+      async planWindowFor() {
+        return { plan: { simulation: { status: "ok" } }, openFeeUqor: 21_000n };
+      },
+    });
+    expect((await port(lib).submit([op(1)])).feeUqor).toBe(25_000);
+    const failing = fakeLib({
+      windowNeedsRotation: () => ({ open: true, reason: "none" }),
+      async planWindowFor() {
+        return { plan: { simulation: { status: "ok" } }, openFeeUqor: 21_000n };
+      },
+      async sendEvmCall() {
+        throw Object.assign(new Error("rpc down"), { code: "NETWORK_UNAVAILABLE" });
+      },
+    });
+    await expect(port(failing.lib).submit([op(1)])).rejects.toMatchObject({
+      kind: "unavailable",
+      spentUqor: 21_000,
+    });
   });
 });

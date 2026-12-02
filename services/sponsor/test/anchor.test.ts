@@ -282,4 +282,65 @@ describe("anchor queue", () => {
     expect(tx.sent.length).toBe(sent);
     expect(svc.status(q.id).state).toBe("queued");
   });
+
+  it("stops at the day's fee budget, keeps the ops queued, and sends them on the next UTC day", async () => {
+    const clock = new ManualClock(1_800_000_000);
+    const tx = new FakeTx();
+    const fees: number[] = [];
+    const real = tx.submit.bind(tx);
+    tx.submit = async (ops) => {
+      const r = await real(ops);
+      return { ...r, feeUqor: 40_000 };
+    };
+    const logs: string[] = [];
+    const svc = new AnchorService({
+      store: new AnchorStore(":memory:"),
+      tx,
+      clock,
+      settings: { maxBatch: 1, maxSpendPerDayUqor: 100_000, spendWarnPct: 50 },
+      check: { check: async (b) => opOf((b as { n: number }).n) },
+      log: (e) => logs.push(e),
+    });
+    for (let i = 1; i <= 5; i++) await svc.enqueue({ n: i }, client(`k${i}`));
+    const t = await svc.drain();
+    // 40k, 80k, 120k: the third send crosses the limit, the fourth never starts
+    expect(t.included).toBe(3);
+    expect(svc.budget()).toMatchObject({
+      spentUqor: 120_000,
+      limitUqor: 100_000,
+      stopped: true,
+      queued: 2,
+    });
+    expect(logs).toContain("anchor_budget_warning");
+    expect(logs).toContain("anchor_budget_stopped");
+    expect((await svc.drain()).included).toBe(0);
+    expect(tx.sent.length).toBe(3);
+    fees.push(0);
+    clock.advance(86_400);
+    expect(svc.budget()).toMatchObject({ spentUqor: 0, stopped: false });
+    expect((await svc.drain()).included).toBe(2);
+  });
+
+  it("counts the fee of a window that was opened even when the call then fails", async () => {
+    const svc = new AnchorService({
+      store: new AnchorStore(":memory:"),
+      tx: {
+        submit: async () => {
+          throw new AnchorSubmitError("unavailable", "rpc down", 21_000);
+        },
+        isAnchored: async () => false,
+      },
+      clock: new ManualClock(1_800_000_000),
+      settings: { maxSpendPerDayUqor: 1_000_000 },
+      check: { check: async () => opOf(1) },
+    });
+    await svc.enqueue({}, client());
+    await svc.drain();
+    expect(svc.budget().spentUqor).toBe(21_000);
+  });
+
+  it("has no limit when none is set (development)", async () => {
+    const { svc } = mk();
+    expect(svc.budget()).toMatchObject({ limitUqor: 0, ratio: 0, stopped: false });
+  });
 });
