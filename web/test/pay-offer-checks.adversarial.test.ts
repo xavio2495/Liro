@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import {
 	arbiterNotices,
 	checkoutLines,
+	confirmWindowNotice,
 	normalizeAccount,
 	plainDuration
 } from '../src/lib/pay/offerChecks.ts';
@@ -134,5 +135,39 @@ describe('what the buyer reads at checkout', () => {
 		const lines = checkoutLines(offer({ arbiter: A }));
 		// was ESC-UI-6: checkoutLines says "<seller> decides a dispute" with no word that this is the seller
 		expect(lines[2] ?? '').toMatch(/seller/i);
+	});
+});
+
+describe('the short-confirm-window warning for the buyer', () => {
+	const MIN = 86_400;
+	it('stays silent at the contract minimum and above, and speaks one second below it', () => {
+		expect(confirmWindowNotice(offer({ confirmWindowSeconds: MIN }))).toEqual([]);
+		expect(confirmWindowNotice(offer({ confirmWindowSeconds: MIN + 1 }))).toEqual([]);
+		expect(confirmWindowNotice(offer({ confirmWindowSeconds: 14 * 86_400 }))).toEqual([]);
+		const n = confirmWindowNotice(offer({ confirmWindowSeconds: MIN - 1 }));
+		expect(n.map((x) => x.id)).toEqual(['short-confirm-window']);
+		expect(n[0]?.severity).toBe('warn');
+	});
+	it('names the offer’s own window, never rounded up', () => {
+		expect(confirmWindowNotice(offer({ confirmWindowSeconds: 3_600 }))[0]?.text).toMatch(
+			/only 1 hour to dispute/
+		);
+		expect(confirmWindowNotice(offer({ confirmWindowSeconds: 86_340 }))[0]?.text).toMatch(
+			/only 23 hours 59 minutes/
+		);
+	});
+	it('malformed windows throw instead of passing quietly', () => {
+		for (const bad of [0, -1, 1.5, Number.NaN, Number.NEGATIVE_INFINITY])
+			expect(() => confirmWindowNotice(offer({ confirmWindowSeconds: bad })), String(bad)).toThrow(
+				RangeError
+			);
+	});
+	it('does not depend on the arbiter or the dispute window', () => {
+		for (const o of [offer({ arbiter: null }), offer({ disputeWindowSeconds: undefined })])
+			expect(confirmWindowNotice({ ...o, confirmWindowSeconds: 3_600 })).toHaveLength(1);
+	});
+	it('uses the contract package’s minimum, which is 24 hours', async () => {
+		const { ESCROW_LIMITS } = await import('@liro/abi');
+		expect(ESCROW_LIMITS.MIN_CONFIRM_WINDOW).toBe(86_400);
 	});
 });
