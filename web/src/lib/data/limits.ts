@@ -21,8 +21,8 @@ export const LIMITS: ReadonlyArray<{ title: string; body: string }> = [
 		body: "Liro commits to the key (a hash of it in the signed manifest) and pins the ciphertext hash. It does not replace GCM with a fully committing AEAD, and it relies on QoreSeal's KEM construction rather than its own HPKE transcript. Defence against key-equivocation is built in and unit-tested; the attack itself is not demonstrated in the demo."
 	},
 	{
-		title: 'The page can verify, not decrypt',
-		body: 'It proves who signed what for which members. It cannot show that an entry unwraps; only a member using the local signer can.'
+		title: 'You have to trust the page you load',
+		body: 'Whoever serves the Liro web page could ship a modified page that reads what you open. Keys never live in the page: they stay in your signer or a separate vault. Each release is reproducible, with a published fingerprint you can check, but using the web app means trusting the page you load. The command line, or a copy of the site you run yourself, removes that trust. The page can check who signed a document and for whom; only a member using the local signer can open it.'
 	},
 	{
 		title: 'Recipient cards have no expiry',
@@ -38,7 +38,7 @@ export const LIMITS: ReadonlyArray<{ title: string; body: string }> = [
 	},
 	{
 		title: 'A host can take a link down',
-		body: 'Whoever runs the storage can remove a link, and can be asked to by anyone who reports it. It cannot read what is in it, and it cannot remove the record of the document on QoreChain.'
+		body: 'The storage service holds only encrypted files and never has the keys. It can see sizes, timing and download counts, and it can withhold a file but not change it unnoticed. Whoever runs it can remove a link, and can be asked to by anyone who reports it. It cannot read what is in it, and it cannot remove the record of the document on QoreChain.'
 	},
 	{
 		title: 'Testnet only',
