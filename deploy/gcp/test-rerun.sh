@@ -104,9 +104,26 @@ run FAKE_ABSENT='secrets describe liro-db-url-gateway'
 check "not found: the password is set through the SQL API" "$(has '^curl .*-X (POST|PUT) .*sqladmin' "$LOG")"
 check "not found: the secret is stored" "$(has 'secrets create liro-db-url-gateway' "$LOG")"
 
-# 6. everything exists: nothing is created and no password is set before the build
+# 6. everything exists and the instance already has the protections: no patch, nothing created before the build
 run
 check "all present: the run reaches the build" "$(has '^gcloud builds submit' "$LOG")"
-check "all present: no create, no password call" "$(hasnt '(secrets|instances|accounts|buckets|repositories|databases) create|^curl .*sqladmin' "$LOG")"
+check "all present: no create, no password call, no patch" "$(hasnt '(secrets|instances|accounts|buckets|repositories|databases) create|^curl .*sqladmin|sql instances patch' "$LOG")"
+check "all present: says nothing was patched" "$(has 'protections already set, nothing patched' "$OUT")"
+
+# 7. a protection is missing and gcloud would restart: the run fails instead of accepting
+run FAKE_SQL='True\t\t03:00' FAKE_RESTART_PROMPT=1
+check "restart prompt: a patch was attempted" "$(has 'sql instances patch' "$LOG")"
+check "restart prompt: not restarted" "$(hasnt '^RESTARTED' "$LOG")"
+check "restart prompt: the run fails before the build" "$([[ $RC != 0 ]] && hasnt '^gcloud builds submit' "$LOG" || echo no)"
+check "restart prompt: no --quiet on the patch" "$(hasnt 'sql instances patch.*--quiet' "$LOG")"
+
+# 8. the same with prompts disabled in the caller's environment (they are forced back on for this one command)
+run FAKE_SQL='False\tTrue\t03:00' FAKE_RESTART_PROMPT=1 CLOUDSDK_CORE_DISABLE_PROMPTS=1
+check "prompts disabled by the caller: still not restarted" "$(hasnt '^RESTARTED' "$LOG")"
+check "prompts disabled by the caller: the run fails" "$(failed)"
+
+# 9. a protection is missing and gcloud asks nothing: patched, run goes on
+run FAKE_SQL='False\tTrue\t03:00'
+check "patch without a prompt: applied and the run reaches the build" "$([[ "$(has 'sql instances patch' "$LOG")" == ok ]] && has '^gcloud builds submit' "$LOG" || echo no)"
 
 [[ $fail == 0 ]] && echo "all checks passed" || { echo "some checks FAILED"; exit 1; }

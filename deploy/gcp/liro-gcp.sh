@@ -376,6 +376,24 @@ do_hmac() {
   say "  a new HMAC key can take up to 60 seconds to become usable"
 }
 
+# An instance that already exists gets the same protections as a new one, but a patch is only sent if one is missing. It is
+# never sent with --quiet: gcloud's confirmation (shown for changes that restart the database) defaults to YES, both with
+# --quiet and at end of input, so the answer "no" is fed to it and prompts are forced on. A change that asks stops the run.
+sql_protect() {
+  local want=$'True\tTrue\t03:00' now=""
+  if [[ $DRY_RUN == 0 ]]; then
+    now="$(listed sql instances describe "$SQL_INSTANCE" \
+      --format='value(settings.deletionProtectionEnabled,settings.backupConfiguration.pointInTimeRecoveryEnabled,settings.backupConfiguration.startTime)')" || exit 1
+  fi
+  if [[ "$now" == "$want" ]]; then say "  $SQL_INSTANCE: protections already set, nothing patched"; return 0; fi
+  if ! printf 'n\n' | CLOUDSDK_CORE_DISABLE_PROMPTS=0 g sql instances patch "$SQL_INSTANCE" \
+    --deletion-protection --enable-point-in-time-recovery --backup-start-time=03:00; then
+    say "  stopped: $SQL_INSTANCE was not patched (if gcloud asked about a restart, it was answered no). Apply the protections"
+    say "  yourself at a time when a restart is acceptable, then run again."
+    exit 1
+  fi
+}
+
 do_sql() {
   say "[sql]"
   if ! found sql instances describe "$SQL_INSTANCE"; then
@@ -384,8 +402,7 @@ do_sql() {
       --backup --backup-start-time=03:00 --retained-backups-count=7 --enable-point-in-time-recovery \
       --deletion-protection --ssl-mode=ENCRYPTED_ONLY
   else
-    # an instance that already exists gets the same protections
-    g sql instances patch "$SQL_INSTANCE" --deletion-protection --enable-point-in-time-recovery --backup-start-time=03:00 --quiet
+    sql_protect
   fi
   local dbs=(liro_gateway); step_on indexer && dbs+=(liro_indexer)
   for db in "${dbs[@]}"; do
