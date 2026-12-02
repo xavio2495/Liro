@@ -54,7 +54,7 @@
 		flex: none;
 		min-width: 4.6rem;
 		padding: 7px 12px;
-		border: 1px solid var(--hairline);
+		border: 1px solid var(--control-edge);
 		border-radius: 6px;
 		background: var(--surface-0);
 		color: var(--ink-0);

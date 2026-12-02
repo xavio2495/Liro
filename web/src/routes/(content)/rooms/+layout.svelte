@@ -136,7 +136,7 @@
 	.views a {
 		padding: 7px 14px;
 		border-radius: 999px;
-		border: 1px solid var(--hairline) !important;
+		border: 1px solid var(--control-edge) !important;
 		font: 600 0.82rem/1 var(--font-body);
 		color: var(--ink-1);
 	}

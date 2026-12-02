@@ -389,7 +389,7 @@
 		outline: none;
 	}
 	.drop {
-		border: 2px dashed var(--hairline);
+		border: 2px dashed var(--control-edge);
 		border-radius: var(--radius-md);
 		padding: 28px 18px;
 		text-align: center;
@@ -502,7 +502,7 @@
 	}
 	.opts textarea {
 		padding: 9px 12px;
-		border: 1px solid var(--hairline);
+		border: 1px solid var(--control-edge);
 		border-radius: var(--radius-sm);
 		background: var(--surface-1);
 		color: var(--ink-0);

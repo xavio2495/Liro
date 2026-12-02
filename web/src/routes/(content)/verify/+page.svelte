@@ -297,7 +297,7 @@
 		color: var(--accent);
 	}
 	.drop {
-		border: 2px dashed var(--hairline);
+		border: 2px dashed var(--control-edge);
 		border-radius: var(--radius-md);
 		padding: 26px 18px;
 		text-align: center;

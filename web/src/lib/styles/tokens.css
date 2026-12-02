@@ -23,6 +23,8 @@
 	--surface-1: #dfe6e9; /* inset panels, code */
 	--surface-2: #ffffff;
 	--hairline: rgba(16, 32, 40, 0.1);
+	/* the edge of a control (drop zone, field, button): 3:1 against the paper, which a hairline is not */
+	--control-edge: rgba(16, 32, 40, 0.55);
 
 	/* ink */
 	--ink-0: #102028;
@@ -59,6 +61,7 @@
 	--surface-1: #18272e;
 	--surface-2: #1b2b33;
 	--hairline: rgba(200, 230, 235, 0.1);
+	--control-edge: rgba(200, 230, 235, 0.5);
 
 	--ink-0: #e6eef0;
 	--ink-1: #9db0b7;

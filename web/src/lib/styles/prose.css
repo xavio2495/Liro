@@ -126,7 +126,7 @@
 	align-items: center;
 	gap: 8px;
 	padding: 10px 18px;
-	border: 1px solid var(--hairline);
+	border: 1px solid var(--control-edge);
 	border-radius: 999px;
 	background: var(--surface-0);
 	color: var(--ink-0);
@@ -202,7 +202,7 @@
 .prose input[type='search'],
 .prose select {
 	padding: 9px 12px;
-	border: 1px solid var(--hairline);
+	border: 1px solid var(--control-edge);
 	border-radius: var(--radius-sm);
 	background: var(--surface-1);
 	color: var(--ink-0);

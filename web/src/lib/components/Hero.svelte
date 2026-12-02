@@ -113,7 +113,7 @@
 		transform: translateX(4px);
 	}
 	.cta.ghost {
-		border: 1px solid var(--hairline);
+		border: 1px solid var(--control-edge);
 		background: color-mix(in srgb, var(--surface-0) 45%, transparent);
 		backdrop-filter: blur(10px);
 		-webkit-backdrop-filter: blur(10px);

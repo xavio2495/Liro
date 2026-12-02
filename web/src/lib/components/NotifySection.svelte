@@ -124,7 +124,7 @@
 		width: 100%;
 		min-height: 44px;
 		padding: 8px 10px;
-		border: 1px solid var(--hairline);
+		border: 1px solid var(--control-edge);
 		border-radius: 8px;
 		background: var(--surface-0);
 		color: var(--ink-0);
