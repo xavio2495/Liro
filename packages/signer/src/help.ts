@@ -45,6 +45,12 @@ nothing. Add --broadcast to send it live. Unknown or misspelled flags are an err
                         the window it would close; every EVM tx still allowed under it is lost, and a new window
                         costs another Cosmos tx. Needs the ML-DSA key on chain.
   deploy [--broadcast] [--force] [--fee-mode eip1559|legacy]  deploy LiroDataRoom (needs a live UNSCOPED window sized for it; see the dry run)
+  deploy --contract LiroRooms|LiroKeyStatus|LiroCouncil [--owners 0x..,0x.. --threshold k --delay seconds] [--broadcast] [--force]
+                        deploy a V2 contract. A dry run by default. After a broadcast the code at the new address must equal
+                        the build's runtime code and every read-back of its descriptor must agree, or the deploy is reported
+                        as failed. LiroRooms and LiroKeyStatus are one per network (LIRO_ROOMS_ADDRESS / LIRO_KEY_STATUS_ADDRESS
+                        already holding code refuses a second one unless --force). A council has no defaults: you name its
+                        owners, threshold and delay.
   verify-envelope <envelope> [--doc <id>] [--body <file>] [--cards <dir>] [--contract <0x>] [--expect-codehash <0x..>] [--json]
                         KEYLESS: needs no mnemonic and decrypts nothing. Checks the signature against the uploader's
                         on-chain key, the contract's code hash and record, the member set and the epoch.

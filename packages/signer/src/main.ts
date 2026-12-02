@@ -23,6 +23,7 @@ import {
   readMnemonic,
   SignerError,
 } from "./config.js";
+import { deployV2, parseCouncilArgs } from "./deploy-v2.js";
 import {
   assertCodeHash,
   assertDeployWindow,
@@ -470,8 +471,43 @@ async function main(argv: string[]) {
       return txStep("close-window", p);
     }
     case "deploy": {
-      const p = parseArgs(args, { flags: ["--broadcast", "--force"], options: ["--fee-mode"] });
+      const p = parseArgs(args, {
+        flags: ["--broadcast", "--force"],
+        options: ["--fee-mode", "--contract", "--owners", "--threshold", "--delay"],
+      });
       const net = networkFromEnv();
+      const contract = p.options.get("--contract");
+      if (contract !== undefined) {
+        // the V2 contracts (LiroRooms, LiroKeyStatus, LiroCouncil): a dry run unless --broadcast
+        const council =
+          contract === "LiroCouncil"
+            ? parseCouncilArgs({
+                ...(p.options.get("--owners") !== undefined
+                  ? { owners: p.options.get("--owners") as string }
+                  : {}),
+                ...(p.options.get("--threshold") !== undefined
+                  ? { threshold: p.options.get("--threshold") as string }
+                  : {}),
+                ...(p.options.get("--delay") !== undefined
+                  ? { delay: p.options.get("--delay") as string }
+                  : {}),
+              })
+            : undefined;
+        const id = await signingIdentity(p.flags.has("--broadcast"));
+        await assertDianaEndpoints(net);
+        json(
+          await deployV2({
+            net,
+            id,
+            name: contract,
+            ...(council ? { council } : {}),
+            live: p.flags.has("--broadcast"),
+            force: p.flags.has("--force"),
+            feeMode: parseFeeMode(p.options.get("--fee-mode")),
+          }),
+        );
+        return;
+      }
       const id = await signingIdentity(p.flags.has("--broadcast"));
       await assertDianaEndpoints(net);
       const { bytecode, sha256 } = readBytecode();

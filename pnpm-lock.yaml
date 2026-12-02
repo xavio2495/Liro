@@ -89,6 +89,9 @@ importers:
       '@cosmjs/stargate':
         specifier: ^0.39.0
         version: 0.39.0
+      '@liro/abi':
+        specifier: workspace:*
+        version: link:../abi
       '@liro/envelope':
         specifier: workspace:*
         version: link:../envelope

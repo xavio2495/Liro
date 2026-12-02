@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { DEFAULT_DEPLOYMENT, LIRO } from "@liro/envelope";
 import {
+  type Abi,
   type Chain,
   createWalletClient,
   defineChain,
@@ -133,7 +134,30 @@ export async function assertDeployWindow(net: Network, id: Identity, plan: Deplo
   };
 }
 
-export async function deployContract(net: Network, id: Identity, bytecode: Hex, plan: DeployPlan) {
+/**
+ * Send a contract-creation transaction and wait for it: returns the hash and the receipt, and refuses a creation that
+ * did not create a contract. What the new contract must then say about itself is the caller's check (V1: `owner()`;
+ * V2: the code hash and the descriptor's read-backs).
+ */
+export interface SentDeploy {
+  hash: Hex;
+  receipt: {
+    contractAddress: Hex;
+    gasUsed: bigint;
+    blockNumber: bigint;
+    effectiveGasPrice: bigint;
+  };
+  getCode(address: Hex): Promise<Hex | undefined>;
+  /** a read-only call against a deployed contract */
+  read(address: Hex, abi: Abi, functionName: string, args: readonly unknown[]): Promise<unknown>;
+}
+
+export async function sendDeploy(
+  net: Network,
+  id: Identity,
+  bytecode: Hex,
+  plan: DeployPlan,
+): Promise<SentDeploy> {
   const chain = chainFor(net);
   const account = privateKeyToAccount(id.account.privateKey as Hex);
   if (account.address.toLowerCase() !== id.evmAddress.toLowerCase()) {
@@ -173,12 +197,30 @@ export async function deployContract(net: Network, id: Identity, bytecode: Hex, 
       `deploy tx ${hash} did not create a contract (${receipt.status})`,
     );
   }
-  const code = await pub.getCode({ address: receipt.contractAddress });
-  const owner = await pub.readContract({
-    address: receipt.contractAddress,
-    abi: parseAbi(["function owner() view returns (address)"]),
-    functionName: "owner",
-  });
+  return {
+    hash,
+    receipt: {
+      contractAddress: receipt.contractAddress,
+      gasUsed: receipt.gasUsed,
+      blockNumber: receipt.blockNumber,
+      effectiveGasPrice: receipt.effectiveGasPrice,
+    },
+    getCode: (address) => pub.getCode({ address }),
+    read: (address, abi, functionName, args) =>
+      pub.readContract({ address, abi, functionName, args } as never),
+  };
+}
+
+export async function deployContract(net: Network, id: Identity, bytecode: Hex, plan: DeployPlan) {
+  const sent = await sendDeploy(net, id, bytecode, plan);
+  const { hash, receipt } = sent;
+  const code = await sent.getCode(receipt.contractAddress);
+  const owner = (await sent.read(
+    receipt.contractAddress,
+    parseAbi(["function owner() view returns (address)"]),
+    "owner",
+    [],
+  )) as string;
   if (!code || code === "0x" || owner.toLowerCase() !== id.evmAddress.toLowerCase()) {
     throw new SignerError(
       "DEPLOY_UNVERIFIED",

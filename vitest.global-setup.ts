@@ -12,13 +12,15 @@ import { fileURLToPath } from "node:url";
 export const BUILT_PACKAGES = [
   // order matters: the signer's types come from the envelope's dist
   { dir: "packages/envelope", marker: "dist/index.js" },
+  // the V2 contract descriptors and ABIs the signer's deploy command imports (its dist is what the signer resolves)
+  { dir: "packages/abi", marker: "dist/index.js" },
   // the signer's build is tsc and then scripts/bundle.mjs, which writes the marker last
   // (it also inlines the envelope, so a newer envelope build makes it stale)
   {
     dir: "packages/signer",
     marker: "dist/main.bundle.mjs",
     after: "scripts/bundle.mjs",
-    dependsOnDist: ["packages/envelope/dist"],
+    dependsOnDist: ["packages/envelope/dist", "packages/abi/dist"],
   },
 ] as const satisfies readonly {
   dir: string;

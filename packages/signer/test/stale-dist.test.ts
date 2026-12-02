@@ -59,8 +59,12 @@ describe("the packages the setup builds", () => {
     }
   });
 
-  it("build the envelope before the signer (the signer reads the envelope's dist)", () => {
-    expect(BUILT_PACKAGES.map((p) => p.dir)).toEqual(["packages/envelope", "packages/signer"]);
+  it("build the envelope and the ABI package before the signer (the signer reads their dist)", () => {
+    expect(BUILT_PACKAGES.map((p) => p.dir)).toEqual([
+      "packages/envelope",
+      "packages/abi",
+      "packages/signer",
+    ]);
   });
 });
 
@@ -87,10 +91,10 @@ describe("a build is also stale when a package it was built from was rebuilt (SI
     }
   });
 
-  it("the signer's build is declared to depend on the envelope's dist", () => {
+  it("the signer's build is declared to depend on the envelope's and the ABI package's dist", () => {
     const signer = BUILT_PACKAGES.find((p) => p.dir === "packages/signer");
-    expect(signer && "dependsOnDist" in signer ? signer.dependsOnDist : []).toContain(
-      "packages/envelope/dist",
-    );
+    const deps = signer && "dependsOnDist" in signer ? signer.dependsOnDist : [];
+    expect(deps).toContain("packages/envelope/dist");
+    expect(deps).toContain("packages/abi/dist");
   });
 });
