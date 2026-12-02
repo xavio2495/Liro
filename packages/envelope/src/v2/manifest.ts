@@ -132,7 +132,7 @@ export function writeSigner(w: W, s: SignerRef) {
   else if (s.kind === 2) w.str(s.account).fixed(s.deviceCardHash, 32, "deviceCardHash");
   else w.bytes(s.publicKey);
 }
-function readSigner(r: R): SignerRef {
+export function readSigner(r: R): SignerRef {
   const kind = r.u8();
   if (kind === 1) return { kind, account: r.str(64) };
   if (kind === 2) return { kind, account: r.str(64), deviceCardHash: r.fixed(32) };
@@ -422,3 +422,10 @@ export const encodeSignerRef = (s: SignerRef): Uint8Array => {
   return w.done();
 };
 export const signerHash = (s: SignerRef): Uint8Array => hashPure("SIGNER", encodeSignerRef(s));
+
+export function decodeSignerRef(bytes: Uint8Array): SignerRef {
+  const r = new R(bytes);
+  const s = readSigner(r);
+  r.end();
+  return s;
+}

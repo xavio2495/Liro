@@ -373,7 +373,9 @@ describe("seal-time guarantees", () => {
       bodyUris: [],
     });
     expect(s.manifest.members.length).toBe(2);
-    expect(s.manifest.members.map((m) => m.open?.address)).toEqual([alice.address, bob.address]);
+    expect(s.manifest.members.map((m) => m.open?.address)).toEqual(
+      [alice.address, bob.address].sort(),
+    );
     expect(s.manifest.roster.kind).toBe(1);
     expect(s.manifest.rosterKeyCommit.every((b) => b === 0)).toBe(true);
     const opened = await openDocumentAsMember({

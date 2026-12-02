@@ -11,12 +11,21 @@ import {
   signHandover,
   verifyHandoverSignature,
 } from "../src/v2/handover.js";
+import { type SignerRef, signerHash } from "../src/v2/manifest.js";
 
 const room = new Uint8Array(32).fill(1);
 const doc = new Uint8Array(32).fill(2);
-const id = (n: number) => new Uint8Array(32).fill(n);
+const refOf = (n: number): SignerRef => ({
+  kind: 1,
+  account: `qor1${String.fromCharCode(96 + n).repeat(38)}`,
+});
+const id = (n: number) => (n >= 1 && n <= 3 ? signerHash(refOf(n)) : new Uint8Array(32).fill(n));
 const keys = new Map([1, 2, 3].map((n) => [n, mldsa87.keygen()]));
-const keyOf = (signerHash: Uint8Array) => keys.get(signerHash[0] as number);
+const keyOf = (hash: Uint8Array) =>
+  [1, 2, 3].map((n) => [n, id(n)] as const).find(([, h]) => toHex(h) === toHex(hash))?.[0] !==
+  undefined
+    ? keys.get([1, 2, 3].find((n) => toHex(id(n)) === toHex(hash)) as number)
+    : undefined;
 
 function ho(
   from: number,
@@ -33,6 +42,7 @@ function ho(
   };
   return {
     ...base,
+    fromRef: refOf(from),
     signature: signHandover(keys.get(from)!.secretKey, { ...base, ...over }),
     ...over,
   };

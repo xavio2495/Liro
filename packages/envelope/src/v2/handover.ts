@@ -7,6 +7,7 @@ import { domain } from "../domains.js";
 import { R, W } from "./codec.js";
 import { equalCt } from "./crypto.js";
 import { V2Error } from "./errors.js";
+import { decodeSignerRef, encodeSignerRef, type SignerRef, signerHash } from "./manifest.js";
 
 export interface Handover {
   roomId: Uint8Array;
@@ -15,10 +16,12 @@ export interface Handover {
   toSignerHash: Uint8Array;
   effectiveEpoch: bigint;
   signature: Uint8Array;
+  /** Who signed it (so a verifier can find the key): `signerHash(fromRef)` must equal `fromSignerHash`. Not signed itself; bound by the hash. */
+  fromRef: SignerRef;
 }
 
 /** The statement body: Writer{ str("liro/v2/handover"), roomId, docId, fromSignerHash, toSignerHash, u64(effectiveEpoch) }. */
-export function encodeHandoverStatement(h: Omit<Handover, "signature">): Uint8Array {
+export function encodeHandoverStatement(h: Omit<Handover, "signature" | "fromRef">): Uint8Array {
   return new W()
     .str(domain("HANDOVER"))
     .fixed(h.roomId, 32, "roomId")
@@ -37,8 +40,10 @@ const signedBytes = (statement: Uint8Array): Uint8Array => {
   return out;
 };
 
-export const signHandover = (secretKey: Uint8Array, h: Omit<Handover, "signature">): Uint8Array =>
-  mldsa87.sign(secretKey, signedBytes(encodeHandoverStatement(h)), { hedged: true });
+export const signHandover = (
+  secretKey: Uint8Array,
+  h: Omit<Handover, "signature" | "fromRef">,
+): Uint8Array => mldsa87.sign(secretKey, signedBytes(encodeHandoverStatement(h)), { hedged: true });
 
 export function verifyHandoverSignature(publicKey: Uint8Array, h: Handover): boolean {
   try {
@@ -51,13 +56,14 @@ export function verifyHandoverSignature(publicKey: Uint8Array, h: Handover): boo
 /** Wire form in the trailer: statement ‖ bytes(signature). */
 export function encodeHandover(h: Handover): Uint8Array {
   const st = encodeHandoverStatement(h);
-  return new W().bytes(st).bytes(h.signature).done();
+  return new W().bytes(st).bytes(h.signature).bytes(encodeSignerRef(h.fromRef)).done();
 }
 
 export function decodeHandover(bytes: Uint8Array): Handover {
   const r = new R(bytes);
   const st = new R(r.bytes(512));
   const signature = r.bytes(4627);
+  const fromRef = decodeSignerRef(r.bytes(4096));
   r.end();
   if (st.str(64) !== domain("HANDOVER"))
     throw new V2Error("MALFORMED", "not a hand-over statement");
@@ -68,8 +74,11 @@ export function decodeHandover(bytes: Uint8Array): Handover {
     toSignerHash: st.fixed(32),
     effectiveEpoch: st.u64(),
     signature,
+    fromRef,
   };
   st.end();
+  if (!equalCt(signerHash(h.fromRef), h.fromSignerHash))
+    throw new V2Error("MALFORMED", "a hand-over's signer reference does not match its signer hash");
   return h;
 }
 
@@ -100,6 +109,8 @@ export function ownershipTimeline(i: OwnerInput): OwnerResult {
     if (h.effectiveEpoch <= last)
       return { ok: false, reason: "effective epochs must strictly increase" };
     const current = owners[owners.length - 1]?.signerHash as Uint8Array;
+    if (!equalCt(signerHash(h.fromRef), h.fromSignerHash))
+      return { ok: false, reason: "a hand-over's signer reference does not match its signer hash" };
     if (!equalCt(h.fromSignerHash, current))
       return { ok: false, reason: "a hand-over was not signed by the owner it hands over from" };
     if (!i.verifySignature(h))
