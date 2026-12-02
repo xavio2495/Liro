@@ -23,6 +23,8 @@ export interface ChainContext {
     codeHashError?: string;
   };
   expected: { chainId: string; evmChainId: number; appId: string; purpose: string };
+  /** When each leaf was revoked (0 = not revoked), read from the contract; absent when the reader cannot */
+  revokedAt?: (room: Uint8Array, doc: Uint8Array, leaves: Uint8Array[]) => Promise<bigint[]>;
 }
 
 export interface RouteCtx {

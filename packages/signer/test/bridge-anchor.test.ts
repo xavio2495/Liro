@@ -135,6 +135,7 @@ function setup(
   });
   let windowOk = over.window ?? true;
   const deps: AnchorDeps = {
+    sleep: async () => {},
     planCall: (async () => (order.push("plan"), callPlan(windowOk))) as never,
     planWindow: (async () => ({
       need: { maxTxs: 1, maxValueUqor: 120n, allowedTargets: [] },
@@ -357,3 +358,120 @@ describe("anchor", () => {
 });
 
 const b64 = (b: Uint8Array) => Buffer.from(b).toString("base64url");
+
+describe("anchor: several documents at once, and retrying", () => {
+  const second = (s: ReturnType<typeof setup>, room2 = room) => {
+    const manifestHash = rnd(32);
+    const docId = rnd(32);
+    s.signed.record({
+      sessionId: "s1",
+      room: room2,
+      docId,
+      epoch: 0n,
+      manifestHash,
+      prevManifestHash: new Uint8Array(32),
+      memberRoot: rnd(32),
+    });
+    return { manifestHash, docId };
+  };
+
+  it("several manifests of one room are one anchorBatch, shown one by one, and read back one by one", async () => {
+    const s = setup(may);
+    s.record();
+    const b = second(s);
+    const out = (await s.route.run(s.mk(), {
+      manifestHashes: [b64(s.manifestHash), b64(b.manifestHash)],
+    })) as { anchoredMatches: unknown; perDocument: unknown[]; txHash: string };
+    expect(s.sentCalldata).toHaveLength(1); // one transaction
+    const call = decodeFunctionData({
+      abi: liroRoomsAbi,
+      data: s.sentCalldata[0] as `0x${string}`,
+    });
+    expect(call.functionName).toBe("anchorBatch");
+    expect(((call.args as unknown[][])[0] as unknown[]).length).toBe(2);
+    const text = s.asked[0]?.lines.join("\n") as string;
+    expect(text).toContain(hex(s.docId).slice(0, 8));
+    expect(text).toContain(hex(b.docId).slice(0, 8));
+    expect(text).toMatch(/all or none|if any document is refused none is recorded/);
+    expect(out.perDocument).toHaveLength(2);
+    // the fake chain records only the first manifest: the answer must not claim the batch landed
+    expect(out.anchoredMatches).not.toBe(true);
+  });
+
+  it("refuses a batch that mixes rooms, repeats a manifest or a document, is empty, too long, or gives both fields", async () => {
+    const s = setup(may);
+    s.record();
+    const other = second(s, rnd(32));
+    const c = (x: object) => code(s.route.run(s.mk(), x as never));
+    expect(await c({ manifestHashes: [b64(s.manifestHash), b64(other.manifestHash)] })).toBe(
+      "BAD_PARAMS",
+    );
+    expect(await c({ manifestHashes: [b64(s.manifestHash), b64(s.manifestHash)] })).toBe(
+      "BAD_PARAMS",
+    );
+    expect(await c({ manifestHashes: [] })).toBe("BAD_PARAMS");
+    expect(await c({ manifestHashes: Array.from({ length: 65 }, () => b64(rnd(32))) })).toBe(
+      "BAD_PARAMS",
+    );
+    expect(
+      await c({ manifestHash: b64(s.manifestHash), manifestHashes: [b64(s.manifestHash)] }),
+    ).toBe("BAD_PARAMS");
+    expect(await c({})).toBe("BAD_PARAMS");
+    expect(s.asked).toHaveLength(0);
+  });
+
+  it("a node that cannot be reached is retried, and a document recorded by an earlier attempt is not sent again", async () => {
+    let n = 0;
+    const flaky = setup(may, {
+      send: () => {
+        if (++n < 3) throw new SignerError("NETWORK_UNAVAILABLE", "node down");
+        return { txHash: "0xabc", block: "5" };
+      },
+    });
+    flaky.record();
+    const out = (await flaky.route.run(flaky.mk(), { manifestHash: b64(flaky.manifestHash) })) as {
+      attempts: number;
+    };
+    expect(out.attempts).toBe(3);
+
+    // the first attempt actually landed (the node only failed to answer): the chain already holds it
+    const landed: ReturnType<typeof setup> = setup(may, {
+      record: "none",
+      send: () => {
+        // the transaction was mined, but the node never answered
+        landed.chainState.doc = { manifestHash: landed.manifestHash, epoch: 0n };
+        throw new SignerError("NETWORK_UNAVAILABLE", "timed out waiting for the receipt");
+      },
+    });
+    landed.record();
+    const done = (await landed.route.run(landed.mk(), {
+      manifestHash: b64(landed.manifestHash),
+    })) as { attempts: number; note?: string; anchoredMatches: unknown };
+    expect(landed.sentCalldata).toHaveLength(1); // not resent
+    expect(done.note).toMatch(/nothing was resent/);
+    expect(done.anchoredMatches).toBe(true);
+
+    // other failures are not retried, and a persistent outage gives up after three attempts
+    const hard = setup(may, {
+      send: () => {
+        throw new SignerError("TX_FAILED", "rejected");
+      },
+    });
+    hard.record();
+    expect(await code(hard.route.run(hard.mk(), { manifestHash: b64(hard.manifestHash) }))).toBe(
+      "TX_FAILED",
+    );
+    expect(hard.sentCalldata).toHaveLength(1);
+    const down = setup(may, {
+      record: "none",
+      send: () => {
+        throw new SignerError("NETWORK_UNAVAILABLE", "down");
+      },
+    });
+    down.record();
+    expect(await code(down.route.run(down.mk(), { manifestHash: b64(down.manifestHash) }))).toBe(
+      "NETWORK_UNAVAILABLE",
+    );
+    expect(down.sentCalldata).toHaveLength(3);
+  });
+});

@@ -17,6 +17,7 @@ import type { ChainContext, KeyRoute, RouteCtx } from "./routes.js";
 import { ANCHOR_ROUTES } from "./routes-anchor.js";
 import { DEVICE_ROUTES } from "./routes-device.js";
 import { OPEN_ROUTES } from "./routes-open.js";
+import { REVOKE_ROUTES } from "./routes-revoke.js";
 import { SEAL_ROUTES } from "./routes-seal.js";
 import { SealStore, SignedStore } from "./seal-store.js";
 import { type BridgeSession, SessionTable } from "./session.js";
@@ -210,7 +211,13 @@ export async function startBridge(o: BridgeOptions): Promise<RunningBridge> {
     now,
   });
   const recent: number[] = [];
-  const routes = o.routes ?? { ...DEVICE_ROUTES, ...OPEN_ROUTES, ...SEAL_ROUTES, ...ANCHOR_ROUTES };
+  const routes = o.routes ?? {
+    ...DEVICE_ROUTES,
+    ...OPEN_ROUTES,
+    ...SEAL_ROUTES,
+    ...ANCHOR_ROUTES,
+    ...REVOKE_ROUTES,
+  };
   let activity = now();
 
   const server: Server = createServer(

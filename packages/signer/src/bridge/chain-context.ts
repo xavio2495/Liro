@@ -65,7 +65,10 @@ export function chainContextFrom(
       },
       account20: (address) => hexBytes(bech32ToHex(address)),
     };
+    const hexOf = (b: Uint8Array) => Buffer.from(b).toString("hex");
     return {
+      revokedAt: (room, doc, leaves) =>
+        reader.isRevoked(hexOf(room), hexOf(doc), leaves.map(hexOf)),
       reader: chainReaderV2({ rooms: reader, ...(keyStatus ? { keyStatus } : {}), net }),
       keys,
       contract: {
