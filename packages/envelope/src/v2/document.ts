@@ -1,0 +1,575 @@
+// Sealing and opening a whole document (SPEC-ENVELOPE-V2): assemble the bundle, the body, the member tree, the entries
+// (real and dummy), the links, the roster and the signed manifest into an envelope; and open one as a member or as a link
+// holder. The order of derivation has no cycle: leaves need only commitments; the root gives docCtx; docCtx gives the wraps.
+import type { SealKeyPair, SealRecipient } from "@qorechain/qoreseal";
+import { openBody, sealBody } from "./body.js";
+import { type BundleInput, decodeBundle, encodeBundle } from "./bundle.js";
+import { concat, equalCt, wipe } from "./bytes.js";
+import {
+  dummyEntry,
+  type EntryPlaintext,
+  entryTag,
+  findMyEntry,
+  memberKeyHash,
+  randomTag,
+  sealEntry,
+  validateEntry,
+} from "./entries.js";
+import { decodeEnvelopeV2, encodeEnvelopeV2, type TrailerItem } from "./envelope.js";
+import { V2Error } from "./errors.js";
+import { docIdEpoch0, bodyCtx as makeBodyCtx, docCtx as makeDocCtx } from "./ids.js";
+import { linkFetchToken, unwrapLink, wrapLink } from "./links.js";
+import {
+  BUCKETS,
+  decodeManifest,
+  encodeManifest,
+  type LinkRecord,
+  type ManifestV2,
+  type MemberRecord,
+  manifestHashOfBytes,
+  type SignerRef,
+  signerHash,
+} from "./manifest.js";
+import { signManifest, verifyManifestSignature } from "./manifestSign.js";
+import {
+  compareLeaves,
+  dummyCommit,
+  leafHash,
+  linkCommit,
+  memberCommit,
+  memberRootCommitment,
+  padLeaves,
+} from "./members.js";
+import { CHUNK_SIZE } from "./padding.js";
+import {
+  decodeRoster,
+  encodeRoster,
+  openRoster,
+  type RosterRecord,
+  rosterRoot,
+  sealRoster,
+} from "./roster.js";
+import { rosterKeyCommit as rkCommit } from "./schedule.js";
+
+const rnd = (n: number) => crypto.getRandomValues(new Uint8Array(n));
+const ZERO32 = new Uint8Array(32);
+
+export interface RoomContext {
+  chainId: string;
+  evmChainId: number;
+  contract: Uint8Array;
+  roomId: Uint8Array;
+  appId: string;
+  purpose: string;
+}
+
+export interface Recipient {
+  address: string;
+  /** The 20 bytes of the account (qorToEvm of the address). */
+  account20: Uint8Array;
+  recipient: SealRecipient;
+  cardHash: Uint8Array;
+  /** Canonical card v2 bytes, for the roster. */
+  cardBytes: Uint8Array;
+  expiresAt: bigint;
+  /** The room tag key the sender already holds for this member; a fresh one is made for a first contact. */
+  roomTagKey?: Uint8Array;
+}
+
+export interface LinkSpec {
+  mode: 1 | 2 | 3;
+  /** The link secret s, derived by the caller (so the Argon2 profile is the caller's choice and test profiles stay out of here). */
+  secret: Uint8Array;
+  expiresAt: bigint;
+  argon2?: { mKiB: number; t: number; p: number; salt: Uint8Array };
+}
+
+export interface SealDocumentV2Input {
+  ctx: RoomContext;
+  signer: { ref: SignerRef; secretKey: Uint8Array };
+  privacy: 0 | 1;
+  bundle: BundleInput;
+  recipients: Recipient[];
+  links?: LinkSpec[];
+  bodyUris: string[];
+  rosterUris?: string[];
+  /** Epoch 0 by default. A later version carries the epoch-0 docId, the previous hash and (for an unchanged body) the same content. */
+  prior?: { epoch: bigint; docId: Uint8Array; prevManifestHash: Uint8Array; docNonce: Uint8Array };
+  chunkSize?: number;
+  trailer?: TrailerItem[];
+}
+
+export interface SealedDocumentV2 {
+  envelopeBytes: Uint8Array;
+  manifest: ManifestV2;
+  manifestBytes: Uint8Array;
+  manifestHash: Uint8Array;
+  docId: Uint8Array;
+  bodyChunks: Uint8Array[];
+  /** Sealed (hidden roster) or the plain bytes (open roster); absent when the document has no roster. */
+  rosterBlob?: { chunks: Uint8Array[] } | { plain: Uint8Array };
+  /** The secrets the sender keeps: they let it re-wrap links and find its members' tags next time. */
+  secrets: {
+    dek: Uint8Array;
+    rk: Uint8Array;
+    roomTagKeys: Map<string, Uint8Array>;
+    linkFetchTokens: Uint8Array[];
+  };
+}
+
+const bucketFor = (n: number): number => {
+  const b = BUCKETS.find((x) => x >= Math.max(n, 1));
+  if (!b) throw new V2Error("TOO_LARGE", "too many recipients for one document");
+  return b;
+};
+
+export async function sealDocumentV2(i: SealDocumentV2Input): Promise<SealedDocumentV2> {
+  const epoch = i.prior?.epoch ?? 0n;
+  const dek = rnd(32);
+  const bodySalt = rnd(16);
+  const rk = rnd(32);
+  const docNonce = i.prior?.docNonce ?? rnd(16);
+  const contentId = rnd(16);
+  const sHash = signerHash(i.signer.ref);
+  const ctx = makeBodyCtx({ ...i.ctx, docNonce, contentId, bodyAuthor: sHash });
+  const { plaintext } = encodeBundle(i.bundle);
+  const body = await sealBody({
+    dek,
+    bodyCtx: ctx,
+    salt16: bodySalt,
+    plaintext,
+    ...(i.chunkSize !== undefined ? { chunkSize: i.chunkSize } : {}),
+  });
+
+  // leaves: members, link commitments, dummies
+  const recs = i.recipients.map((r) => {
+    const salt = rnd(16);
+    const keyHash = memberKeyHash(
+      r.recipient.mlkemPublicKey,
+      r.recipient.x25519PublicKey ?? new Uint8Array(32),
+    );
+    const leaf = leafHash(
+      1,
+      memberCommit(salt, r.address, keyHash, r.cardHash),
+      r.expiresAt,
+      r.account20,
+    );
+    return {
+      r,
+      salt,
+      keyHash,
+      leaf,
+      roomTagKey: r.roomTagKey ?? rnd(32),
+      known: r.roomTagKey !== undefined,
+    };
+  });
+  const links = (i.links ?? []).map((l) => {
+    const linkId = rnd(16);
+    const fetchToken = linkFetchToken(l.secret, linkId);
+    return {
+      l,
+      linkId,
+      fetchToken,
+      leaf: leafHash(2, linkCommit(linkId, fetchToken), l.expiresAt),
+    };
+  });
+  const bucket = i.privacy === 1 ? bucketFor(recs.length) : recs.length;
+  const dummyMembers = Array.from({ length: bucket - recs.length }, () => ({
+    entry: dummyEntry(i.ctx.chainId),
+    leaf: leafHash(3, dummyCommit(rnd(32)), 0n),
+  }));
+  const real = [
+    ...recs.map((r) => r.leaf),
+    ...dummyMembers.map((d) => d.leaf),
+    ...links.map((l) => l.leaf),
+  ];
+  const extra = Array.from({ length: 4096 }, () => leafHash(3, dummyCommit(rnd(32)), 0n)).slice(
+    0,
+    Math.max(0, nextPow2(real.length) - real.length),
+  );
+  const leaves = padLeaves(real, extra);
+  const memberRoot = memberRootCommitment(leaves);
+
+  const prevManifestHash = i.prior?.prevManifestHash ?? ZERO32.slice();
+  const dctx = makeDocCtx({
+    ...i.ctx,
+    docNonce,
+    epoch,
+    signerHash: sHash,
+    memberRoot,
+    bodyCommit: body.bodyCommit,
+    privacyMode: i.privacy,
+    prevManifestHash,
+  });
+
+  // entries
+  const members: Array<MemberRecord & { sortKey: Uint8Array }> = [];
+  for (const r of recs) {
+    const plaintext: EntryPlaintext = {
+      dek,
+      rk,
+      salt: r.salt,
+      roomTagKey: r.roomTagKey,
+      expiresAt: r.r.expiresAt,
+      cardHash: r.r.cardHash,
+    };
+    const entry = sealEntry({
+      chainId: i.ctx.chainId,
+      docCtx: dctx,
+      address: r.r.address,
+      recipient: r.r.recipient,
+      plaintext,
+    });
+    const tag = r.known ? entryTag(r.roomTagKey, docNonce, epoch) : randomTag();
+    members.push({
+      tag,
+      entry,
+      sortKey: i.privacy === 1 ? r.leaf : new TextEncoder().encode(r.r.address),
+      ...(i.privacy === 0
+        ? {
+            open: {
+              address: r.r.address,
+              keyHash: r.keyHash,
+              salt: r.salt,
+              cardHash: r.r.cardHash,
+              expiresAt: r.r.expiresAt,
+            },
+          }
+        : {}),
+    });
+  }
+  for (const d of dummyMembers) members.push({ tag: randomTag(), entry: d.entry, sortKey: d.leaf });
+  members.sort((a, b) => cmpBytes(a.sortKey, b.sortKey));
+
+  // links
+  const linkRecords: LinkRecord[] = [];
+  for (const l of links) {
+    const w = await wrapLink(l.l.secret, dctx, l.linkId, dek);
+    linkRecords.push({
+      linkId: l.linkId,
+      mode: l.l.mode,
+      expiresAt: l.l.expiresAt,
+      ...(l.l.argon2 ? { argon2: l.l.argon2 } : {}),
+      wrap: w.wrap,
+    });
+  }
+  linkRecords.sort((a, b) => compareLeaves(pad32(a.linkId), pad32(b.linkId)));
+
+  // roster
+  let roster: ManifestV2["roster"] = { kind: 0, sizePadded: 0n, root: ZERO32.slice(), uris: [] };
+  let rosterRootValue: Uint8Array = ZERO32.slice();
+  let rosterKeyCommitValue: Uint8Array = ZERO32.slice();
+  let rosterBlob: SealedDocumentV2["rosterBlob"];
+  if (recs.length > 0) {
+    const records: RosterRecord[] = recs
+      .map((r) => ({
+        leafHash: r.leaf,
+        salt: r.salt,
+        expiresAt: r.r.expiresAt,
+        cardBytes: r.r.cardBytes,
+      }))
+      .sort((a, b) => compareLeaves(a.leafHash, b.leafHash));
+    rosterRootValue = rosterRoot(records);
+    if (i.privacy === 1) {
+      const sealed = await sealRoster(records, rk, ctx, i.chunkSize);
+      rosterBlob = { chunks: sealed.chunks };
+      roster = {
+        kind: 2,
+        sizePadded: BigInt(sealed.chunks.reduce((n, c) => n + c.length, 0)),
+        root: sealed.root,
+        uris: i.rosterUris ?? [],
+      };
+      rosterKeyCommitValue = rkCommit(rk, ctx);
+    } else {
+      const plain = encodeRoster(records);
+      rosterBlob = { plain };
+      roster = {
+        kind: 1,
+        sizePadded: BigInt(plain.length),
+        root: rosterRootValue,
+        uris: i.rosterUris ?? [],
+      };
+    }
+  }
+
+  const manifest: ManifestV2 = {
+    ...i.ctx,
+    evmChainId: BigInt(i.ctx.evmChainId),
+    docIdField: i.prior ? i.prior.docId : ZERO32.slice(),
+    docNonce,
+    epoch,
+    prevManifestHash,
+    privacyMode: i.privacy,
+    signer: i.signer.ref,
+    memberRoot,
+    bucket,
+    leaves,
+    members: members.map(({ sortKey: _k, ...m }) => m),
+    links: linkRecords,
+    body: {
+      contentId,
+      bodyAuthor: sHash,
+      salt: bodySalt,
+      chunkSize: i.chunkSize ?? CHUNK_SIZE,
+      chunkCount: body.chunks.length,
+      sizePadded: BigInt(body.chunks.reduce((n, c) => n + c.length, 0)),
+      root: body.root,
+      indexHash: body.indexHash,
+      uris: i.bodyUris,
+    },
+    sidecars: [],
+    roster,
+    rosterRoot: rosterRootValue,
+    rosterKeyCommit: rosterKeyCommitValue,
+    bodyCommit: body.bodyCommit,
+  };
+  const manifestBytes = encodeManifest(manifest);
+  const signature = signManifest(i.signer.secretKey, manifestBytes);
+  const envelopeBytes = encodeEnvelopeV2({ manifestBytes, signature, trailer: i.trailer ?? [] });
+  const manifestHash = manifestHashOfBytes(manifestBytes);
+  const docId = i.prior ? i.prior.docId : docIdEpoch0(i.ctx.roomId, manifestHash);
+
+  const roomTagKeys = new Map(recs.map((r) => [r.r.address, r.roomTagKey]));
+  const out: SealedDocumentV2 = {
+    envelopeBytes,
+    manifest,
+    manifestBytes,
+    manifestHash,
+    docId,
+    bodyChunks: body.chunks,
+    ...(rosterBlob ? { rosterBlob } : {}),
+    secrets: { dek, rk, roomTagKeys, linkFetchTokens: links.map((l) => l.fetchToken) },
+  };
+  return out;
+}
+
+const nextPow2 = (n: number) => {
+  let p = 1;
+  while (p < n) p *= 2;
+  return p;
+};
+const pad32 = (b: Uint8Array) => {
+  const o = new Uint8Array(32);
+  o.set(b);
+  return o;
+};
+const cmpBytes = (a: Uint8Array, b: Uint8Array) => {
+  const n = Math.min(a.length, b.length);
+  for (let k = 0; k < n; k++) if (a[k] !== b[k]) return (a[k] as number) - (b[k] as number);
+  return a.length - b.length;
+};
+
+export interface ExpectedContext extends Omit<RoomContext, "evmChainId"> {
+  evmChainId: number;
+}
+
+export interface OpenCommon {
+  envelopeBytes: Uint8Array;
+  expected: ExpectedContext;
+  /** The signer's public key for a signer reference, or null when it cannot be resolved (then opening stops). */
+  signerKey: (ref: SignerRef) => Uint8Array | null;
+  bodyChunks: Iterable<Uint8Array> | AsyncIterable<Uint8Array>;
+  rosterChunks?: Iterable<Uint8Array> | AsyncIterable<Uint8Array>;
+  chunkSize?: number;
+}
+
+export interface OpenedDocument {
+  manifest: ManifestV2;
+  header: ReturnType<typeof decodeBundle>["header"];
+  files: ReturnType<typeof decodeBundle>["files"];
+  roster?: RosterRecord[];
+}
+
+function checkEnvelope(c: OpenCommon): {
+  manifest: ManifestV2;
+  manifestBytes: Uint8Array;
+  env: ReturnType<typeof decodeEnvelopeV2>;
+} {
+  const env = decodeEnvelopeV2(c.envelopeBytes);
+  const m = decodeManifest(env.manifestBytes);
+  const e = c.expected;
+  if (
+    m.chainId !== e.chainId ||
+    m.evmChainId !== BigInt(e.evmChainId) ||
+    !equalCt(m.contract, e.contract) ||
+    !equalCt(m.roomId, e.roomId) ||
+    m.appId !== e.appId ||
+    m.purpose !== e.purpose
+  ) {
+    throw new V2Error(
+      "CONTEXT_MISMATCH",
+      "the document is for another chain, contract, room or application",
+    );
+  }
+  const key = c.signerKey(m.signer);
+  if (!key || !verifyManifestSignature(key, env.manifestBytes, env.signature))
+    throw new V2Error("SIGNATURE_INVALID", "the signature does not verify");
+  return { manifest: m, manifestBytes: env.manifestBytes, env };
+}
+
+async function openWithDek(
+  c: OpenCommon,
+  m: ManifestV2,
+  dek: Uint8Array,
+  rk?: Uint8Array,
+): Promise<OpenedDocument> {
+  const ctx = makeBodyCtx({
+    chainId: m.chainId,
+    evmChainId: Number(m.evmChainId),
+    contract: m.contract,
+    roomId: m.roomId,
+    docNonce: m.docNonce,
+    contentId: m.body.contentId,
+    bodyAuthor: m.body.bodyAuthor,
+    appId: m.appId,
+    purpose: m.purpose,
+  });
+  const chunks = await openBody({
+    dek,
+    bodyCtx: ctx,
+    salt16: m.body.salt,
+    bodyCommit: m.bodyCommit,
+    chunks: c.bodyChunks,
+    chunkCount: m.body.chunkCount,
+    expectedRoot: m.body.root,
+    ...(c.chunkSize !== undefined ? { chunkSize: c.chunkSize } : {}),
+  });
+  const bundle = decodeBundle(concat(...chunks));
+  let roster: RosterRecord[] | undefined;
+  if (rk && m.roster.kind === 2 && c.rosterChunks) {
+    roster = await openRoster({
+      chunks: c.rosterChunks,
+      rk,
+      bodyCtx: ctx,
+      chunkCount: Math.ceil(Number(m.roster.sizePadded) / ((c.chunkSize ?? CHUNK_SIZE) + 16)),
+      chunkRoot: m.roster.root,
+      expectedRosterRoot: m.rosterRoot,
+      ...(c.chunkSize !== undefined ? { chunkSize: c.chunkSize } : {}),
+    });
+  }
+  return { manifest: m, header: bundle.header, files: bundle.files, ...(roster ? { roster } : {}) };
+}
+
+export interface OpenAsMember extends OpenCommon {
+  address: string;
+  account20: Uint8Array;
+  /** Active generation first. */
+  generations: readonly SealKeyPair[];
+  roomTagKey?: Uint8Array;
+}
+
+/** Opens as a member: entry search, then the BINDING check (my leaf, recomputed from my own data, is in the signed root). */
+export async function openDocumentAsMember(o: OpenAsMember): Promise<OpenedDocument> {
+  const { manifest: m } = checkEnvelope(o);
+  for (const e of m.members) validateEntry(e.entry);
+  const sHash = signerHash(m.signer);
+  void sHash;
+  const mroot = m.memberRoot;
+  const dctx = makeDocCtx({
+    chainId: m.chainId,
+    evmChainId: Number(m.evmChainId),
+    contract: m.contract,
+    roomId: m.roomId,
+    docNonce: m.docNonce,
+    epoch: m.epoch,
+    signerHash: signerHash(m.signer),
+    memberRoot: mroot,
+    bodyCommit: m.bodyCommit,
+    privacyMode: m.privacyMode,
+    prevManifestHash: m.prevManifestHash,
+  });
+  const found = findMyEntry({
+    chainId: m.chainId,
+    docCtx: dctx,
+    address: o.address,
+    generations: o.generations,
+    entries: m.members.map((x) => x.entry),
+    tags: m.members.map((x) => x.tag),
+    ...(o.roomTagKey ? { myTag: entryTag(o.roomTagKey, m.docNonce, m.epoch) } : {}),
+  });
+  if (!found)
+    throw new V2Error("MEMBER_BINDING_FAILED", "no entry of this document is for this member");
+  const p = found.plaintext;
+  const gen = o.generations[found.generation] as SealKeyPair;
+  const keyHash = memberKeyHash(gen.mlkemPublicKey, gen.x25519PublicKey);
+  const myLeaf = leafHash(
+    1,
+    memberCommit(p.salt, o.address, keyHash, p.cardHash),
+    p.expiresAt,
+    o.account20,
+  );
+  if (!m.leaves.some((l) => equalCt(l, myLeaf)))
+    throw new V2Error(
+      "LEAF_NOT_IN_ROOT",
+      "the member's own commitment is not in the signed member root",
+    );
+  if (
+    m.privacyMode === 1 &&
+    m.roster.kind === 2 &&
+    !equalCt(
+      rkCommit(
+        p.rk,
+        makeBodyCtx({
+          chainId: m.chainId,
+          evmChainId: Number(m.evmChainId),
+          contract: m.contract,
+          roomId: m.roomId,
+          docNonce: m.docNonce,
+          contentId: m.body.contentId,
+          bodyAuthor: m.body.bodyAuthor,
+          appId: m.appId,
+          purpose: m.purpose,
+        }),
+      ),
+      m.rosterKeyCommit,
+    )
+  ) {
+    throw new V2Error("MEMBER_BINDING_FAILED", "the roster key does not match its commitment");
+  }
+  try {
+    return await openWithDek(o, m, p.dek, p.rk);
+  } finally {
+    wipe(p.dek, p.rk, p.roomTagKey);
+  }
+}
+
+export interface OpenViaLink extends OpenCommon {
+  /** Derives the link secret for one link record, or null when this holder cannot (wrong mode, missing key or password). */
+  deriveSecret: (rec: LinkRecord) => Uint8Array | null;
+}
+
+/** Opens as a link holder: try each link record the holder can derive a secret for; the first wrap that opens gives the DEK. */
+export async function openDocumentViaLink(o: OpenViaLink): Promise<OpenedDocument> {
+  const { manifest: m } = checkEnvelope(o);
+  const dctx = makeDocCtx({
+    chainId: m.chainId,
+    evmChainId: Number(m.evmChainId),
+    contract: m.contract,
+    roomId: m.roomId,
+    docNonce: m.docNonce,
+    epoch: m.epoch,
+    signerHash: signerHash(m.signer),
+    memberRoot: m.memberRoot,
+    bodyCommit: m.bodyCommit,
+    privacyMode: m.privacyMode,
+    prevManifestHash: m.prevManifestHash,
+  });
+  for (const rec of m.links) {
+    const s = o.deriveSecret(rec);
+    if (!s) continue;
+    let dek: Uint8Array;
+    try {
+      dek = await unwrapLink(s, dctx, rec.linkId, rec.wrap);
+    } catch {
+      continue;
+    } finally {
+      wipe(s);
+    }
+    try {
+      return await openWithDek(o, m, dek); // a link holder never gets RK: no roster
+    } finally {
+      wipe(dek);
+    }
+  }
+  throw new V2Error("BAD_PASSWORD", "no link of this document opens with this secret");
+}
