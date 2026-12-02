@@ -128,6 +128,18 @@ a {
 	border-radius: var(--radius-sm);
 }
 
+/* Less motion when the system asks for it: no transition or animation runs for more than an instant, and smooth scrolling is off */
+@media (prefers-reduced-motion: reduce) {
+	*,
+	*::before,
+	*::after {
+		animation-duration: 0.01ms !important;
+		animation-iteration-count: 1 !important;
+		transition-duration: 0.01ms !important;
+		scroll-behavior: auto !important;
+	}
+}
+
 /* SvelteKit's wrapper around the app: it must not make a box (an inline style attribute would need a CSP exception) */
 .app-root {
 	display: contents;
