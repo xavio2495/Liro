@@ -315,6 +315,14 @@ export class FakeChain implements RoomsViews, AccountViews {
 		this.rotations.add(`${hex(txHash)}:${height ?? this.block}`);
 	}
 
+	/** The anchor of a document (what a second attempt checks before calling its own a failure). */
+	async recordOf(roomId: Bytes, docId: Bytes) {
+		const d = await this.getDocument(roomId, docId);
+		return (d.status & 0x0f) === 0
+			? null
+			: { manifestHash: d.manifestHash, anchoredAt: d.anchoredAt, anchoredBlock: d.anchoredBlock };
+	}
+
 	// ---- views -----------------------------------------------------------------------------------------------------
 	async getRoom(roomId: Bytes): Promise<RoomView> {
 		const r = this.rooms.get(hex(roomId));

@@ -327,3 +327,55 @@ describe('a preview that lies about its size never becomes an image on the page'
 		expect(f.state.phase).toBe('saved');
 	});
 });
+
+describe('the same send finished twice', () => {
+	it('the second attempt to record sees the document already on chain and succeeds with the same time', async () => {
+		const w = world();
+		let captured:
+			| { s: Parameters<typeof w.engine.record>[0]; ctx: Parameters<typeof w.engine.record>[2] }
+			| undefined;
+		const spy = {
+			...w.engine,
+			record: async (...a: Parameters<typeof w.engine.record>) => {
+				captured = { s: a[0], ctx: a[2] };
+				return w.engine.record(...a);
+			}
+		};
+		const flow = new SendFlow({
+			gateway: w.gateway,
+			engine: spy,
+			cursor: memoryCursor(),
+			sleep: noSleep
+		});
+		await flow.init();
+		flow.addFiles([{ name: 'a.txt', size: 3, read: async () => text('abc') }]);
+		await flow.send();
+		expect(flow.state.phase).toBe('done');
+		const c = captured as NonNullable<typeof captured>;
+		// a second tab resumes the very same send, with an engine that remembers nothing
+		const again = await w.freshEngine().record(c.s, undefined, c.ctx);
+		expect(again.recordedAt).toBe(flow.state.result?.recordedAt);
+	});
+
+	it('a genuinely different failure is still a failure', async () => {
+		const w = world();
+		const eng = w.freshEngine();
+		const s = await eng.seal(
+			{
+				files: [{ name: 'a.txt', size: 3, read: async () => text('abc') }],
+				mode: 'link',
+				people: [],
+				ttlDays: 7,
+				downloadLimit: null
+			},
+			undefined
+		);
+		const bad = {
+			...s,
+			record: { ...(s.record as Record<string, string | number>), roomId: '00'.repeat(32) }
+		};
+		await expect(
+			eng.record(bad, undefined, { blobIds: { body: 'x', envelope: 'y' }, uploadCap: 'cap' })
+		).rejects.toBeTruthy();
+	});
+});

@@ -68,6 +68,11 @@ export interface AnchorTarget {
 	): void;
 	readonly time: bigint;
 	readonly height: bigint;
+	/** The recorded anchor of a document, or null: lets a second attempt see that the first already succeeded. */
+	recordOf?(
+		roomId: Bytes,
+		docId: Bytes
+	): Promise<{ manifestHash: Bytes; anchoredAt: bigint; anchoredBlock: bigint } | null>;
 }
 
 export class PeopleNeedSigner extends Error {
@@ -226,14 +231,22 @@ export function realEngine(deps: RealEngineDeps): SendEngine {
 				...(sidecarIds(ctx).length ? { sidecars: sidecarIds(ctx) } : {}),
 				sizePadded: p.sizePadded
 			});
-			deps.chain.anchor(deps.room.relayer20, {
-				roomId: p.roomId,
-				docId: p.docId,
-				epoch: p.epoch,
-				manifestHash: p.manifestHash,
-				prevManifestHash: new Uint8Array(32),
-				formatVersion: 2
-			});
+			try {
+				deps.chain.anchor(deps.room.relayer20, {
+					roomId: p.roomId,
+					docId: p.docId,
+					epoch: p.epoch,
+					manifestHash: p.manifestHash,
+					prevManifestHash: new Uint8Array(32),
+					formatVersion: 2
+				});
+			} catch (e) {
+				// the same send finished from another tab (or an earlier attempt landed): the chain already holds exactly this
+				// document, which is a success, not a failure. Anything else is a real error.
+				const known = await deps.chain.recordOf?.(p.roomId, p.docId);
+				if (!known || !v2.equalCt(known.manifestHash, p.manifestHash)) throw e;
+				return { recordedAt: Number(known.anchoredAt), block: Number(known.anchoredBlock) };
+			}
 			return { recordedAt: Number(deps.chain.time), block: Number(deps.chain.height) };
 		}
 	};
