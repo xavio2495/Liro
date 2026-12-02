@@ -525,9 +525,7 @@ describe("seal/finish: what the person is shown", () => {
     expect(asked).toHaveLength(0);
   });
 
-  // KNOWN GAP (reported to dev-1): the manifest the signer signs also carries `rosterUris` and `sidecarUris`, which the page
-  // supplies, but the prompt shows only `bodyUris`. A page can point recipients' clients at a host the person never saw.
-  it.fails("every link the manifest will carry is in the prompt, not only the body links", async () => {
+  it("every link the manifest will carry is in the prompt, not only the body links", async () => {
     const w = world(me);
     const seals = new SealStore(() => T0 * 1000);
     const { ctx, asked, b, page } = await begun(w, seals);
@@ -541,8 +539,7 @@ describe("seal/finish: what the person is shown", () => {
     expect((asked[0]?.lines.join("\n") ?? "").includes("evil.example")).toBe(true);
   });
 
-  // KNOWN GAP (reported to dev-1): the page chooses each recipient's access expiry, and the prompt does not show it.
-  it.fails("a recipient whose access is limited in time is shown with the date", async () => {
+  it("a recipient whose access is limited in time is shown with the date", async () => {
     const w = world(me);
     const seals = new SealStore(() => T0 * 1000);
     const { ctx, asked, b, page } = await begun(w, seals);

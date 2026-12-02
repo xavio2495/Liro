@@ -377,6 +377,7 @@ export const sealFinish: KeyRoute = {
       const recipients = await resolveRecipients(chain, cards, reqs, nowSec);
       const st = open.state;
       const addresses = recipients.map((r) => r.address);
+      const limited = recipients.filter((r) => r.recipient.expiresAt !== 0n);
       const lines = [
         `account       ${me}  (uploader)`,
         `room          ${hex(open.room)}`,
@@ -393,10 +394,23 @@ export const sealFinish: KeyRoute = {
               "(who could open the previous version is not known to this bridge: the difference is not shown)",
             ]
           : []),
-        `content       ${fileCount} file(s), ${body.sizePadded} bytes padded, ${body.chunkCount} chunk(s)`,
+        `content       the page reports ${fileCount} file(s); ${body.sizePadded} bytes padded, ${body.chunkCount} chunk(s)`,
+        // access can be limited per recipient, and the page chooses the date: show it, or say nobody has one
+        limited.length === 0
+          ? "access        no recipient's access expires"
+          : `access        expires for ${limited.length} recipient(s): ${limited
+              .slice(0, 16)
+              .map(
+                (r) =>
+                  `${r.address} until ${new Date(Number(r.recipient.expiresAt) * 1000).toISOString()}`,
+              )
+              .join("; ")}${limited.length > 16 ? `; and ${limited.length - 16} more` : ""}`,
         `privacy       ${st.privacy === 1 ? "L1 (hidden roster)" : "L0 (open roster)"}`,
         `destination   contract 0x${hex(chain.contract.address)} on ${chain.expected.chainId}`,
+        // every host the recipients' clients will be sent to: the body, the roster and the sidecars
         `body links    ${bodyUris.length > 0 ? bodyUris.join("  ") : "none"}`,
+        `roster links  ${rosterUris.length > 0 ? rosterUris.join("  ") : "none"}`,
+        `sidecar links ${sidecarUris.length > 0 ? sidecarUris.join("  ") : "none"}`,
         "access by link  none (this bridge does not make link access yet)",
         "signing this makes you the author of this document for everyone who can open it",
       ];
