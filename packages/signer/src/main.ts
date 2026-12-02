@@ -59,8 +59,9 @@ import {
   keysInit,
   keysStatus,
 } from "./keys-cmd.js";
-import { ttyPassphrase } from "./keystore/sources.js";
+import { type PassphraseReader, ttyPassphrase } from "./keystore/sources.js";
 import { assertDianaEndpoints } from "./net.js";
+import { onboardInit, registerBoth } from "./onboard.js";
 import { parseSend, registerLocalPersona } from "./personas.js";
 import { redact, safeJson } from "./redact.js";
 import { loadCards, restResolver } from "./resolver.js";
@@ -121,9 +122,15 @@ async function contractTx(call: RoomCall, live: boolean, p: Parsed, expectedUplo
   json(await runWrite(net, id, target, call, live));
 }
 
+/** Set by `register`: it asks for the passphrase once and reuses it for each step of that one command. */
+let memoPassphrase: PassphraseReader | undefined;
+
 /** The identity for a command that signs. A live (--broadcast) run needs a persona; a dry run may use any account. */
 async function signingIdentity(live: boolean) {
-  return loadIdentity(live, { personaDir: PACKAGE_DIR });
+  return loadIdentity(live, {
+    personaDir: PACKAGE_DIR,
+    ...(memoPassphrase ? { passphrase: memoPassphrase } : {}),
+  });
 }
 
 async function txStep(step: Step, p: Parsed, extraIn: ExtraOpts = {}) {
@@ -448,6 +455,56 @@ async function main(argv: string[]) {
           s.kem.registered && s.kem.publicKey
             ? Buffer.from(s.kem.publicKey).equals(Buffer.from(id.seal.mlkemPublicKey))
             : null,
+      });
+      return;
+    }
+    case "init": {
+      // a newcomer's one command: a new identity, keystore at the default place (or --keystore), then the next steps
+      const p = parseArgs(args, { flags: ["--generate-passphrase"], options: ["--keystore"] });
+      const profile = profileOrRefuse();
+      const ks = p.options.get("--keystore");
+      const r = await onboardInit({
+        io: realKeysIO(),
+        network: profile.id,
+        generate: p.flags.has("--generate-passphrase"),
+        sendNetworks: profile.mainnet ? [] : [profile.id],
+        ...(ks ? { path: resolve(ks) } : {}),
+      });
+      return json({
+        address: r.address,
+        evmAddress: r.evmAddress,
+        keystore: r.keystore,
+        network: r.network,
+      });
+    }
+    case "register": {
+      // both keys in order; --keystore only points this run at a keystore that is not at the default place
+      const p = parseArgs(args, { flags: ["--broadcast"], options: ["--keystore"] });
+      const ks = p.options.get("--keystore");
+      if (ks) process.env.LIRO_KEYSTORE = resolve(ks);
+      const net = networkFromEnv();
+      await assertDianaEndpoints(net);
+      const live = p.flags.has("--broadcast");
+      // one passphrase prompt for the whole command, not one per step
+      let remembered: string | undefined;
+      memoPassphrase = async (prompt) => {
+        remembered ??= await ttyPassphrase(prompt);
+        return remembered;
+      };
+      const address = (await loadIdentity(false, { passphrase: memoPassphrase })).address;
+      await registerBoth(live, {
+        async state() {
+          const s = await readChainState(net, address);
+          return {
+            onChain: s.account !== null,
+            balanceUqor: s.balanceUqor,
+            pqc: s.pqc.registered,
+            kem: s.kem.registered,
+          };
+        },
+        step: (name, l) => txStep(name, parseArgs(l ? ["--broadcast"] : [], TX_SPEC)),
+        say: (t) => process.stderr.write(`${t}\n`),
+        sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
       });
       return;
     }

@@ -6,6 +6,16 @@ The mnemonic is read from the QORE_MNEMONIC environment variable only.
 Commands that send a transaction are DRY-RUN BY DEFAULT: they sign offline, print the tx and send
 nothing. Add --broadcast to send it live. Unknown or misspelled flags are an error.
 
+  init [--generate-passphrase] [--keystore <path>]
+                        START HERE: a new identity in one command. Makes the encrypted keystore (default
+                        ~/.config/liro/keystore.json), shows your 24 recovery words once and asks 3 back, prints your qor1
+                        address, the faucet link and the next steps. --generate-passphrase makes a random passphrase and
+                        shows it once beside the words (otherwise you type one, 12 characters or more). Nothing secret is
+                        saved to a file but the encrypted keystore. No .env files are needed.
+  register [--broadcast] [--keystore <path>]
+                        after funding: registers both keys (ML-DSA, then ML-KEM) in order, skipping what is already
+                        done, with ONE passphrase prompt. A dry run unless --broadcast; an unfunded account is told where
+                        the faucet is.
   init-persona <name>   generate a mnemonic into packages/signer/.env.<name> (mode 600), print addresses
   keys <init|import-env|status|backup|allow-send> [--keystore <path>]
                         the encrypted keystore (default ~/.config/liro/keystore.json, mode 600): the passphrase is typed
