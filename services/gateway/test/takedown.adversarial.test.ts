@@ -185,7 +185,6 @@ describe("the private endpoint's input handling", () => {
       method: "POST",
       headers: { "x-liro-timestamp": "1800000000", "x-liro-signature": "00" },
       body: stream,
-      // @ts-expect-error node's fetch needs this for a stream body
       duplex: "half",
     });
     expect([401, 413]).toContain(res.status);
