@@ -8,4 +8,10 @@ export {
 } from "./constants.js";
 export type { ContractDescriptor, ReadBack } from "./deploy.js";
 export { DEPLOY_DESCRIPTORS } from "./deploy.js";
-export { liroCouncilAbi, liroKeyStatusAbi, liroRoomsAbi } from "./generated.js";
+export {
+  CREATION_CODE_SHA256,
+  liroCouncilAbi,
+  liroKeyStatusAbi,
+  liroRoomsAbi,
+  RUNTIME_CODE_HASHES,
+} from "./generated.js";

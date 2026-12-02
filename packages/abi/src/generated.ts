@@ -2657,3 +2657,17 @@ export const liroCouncilAbi = [
     "inputs": []
   }
 ] as const;
+
+/** keccak256 of the runtime code of each contract as built (profile v2): what `eth_getCode` must hash to. */
+export const RUNTIME_CODE_HASHES = {
+  "LiroRooms": "0x5ba947bfa8e26f8a53a1351a0a67d923fee248d8380c4c056b586e6ba20efdd3",
+  "LiroKeyStatus": "0x409ac3d1834d2dd15a10f205764f4bbee4ae2dfd22112b6be20ffb7e3e6f109a",
+  "LiroCouncil": "0x5466acd90962c5301e98d4dd412526660f28da268f6f47ca5d7d1dcee27e961b"
+} as const;
+
+/** sha256 (hex) of the creation code of each contract as built; the constructor arguments are not part of it. */
+export const CREATION_CODE_SHA256 = {
+  "LiroRooms": "7300cc9de81dba80740ceef27164311609a44b2c20c1c5992556cc7107959894",
+  "LiroKeyStatus": "0ba39100e5155536acd6ce29e288133414bba9f043567f991086bbdb1d8bb8b4",
+  "LiroCouncil": "679b412f451feba07bc4e4384e99b8dd49c8a82bff2b35c472fb74c2821b9688"
+} as const;

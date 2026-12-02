@@ -1,10 +1,13 @@
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { hexToBytes, keccak256 } from "../scripts/keccak.mjs";
 import {
   COMPROMISE_WINDOW,
+  CREATION_CODE_SHA256,
   DEPLOY_DESCRIPTORS,
   DOC_STATUS,
   FORMAT_VERSION,
@@ -14,6 +17,7 @@ import {
   liroRoomsAbi,
   ROLE,
   ROOM_FLAG,
+  RUNTIME_CODE_HASHES,
 } from "../src/index.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -260,6 +264,41 @@ describe("event fixture", () => {
     expect(fixture.finalHeads.length).toBe(last.size);
     for (const h of fixture.finalHeads) {
       expect(last.get(h.roomId)).toEqual({ seq: h.seq, head: h.head });
+    }
+  });
+});
+
+describe("code pins", () => {
+  it("keccak256 answers the published test vectors", () => {
+    expect(keccak256(new Uint8Array())).toBe(
+      "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+    );
+    expect(keccak256(new TextEncoder().encode("abc"))).toBe(
+      "0x4e03657aea45a94fc7d47ba826c8d667c0d1e6e33a64a036ec44f58fa12d6c45",
+    );
+    // longer than one 136-byte block
+    expect(keccak256(new Uint8Array(200).fill(7))).toBe(
+      "0x4143ef737e81b990c8b604140712d1b0667457ad90b65918a9fa319d00c5b361",
+    );
+  });
+
+  it("pins every contract, as 32-byte hashes", () => {
+    for (const name of ["LiroRooms", "LiroKeyStatus", "LiroCouncil"] as const) {
+      expect(RUNTIME_CODE_HASHES[name]).toMatch(/^0x[0-9a-f]{64}$/);
+      expect(CREATION_CODE_SHA256[name]).toMatch(/^[0-9a-f]{64}$/);
+    }
+    expect(new Set(Object.values(RUNTIME_CODE_HASHES)).size).toBe(3);
+  });
+
+  it.runIf(haveArtifacts)("the pins are the hashes of the built artifacts", () => {
+    for (const name of ["LiroRooms", "LiroKeyStatus", "LiroCouncil"] as const) {
+      const a = JSON.parse(
+        readFileSync(join(repo, `contracts/out-v2/${name}.sol/${name}.json`), "utf8"),
+      );
+      expect(keccak256(hexToBytes(a.deployedBytecode.object))).toBe(RUNTIME_CODE_HASHES[name]);
+      expect(createHash("sha256").update(hexToBytes(a.bytecode.object)).digest("hex")).toBe(
+        CREATION_CODE_SHA256[name],
+      );
     }
   });
 });
