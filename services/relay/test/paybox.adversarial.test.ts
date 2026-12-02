@@ -166,7 +166,7 @@ describe("what a stranger can do to a buyer", () => {
 
 describe("one use of a signed request", () => {
   // The nonce is forgotten when its memory ends, and a timestamp is still accepted at exactly that second.
-  it.fails("PB-2: a captured fetch cannot be replayed, not even at the last second its timestamp is valid", async () => {
+  it("PB-2: a captured fetch cannot be replayed, not even at the last second its timestamp is valid", async () => {
     const clock = new ManualClock(T0);
     const h = mk({ clock });
     // signed 300 s ahead and first used 300 s before that: the widest the skew allows

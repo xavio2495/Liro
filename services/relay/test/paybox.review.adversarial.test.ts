@@ -104,7 +104,7 @@ const dbRows = (store: RelayStore) =>
     .all();
 
 describe("what a copy of the database tells", () => {
-  it.fails("the box of a payee cannot be recomputed from public data", async () => {
+  it("the box of a payee cannot be recomputed from public data", async () => {
     const h = mk();
     await h.post(order(), sealed());
     // payee addresses are public (every offer on chain names one): anyone can compute this without any secret
@@ -125,7 +125,7 @@ describe("what a copy of the database tells", () => {
 });
 
 describe("one use of a signed request", () => {
-  it.fails("is refused a second time at the last second its timestamp is still in range", async () => {
+  it("is refused a second time at the last second its timestamp is still in range", async () => {
     const h = mk();
     // the daemon's clock is as far ahead as is allowed; the relay sees the request at the earliest moment it can
     const body = h.fetchBody(T0 + 300);
@@ -195,7 +195,7 @@ describe("what a stranger can learn and do", () => {
     expect((await h.post(order(), sealed(32_768), {}, "203.0.113.61")).status).toBe(503);
   });
 
-  it.fails("cannot make the relay read the chain again and again with one solved challenge", async () => {
+  it("cannot make the relay read the chain again and again with one solved challenge", async () => {
     let reads = 0;
     const h = mk({
       env: { PAY_POW_BITS: "8" },
@@ -212,7 +212,7 @@ describe("what a stranger can learn and do", () => {
     expect(reads).toBe(1);
   });
 
-  it.fails("cannot use a spent proof of work again after the relay restarts", async () => {
+  it("cannot use a spent proof of work again after the relay restarts", async () => {
     const env = { PAY_POW_BITS: "8" };
     const h = mk({ env });
     const c = (await h.call("GET", "/v1/pay/pow")).json;

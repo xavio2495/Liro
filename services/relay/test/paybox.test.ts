@@ -487,3 +487,75 @@ describe("with the check against the chain", () => {
     expect([x.status, y.status].sort()).toEqual([201, 429]);
   });
 });
+
+describe("hardening after review", () => {
+  it("keeps a used nonce through the last second its timestamp is still in range", async () => {
+    const h = mk();
+    const body = h.fetchBody(A, { ts: T0 + 300 });
+    expect((await h.call("POST", "/v1/pay/inbox/fetch", body)).status).toBe(200);
+    h.clock.advance(600);
+    expect((await h.call("POST", "/v1/pay/inbox/fetch", body)).status).toBe(403);
+  });
+
+  it("files a payee under a key only the relay can compute", async () => {
+    const h = mk();
+    await h.post(A, order(), sealed());
+    const chain = Buffer.alloc(8);
+    chain.writeBigUInt64BE(BigInt(CHAIN));
+    const raw = Buffer.from(A.hex.slice(2), "hex");
+    const guesses = [
+      sha(Buffer.concat([Buffer.from("liro/pay/box/v1"), chain, raw])),
+      sha(Buffer.concat([chain, raw])),
+    ];
+    const db = (h.store as unknown as { db: { prepare(q: string): { all(): { box: string }[] } } })
+      .db;
+    for (const r of db.prepare("SELECT box FROM pay_requests").all())
+      expect(guesses).not.toContain(r.box);
+    // and another relay secret files the same payee elsewhere
+    const other = mk({ env: { RELAY_SECRET: "q".repeat(40) } });
+    await other.post(A, order(), sealed());
+    const theirs = (
+      other.store as unknown as { db: { prepare(q: string): { all(): { box: string }[] } } }
+    ).db
+      .prepare("SELECT box FROM pay_requests")
+      .all();
+    expect(theirs[0]?.box).not.toBe(db.prepare("SELECT box FROM pay_requests").all()[0]?.box);
+  });
+
+  it("buys one chain read with one solved challenge, and a restart does not forget it", async () => {
+    let reads = 0;
+    const orders: OrderLookup = {
+      order: async () => {
+        reads++;
+        return null;
+      },
+    };
+    const env = { PAY_POW_BITS: "8" };
+    const h = mk({ env, orders });
+    const c = (await h.call("GET", "/v1/pay/pow")).json;
+    const pow = { challenge: c.challenge, x: solve(c.challenge, c.difficulty) };
+    expect((await h.post(A, order(), sealed(), { pow })).status).toBe(403);
+    expect((await h.post(A, order(), sealed(), { pow })).status).toBe(429);
+    const restarted = mk({ env, orders, store: h.store, clock: h.clock });
+    expect((await restarted.post(A, order(), sealed(), { pow })).status).toBe(429);
+    expect(reads).toBe(1);
+  });
+
+  it("gives the work back when the chain cannot be read", async () => {
+    let down = true;
+    const id = order();
+    const orders: OrderLookup = {
+      order: async () => {
+        if (down) throw new Error("rpc");
+        return { paid: true, deliverBy: T0 + 5000, payee: A.hex };
+      },
+    };
+    const h = mk({ env: { PAY_POW_BITS: "8" }, orders });
+    const c = (await h.call("GET", "/v1/pay/pow")).json;
+    const pow = { challenge: c.challenge, x: solve(c.challenge, c.difficulty) };
+    expect((await h.post(A, id, sealed(), { pow })).status).toBe(503);
+    down = false;
+    expect((await h.post(A, id, sealed(), { pow })).status).toBe(201);
+    expect((await h.post(A, id, sealed(), { pow })).status).toBe(429);
+  });
+});

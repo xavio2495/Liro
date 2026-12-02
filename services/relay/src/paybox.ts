@@ -18,6 +18,8 @@ export const PAY_ITEMS_PER_BOX = 500;
 export const PAY_BYTES_PER_BOX = 8 * 1024 * 1024;
 export const PAY_MAX_ANSWER_BYTES = 1024 * 1024;
 const NONCE_MEMORY_SECONDS = 600;
+/** The name spent proof-of-work challenges are kept under, beside the used nonces (no box is named like this). */
+const SPENT_WORK = "pow";
 
 /** What one read of the escrow says about an order. */
 export interface PayOrder {
@@ -82,9 +84,11 @@ const refused = () => new ApiError("FORBIDDEN", "the signed request is not accep
 export class PayBox {
   private readonly windows = new Windows();
   private readonly pow: Pow;
+  private readonly boxKey: Buffer;
 
   constructor(private readonly o: PayBoxOptions) {
     this.pow = new Pow(createHmac("sha256", o.secret).update("liro-relay/pay-pow").digest());
+    this.boxKey = createHmac("sha256", o.secret).update("liro-relay/pay-box").digest();
   }
 
   describe() {
@@ -103,13 +107,17 @@ export class PayBox {
     return this.pow.issue(this.o.config.powBits, this.o.clock.now());
   }
 
-  /** The key a payee's items are filed under: a copy of the database does not list payees, and nothing names a buyer. */
+  /**
+   * The key a payee's items are filed under. Keyed with the relay's secret: payee addresses are public, so a plain hash of
+   * one could be recomputed by anyone holding a copy of the database. (The order ids kept beside the items are public too,
+   * and name an offer and so a payee on chain: a copy of the database is not anonymous.)
+   */
   private box(payee: string): string {
     const chain = Buffer.alloc(8);
     chain.writeBigUInt64BE(BigInt(this.o.config.chainId));
-    return sha256(
-      Buffer.concat([Buffer.from("liro/pay/box/v1"), chain, Buffer.from(payee.slice(2), "hex")]),
-    ).toString("hex");
+    return createHmac("sha256", this.boxKey)
+      .update(Buffer.concat([chain, Buffer.from(payee.slice(2), "hex")]))
+      .digest("hex");
   }
 
   private limit(key: string, max: number): void {
@@ -124,12 +132,33 @@ export class PayBox {
     this.limit(`${what}a:${client.aggregate}`, max * this.o.config.aggregateMultiplier);
   }
 
+  /**
+   * The proof of work is spent BEFORE anything costs the relay (one solved challenge buys one chain read) and is kept on
+   * disk, so a restart does not forget it. It is given back when the refusal is not about what was posted: the order or the
+   * mailbox is full, the store is full, or the chain cannot be read.
+   */
   async post(req: PayPost, client: ClientId): Promise<{ expiresAt: number }> {
     const c = this.o.config;
     this.clientLimit("pp", client, c.postsPerHour);
-    const solved = () =>
-      c.powBits > 0 ? this.pow.check(req.pow, c.powBits, this.o.clock.now()) : null;
-    solved();
+    let challenge: string | null = null;
+    if (c.powBits > 0) {
+      const now = this.o.clock.now();
+      const spent = this.pow.check(req.pow, c.powBits, now);
+      if (!this.o.store.payClaimNonce(SPENT_WORK, spent.challenge, now, spent.expiresAt))
+        throw new ApiError("POW_REQUIRED", "proof of work was already used");
+      challenge = spent.challenge;
+    }
+    try {
+      return await this.file(req);
+    } catch (e) {
+      if (challenge !== null && !(e instanceof ApiError && e.code === "FORBIDDEN"))
+        this.o.store.payReleaseNonce(SPENT_WORK, challenge);
+      throw e;
+    }
+  }
+
+  private async file(req: PayPost): Promise<{ expiresAt: number }> {
+    const c = this.o.config;
     const box = this.box(req.payee);
     const itemId = sha256(req.sealed).toString("hex");
     let orderEnds: number | undefined;
@@ -146,15 +175,11 @@ export class PayBox {
         throw new ApiError("FORBIDDEN", "there is no open paid order of this payee with that id");
       orderEnds = order.deliverBy + 3600;
     }
-    // from here on nothing waits: the proof of work, the limits and the insert are one step
-    const spent = solved();
+    // from here on nothing waits: the limits and the insert are one step
     const now = this.o.clock.now();
     this.o.store.payPurge(now);
     const held = this.o.store.payGet(box, req.orderId, itemId);
-    if (held !== undefined) {
-      if (spent) this.pow.consume(spent);
-      return { expiresAt: held };
-    }
+    if (held !== undefined) return { expiresAt: held };
     if (this.o.store.payOrderCount(box, req.orderId) >= PAY_ITEMS_PER_ORDER)
       throw new ApiError(
         "CONFLICT",
@@ -167,7 +192,6 @@ export class PayBox {
       throw new ApiError("UNAVAILABLE", "the mailbox store is full", 3600);
     const expiresAt = Math.min(now + c.ttlSeconds, orderEnds ?? Number.MAX_SAFE_INTEGER);
     this.o.store.payPut(box, req.orderId, itemId, req.sealed, now, expiresAt);
-    if (spent) this.pow.consume(spent);
     return { expiresAt };
   }
 
@@ -269,6 +293,5 @@ export class PayBox {
     const now = this.o.clock.now();
     this.o.store.payPurge(now);
     this.windows.gc(now, 3600);
-    this.pow.gc(now);
   }
 }

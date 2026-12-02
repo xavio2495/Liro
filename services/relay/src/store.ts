@@ -461,9 +461,12 @@ export class RelayStore {
             .run(box, itemId, orderId);
     return Number(r.changes);
   }
-  /** True the first time a (box, nonce) is seen within its lifetime. Kept on disk, so a restart does not forget it. */
+  /**
+   * True the first time a (box, nonce) is seen within its lifetime. Kept on disk, so a restart does not forget it. A row is
+   * dropped only AFTER its last second: a request signed 5 minutes ahead is still in range exactly 600 s after its first use.
+   */
   payClaimNonce(box: string, nonce: string, now: number, expiresAt: number): boolean {
-    this.db.prepare("DELETE FROM pay_nonces WHERE expires_at <= ?").run(now);
+    this.db.prepare("DELETE FROM pay_nonces WHERE expires_at < ?").run(now);
     return (
       Number(
         this.db
@@ -471,6 +474,9 @@ export class RelayStore {
           .run(box, nonce, expiresAt).changes,
       ) === 1
     );
+  }
+  payReleaseNonce(box: string, nonce: string): void {
+    this.db.prepare("DELETE FROM pay_nonces WHERE box = ? AND nonce = ?").run(box, nonce);
   }
   payPurge(now: number): void {
     this.db.prepare("DELETE FROM pay_requests WHERE expires_at <= ?").run(now);
