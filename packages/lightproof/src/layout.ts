@@ -107,17 +107,22 @@ export interface RoomInfo {
 
 /** `getRoom` (plus the document count and log sequence that share the room word). Null for an unknown room. */
 export async function getRoom(read: SlotReader, roomId: string): Promise<RoomInfo | null> {
-  const w = await read(roomWordSlot(roomId));
+  // independent words are asked for together: a batching reader turns them into one request
+  const [w, delayWord] = await Promise.all([
+    read(roomWordSlot(roomId)),
+    read(roomSlot(roomId, SLOT.delayOf)),
+  ]);
   const admin = w & MASK160;
   if (admin === 0n) return null;
   const flags = (w >> 160n) & 0xffffn;
-  const delay = (await read(roomSlot(roomId, SLOT.delayOf))) & MASK64;
+  const delay = delayWord & MASK64;
   let migratedTo = hexAddr(0n);
   let migratedRoomId = hex32(0n);
   if (flags & FLAG_MIGRATED) {
     const base = roomSlot(roomId, SLOT.migrate);
-    migratedTo = hexAddr(await read(base));
-    migratedRoomId = hex32(await read(plus(base, 1n)));
+    const [to, toRoom] = await Promise.all([read(base), read(plus(base, 1n))]);
+    migratedTo = hexAddr(to);
+    migratedRoomId = hex32(toRoom);
   }
   return {
     admin: hexAddr(admin),
@@ -182,14 +187,17 @@ export async function getDocument(
   roomId: string,
   docId: string,
 ): Promise<DocumentInfo> {
-  const m = await read(docMetaSlot(roomId, docId));
+  // the first-registration time word is read with the meta word: one round for both, one more for the manifest
+  const [m, e0] = await Promise.all([
+    read(docMetaSlot(roomId, docId)),
+    read(histTimeSlot(roomId, docId, 0n)),
+  ]);
   if (m === 0n) return { ...ZERO_DOC };
   const epoch = m & MASK64;
   const manifestHash = hex32(await read(histSlot(roomId, docId, epoch)));
   let registeredAt = (m >> 64n) & MASK64;
   let registeredBlock = (m >> 128n) & MASK64;
   if (epoch !== 0n) {
-    const e0 = await read(histTimeSlot(roomId, docId, 0n));
     registeredAt = e0 & MASK64;
     registeredBlock = (e0 >> 64n) & MASK64;
   }
@@ -220,12 +228,16 @@ export async function anchorAt(
   epoch: number,
 ): Promise<AnchorInfo> {
   const zero = { manifestHash: hex32(0n), anchoredAt: 0, anchoredBlock: 0, status: 0 };
-  const m = await read(docMetaSlot(roomId, docId));
+  const e = BigInt(epoch);
+  const [m, hash, times] = await Promise.all([
+    read(docMetaSlot(roomId, docId)),
+    read(histSlot(roomId, docId, e)),
+    read(histTimeSlot(roomId, docId, e / 2n)),
+  ]);
   if (m === 0n) return zero;
   const cur = m & MASK64;
-  const e = BigInt(epoch);
   if (e > cur) return zero;
-  const manifestHash = hex32(await read(histSlot(roomId, docId, e)));
+  const manifestHash = hex32(hash);
   if (e === cur) {
     return {
       manifestHash,
@@ -234,7 +246,7 @@ export async function anchorAt(
       status: Number((m >> 200n) & 0xffn),
     };
   }
-  const entry = (await read(histTimeSlot(roomId, docId, e / 2n))) >> ((e % 2n) * 128n);
+  const entry = times >> ((e % 2n) * 128n);
   return {
     manifestHash,
     anchoredAt: safe(entry & MASK64),
@@ -263,8 +275,10 @@ export async function logHeadOf(
   read: SlotReader,
   roomId: string,
 ): Promise<{ head: string; seq: number }> {
-  const w = await read(roomWordSlot(roomId));
-  const head = await read(roomSlot(roomId, SLOT.head));
+  const [w, head] = await Promise.all([
+    read(roomWordSlot(roomId)),
+    read(roomSlot(roomId, SLOT.head)),
+  ]);
   return { head: hex32(head), seq: safe(w >> 208n) };
 }
 

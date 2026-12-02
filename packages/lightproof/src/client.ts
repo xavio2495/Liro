@@ -26,6 +26,8 @@ export interface LightClientOptions {
   checkpoint: Checkpoint;
   /** CometBFT RPC base URL: where headers, validator sets and store proofs come from (untrusted) */
   cometRpc: string;
+  /** EVM JSON-RPC base URL: when given, several storage words are proven in one request (`eth_getProof`) */
+  evmRpc?: string;
   /** seconds a verified header stays trusted (the profile's trustingPeriodSeconds; default 14 days) */
   trustingPeriodSeconds?: number;
   /**
@@ -76,7 +78,7 @@ export function createLightClient(
   const witnesses = (o.witnessRpcs ?? []).map((cometRpc) =>
     rpcLightBlockSource({ cometRpc, ...(o.fetch ? { fetch: o.fetch } : {}) }),
   );
-  const proofs: ProofSource = rpcProofSource(rpc);
+  const proofs: ProofSource = rpcProofSource({ ...rpc, ...(o.evmRpc ? { evmRpc: o.evmRpc } : {}) });
   const chain = new TrustedHeaderChain({
     checkpoint: o.checkpoint,
     verifier: o.verifier ?? nativeCommitVerifier,

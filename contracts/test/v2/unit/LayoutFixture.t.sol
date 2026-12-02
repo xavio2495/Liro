@@ -14,6 +14,7 @@ contract LayoutFixtureTest is RoomsBase {
     string constant FILE = "../packages/lightproof/test/fixtures/rooms-layout.json";
     address second = makeAddr("second-uploader");
 
+    bytes32[] internal extraSlots; // words the package may read speculatively, derived here with abi.encode
     string internal getRooms;
     string internal getDocs;
     string internal anchors;
@@ -35,7 +36,17 @@ contract LayoutFixtureTest is RoomsBase {
         vm.roll(t / 10);
     }
 
+    function _slotOf(bytes32 room, uint256 base) internal pure returns (bytes32) {
+        return keccak256(abi.encode(room, base));
+    }
+
+    function _doc2(bytes32 room, bytes32 doc, uint256 base) internal pure returns (bytes32) {
+        return keccak256(abi.encode(doc, _slotOf(room, base)));
+    }
+
     function _noteRoom(bytes32 room) internal {
+        extraSlots.push(_slotOf(room, 2)); // delayOf
+        extraSlots.push(_slotOf(room, 1)); // head
         (address a, uint64 d, uint32 f, address to, bytes32 toRoom) = rooms.getRoom(room);
         (bytes32 h, uint64 seq) = rooms.logHeadOf(room);
         getRooms = _comma(
@@ -77,6 +88,11 @@ contract LayoutFixtureTest is RoomsBase {
     }
 
     function _noteDoc(bytes32 room, bytes32 doc, uint64 epochs) internal {
+        extraSlots.push(_doc2(room, doc, 8)); // docMeta
+        for (uint64 k; k <= epochs; ++k) {
+            extraSlots.push(keccak256(abi.encode(uint256(k), _doc2(room, doc, 7)))); // hist[k]
+            extraSlots.push(keccak256(abi.encode(uint256(k / 2), _doc2(room, doc, 9)))); // histTime[k / 2]
+        }
         (bytes32 mh, uint64 e, uint8 fv, uint8 st, uint64 at, uint64 bl, uint64 rat, uint64 rbl) =
             rooms.getDocument(room, doc);
         getDocs = _comma(
@@ -174,27 +190,26 @@ contract LayoutFixtureTest is RoomsBase {
         );
     }
 
+    mapping(bytes32 => bool) internal listed;
+
+    function _list(string memory out, bytes32 slot) internal returns (string memory) {
+        if (listed[slot]) return out;
+        listed[slot] = true;
+        return
+            _comma(out, string.concat('"', vm.toString(slot), '": "', vm.toString(vm.load(address(rooms), slot)), '"'));
+    }
+
+    /// every word the history touched, the views read, or the package may read ahead of need
     function _slots() internal returns (string memory out) {
         (bytes32[] memory reads, bytes32[] memory writes) = vm.accesses(address(rooms));
-        for (uint256 pass; pass < 2; ++pass) {
-            bytes32[] memory src = pass == 0 ? reads : writes;
-            for (uint256 i; i < src.length; ++i) {
-                // each slot once: reads and writes overlap, so skip a write already listed as a read
-                bool seen;
-                if (pass == 1) {
-                    for (uint256 j; j < reads.length; ++j) {
-                        if (reads[j] == src[i]) seen = true;
-                    }
-                }
-                for (uint256 j; j < i; ++j) {
-                    if (src[j] == src[i]) seen = true;
-                }
-                if (seen) continue;
-                out = _comma(
-                    out,
-                    string.concat('"', vm.toString(src[i]), '": "', vm.toString(vm.load(address(rooms), src[i])), '"')
-                );
-            }
+        for (uint256 i; i < reads.length; ++i) {
+            out = _list(out, reads[i]);
+        }
+        for (uint256 i; i < writes.length; ++i) {
+            out = _list(out, writes[i]);
+        }
+        for (uint256 i; i < extraSlots.length; ++i) {
+            out = _list(out, extraSlots[i]);
         }
     }
 

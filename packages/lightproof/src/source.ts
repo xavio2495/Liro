@@ -6,11 +6,22 @@ import type { StoreProof } from "./commitment.js";
 /** Anything that can fetch a store proof. It is untrusted: the proof it returns is verified against a header. */
 export interface ProofSource {
   storeProof(store: string, key: Uint8Array, height: number): Promise<StoreProof>;
+  /**
+   * Several storage words of one contract in ONE request (the EVM RPC's `eth_getProof`). Optional: a source without
+   * it is read word by word. Each returned proof is still checked one by one against the same app hash.
+   */
+  evmStorageProofs?(
+    address: string,
+    slots: readonly Uint8Array[],
+    height: number,
+  ): Promise<StoreProof[]>;
 }
 
 export interface RpcOptions {
   /** CometBFT RPC base URL (from the network profile) */
   cometRpc: string;
+  /** EVM JSON-RPC base URL (from the network profile): enables batched storage proofs */
+  evmRpc?: string;
   fetch?: typeof fetch;
 }
 
@@ -33,7 +44,37 @@ interface AbciResponse {
 /** A proof source over CometBFT's `abci_query` with `prove=true` (read-only). */
 export function rpcProofSource(opts: RpcOptions): ProofSource {
   const doFetch = opts.fetch ?? fetch;
+  const evmRpc = opts.evmRpc;
   return {
+    ...(evmRpc
+      ? {
+          async evmStorageProofs(address: string, slots: readonly Uint8Array[], height: number) {
+            const res = await doFetch(evmRpc, {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({
+                jsonrpc: "2.0",
+                id: 1,
+                method: "eth_getProof",
+                params: [address, slots.map(toHex0x), `0x${height.toString(16)}`],
+              }),
+            });
+            if (!res.ok) throw new Error(`eth_getProof: HTTP ${res.status}`);
+            const body = (await res.json()) as {
+              result?: { storageProof?: { value: string; proof: string[] }[] };
+              error?: { message?: string };
+            };
+            const sp = body.result?.storageProof;
+            if (!sp) throw new Error(`eth_getProof: ${body.error?.message ?? "no result"}`);
+            if (sp.length !== slots.length)
+              throw new Error("eth_getProof: one proof per slot expected");
+            const addr = fromHex(address);
+            return sp.map((entry, i) =>
+              storeProofFromEthGetProof(addr, slots[i] as Uint8Array, entry),
+            );
+          },
+        }
+      : {}),
     async storeProof(store, key, height) {
       const q = new URLSearchParams({
         path: `"/store/${store}/key"`,
