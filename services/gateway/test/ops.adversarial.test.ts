@@ -74,3 +74,18 @@ describe("the tick", () => {
     await second;
   });
 });
+
+describe("single-use marks with a holder", () => {
+  it("only the holder frees a mark, a mark can be taken again after its time, and a free mark is taken by the first claimer", async () => {
+    const once = new MemoryOnce();
+    expect(await once.claim("k", 100, 10, "a")).toBe(true);
+    expect(await once.claim("k", 100, 20, "b")).toBe(false);
+    await once.release("k", "b"); // not the holder: nothing changes
+    expect(await once.claim("k", 100, 30, "c")).toBe(false);
+    await once.release("k", "a");
+    expect(await once.claim("k", 200, 40, "c")).toBe(true);
+    expect(await once.claim("k", 300, 250, "d")).toBe(true); // the time of c ran out
+    await once.release("k", "c"); // c no longer holds it
+    expect(await once.claim("k", 400, 260, "e")).toBe(false);
+  });
+});

@@ -65,3 +65,19 @@ describe("the rewrite itself", () => {
     expect(() => numberPlaceholders("SELECT 'what?' WHERE a = ?")).toThrow();
   });
 });
+
+describe("the scanner's limits fail loudly, never silently", () => {
+  it("quotes and doubled quotes inside literals are skipped; an unterminated literal is refused", () => {
+    expect(
+      numberPlaceholders("SELECT 'it''s fine' WHERE a = ? AND b = '?x'".replace("'?x'", "'x'")),
+    ).toBe("SELECT 'it''s fine' WHERE a = $1 AND b = 'x'");
+    expect(() => numberPlaceholders("SELECT 'open WHERE a = 1")).toThrow(/unterminated/);
+    expect(() => numberPlaceholders("SELECT 'a?' WHERE a = ?")).toThrow(/inside a string literal/);
+  });
+
+  it("an apostrophe in a comment, or an E-string with a backslash quote, is refused rather than misnumbered", () => {
+    // not used by any statement today; if one is added the scan above and this refusal say so at once
+    expect(() => numberPlaceholders("SELECT 1 -- don't\nWHERE a = ?")).toThrow();
+    expect(() => numberPlaceholders("SELECT E'it\\'s ?' WHERE a = ?")).toThrow();
+  });
+});
