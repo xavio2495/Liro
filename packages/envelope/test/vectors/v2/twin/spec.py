@@ -167,3 +167,63 @@ def index_hash(leaves: list) -> bytes:
 def seeded(label: str, n: int) -> bytes:
     """Deterministic test bytes: SHAKE256 of an ASCII label. Never used as a secret."""
     return hashlib.shake_256(b"liro-v2-vector-seed/" + label.encode()).digest(n)
+
+
+# ---- member tree (spec 7.2): keccak256 leaves and nodes ---------------------------------------------------------
+LEAF_TAG = b"liro/v2/leaf"
+KIND_MEMBER, KIND_LINK, KIND_DUMMY = 1, 2, 3
+
+
+def member_commit(salt16: bytes, address: str, key_hash: bytes, card_hash: bytes) -> bytes:
+    return H("liro/v2/member", salt16, address.encode(), key_hash, card_hash)
+
+
+def link_commit(link_id: bytes, fetch_token: bytes) -> bytes:
+    return H("liro/v2/link-commit", link_id, H("liro/v2/fetch-hash", fetch_token))
+
+
+def dummy_commit(random32: bytes) -> bytes:
+    return H("liro/v2/dummy", random32)
+
+
+def member_leaf(kind: int, commit: bytes, expires_at: int) -> bytes:
+    assert kind in (1, 2, 3) and len(commit) == 32
+    return keccak.keccak256(b"\x00" + LEAF_TAG + u8(kind) + commit + u64(expires_at))
+
+
+def tree_node(left: bytes, right: bytes) -> bytes:
+    return keccak.keccak256(b"\x01" + left + right)
+
+
+def pad_leaves(leaves: list, dummies: list) -> list:
+    """Sort ascending (bytewise), then pad with the given dummy leaves up to the next power of two."""
+    out = sorted(leaves)
+    assert len(set(out)) == len(out), "duplicate leaves"
+    need = 1
+    while need < len(out):
+        need *= 2
+    need = max(need, 1)
+    extra = need - len(out)
+    assert len(dummies) >= extra
+    return sorted(out + dummies[:extra])
+
+
+def tree_root(leaves: list) -> bytes:
+    n = len(leaves)
+    assert n and n & (n - 1) == 0, "a perfect tree needs a power-of-two leaf count"
+    level = list(leaves)
+    while len(level) > 1:
+        level = [tree_node(level[i], level[i + 1]) for i in range(0, len(level), 2)]
+    return level[0]
+
+
+def tree_path(leaves: list, index: int) -> list:
+    """Siblings from the leaf up; the side is given by the bits of the index (0 = leaf is the left child)."""
+    level = list(leaves)
+    out = []
+    idx = index
+    while len(level) > 1:
+        out.append(level[idx ^ 1])
+        level = [tree_node(level[i], level[i + 1]) for i in range(0, len(level), 2)]
+        idx //= 2
+    return out

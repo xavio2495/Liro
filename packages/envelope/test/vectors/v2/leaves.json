@@ -1,0 +1,294 @@
+{
+  "cases": [
+    {
+      "description": "commit = H('liro/v2/member', salt, address, keyHash, cardHash)",
+      "expected": {
+        "commit": "939e21457ca2df10185d80cd91b6bc8acece10a415f6ffa29e5f047cfe5f4a54"
+      },
+      "id": "member-commit",
+      "inputs": {
+        "address": "qor1alice0000000000000000000000000000000",
+        "cardHash": "654a9d0ed4e315400454ed6e6622f77b463eeedacc8a3233ef53e37d2ebc3efb",
+        "keyHash": "9045a68c19d3f830e21fdc8979fcf18e30dc5d0e1991f2e235e450eefa85ec7b",
+        "salt": "5232051f1ca93539b6fc9e17b745f96c"
+      }
+    },
+    {
+      "description": "commit = H('liro/v2/link-commit', linkId, H('liro/v2/fetch-hash', fetchToken))",
+      "expected": {
+        "commit": "f068c9fa7d62a50c9a03d1dd1862d0a61074c128207a160fb7ff3b944c807dd5"
+      },
+      "id": "link-commit",
+      "inputs": {
+        "fetchToken": "f7afac760b02bb20ea6237e2c2449465d52763681fc2c4e7f74d45cf9bae8254",
+        "linkId": "1e02bfe10819775f4adde9c09bf07925"
+      }
+    },
+    {
+      "description": "commit = H('liro/v2/dummy', random32)",
+      "expected": {
+        "commit": "ad8062c9917465b3ff7a3a382b9c86ac1a76b0388f5389c59d698b23cad89117"
+      },
+      "id": "dummy-commit",
+      "inputs": {
+        "random": "54f6debb7baa7e49262a282f771e66493096196a3a098b95b751d6e6aa1f11f3"
+      }
+    },
+    {
+      "description": "leaf = keccak256(0x00 || 'liro/v2/leaf' || kind || commit || u64 expiresAt)",
+      "expected": {
+        "leaf": "cd7aac77abc6f7952f728348490d7e1c17331c7ef47914cbd8b96d98eccc78c3"
+      },
+      "id": "leaf-member",
+      "inputs": {
+        "commit": "939e21457ca2df10185d80cd91b6bc8acece10a415f6ffa29e5f047cfe5f4a54",
+        "expiresAt": 0,
+        "kind": 1
+      }
+    },
+    {
+      "description": "the expiry is part of the leaf",
+      "expected": {
+        "leaf": "dd707f476d677c2f3dadbcd4b0b43d682b8a6800c9885d33dd68ac263beaf7c5"
+      },
+      "id": "leaf-member-expiring",
+      "inputs": {
+        "commit": "939e21457ca2df10185d80cd91b6bc8acece10a415f6ffa29e5f047cfe5f4a54",
+        "expiresAt": 1800000000,
+        "kind": 1
+      }
+    },
+    {
+      "description": "link leaf, kind 2",
+      "expected": {
+        "leaf": "feb85f340bd3d83ac79d0c54e7443811b45c00b9db0e226ff09a99ead4da03a9"
+      },
+      "id": "leaf-link",
+      "inputs": {
+        "commit": "f068c9fa7d62a50c9a03d1dd1862d0a61074c128207a160fb7ff3b944c807dd5",
+        "expiresAt": 0,
+        "kind": 2
+      }
+    },
+    {
+      "description": "dummy leaf, kind 3",
+      "expected": {
+        "leaf": "a2388676d60f6f16146ead665c062166cdd5b440c9a20a972183945396bb2736"
+      },
+      "id": "leaf-dummy",
+      "inputs": {
+        "commit": "ad8062c9917465b3ff7a3a382b9c86ac1a76b0388f5389c59d698b23cad89117",
+        "expiresAt": 0,
+        "kind": 3
+      }
+    },
+    {
+      "description": "sorted leaves padded with dummy leaves to a power of two; keccak tree",
+      "expected": {
+        "leaves": [
+          "e9d428cdfa52195de623ab6eb5ca627ec7188fcffbe286652e3f8281e361675e"
+        ],
+        "paths": {
+          "0": []
+        },
+        "root": "e9d428cdfa52195de623ab6eb5ca627ec7188fcffbe286652e3f8281e361675e"
+      },
+      "id": "tree-1m-0l",
+      "inputs": {
+        "dummyLeaves": [
+          "faefc956e545218a98a45d11518596a8a61ed636d86616c34abc934d42cd25e7",
+          "91f5dff6cc6288d8e82d7341775c81c50982333e5fe457cd0becf4c25bd1e692",
+          "c22d3530410ed0e43baa7b387c0eeb40421e3a99a145b96ece34f02f6149c75f",
+          "0bef88e28797389f8da429e667a0f6d6582f17da197c0b77d92a17e025d78c12",
+          "7427b429cafd09a899022a4e72d0a2fa591e77ee8e8802e090fcd2f1a255786e",
+          "b710b04dea3f3fd642fc119a0d4e2176c5de8bb693db9523267a0701435ddf3c",
+          "20e20fb0b79f6c224a420e6327bc285b797542928f406cb13f447b99dbd75d99",
+          "31dfb71cafbba6e21df5a8384637ccb4f8f0f390710d07ae8cd5d2a8092a563e"
+        ],
+        "realLeaves": [
+          "e9d428cdfa52195de623ab6eb5ca627ec7188fcffbe286652e3f8281e361675e"
+        ]
+      }
+    },
+    {
+      "description": "sorted leaves padded with dummy leaves to a power of two; keccak tree",
+      "expected": {
+        "leaves": [
+          "070dc90a4c32260535dd4037094d41c4129ab249c11e7b463c441154bfaccf99",
+          "856738d5b1fa846ccad5ef90c21903f1f7b3b43310e47ed0b71ad875ca84a383",
+          "95a7edf85de386d0693322937412b05fb9ecfcec9b29e20445ec1c886e64284e",
+          "e3cf333e03d90bbd411f17b91c832cdbd0288a56406be35ebeb2dbaa3ea15bef"
+        ],
+        "paths": {
+          "0": [
+            "856738d5b1fa846ccad5ef90c21903f1f7b3b43310e47ed0b71ad875ca84a383",
+            "3375ff59ed361f73d7a99e3c1779b8e632bb7968797f360b144a9731d52e01b5"
+          ],
+          "1": [
+            "070dc90a4c32260535dd4037094d41c4129ab249c11e7b463c441154bfaccf99",
+            "3375ff59ed361f73d7a99e3c1779b8e632bb7968797f360b144a9731d52e01b5"
+          ],
+          "2": [
+            "e3cf333e03d90bbd411f17b91c832cdbd0288a56406be35ebeb2dbaa3ea15bef",
+            "43414f019d42ab8285871a172cc78226f225ea6147148f56e80218682afb2245"
+          ],
+          "3": [
+            "95a7edf85de386d0693322937412b05fb9ecfcec9b29e20445ec1c886e64284e",
+            "43414f019d42ab8285871a172cc78226f225ea6147148f56e80218682afb2245"
+          ]
+        },
+        "root": "586868330a20fbf6cc9d0c1a72345b8b9b974ddee6cf1c7c7c79314884faf361"
+      },
+      "id": "tree-3m-1l",
+      "inputs": {
+        "dummyLeaves": [
+          "dd16270d8af142872d88f86ca961c5cf93fdb34ff799927d59a9ca310da1415a",
+          "0edf7b138ca93840b7e3f219338aa8dd689da4090b3d1ab08a9d027b02d6c313",
+          "6fd540be69bc7177cc72d7c982fe944346831ef55fcfc357d99191d41c567110",
+          "e9efd7bad309e6a8afa3f73ffdf0d8f2228e3d02ab7ca6c511b667869a9a609a",
+          "254c8dcbd3a882c8121b4e4f2deae080e71af06615ea0d09b81101416b8e5756",
+          "5bd4f253ee2e4719ab907f57ea7907667baaa8b30d2455e4a2d46d01ea5c07bf",
+          "95c02d6182acdbf400583fddf1358a7627f2edbf5ef1a63a952e3b3fd700b9c2",
+          "98f47653d286a1eb5d2aa52cf7fb5934a8662673f021f94b3c9914af3776f356"
+        ],
+        "realLeaves": [
+          "e3cf333e03d90bbd411f17b91c832cdbd0288a56406be35ebeb2dbaa3ea15bef",
+          "070dc90a4c32260535dd4037094d41c4129ab249c11e7b463c441154bfaccf99",
+          "95a7edf85de386d0693322937412b05fb9ecfcec9b29e20445ec1c886e64284e",
+          "856738d5b1fa846ccad5ef90c21903f1f7b3b43310e47ed0b71ad875ca84a383"
+        ]
+      }
+    },
+    {
+      "description": "sorted leaves padded with dummy leaves to a power of two; keccak tree",
+      "expected": {
+        "leaves": [
+          "66adb9a2b0332b64d06f2a4abdcacd25d8743f16d7ecd811af752e12a787ea50",
+          "673f9637a28753897cf5024ae88a5f5a4d8f57b910a283632dc97421b8dd4e3a",
+          "92efb2e9d836bc9e6bbd00370a7bd67bf1d288a4e9d21e8c1374e77ac48991b7",
+          "c6983a3aac28cc0ae3c27f103954be9c63dc9e97b7df1b241436ce97159732a8"
+        ],
+        "paths": {
+          "0": [
+            "673f9637a28753897cf5024ae88a5f5a4d8f57b910a283632dc97421b8dd4e3a",
+            "fcd3d7733d37862eac0671b88a7d469b479ceb1a35170c57e18a1db349eee7f3"
+          ],
+          "1": [
+            "66adb9a2b0332b64d06f2a4abdcacd25d8743f16d7ecd811af752e12a787ea50",
+            "fcd3d7733d37862eac0671b88a7d469b479ceb1a35170c57e18a1db349eee7f3"
+          ],
+          "2": [
+            "c6983a3aac28cc0ae3c27f103954be9c63dc9e97b7df1b241436ce97159732a8",
+            "77a2db3587995a5d02793e5b0f62b0da2581f4728000da3e9d534d635d0f4434"
+          ],
+          "3": [
+            "92efb2e9d836bc9e6bbd00370a7bd67bf1d288a4e9d21e8c1374e77ac48991b7",
+            "77a2db3587995a5d02793e5b0f62b0da2581f4728000da3e9d534d635d0f4434"
+          ]
+        },
+        "root": "37d050f33c9470589c4f28b78f01e84227b4413817bfb143dd42721a6c73df4c"
+      },
+      "id": "tree-4m-0l",
+      "inputs": {
+        "dummyLeaves": [
+          "915f7e13ce923632b2208860622da0de9ecaab7751109440ca6509b01fef18bf",
+          "711557cdf2e92611c584f0095f16dd99a6b3d07b961c10cd961d824f8ef68be1",
+          "2bc4eaaa0bbb1ee1758a002fafab81503cae6515e5a9517fb7d30634b54603e7",
+          "d13359ff68b9aa8ce097a75f6783ae3a6949ef06dbc92fadd6eb0a0eedea7108",
+          "7e5518c4a9046f51dd3c146804a1bbb11e37346a81ee9e290ce4480f6edea49b",
+          "4f7ed2d3608a93022369084151e55e9cd94243cb6165cd2be1820f932febd2cc",
+          "1fef0a17ad7f5e76cf107947608e2558a01c946628b12c53861114b86d51e035",
+          "4b8f19a035f887f7773ce3ba9f495980d96f19c40fc44903182900dabadee691"
+        ],
+        "realLeaves": [
+          "c6983a3aac28cc0ae3c27f103954be9c63dc9e97b7df1b241436ce97159732a8",
+          "92efb2e9d836bc9e6bbd00370a7bd67bf1d288a4e9d21e8c1374e77ac48991b7",
+          "673f9637a28753897cf5024ae88a5f5a4d8f57b910a283632dc97421b8dd4e3a",
+          "66adb9a2b0332b64d06f2a4abdcacd25d8743f16d7ecd811af752e12a787ea50"
+        ]
+      }
+    },
+    {
+      "description": "sorted leaves padded with dummy leaves to a power of two; keccak tree",
+      "expected": {
+        "leaves": [
+          "0e50ec535f17107758ed8fe83aa99a5e3a388cc5c918bee50956633904481488",
+          "265793ebfdc6d6aaf2f66fb242644deabac70f7a4d1c85f52e81652fa9c7c7ca",
+          "3ac2fc4533994bea43fa3a8f36e87e7871229c8ffc528ad186982b450e51c911",
+          "673465a9bb9cedc0d0cf6fc381824ad8c155318f4abff036a632f27bc08ca936",
+          "68a0c78a5b6cda0ac58335fa9c0dc0c9e7c94059c838900ba1024ad217496614",
+          "79d0294e325a027b91ae50e8327e71bfbcabf9b68d1042e237c9a392a6a16719",
+          "856738d5b1fa846ccad5ef90c21903f1f7b3b43310e47ed0b71ad875ca84a383",
+          "b8495e7269bf2cc73abe94f7a3f1cf43c45f8dc940c53ebaa4360bd8eb634128"
+        ],
+        "paths": {
+          "0": [
+            "265793ebfdc6d6aaf2f66fb242644deabac70f7a4d1c85f52e81652fa9c7c7ca",
+            "53b3460d87d914256305133ca49a7c1e6964dc2d96f2093d19775d3f01ae3cf6",
+            "0e92591d96c87a599cb580efaad3771636c993aee93eb57e1e4aac9d487fa9e2"
+          ],
+          "1": [
+            "0e50ec535f17107758ed8fe83aa99a5e3a388cc5c918bee50956633904481488",
+            "53b3460d87d914256305133ca49a7c1e6964dc2d96f2093d19775d3f01ae3cf6",
+            "0e92591d96c87a599cb580efaad3771636c993aee93eb57e1e4aac9d487fa9e2"
+          ],
+          "2": [
+            "673465a9bb9cedc0d0cf6fc381824ad8c155318f4abff036a632f27bc08ca936",
+            "318e0595f9e027c934175a9df336b609a120fcdd34f5f3908b02c31015fae0ca",
+            "0e92591d96c87a599cb580efaad3771636c993aee93eb57e1e4aac9d487fa9e2"
+          ],
+          "3": [
+            "3ac2fc4533994bea43fa3a8f36e87e7871229c8ffc528ad186982b450e51c911",
+            "318e0595f9e027c934175a9df336b609a120fcdd34f5f3908b02c31015fae0ca",
+            "0e92591d96c87a599cb580efaad3771636c993aee93eb57e1e4aac9d487fa9e2"
+          ],
+          "4": [
+            "79d0294e325a027b91ae50e8327e71bfbcabf9b68d1042e237c9a392a6a16719",
+            "8d9b4848bcbe34cbe3a49b94e33ef553af49bf05dcb1e9d056f12c0adef6825b",
+            "66dd72fcf23fdc28efd8ed6a3011d4649a3d58c3ff487851e769547dedd4d484"
+          ],
+          "5": [
+            "68a0c78a5b6cda0ac58335fa9c0dc0c9e7c94059c838900ba1024ad217496614",
+            "8d9b4848bcbe34cbe3a49b94e33ef553af49bf05dcb1e9d056f12c0adef6825b",
+            "66dd72fcf23fdc28efd8ed6a3011d4649a3d58c3ff487851e769547dedd4d484"
+          ],
+          "6": [
+            "b8495e7269bf2cc73abe94f7a3f1cf43c45f8dc940c53ebaa4360bd8eb634128",
+            "4e0d57ecff61135e445b4e14087e64a241730559cf6642681de1993b26d9df09",
+            "66dd72fcf23fdc28efd8ed6a3011d4649a3d58c3ff487851e769547dedd4d484"
+          ],
+          "7": [
+            "856738d5b1fa846ccad5ef90c21903f1f7b3b43310e47ed0b71ad875ca84a383",
+            "4e0d57ecff61135e445b4e14087e64a241730559cf6642681de1993b26d9df09",
+            "66dd72fcf23fdc28efd8ed6a3011d4649a3d58c3ff487851e769547dedd4d484"
+          ]
+        },
+        "root": "f0d98e46f5dcdf45aa88c1dfb4d1a9c08384e9603b261cc91665fa4fc44b5fbd"
+      },
+      "id": "tree-5m-2l",
+      "inputs": {
+        "dummyLeaves": [
+          "b8495e7269bf2cc73abe94f7a3f1cf43c45f8dc940c53ebaa4360bd8eb634128",
+          "9ec5429009da378aa90bd1524085ccb0aba32789bc0eeffd1e8fdcb940cd4186",
+          "7b6b134ac54010ff2015adece7e0e8ab49e9ee0a7634eb156f8206638ca38477",
+          "d80902c26e47ba141b170d670290cf67fbee9fc08e1a1c69858ecf0331f91ced",
+          "55e49846da76b8dc490fa03385673dab6babe2b7cf50b97e57010a6b68779cf5",
+          "b4fe5180b1a84f8c7fccea063c25c3b9392df403c8de170fa7f36d4c12a1e13a",
+          "c4408eab6f5d651f2f50a5548791604298c8eabe9fa4de2d021a1aa13b9464a4",
+          "1c2c0b49aaeb151698a86de8bfc15dce5c7ccc0e1688e2a1b9084c14a1da7573"
+        ],
+        "realLeaves": [
+          "673465a9bb9cedc0d0cf6fc381824ad8c155318f4abff036a632f27bc08ca936",
+          "0e50ec535f17107758ed8fe83aa99a5e3a388cc5c918bee50956633904481488",
+          "265793ebfdc6d6aaf2f66fb242644deabac70f7a4d1c85f52e81652fa9c7c7ca",
+          "68a0c78a5b6cda0ac58335fa9c0dc0c9e7c94059c838900ba1024ad217496614",
+          "79d0294e325a027b91ae50e8327e71bfbcabf9b68d1042e237c9a392a6a16719",
+          "856738d5b1fa846ccad5ef90c21903f1f7b3b43310e47ed0b71ad875ca84a383",
+          "3ac2fc4533994bea43fa3a8f36e87e7871229c8ffc528ad186982b450e51c911"
+        ]
+      }
+    }
+  ],
+  "topic": "leaves",
+  "version": 1
+}

@@ -38,6 +38,7 @@ describe("the vector files", () => {
         "chunk-tree.json",
         "ids.json",
         "kmac.json",
+        "leaves.json",
         "padme.json",
         "stream.json",
       ].sort(),
