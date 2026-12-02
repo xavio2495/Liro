@@ -146,6 +146,17 @@ def topic_links():
     cases.append(case("other-context-other-kek-and-nonce", "a different docCtx (as a different DEK gives) changes the KEK and the nonce",
                       {"docCtx": hx(doc_ctx), "otherDocCtx": hx(other_ctx), "linkKey": hx(link_key), "linkId": hx(link_id), "dek": hx(dek)},
                       {"kekDiffers": a["kek"] != b["kek"], "nonceDiffers": a["nonce"] != b["nonce"]}))
+    import re
+    import unicodedata
+
+    def canon(t: str) -> bytes:
+        return "-".join(x for x in re.split(r"[\s,._-]+", unicodedata.normalize("NFKD", t).lower().strip()) if x).encode()
+
+    typed = ["abandon-ability-able-about-above-absent-absorb", "Abandon Ability ABLE about  above absent absorb",
+             "  abandon, ability, able, about, above, absent, absorb ", "ABANDON-ABILITY--ABLE-about-above-absent-absorb",
+             "\uff21bandon ability"]
+    cases.append(case("password-canonical", "the canonical password bytes: NFKD, lower case, words joined by one dash",
+                      {"typed": typed}, {"bytes": [hx(canon(t)) for t in typed]}))
     return cases
 
 

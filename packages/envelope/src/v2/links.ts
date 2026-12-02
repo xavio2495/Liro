@@ -3,7 +3,7 @@
 // parameters are signed in the manifest and bounded here before any hash is computed.
 import { argon2id } from "@noble/hashes/argon2.js";
 import { gcmDecrypt, gcmEncrypt } from "../native.js";
-import { concat, h, kmac } from "./crypto.js";
+import { concat, h, kmac, wipe } from "./crypto.js";
 import { V2Error } from "./errors.js";
 import { linkCommit } from "./members.js";
 
@@ -55,24 +55,23 @@ export interface LinkSecretInput {
   linkKey?: Uint8Array;
   password?: Uint8Array;
   params?: Argon2Params;
-  /** Test profiles (small memory) are accepted only when a test says so. */
-  testing?: boolean;
+  /**
+   * The most memory this device will spend on a link, in KiB. Defaults to the phone-class limit (128 MiB), so a hostile
+   * link cannot ask a phone for 256 MiB unless the caller raises it deliberately (a desktop may).
+   */
   deviceMaxKiB?: number;
 }
 
-/** s = linkKey | Argon2id(password) | KMAC256(linkKey, Argon2id(password), 256, "liro/v2/link-2f"). */
-export function deriveLinkSecret(i: LinkSecretInput): Uint8Array {
+/** @internal Shared by the public function and the test-profile function in `@liro/envelope/testing`. */
+export function deriveLinkSecretWith(i: LinkSecretInput, testing: boolean): Uint8Array {
   if (i.mode === LINK_MODE.key) {
     if (!i.linkKey || i.linkKey.length !== 32)
       throw new RangeError("a key link needs a 32-byte link key");
-    return i.linkKey;
+    return i.linkKey.slice(); // a copy: wiping the secret must never wipe the caller's link key
   }
   if (!i.password || !i.params)
     throw new RangeError("a password link needs a password and Argon2 parameters");
-  validateArgon2Params(i.params, {
-    ...(i.testing !== undefined ? { testing: i.testing } : {}),
-    ...(i.deviceMaxKiB !== undefined ? { deviceMaxKiB: i.deviceMaxKiB } : {}),
-  });
+  validateArgon2Params(i.params, { testing, deviceMaxKiB: i.deviceMaxKiB ?? PHONE_MAX_KIB });
   const out = argon2id(i.password, i.params.salt, {
     t: i.params.t,
     m: i.params.mKiB,
@@ -82,7 +81,28 @@ export function deriveLinkSecret(i: LinkSecretInput): Uint8Array {
   if (i.mode === LINK_MODE.password) return out;
   if (!i.linkKey || i.linkKey.length !== 32)
     throw new RangeError("a key+password link needs a 32-byte link key");
-  return kmac("LINK_2F", i.linkKey, out, 32);
+  const s = kmac("LINK_2F", i.linkKey, out, 32);
+  wipe(out);
+  return s;
+}
+
+/** s = linkKey | Argon2id(password) | KMAC256(linkKey, Argon2id(password), 256, "liro/v2/link-2f"). Production bounds only. */
+export const deriveLinkSecret = (i: LinkSecretInput): Uint8Array => deriveLinkSecretWith(i, false);
+
+/**
+ * The bytes of a link password. Passwords are GENERATED words from the fixed list, so there is one canonical form:
+ * Unicode NFKD, lower case, words separated by a single "-". The page and the CLI must produce the same bytes from what
+ * a person types (capitals, spaces, commas or dashes between words).
+ */
+export function passwordBytes(text: string): Uint8Array {
+  const canonical = text
+    .normalize("NFKD")
+    .toLowerCase()
+    .trim()
+    .split(/[\s,._-]+/)
+    .filter(Boolean)
+    .join("-");
+  return new TextEncoder().encode(canonical);
 }
 
 const material = (docCtx: Uint8Array, linkId: Uint8Array) => {

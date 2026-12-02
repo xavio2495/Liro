@@ -7,6 +7,7 @@ import { type SealRandomness, sealDocumentWith } from "./document.js";
 import { BODY_NONCE_LENGTH, DEK_LENGTH } from "./encoding.js";
 import { LiroError } from "./errors.js";
 import type { SealDocumentParams, SealedDocument } from "./types.js";
+import { deriveLinkSecretWith, type LinkSecretInput } from "./v2/links.js";
 
 /** Bytes of QoreSeal test entropy for one hybrid, single-recipient entry. */
 const ENTRY_ENTROPY = sealEntropyLength("hybrid", 1);
@@ -47,4 +48,12 @@ export function sealDocumentWithEntropy(
     return Promise.reject(new LiroError("INVALID_ARGUMENT", `testEntropy must be ${need} bytes`));
   }
   return sealDocumentWith(params, new FixedRandomness(entropy));
+}
+
+/**
+ * Link secret derivation with the SMALL Argon2 test profile (a few KiB), for tests and vector checks only. The
+ * production `deriveLinkSecret` never accepts it, so no caller can pass it by accident.
+ */
+export function deriveLinkSecretTestProfile(i: LinkSecretInput): Uint8Array {
+  return deriveLinkSecretWith(i, true);
 }

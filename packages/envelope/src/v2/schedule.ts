@@ -1,5 +1,5 @@
 // Key schedules (SPEC-ENVELOPE-V2 §3.4, §3.5). The DEK is never a cipher key: every key is derived with KMAC256.
-import { concat, equalCt, h, kmac, u8, u32 } from "./crypto.js";
+import { concat, equalCt, h, kmac, u8, u32, wipe } from "./crypto.js";
 
 export interface BodySchedule {
   encKey: Uint8Array;
@@ -56,5 +56,10 @@ export function checkBodyCommit(
   bodyCtx: Uint8Array,
   salt16: Uint8Array,
 ): boolean {
-  return equalCt(expected, bodySchedule(dek, bodyCtx, salt16).bodyCommit);
+  const s = bodySchedule(dek, bodyCtx, salt16);
+  try {
+    return equalCt(expected, s.bodyCommit);
+  } finally {
+    wipe(s.encKey, s.noncePrefix, s.bodyCommit);
+  }
 }

@@ -95,6 +95,28 @@
         "linkKey": "a6f9ba69cfd7e18a5997d8ee057200eddf171694eca71325d2b91b388d06383c",
         "otherDocCtx": "eae0a959323c01debd232b8b10e9497c64d3672b439f8ef8327adbb319fc847d"
       }
+    },
+    {
+      "description": "the canonical password bytes: NFKD, lower case, words joined by one dash",
+      "expected": {
+        "bytes": [
+          "6162616e646f6e2d6162696c6974792d61626c652d61626f75742d61626f76652d616273656e742d6162736f7262",
+          "6162616e646f6e2d6162696c6974792d61626c652d61626f75742d61626f76652d616273656e742d6162736f7262",
+          "6162616e646f6e2d6162696c6974792d61626c652d61626f75742d61626f76652d616273656e742d6162736f7262",
+          "6162616e646f6e2d6162696c6974792d61626c652d61626f75742d61626f76652d616273656e742d6162736f7262",
+          "6162616e646f6e2d6162696c697479"
+        ]
+      },
+      "id": "password-canonical",
+      "inputs": {
+        "typed": [
+          "abandon-ability-able-about-above-absent-absorb",
+          "Abandon Ability ABLE about  above absent absorb",
+          "  abandon, ability, able, about, above, absent, absorb ",
+          "ABANDON-ABILITY--ABLE-about-above-absent-absorb",
+          "\uff21bandon ability"
+        ]
+      }
     }
   ],
   "topic": "links",

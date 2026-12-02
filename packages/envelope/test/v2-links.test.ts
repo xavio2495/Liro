@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { deriveLinkSecretTestProfile } from "../src/testing.js";
 import { fromHex, toHex } from "../src/v2/crypto.js";
 import { isV2Error } from "../src/v2/errors.js";
 import {
@@ -8,6 +9,8 @@ import {
   deriveLinkSecret,
   LINK_MODE,
   linkFetchToken,
+  PHONE_MAX_KIB,
+  passwordBytes,
   unwrapLink,
   validateArgon2Params,
   wrapLink,
@@ -39,7 +42,7 @@ describe("links.json (the independent vectors)", () => {
     it(c.id, async () => {
       const i = c.inputs;
       const e = c.expected as Record<string, any>;
-      const s = deriveLinkSecret({
+      const s = deriveLinkSecretTestProfile({
         mode: i.mode,
         ...(i.linkKey ? { linkKey: hx(i.linkKey) } : {}),
         ...(i.password ? { password: hx(i.password) } : {}),
@@ -78,17 +81,15 @@ describe("link behaviour", () => {
     expect(await code(() => unwrapLink(s, docCtx, new Uint8Array(16).fill(6), w.wrap))).toBe(
       "BAD_PASSWORD",
     );
-    const pw = deriveLinkSecret({
+    const pw = deriveLinkSecretTestProfile({
       mode: LINK_MODE.password,
       password: new TextEncoder().encode("right"),
       params,
-      testing: true,
     });
-    const wrong = deriveLinkSecret({
+    const wrong = deriveLinkSecretTestProfile({
       mode: LINK_MODE.password,
       password: new TextEncoder().encode("wrong"),
       params,
-      testing: true,
     });
     const pwWrap = await wrapLink(pw, docCtx, linkId, dek);
     expect(await code(() => unwrapLink(wrong, docCtx, linkId, pwWrap.wrap))).toBe("BAD_PASSWORD");
@@ -128,7 +129,7 @@ describe("link behaviour", () => {
     );
   });
 
-  it("the test profile is accepted only when a test asks for it", () => {
+  it("the test profile is reachable only through the testing entry: production refuses small memory", () => {
     expect(() =>
       deriveLinkSecret({ mode: LINK_MODE.password, password: new Uint8Array(3), params }),
     ).toThrow(/outside 19 to 256 MiB/);
@@ -138,12 +139,49 @@ describe("link behaviour", () => {
     expect(() => deriveLinkSecret({ mode: LINK_MODE.key })).toThrow(/32-byte link key/);
     expect(() => deriveLinkSecret({ mode: LINK_MODE.password })).toThrow(/needs a password/);
     expect(() =>
-      deriveLinkSecret({
+      deriveLinkSecretTestProfile({
         mode: LINK_MODE.keyPassword,
         password: new Uint8Array(1),
         params,
-        testing: true,
       }),
     ).toThrow(/key\+password/);
+  });
+});
+
+describe("production defaults and canonical passwords", () => {
+  it("a key link's secret is a copy: wiping it does not wipe the caller's link key", () => {
+    const key = new Uint8Array(32).fill(9);
+    const s = deriveLinkSecret({ mode: LINK_MODE.key, linkKey: key });
+    s.fill(0);
+    expect(key.every((b) => b === 9)).toBe(true);
+  });
+
+  it("the device memory cap defaults to the phone limit, and a desktop must raise it on purpose", () => {
+    const params = { mKiB: 200 * 1024, t: 3, p: 1, salt: new Uint8Array(16) };
+    expect(PHONE_MAX_KIB).toBe(128 * 1024);
+    expect(() =>
+      deriveLinkSecret({ mode: LINK_MODE.password, password: new Uint8Array(3), params }),
+    ).toThrow(/more memory than this device/);
+  });
+
+  it("the independent vector: every typed form maps to the twin's canonical bytes (including a full-width capital)", () => {
+    const c = cases.find((x) => x.id === "password-canonical") as C;
+    const typed = c.inputs.typed as string[];
+    expect(typed.map((t) => toHex(passwordBytes(t)))).toEqual(
+      (c.expected as Record<string, any>).bytes,
+    );
+  });
+
+  it("a typed passphrase has one canonical byte form: case, spaces, commas and dashes all give the same bytes", () => {
+    const want = new TextEncoder().encode("abandon-ability-able-about-above-absent-absorb");
+    for (const typed of [
+      "abandon-ability-able-about-above-absent-absorb",
+      "Abandon Ability ABLE about  above absent absorb",
+      "  abandon, ability, able, about, above, absent, absorb ",
+      "ABANDON-ABILITY--ABLE-about-above-absent-absorb",
+    ]) {
+      expect(toHex(passwordBytes(typed)), typed).toBe(toHex(want));
+    }
+    expect(toHex(passwordBytes("abandon-ability"))).not.toBe(toHex(want));
   });
 });
