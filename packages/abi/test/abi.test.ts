@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
   COMPROMISE_WINDOW,
+  DEPLOY_DESCRIPTORS,
   DOC_STATUS,
   FORMAT_VERSION,
   LIMITS,
@@ -162,5 +163,65 @@ describe("constants agree with the Solidity source", () => {
     expect(solPure("MAX_BATCH_OPS")).toBe(LIMITS.MAX_BATCH_OPS);
     expect(solPure("MAX_INITIAL_HOLDERS")).toBe(LIMITS.MAX_INITIAL_HOLDERS);
     expect(solPure("CONFIRM_WINDOW")).toBe(LIMITS.CONFIRM_WINDOW_SECONDS);
+  });
+});
+
+describe("deploy descriptors", () => {
+  const abis = {
+    LiroRooms: liroRoomsAbi,
+    LiroKeyStatus: liroKeyStatusAbi,
+    LiroCouncil: liroCouncilAbi,
+  } as const;
+
+  it("name every contract once, in deploy order, with an artifact path that exists", () => {
+    expect(DEPLOY_DESCRIPTORS.map((d) => d.name)).toEqual([
+      "LiroKeyStatus",
+      "LiroRooms",
+      "LiroCouncil",
+    ]);
+    if (haveArtifacts) {
+      for (const d of DEPLOY_DESCRIPTORS)
+        expect(existsSync(join(repo, d.artifactPath)), d.name).toBe(true);
+    }
+  });
+
+  it("take the constructor inputs from the ABI", () => {
+    const by = Object.fromEntries(DEPLOY_DESCRIPTORS.map((d) => [d.name, d.constructorInputs]));
+    expect(by.LiroRooms).toEqual([]);
+    expect(by.LiroKeyStatus).toEqual([]);
+    expect(by.LiroCouncil?.map((i) => i.type)).toEqual(["address[]", "uint256", "uint64"]);
+  });
+
+  it("only read back functions that exist as views with the right number of inputs", () => {
+    for (const d of DEPLOY_DESCRIPTORS) {
+      for (const rb of d.readBacks) {
+        const fn = (abis[d.name] as readonly unknown[]).find(
+          (i) =>
+            (i as { type: string; name?: string }).type === "function" &&
+            (i as { name?: string }).name === rb.fn,
+        ) as { stateMutability: string; inputs: unknown[] } | undefined;
+        expect(fn, `${d.name}.${rb.fn} is in the ABI`).toBeDefined();
+        expect(["view", "pure"], `${d.name}.${rb.fn}`).toContain(fn?.stateMutability);
+        expect(fn?.inputs.length, `${d.name}.${rb.fn} inputs`).toBe(rb.args.length);
+        if ("ctorArg" in rb.expect)
+          expect(rb.expect.ctorArg).toBeLessThan(d.constructorInputs.length);
+      }
+    }
+  });
+
+  it("expect what the Solidity source says", () => {
+    const rb = (name: string, fn: string) =>
+      DEPLOY_DESCRIPTORS.find((d) => d.name === name)?.readBacks.find((r) => r.fn === fn)?.expect;
+    expect(rb("LiroRooms", "MAX_BATCH_OPS")).toEqual({ value: BigInt(solPure("MAX_BATCH_OPS")) });
+    expect(rb("LiroRooms", "MAX_LEAVES_PER_CALL")).toEqual({
+      value: BigInt(solPure("MAX_LEAVES_PER_CALL")),
+    });
+    expect(rb("LiroRooms", "CONFIRM_WINDOW")).toEqual({ value: BigInt(solPure("CONFIRM_WINDOW")) });
+    const council = readFileSync(join(repo, "contracts/src/v2/LiroCouncil.sol"), "utf8");
+    expect(/MAX_OWNERS = 16;/.test(council)).toBe(true);
+    expect(rb("LiroCouncil", "MAX_OWNERS")).toEqual({ value: 16n });
+    const keys = readFileSync(join(repo, "contracts/src/v2/LiroKeyStatus.sol"), "utf8");
+    expect(/MAX_MANY = 256;/.test(keys)).toBe(true);
+    expect(rb("LiroKeyStatus", "MAX_BATCH")).toEqual({ value: 256n });
   });
 });

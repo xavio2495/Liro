@@ -6,4 +6,6 @@ export {
   ROLE,
   ROOM_FLAG,
 } from "./constants.js";
+export type { ContractDescriptor, ReadBack } from "./deploy.js";
+export { DEPLOY_DESCRIPTORS } from "./deploy.js";
 export { liroCouncilAbi, liroKeyStatusAbi, liroRoomsAbi } from "./generated.js";
