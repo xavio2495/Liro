@@ -42,10 +42,10 @@ describe('what each worker may reach', () => {
 	});
 	// HDR-1: the gateway list was added to the block for EVERY worker. A public chain node accepts writes (a broadcast
 	// transaction publishes its bytes for ever), so a worker that holds secrets must not be able to reach one.
-	it.fails('HDR-1: the worker that runs the PDF library cannot reach a chain node', () => {
+	it('HDR-1: the worker that runs the PDF library cannot reach a chain node', () => {
 		expect(mayReach('/_app/immutable/workers/pdfThumb.worker-abc.js', RPC)).toBe(false);
 	});
-	it.fails('HDR-1: the worker that is given the passphrase cannot reach a chain node', () => {
+	it('HDR-1: the worker that is given the passphrase cannot reach a chain node', () => {
 		expect(mayReach('/_app/immutable/workers/argon.worker-abc.js', RPC)).toBe(false);
 	});
 });
@@ -53,34 +53,31 @@ describe('what each worker may reach', () => {
 describe('a rotation that cannot be proven because the node lies', () => {
 	// run.ts refuses a whole run when any read raised. The rotation read catches its own errors, so a header whose
 	// signatures do not verify becomes "unverifiable" inside a result labelled as checked against headers.
-	it.fails(
-		'HDR-2: a bad header signature during the key-change check is recorded as a failure',
-		async () => {
-			const ctx = await lightContext({
-				client: {
-					reader: {
-						slotReader: () => async () => {
-							throw new Error('unused');
-						},
-						codeHash: async () => ({ value: new Uint8Array(32), stateHeight: 1, warnings: [] })
-					}
-				} as never,
-				height: 1,
-				roomsAddress: `0x${'11'.repeat(20)}`,
-				keyStatusAddress: `0x${'22'.repeat(20)}`,
-				pinnedCodeHashes: [],
-				expected: {} as never,
-				rotation: async () => {
-					throw new ChainTrustError('INVALID', 'two thirds did not sign');
+	it('HDR-2: a bad header signature during the key-change check is recorded as a failure', async () => {
+		const ctx = await lightContext({
+			client: {
+				reader: {
+					slotReader: () => async () => {
+						throw new Error('unused');
+					},
+					codeHash: async () => ({ value: new Uint8Array(32), stateHeight: 1, warnings: [] })
 				}
-			});
-			await ctx.ctx.reader.rotationConfirmed?.({
-				account: 'qor1x',
-				rotationTxHash: new Uint8Array(32),
-				rotationHeight: 1n,
-				newKey: new Uint8Array(4)
-			} as never);
-			expect(ctx.failures.length).toBeGreaterThan(0);
-		}
-	);
+			} as never,
+			height: 1,
+			roomsAddress: `0x${'11'.repeat(20)}`,
+			keyStatusAddress: `0x${'22'.repeat(20)}`,
+			pinnedCodeHashes: [],
+			expected: {} as never,
+			rotation: async () => {
+				throw new ChainTrustError('INVALID', 'two thirds did not sign');
+			}
+		});
+		await ctx.ctx.reader.rotationConfirmed?.({
+			account: 'qor1x',
+			rotationTxHash: new Uint8Array(32),
+			rotationHeight: 1n,
+			newKey: new Uint8Array(4)
+		} as never);
+		expect(ctx.failures.length).toBeGreaterThan(0);
+	});
 });

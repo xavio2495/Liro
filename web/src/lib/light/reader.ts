@@ -6,6 +6,7 @@ import {
 	ChainTrustError,
 	type HeaderWarning,
 	type LightClient,
+	ProofError,
 	rooms,
 	TxProofError
 } from '@liro/lightproof';
@@ -16,6 +17,7 @@ const hex = (b: Uint8Array): string =>
 const unhex = (h: string): Uint8Array =>
 	Uint8Array.from((h.replace(/^0x/, '').match(/../g) ?? []) as string[], (x) => parseInt(x, 16));
 const evm = (account20: Uint8Array): string => `0x${hex(account20)}`;
+const malformed = (e: unknown) => e instanceof TxProofError && e.code === 'MALFORMED';
 const account20Of = (address: string): Uint8Array => unhex(qorToEvmAddress(address));
 
 export interface LightReaderOptions {
@@ -123,10 +125,18 @@ export async function lightContext(o: LightReaderOptions): Promise<LightContext>
 				const carries = !!wanted && facts.fields.slice(0, 2).some((f) => hex(f) === hex(wanted));
 				return carries ? 'confirmed' : 'not-confirmed';
 			} catch (err) {
-				if (err instanceof ChainTrustError && (err.code === 'TOO_OLD' || err.code === 'LIMIT'))
+				// too far back to prove, or a node that did not answer: unverifiable, and the run goes on as partial
+				if (
+					err instanceof ChainTrustError &&
+					(err.code === 'TOO_OLD' || err.code === 'LIMIT' || err.code === 'SOURCE')
+				)
 					return 'unverifiable';
+				// the chain itself says this transaction is not that key change
 				if (err instanceof TxProofError && err.code !== 'SOURCE' && err.code !== 'MALFORMED')
 					return 'not-confirmed';
+				// headers or proofs that do not verify (the node is lying or broken): the whole run is refused, like any other read
+				if (err instanceof ChainTrustError || err instanceof ProofError || malformed(err))
+					failures.push(err);
 				return 'unverifiable';
 			}
 		};

@@ -17,5 +17,12 @@
 # needs no network at all (the files it wants are handed to it).
 /_app/immutable/workers/*
   Content-Security-Policy: default-src 'none'; script-src 'self'; connect-src 'self' https://rpc-testnet.qore.host https://evm-testnet.qore.host https://api-testnet.qore.host; worker-src 'self'
+# The two workers that hold something worth stealing (the passphrase; a parser over the sender's file) reach this origin only:
+# a public chain node accepts writes, so a bad dependency there must not be able to reach one. A host that applies every
+# matching policy enforces the stricter one; a host where the last matching rule wins needs these AFTER the block above.
+/_app/immutable/workers/argon.worker-*
+  Content-Security-Policy: default-src 'none'; script-src 'self'; connect-src 'self'; worker-src 'self'
+/_app/immutable/workers/pdfThumb.worker-*
+  Content-Security-Policy: default-src 'none'; script-src 'self'; connect-src 'self'; worker-src 'self'
 /pdfjs/*
   Content-Security-Policy: default-src 'none'; script-src 'self'; connect-src 'none'
