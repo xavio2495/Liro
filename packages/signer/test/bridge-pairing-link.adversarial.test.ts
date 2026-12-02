@@ -174,3 +174,15 @@ describe("a stranger and the link", () => {
     await expect(linkPairing(s, linkFor(secret).secret)).resolves.toBeDefined();
   });
 });
+
+describe("the digits the person types", () => {
+  it("only exactly four digits that equal the expected ones count, leading zeros included", async () => {
+    const { confirmationMatches } = await import("../src/bridge/page-client.js");
+    expect(confirmationMatches("0042", "0042")).toBe(true);
+    for (const typed of ["42", "00420", "００４２", "004a", "0043", "", "0 042", "+042"])
+      expect(confirmationMatches(typed, "0042"), JSON.stringify(typed)).toBe(false);
+    expect(confirmationMatches("0042", "0043")).toBe(false);
+    // surrounding spaces and a newline are trimmed on purpose (a pasted or typed answer)
+    expect(confirmationMatches(" 0042\n", "0042")).toBe(true);
+  });
+});
