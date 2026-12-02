@@ -53,7 +53,8 @@ const code = (fn: () => unknown): string | undefined => {
 describe("keystore data", () => {
   it("round-trips through the encoding, including a mnemonic-derived (null seed) generation", () => {
     const back = decodeKeystoreData(encodeKeystoreData(sample()));
-    expect(back).toEqual(sample());
+    // decoding fills in the optional certificate list (empty) so callers never see undefined
+    expect(back).toEqual({ ...sample(), rotationCerts: [] });
     expect(back.sealGenerations[1]?.seed).toBeNull();
   });
 
