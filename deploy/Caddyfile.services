@@ -1,0 +1,31 @@
+# Example site blocks for the other services; add them to deploy/Caddyfile (or mount this file next to it and `import` it).
+# Public API only: the metrics ports are never proxied.
+{$INDEXER_HOST} {
+	encode zstd gzip
+	header -Server
+	header Strict-Transport-Security "max-age=31536000; includeSubDomains"
+	reverse_proxy indexer:8790 {
+		header_up X-Forwarded-For {remote_host}
+	}
+}
+
+{$RELAY_HOST} {
+	encode zstd gzip
+	header -Server
+	header Strict-Transport-Security "max-age=31536000; includeSubDomains"
+	# the gateway reaches the relay's internal events route over the internal network, not through this public host
+	@internal path /v1/internal/*
+	respond @internal 404
+	reverse_proxy relay:8788 {
+		header_up X-Forwarded-For {remote_host}
+	}
+}
+
+{$SPONSOR_HOST} {
+	encode zstd gzip
+	header -Server
+	header Strict-Transport-Security "max-age=31536000; includeSubDomains"
+	reverse_proxy sponsor:8789 {
+		header_up X-Forwarded-For {remote_host}
+	}
+}

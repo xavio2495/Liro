@@ -1,0 +1,94 @@
+# The other services, next to the gateway: the indexer, the relay and the gas sponsor. Use it together with the gateway's file:
+#   docker compose -f deploy/compose.selfhost.yml -f deploy/compose.services.yml --env-file deploy/.env.services \
+#     --profile indexer --profile relay --profile sponsor up -d
+# Each service is a profile, so you run only the ones you need. None of them publishes a port: put them behind Caddy
+# (see Caddyfile.services) or keep them on the internal network. Secrets are files in deploy/secrets/, never values here.
+#
+# Honest notes: the relay writes mails to disk only (no mail provider is connected); the sponsor needs a keystore made with
+# `liro-signer keys init` and a deployed contract; the indexer must be running BEFORE the contract is deployed or it
+# cannot read the events the public RPC has already dropped.
+name: liro
+
+x-hardening: &hardening
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  pids_limit: 256
+  tmpfs: [/tmp]
+  networks: [edge]
+
+services:
+  indexer:
+    <<: *hardening
+    profiles: [indexer]
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.service
+      args: { SERVICE: indexer }
+    image: liro-indexer:local
+    mem_limit: 512m
+    env_file: [.env.services]
+    environment:
+      PORT: "8790"
+      METRICS_ADDR: 0.0.0.0:9467 # internal network only, never published
+      HEALTH_PATH: health
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-172.28.0.2/32}
+    volumes: [indexer-data:/data]
+    expose: ["8790", "9467"]
+
+  relay:
+    <<: *hardening
+    profiles: [relay]
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.service
+      args: { SERVICE: relay }
+    image: liro-relay:local
+    mem_limit: 256m
+    env_file: [.env.services]
+    environment:
+      PORT: "8788"
+      METRICS_ADDR: 0.0.0.0:9465
+      ALLOW_FILE_MAILER: "true" # mails are written to /data/outbox only; no provider is connected
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-172.28.0.2/32}
+      RELAY_SECRET_FILE: /run/secrets/relay_secret
+      GATEWAY_WEBHOOK_SECRET_FILE: /run/secrets/relay_webhook_secret
+    secrets: [relay_secret, relay_webhook_secret]
+    volumes: [relay-data:/data]
+    expose: ["8788", "9465"]
+
+  sponsor:
+    <<: *hardening
+    profiles: [sponsor]
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.service
+      args: { SERVICE: sponsor }
+    image: liro-sponsor:local
+    mem_limit: 768m
+    env_file: [.env.services]
+    environment:
+      PORT: "8789"
+      METRICS_ADDR: 0.0.0.0:9466
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-172.28.0.2/32}
+      SPONSOR_KEYSTORE: /run/secrets/sponsor_keystore
+      SPONSOR_PASSPHRASE_FILE: /run/secrets/sponsor_passphrase
+    secrets: [sponsor_keystore, sponsor_passphrase]
+    volumes: [sponsor-data:/data]
+    expose: ["8789", "9466"]
+
+secrets:
+  relay_secret:
+    file: ./secrets/relay_secret # at least 32 random characters
+  relay_webhook_secret:
+    file: ./secrets/relay_webhook_secret # the same file the gateway uses
+  sponsor_keystore:
+    file: ./secrets/sponsor_keystore # made with `liro-signer keys init`; chmod 600
+  sponsor_passphrase:
+    file: ./secrets/sponsor_passphrase # chmod 600; its own secret, not the keystore's directory
+
+volumes:
+  indexer-data:
+  relay-data:
+  sponsor-data:
