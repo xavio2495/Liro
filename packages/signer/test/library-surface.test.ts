@@ -38,6 +38,8 @@ describe("@liro/signer library surface", () => {
       "assertNetworkEndpoints",
       "SignerError",
       "planNativeTx",
+      "planEvmCall",
+      "sendEvmCall",
       "broadcastNative",
       "readFeeAllowance",
       "assertAllowancePays",

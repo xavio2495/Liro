@@ -168,7 +168,8 @@ export function readRoomAddress(env: NodeJS.ProcessEnv = process.env): string {
 export interface CallPlan {
   contract: Hex;
   caller: string;
-  functionName: RoomFunction;
+  /** a RoomFunction name, or the 4-byte selector of a raw-calldata call */
+  functionName: string;
   summary: RoomCall["summary"];
   data: Hex;
   gasLimit: bigint;
@@ -232,6 +233,8 @@ export interface PlanRpc {
   /** eth_maxPriorityFeePerGas: only read for --fee-mode eip1559. */
   maxPriorityFeePerGas(): Promise<bigint>;
   window(address: string): Promise<EvmWindow>;
+  /** raw-calldata simulation for callers that hold calldata, not an ABI call (a service) */
+  simulateRaw?(a: { account: Hex; to: Hex; data: Hex }): Promise<void>;
 }
 
 export function viemPlanRpc(net: Network): PlanRpc {
@@ -246,6 +249,9 @@ export function viemPlanRpc(net: Network): PlanRpc {
         args: a.args,
         account: a.account,
       });
+    },
+    simulateRaw: async (a) => {
+      await pub.call({ account: a.account, to: a.to, data: a.data });
     },
     estimateGas: (a) => pub.estimateGas(a),
     gasPrice: () => pub.getGasPrice(),
@@ -287,18 +293,46 @@ export async function planCall(
   }
   const account = id.evmAddress as Hex;
   const data = encodeFunctionData({ abi, functionName: call.functionName, args: call.args });
+  return planCallData(
+    id,
+    contract,
+    data,
+    call.functionName,
+    call.summary,
+    () =>
+      rpc.simulate({
+        address: contract,
+        abi,
+        functionName: call.functionName,
+        args: call.args,
+        account,
+      }),
+    rpc,
+    feeMode,
+  );
+}
 
+/**
+ * The shared core of every contract-write plan: simulate (a decoded revert is a statement about the contract, an RPC
+ * failure is not), estimate gas, price it, and check the window. `simulate` is a closure so the same logic serves an
+ * ABI call (the CLI) and raw calldata (a service).
+ */
+export async function planCallData(
+  id: Identity,
+  contract: Hex,
+  data: Hex,
+  functionName: string,
+  summary: RoomCall["summary"],
+  simulate: () => Promise<unknown>,
+  rpc: PlanRpc,
+  feeMode: FeeMode = DEFAULT_FEE_MODE,
+): Promise<CallPlan> {
+  const account = id.evmAddress as Hex;
   // "Would revert" is a statement about the CONTRACT, so only a decoded revert may say it. An RPC that failed
   // (503, timeout, bad JSON) is NETWORK_UNAVAILABLE: the operator must not go hunting for a contract problem.
   let wouldRevert: string | undefined;
   try {
-    await rpc.simulate({
-      address: contract,
-      abi,
-      functionName: call.functionName,
-      args: call.args,
-      account,
-    });
+    await simulate();
   } catch (err) {
     const f = classifyEvmError(err);
     if (f.kind === "network") {
@@ -358,8 +392,8 @@ export async function planCall(
   return {
     contract,
     caller: id.evmAddress,
-    functionName: call.functionName,
-    summary: call.summary,
+    functionName,
+    summary,
     data,
     gasLimit,
     gasSource,

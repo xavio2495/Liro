@@ -14,6 +14,13 @@ export {
   SignerError,
 } from "./config.js";
 export {
+  type EvmCallDeps,
+  type EvmCallRequest,
+  MAX_EVM_CALLDATA_BYTES,
+  planEvmCall,
+  sendEvmCall,
+} from "./evm-call.js";
+export {
   assertPlausibleNodePrice,
   COSMOS_GAS_PRICE,
   DEFAULT_FEE_MODE,
@@ -35,6 +42,7 @@ export {
   weiToUqorCeil,
 } from "./gas.js";
 export { fetchJson, type JsonResponse, safeFetch } from "./http.js";
+export type { KeyHandle, KeySource } from "./keystore/handle.js";
 export {
   broadcastNative,
   MAX_NATIVE_MESSAGES,
