@@ -105,6 +105,10 @@ export const sendErrors = {
 	notRecorded:
 		"Your files are uploaded but not recorded on QoreChain yet. We'll keep trying. You can share the link once it says Ready.",
 	tooMany: 'Too many sends from this network. Try again later.',
+	badName: (name: string) =>
+		`“${name}” can’t be sent under that name. A name may not hold invisible or direction-changing characters. Rename the file and choose it again.`,
+	sameName: (name: string) =>
+		`Two of these files would look like they have the same name: “${name}”. Rename one and choose it again.`,
 	generic: 'Something went wrong. Nothing was sent. Try again.',
 	resumeStale:
 		'An earlier send from an older version of this page could not be finished, so it was removed. Choose the files again to send them.'

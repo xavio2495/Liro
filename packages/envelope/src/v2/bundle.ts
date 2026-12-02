@@ -5,6 +5,7 @@ import { domain } from "../domains.js";
 import { R, W } from "./codec.js";
 import { concat, equalCt, u32 } from "./crypto.js";
 import { V2Error } from "./errors.js";
+import { takeFileName } from "./fileName.js";
 import { padme } from "./padding.js";
 
 export interface BundleFile {
@@ -33,16 +34,7 @@ export interface BundleHeader {
 }
 
 export const MAX_FILES = 10_000;
-
-/** A name is NFC, 1 to 255 bytes, with no separator, NUL or control character, and not "." or "..". */
-export function checkFileName(name: string): void {
-  const bytes = new TextEncoder().encode(name).length;
-  if (name !== name.normalize("NFC")) throw new V2Error("MALFORMED", "a file name is not in NFC");
-  if (bytes < 1 || bytes > 255) throw new V2Error("MALFORMED", "a file name has the wrong length");
-  if (/[\\/\0]/.test(name) || /[\x00-\x1f\x7f]/.test(name) || name === "." || name === "..") {
-    throw new V2Error("MALFORMED", "a file name is not allowed");
-  }
-}
+export { checkFileName } from "./fileName.js";
 
 export function encodeHeader(h: BundleHeader): Uint8Array {
   const w = new W().str(domain("TAG_BUNDLE")).str(h.title).str(h.message).u32(h.files.length);
@@ -62,9 +54,7 @@ export function encodeBundle(input: BundleInput): {
   const seen = new Set<string>();
   let offset = 0n;
   const infos: BundleFileInfo[] = input.files.map((f) => {
-    checkFileName(f.name);
-    if (seen.has(f.name)) throw new V2Error("MALFORMED", "two files have the same name");
-    seen.add(f.name);
+    takeFileName(seen, f.name);
     const info = {
       name: f.name,
       mime: f.mime,
@@ -116,9 +106,7 @@ export function decodeBundlePrefix(bytes: Uint8Array): {
       offset: hr.u64(),
       sha3: hr.fixed(32),
     };
-    checkFileName(info.name);
-    if (seen.has(info.name)) throw new V2Error("MALFORMED", "two files have the same name");
-    seen.add(info.name);
+    takeFileName(seen, info.name);
     if (info.offset !== expected)
       throw new V2Error("MALFORMED", "files must be contiguous, in listed order");
     expected += info.size;
@@ -167,9 +155,7 @@ export function planBundle(input: {
   const seen = new Set<string>();
   let offset = 0n;
   const infos: BundleFileInfo[] = input.files.map((f) => {
-    checkFileName(f.name);
-    if (seen.has(f.name)) throw new V2Error("MALFORMED", "two files have the same name");
-    seen.add(f.name);
+    takeFileName(seen, f.name);
     const info: BundleFileInfo = {
       name: f.name,
       mime: f.mime,

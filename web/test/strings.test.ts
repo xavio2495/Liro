@@ -28,7 +28,9 @@ const SAMPLE: Record<string, unknown[]> = {
 	downloading: [40],
 	sharedWith: [8],
 	olderVersion: [2],
-	title: ['report.pdf']
+	title: ['report.pdf'],
+	badName: ['report.pdf'],
+	sameName: ['report.pdf']
 };
 
 function all(group: Record<string, unknown>): Array<[string, string]> {

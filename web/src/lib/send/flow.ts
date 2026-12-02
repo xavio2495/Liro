@@ -2,6 +2,7 @@
 // copies the snapshot into reactive state. Phases: empty -> ready -> sending -> recording -> done, or error (which
 // can be retried from where it stopped: the sealed data and the upload are kept, and the uploader resumes from the
 // parts the storage already holds).
+import { fileNameKey, showFileName, takeFileName } from '@liro/envelope/file-name';
 import {
 	type ConfigResponse,
 	toBase64Url,
@@ -275,7 +276,21 @@ export class SendFlow {
 
 	addFiles(list: PickedFile[]) {
 		if (this.s.phase !== 'empty' && this.s.phase !== 'ready' && this.s.phase !== 'error') return;
-		const files = [...this.s.files, ...list];
+		// names are held to the sealer's rule here, so the person hears which file and why while choosing; some systems
+		// hand over a name with its accents taken apart, which is the same name put together
+		const added = list.map((f) => ({ ...f, name: f.name.normalize('NFC') }));
+		const seen = new Set(this.s.files.map((f) => fileNameKey(f.name)));
+		for (const f of added) {
+			const taken = seen.has(fileNameKey(f.name));
+			try {
+				takeFileName(seen, f.name);
+			} catch {
+				const shown = showFileName(f.name).slice(0, 120);
+				this.set({ fileError: taken ? sendErrors.sameName(shown) : sendErrors.badName(shown) });
+				return;
+			}
+		}
+		const files = [...this.s.files, ...added];
 		const total = files.reduce((n, f) => n + f.size, 0);
 		const max = this.s.config?.maxBlobBytes ?? Number.POSITIVE_INFINITY;
 		if (total > max) {
