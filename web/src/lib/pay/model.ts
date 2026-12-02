@@ -1,7 +1,7 @@
 // What the paid-access pages show, from the escrow's own data: an offer (with the notices a seller or buyer must read) and a
 // person's purchases and sales, each in plain words with the next step. Pure over `PayDeps`, so the chain, the clock and the
-// contract are all injected. Deadlines are the chain's (an order's own times), never the viewer's clock alone: `now` only
-// decides which side of a deadline we are on.
+// contract are all injected. Deadlines are the chain's (an order's own times) and `now` is the chain's latest block time,
+// which the page reads; it only decides which side of a deadline we are on.
 import { ESCROW_NATIVE_TOKEN, ESCROW_ORDER_STATE as S } from '@liro/abi';
 import { formatUnits } from 'viem';
 import { fmtDateTime } from '../format.ts';
@@ -12,7 +12,14 @@ import {
 	type Notice,
 	normalizeAccount
 } from './offerChecks.ts';
-import type { EscrowLogs, EscrowOffer, EscrowOrder, EscrowViews, Hex } from './escrowViews.ts';
+import {
+	type EscrowLogs,
+	type EscrowOffer,
+	type EscrowOrder,
+	type EscrowViews,
+	type Hex,
+	isUnknownOffer
+} from './escrowViews.ts';
 
 export const COPY = {
 	unavailable: 'Payments are not available on this network yet.',
@@ -27,9 +34,10 @@ export const COPY = {
 } as const;
 
 export interface PayDeps {
-	views: EscrowViews;
+	/** the pages need only these three reads; the deployment's immutables are for the identity check */
+	views: Pick<EscrowViews, 'offer' | 'order' | 'creditOf'>;
 	logs: EscrowLogs;
-	/** seconds since 1970, the viewer's clock: it only decides which side of a deadline we are on */
+	/** seconds since 1970: the chain's latest block time, which only decides which side of a deadline we are on */
 	now(): number;
 }
 
@@ -59,7 +67,13 @@ export interface OfferView {
 }
 
 export async function loadOffer(deps: PayDeps, offerId: Hex): Promise<OfferView | null> {
-	const o = await deps.views.offer(offerId);
+	let o: EscrowOffer;
+	try {
+		o = await deps.views.offer(offerId);
+	} catch (e) {
+		if (isUnknownOffer(e)) return null;
+		throw e;
+	}
 	if (isEmptyOffer(o)) return null;
 	const paid = await deps.logs.paidForOffers([offerId]);
 	const terms = {
@@ -115,7 +129,8 @@ export function orderStatus(
 	const buyer = role === 'buyer';
 	switch (order.state) {
 		case S.PAID:
-			if (BigInt(now) >= order.deliverBy)
+			// the seller may still deliver at exactly `deliverBy`, and the contract's refund() reverts until one second later
+			if (BigInt(now) > order.deliverBy)
 				return {
 					label: 'Not delivered in time',
 					detail: `The seller had until ${at(order.deliverBy)} to deliver.`,
@@ -174,7 +189,7 @@ export function orderStatus(
 				label: 'Closed',
 				detail:
 					'The order is finished; any money owed was credited to the account that is owed it.',
-				next: 'Withdraw what is credited to you.'
+				next: 'If anything was credited to you, you can withdraw it.'
 			};
 		default:
 			return { label: 'No such order', detail: '', next: null };

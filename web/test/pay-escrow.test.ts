@@ -166,7 +166,7 @@ describe('reading the contract', () => {
 					: [];
 			}
 		};
-		const logs = viemEscrowLogs(client as never, a(0xee), 5_000n);
+		const logs = viemEscrowLogs(client as never, a(0xee), 5_000n, 10_000n);
 		const paid = await logs.paidBy(a(3));
 		expect(asked.map((x) => [x.from, x.to])).toEqual([
 			[5_000n, 14_999n],
@@ -208,13 +208,15 @@ describe('what an order means to each side, at each time', () => {
 
 	it('paid: waiting, then not delivered in time, and the buyer is told the refund is theirs to trigger', () => {
 		expect(st({}, 'buyer').label).toBe('Paid, waiting for delivery');
-		const late = st({}, 'buyer', NOW + DAY);
+		const late = st({}, 'buyer', NOW + DAY + 1);
 		expect(late.label).toBe('Not delivered in time');
+		// at exactly deliverBy the seller may still deliver: no refund yet
+		expect(st({}, 'buyer', NOW + DAY).label).toBe('Paid, waiting for delivery');
 		expect(late.next).toMatch(
 			/without the seller’s permission.*anyone can trigger the refund.*you withdraw it/
 		);
 		expect(late.next).not.toMatch(/automatic/i);
-		expect(st({}, 'seller', NOW + DAY).next).toBe('The buyer can now be refunded.');
+		expect(st({}, 'seller', NOW + DAY + 1).next).toBe('The buyer can now be refunded.');
 	});
 
 	it('delivered: the buyer has the confirm window, then the seller may claim', () => {
@@ -239,6 +241,9 @@ describe('what an order means to each side, at each time', () => {
 		expect(done.label).toBe('In dispute, ready to split');
 		expect(done.next).toMatch(/Anyone can now split.*withdraw/);
 		expect(st({ state: S.CLOSED }, 'buyer').label).toBe('Closed');
+		expect(st({ state: S.CLOSED }, 'seller').next).toBe(
+			'If anything was credited to you, you can withdraw it.'
+		);
 		expect(st({ state: S.NONE }, 'buyer').label).toBe('No such order');
 	});
 });
@@ -254,6 +259,7 @@ describe('the pages’ data', () => {
 			const od = orders[i] as EscrowOrder;
 			return { order: od, offer: offer() };
 		},
+		immutables: async () => ({ tokenAdmin: a(1), tokenDelay: 1n, nativeQuantum: 1n }),
 		creditOf: async () => credit
 	});
 	const logs = (over: Partial<EscrowLogs> = {}): EscrowLogs => ({

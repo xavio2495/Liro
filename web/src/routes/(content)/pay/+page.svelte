@@ -2,7 +2,7 @@
 	import { onMount } from 'svelte';
 	import { payCopy as t } from '#lib/copy/strings.ts';
 	import { shortAddress } from '#lib/format.ts';
-	import { type LiveEscrow, liveEscrow } from '#lib/pay/escrowChain.ts';
+	import { EscrowChainError, type LiveEscrow, liveEscrow } from '#lib/pay/escrowChain.ts';
 	import { asAccount, asId } from '#lib/pay/escrowViews.ts';
 	import {
 		COPY,
@@ -18,16 +18,20 @@
 	let ready = $state(false);
 	let offerInput = $state('');
 	let accountInput = $state('');
-	let offerPhase = $state<'idle' | 'loading' | 'done' | 'bad' | 'failed' | 'missing'>('idle');
-	let accountPhase = $state<'idle' | 'loading' | 'done' | 'bad' | 'failed'>('idle');
+	let offerPhase = $state<'idle' | 'loading' | 'done' | 'bad' | 'failed' | 'wrong' | 'missing'>(
+		'idle'
+	);
+	let accountPhase = $state<'idle' | 'loading' | 'done' | 'bad' | 'failed' | 'wrong'>('idle');
 	let offer = $state<OfferView | null>(null);
 	let purchases = $state<OrderView[]>([]);
 	let sales = $state<OrderView[]>([]);
 	let credit = $state<string | null>(null);
 
-	const deps = () => {
+	// deadlines are judged against the chain's latest block time, read when the lookup starts
+	const deps = async () => {
 		const e = escrow as LiveEscrow;
-		return { views: e.views, logs: e.logs, now: () => Math.floor(Date.now() / 1000) };
+		const now = await e.chainTime();
+		return { views: e.views, logs: e.logs, now: () => now };
 	};
 
 	async function lookOffer() {
@@ -36,10 +40,10 @@
 		offerPhase = 'loading';
 		try {
 			await (escrow as LiveEscrow).verifyIdentity();
-			offer = await loadOffer(deps(), id);
+			offer = await loadOffer(await deps(), id);
 			offerPhase = offer ? 'done' : 'missing';
-		} catch {
-			offerPhase = 'failed';
+		} catch (e) {
+			offerPhase = e instanceof EscrowChainError ? 'wrong' : 'failed';
 		}
 	}
 
@@ -49,14 +53,15 @@
 		accountPhase = 'loading';
 		try {
 			await (escrow as LiveEscrow).verifyIdentity();
+			const d = await deps();
 			[purchases, sales, credit] = await Promise.all([
-				loadPurchases(deps(), a),
-				loadSales(deps(), a),
-				nativeCredit(deps(), a)
+				loadPurchases(d, a),
+				loadSales(d, a),
+				nativeCredit(d, a)
 			]);
 			accountPhase = 'done';
-		} catch {
-			accountPhase = 'failed';
+		} catch (e) {
+			accountPhase = e instanceof EscrowChainError ? 'wrong' : 'failed';
 		}
 	}
 
@@ -106,6 +111,7 @@
 		{#if offerPhase === 'loading'}<p role="status">{t.loading}</p>{/if}
 		{#if offerPhase === 'bad'}<p role="alert" class="err">{t.badOffer}</p>{/if}
 		{#if offerPhase === 'failed'}<p role="alert" class="err">{t.failed}</p>{/if}
+		{#if offerPhase === 'wrong'}<p role="alert" class="err">{t.notReviewed}</p>{/if}
 		{#if offerPhase === 'missing'}<p role="status">{COPY.noOffer}</p>{/if}
 		{#if offerPhase === 'done' && offer}
 			<dl>
@@ -147,6 +153,7 @@
 		{#if accountPhase === 'loading'}<p role="status">{t.loading}</p>{/if}
 		{#if accountPhase === 'bad'}<p role="alert" class="err">{t.badAccount}</p>{/if}
 		{#if accountPhase === 'failed'}<p role="alert" class="err">{t.failed}</p>{/if}
+		{#if accountPhase === 'wrong'}<p role="alert" class="err">{t.notReviewed}</p>{/if}
 		{#if accountPhase === 'done'}
 			{#if credit}<p class="strong">{credit}</p>{/if}
 			{#each [{ title: t.purchases, rows: purchases }, { title: t.sales, rows: sales }] as group (group.title)}
