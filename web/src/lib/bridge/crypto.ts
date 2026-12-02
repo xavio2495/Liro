@@ -8,6 +8,7 @@ export const writer = (): v2.W => new v2.W();
 
 type BridgeName =
 	| 'BRIDGE_PAIR_KEY'
+	| 'BRIDGE_PAIR_KEY_LINK'
 	| 'BRIDGE_PROOF_PAGE'
 	| 'BRIDGE_PROOF_BRIDGE'
 	| 'BRIDGE_SESSION'

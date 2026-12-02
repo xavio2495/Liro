@@ -16,6 +16,7 @@
 	let sig = $state<SignerState>({ phase: 'idle', address: null, network: null, error: null });
 	let words = $state('');
 	let port = $state(String(DEFAULT_SIGNER_PORT));
+	let digits = $state('');
 
 	onMount(() => {
 		sig = session.state;
@@ -25,6 +26,11 @@
 	function connect(e: Event) {
 		e.preventDefault();
 		void session.connect(Number(port));
+	}
+	function checkDigits(e: Event) {
+		e.preventDefault();
+		session.submitDigits(digits);
+		digits = '';
 	}
 	function pair(e: Event) {
 		e.preventDefault();
@@ -51,7 +57,25 @@
 		{#if sig.error}<p class="err" role="alert">{sig.error}</p>{/if}
 	</div>
 
-	{#if sig.phase === 'idle' || sig.phase === 'failed'}
+	{#if sig.phase === 'confirming'}
+		<form onsubmit={checkDigits}>
+			<p>{t.linkConfirming}</p>
+			<label for="sc-digits">{t.digitsLabel}</label>
+			<input
+				id="sc-digits"
+				type="text"
+				inputmode="numeric"
+				pattern="[0-9]{4}"
+				maxlength="4"
+				autocomplete="off"
+				spellcheck="false"
+				bind:value={digits}
+			/>
+			<button type="submit" class="btn primary" disabled={digits.trim().length !== 4}>
+				{t.digitsCheck}
+			</button>
+		</form>
+	{:else if sig.phase === 'idle' || sig.phase === 'failed'}
 		<form onsubmit={connect}>
 			<button type="submit" class="btn primary">{t.connect}</button>
 			<details class="adv">

@@ -213,6 +213,12 @@ export const peopleCopy = {
 	missing: 'Still needed',
 	realNote:
 		'This sends for real on the QoreChain test network. The file is uploaded, and each step is recorded on the chain. Nothing is sent until you confirm it in the signer’s terminal.',
+	linkPairing: 'Pairing with your signer',
+	linkConfirming:
+		'Your terminal should now ask you to accept, and show four digits. Type them here. If it shows nothing, or other digits, do not go on: something else may be listening on this computer.',
+	digitsLabel: 'The four digits your terminal shows',
+	digitsCheck: 'Check',
+	linkBad: 'This pairing link is not valid. Make a new one in your signer’s terminal.',
 	memberTitle: 'This was shared with you',
 	memberNote:
 		'It opens with your signer, which holds your key. This page never sees the key, and nothing opens until you confirm in the signer’s terminal.',

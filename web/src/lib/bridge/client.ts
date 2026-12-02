@@ -15,10 +15,12 @@ import {
 } from './crypto.ts';
 import {
 	bridgeProof,
+	confirmDigits,
 	normaliseCode,
 	type PairReply,
 	pageProof,
 	pairKey,
+	pairKeyLink,
 	sessionKeyOf
 } from './transcript.ts';
 
@@ -53,7 +55,13 @@ export class BridgeError extends Error {
 
 export interface PageStart {
 	np: Uint8Array;
-	body: { Np: string };
+	body: { Np: string; mode?: 'link' };
+}
+/** The first pairing message of a one-click link pairing: the same, marked as a link pairing. */
+export function pageBeginLink(
+	np: Uint8Array = crypto.getRandomValues(new Uint8Array(32))
+): PageStart {
+	return { np, body: { Np: b64u(np), mode: 'link' } };
 }
 export function pageBegin(np: Uint8Array = crypto.getRandomValues(new Uint8Array(32))): PageStart {
 	return { np, body: { Np: b64u(np) } };
@@ -90,12 +98,52 @@ export function pageFinish(
 	typedCode: string,
 	m?: Uint8Array
 ): PageFinish {
+	return finishWith(
+		origin,
+		start,
+		reply,
+		(nb, pk) => pairKey(typedCode, start.np, nb, pk, origin),
+		m
+	);
+}
+
+/**
+ * The link variant: the 16-byte secret from the link replaces the typed words. Also returns the four digits THIS side computed;
+ * the terminal shows the same four, and the page must not use the session until the PERSON has typed what the terminal showed
+ * (SPEC-BRIDGE §4.4, LINK-1): they are not displayed by the page.
+ */
+export function pageFinishLink(
+	origin: string,
+	start: PageStart,
+	reply: BridgeStartReply,
+	secret: Uint8Array,
+	m?: Uint8Array
+): PageFinish & { confirmation: string } {
+	return finishWith(
+		origin,
+		start,
+		reply,
+		(nb, pk) => pairKeyLink(secret, start.np, nb, pk, origin),
+		m,
+		true
+	) as PageFinish & { confirmation: string };
+}
+
+function finishWith(
+	origin: string,
+	start: PageStart,
+	reply: BridgeStartReply,
+	makeK0: (nb: Uint8Array, pk: Uint8Array) => Uint8Array,
+	m?: Uint8Array,
+	withConfirmation = false
+): PageFinish & { confirmation?: string } {
 	const nb = unb64u(reply.Nb, 32);
 	const pk = unb64u(reply.pk, 1568);
-	const k0 = pairKey(typedCode, start.np, nb, pk, origin);
+	const k0 = makeK0(nb, pk); // throws on a malformed code or link: nothing is sent
 	const { cipherText: ct, sharedSecret: ss } = mlkemEncapsulate(pk, m);
 	const proofP = pageProof(k0, ct, start.np, nb);
 	return {
+		...(withConfirmation ? { confirmation: confirmDigits(k0, ct, start.np, nb) } : {}),
 		body: { pairingId: reply.pairingId, ct: b64u(ct), proofP: b64u(proofP) },
 		verify(r) {
 			const sessionKey = sessionKeyOf(k0, ss, ct, start.np, nb);
@@ -271,6 +319,69 @@ export class BridgeClient {
 					expiresAt: Number(reply.expiresAt)
 				};
 				return this.info;
+			}
+		};
+	}
+
+	/**
+	 * A one-click link pairing (SPEC-BRIDGE §4.4). The signer's terminal asks the person to accept and shows four digits. The
+	 * session is NOT usable when `finish` returns: it holds the digits this side computed, and `activate()` makes the session
+	 * usable only when the caller has checked that the PERSON typed the same four (LINK-1: a listener the person was tricked into
+	 * pairing with has the link's secret but cannot put the right digits on the person's own terminal).
+	 */
+	async pairStartLink(secret: Uint8Array): Promise<{
+		finish(): Promise<{ confirmation: string; activate(): BridgeSession; discard(): void }>;
+	}> {
+		this.end();
+		const start = pageBeginLink();
+		const a = await this.raw(
+			'POST',
+			'/v2/pair/start',
+			te.encode(JSON.stringify(start.body)),
+			{},
+			CONFIRM_MS
+		);
+		const first = BridgeClient.parse(a.bytes);
+		if (!a.res.ok || !first.result)
+			throw new BridgeError(
+				first.error?.code ?? 'ERROR',
+				first.error?.message ?? 'the bridge refused',
+				a.res.status
+			);
+		return {
+			finish: async () => {
+				const fin = pageFinishLink(this.o.origin, start, first.result as BridgeStartReply, secret);
+				const b = await this.raw(
+					'POST',
+					'/v2/pair/finish',
+					te.encode(JSON.stringify(fin.body)),
+					{},
+					CONFIRM_MS
+				);
+				const second = BridgeClient.parse(b.bytes);
+				if (!b.res.ok || !second.result)
+					throw new BridgeError(
+						second.error?.code ?? 'ERROR',
+						second.error?.message ?? 'the bridge refused',
+						b.res.status
+					);
+				const { sessionKey, reply } = fin.verify(second.result as PairFinishReply);
+				return {
+					confirmation: fin.confirmation,
+					activate: () => {
+						this.key = sessionKey;
+						this.sessionId = reply.sessionId;
+						this.seq = 0n;
+						this.info = {
+							address: reply.address,
+							network: reply.network,
+							bridgeId: reply.bridgeId,
+							expiresAt: Number(reply.expiresAt)
+						};
+						return this.info;
+					},
+					discard: () => sessionKey.fill(0)
+				};
 			}
 		};
 	}

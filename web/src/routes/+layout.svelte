@@ -3,6 +3,7 @@
 	import '#lib/styles/tokens.css';
 	import '#lib/styles/prose.css';
 	import Preloader from '#lib/components/Preloader.svelte';
+	import PairingBanner from '#lib/components/PairingBanner.svelte';
 	import NavNotch from '#lib/components/NavNotch.svelte';
 	import Hero from '#lib/components/Hero.svelte';
 	import { pageMorph } from '#lib/motion/pageMorph.ts';
@@ -31,6 +32,7 @@
 </svelte:head>
 
 <Preloader />
+<PairingBanner />
 
 {#if open}
 	<a class="skip" href="#content" onclick={skipToContent}>Skip to the page content</a>

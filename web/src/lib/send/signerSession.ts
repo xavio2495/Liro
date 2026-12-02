@@ -3,9 +3,17 @@
 // Nothing here is trusted beyond the bridge's own proof (client.ts); a wrong code, a refusal and a signer that is not running
 // each end in a plain sentence.
 import { BridgeClient, BridgeError, NotYourBridge } from '../bridge/client.ts';
-import { BadCode } from '../bridge/transcript.ts';
+import { BadCode, confirmationMatches } from '../bridge/transcript.ts';
 
-export type SignerPhase = 'idle' | 'starting' | 'needCode' | 'finishing' | 'paired' | 'failed';
+export type SignerPhase =
+	| 'idle'
+	| 'starting'
+	| 'needCode'
+	| 'finishing'
+	/** A link pairing: waiting for the person to accept at the terminal AND to type the four digits it shows. */
+	| 'confirming'
+	| 'paired'
+	| 'failed';
 export interface SignerState {
 	phase: SignerPhase;
 	address: string | null;
@@ -26,6 +34,18 @@ export class SignerSession {
 	state: SignerState = { phase: 'idle', address: null, network: null, error: null };
 	private client: BridgeClient | null = null;
 	private pairing: { finish(words: string): Promise<unknown> } | null = null;
+	/** A one-click link's secret and port, held in memory only (never in storage or the address bar). */
+	private pendingLink: { secret: Uint8Array; port?: number } | null = null;
+	/** What a link pairing is waiting for: the signer's answer (with the digits this side computed) and the digits the person typed. */
+	private linkWait: {
+		fin?: {
+			confirmation: string;
+			activate(): { address: string; network: string };
+			discard(): void;
+		};
+		typed?: string;
+		client: BridgeClient;
+	} | null = null;
 	private listeners = new Set<(s: SignerState) => void>();
 
 	constructor(private readonly o: { origin: string; fetch?: typeof fetch; port?: number }) {}
@@ -37,6 +57,79 @@ export class SignerSession {
 	private set(patch: Partial<SignerState>) {
 		this.state = { ...this.state, ...patch };
 		for (const f of this.listeners) f(this.state);
+	}
+
+	/** Keeps the secret of a pairing link the page was opened with. The caller has already removed it from the address. */
+	setPendingLink(secret: Uint8Array, port?: number) {
+		this.pendingLink?.secret.fill(0);
+		this.pendingLink = { secret, ...(port !== undefined ? { port } : {}) };
+		this.set({ error: null });
+	}
+	get hasPendingLink(): boolean {
+		return this.pendingLink !== null;
+	}
+
+	/**
+	 * Pairs with the link's secret. The signer's terminal asks the person to accept and shows four digits; the page makes no
+	 * request with this session until the person has TYPED those four digits and they match (LINK-1). The page does not show
+	 * its own copy of the digits.
+	 */
+	async connectWithLink(): Promise<void> {
+		const link = this.pendingLink;
+		if (!link || this.state.phase === 'starting' || this.state.phase === 'confirming') return;
+		this.pendingLink = null;
+		await this.client?.close().catch(() => {});
+		this.set({ phase: 'starting', error: null, address: null, network: null });
+		const client = new BridgeClient({
+			base: `http://127.0.0.1:${link.port ?? this.o.port ?? DEFAULT_SIGNER_PORT}`,
+			origin: this.o.origin,
+			...(this.o.fetch ? { fetch: this.o.fetch } : {})
+		});
+		try {
+			const pairing = await client.pairStartLink(link.secret);
+			this.client = client;
+			this.linkWait = { client };
+			this.set({ phase: 'confirming' });
+			const wait = this.linkWait;
+			try {
+				wait.fin = await pairing.finish();
+			} finally {
+				link.secret.fill(0);
+			}
+			this.tryCompleteLink();
+		} catch (e) {
+			link.secret.fill(0);
+			this.linkWait?.fin?.discard();
+			this.linkWait = null;
+			this.client = null;
+			this.set({ phase: 'failed', error: sentence(e) });
+		}
+	}
+
+	/** The four digits the person read from the signer's terminal. */
+	submitDigits(typed: string) {
+		if (this.state.phase !== 'confirming' || !this.linkWait) return;
+		this.linkWait.typed = typed;
+		this.tryCompleteLink();
+	}
+
+	private tryCompleteLink() {
+		const w = this.linkWait;
+		if (!w || !w.fin || w.typed === undefined) return;
+		this.linkWait = null;
+		if (confirmationMatches(w.typed, w.fin.confirmation)) {
+			const info = w.fin.activate();
+			this.set({ phase: 'paired', address: info.address, network: info.network, error: null });
+			return;
+		}
+		// the digits differ: this is not the signer the person is looking at. Nothing was sent with the session.
+		w.fin.discard();
+		this.client = null;
+		this.set({
+			phase: 'failed',
+			error:
+				'Those are not the digits your terminal shows, so this pairing was not used. If your terminal showed nothing, or other digits, something else may be listening on this computer. Do not go on.'
+		});
 	}
 
 	/** The paired client, or null: nothing else may use the signer. */
@@ -98,6 +191,10 @@ export class SignerSession {
 		const c = this.client;
 		this.client = null;
 		this.pairing = null;
+		this.pendingLink?.secret.fill(0);
+		this.pendingLink = null;
+		this.linkWait?.fin?.discard();
+		this.linkWait = null;
 		this.set({ phase: 'idle', address: null, network: null, error: null });
 		await c?.close().catch(() => {});
 	}
