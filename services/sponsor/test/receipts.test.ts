@@ -97,7 +97,7 @@ function rig(
   const svc = new ReceiptService({
     store,
     chain: {
-      getRoomFlags: async () => o.flags ?? 0,
+      getRoomFlags: async () => o.flags ?? 8,
       roleOf: async () => o.roles ?? 8,
       getDocument: async (_r, doc) => ({
         status: (o.docs ? o.docs(doc) : true) ? 1 : 0,
@@ -178,7 +178,7 @@ describe("receipt intake", () => {
     const wrongKey = rig(d, { key: mldsa87.keygen().publicKey });
     expect(
       (await wrongKey.svc.submit(request(d, [d.receipt(1)]), client)).rejected[0]?.reason,
-    ).toBe("list_invalid");
+    ).toBe("list_required");
     const noKey = rig(d, { key: null });
     expect((await noKey.svc.submit(request(d, [d.receipt(1)]), client)).rejected[0]?.reason).toBe(
       "account_key_missing",
@@ -200,11 +200,94 @@ describe("receipt intake", () => {
       rig(d, { roles: 0 }).svc.submit(request(d, [d.receipt(1)]), client),
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
     await expect(
-      rig(d, { flags: 1 << 15 }).svc.submit(request(d, [d.receipt(1)]), client),
+      rig(d, { flags: (1 << 15) | 8 }).svc.submit(request(d, [d.receipt(1)]), client),
     ).rejects.toMatchObject({ code: "CONFLICT" });
     await expect(
-      rig(d, { flags: 1 << 14 }).svc.submit(request(d, [d.receipt(1)]), client),
+      rig(d, { flags: (1 << 14) | 8 }).svc.submit(request(d, [d.receipt(1)]), client),
     ).rejects.toMatchObject({ code: "CONFLICT" });
+  });
+
+  it("refuses a room that does not use receipts", async () => {
+    await expect(
+      rig(d, { flags: 0 }).svc.submit(request(d, [d.receipt(1)]), client),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+  });
+
+  const listWith = (dev: Dev, seq: bigint, cards: Uint8Array[], validUntil = T0 + 86_400) =>
+    v2.encodeDeviceList(
+      v2.signDeviceList(dev.accountKp.secretKey, {
+        account: dev.account,
+        seq,
+        issuedAt: BigInt(T0),
+        validUntil: BigInt(validUntil),
+        cards,
+      }),
+    );
+
+  it("judges a receipt against the newest device list it holds: an older list in a later request does not bring a card back", async () => {
+    const dev = device();
+    const r = rig(dev);
+    const gone = listWith(dev, 2n, [Buffer.alloc(32, 1)]); // seq 2 does not list this card
+    const first = await r.svc.submit(
+      request(dev, [dev.receipt(1)], { lists: [b64(gone)] }),
+      client,
+    );
+    expect(first.rejected[0]?.reason).toBe("not_listed");
+    // the original list (seq 1) names the card, but the sponsor already holds seq 2
+    const second = await r.svc.submit(request(dev, [dev.receipt(2)]), client);
+    expect(second.rejected[0]?.reason).toBe("not_listed");
+    // a newer list that names it again is accepted
+    const back = listWith(dev, 3n, [dev.cardHash]);
+    const third = await r.svc.submit(
+      request(dev, [dev.receipt(3)], { lists: [b64(back)] }),
+      client,
+    );
+    expect(third.accepted).toBe(1);
+  });
+
+  it("ignores a list the account's key did not sign (it cannot push out the real one)", async () => {
+    const dev = device();
+    const r = rig(dev);
+    const forged = v2.encodeDeviceList(
+      v2.signDeviceList(mldsa87.keygen().secretKey, {
+        account: dev.account,
+        seq: 9n,
+        issuedAt: BigInt(T0),
+        validUntil: BigInt(T0 + 86_400),
+        cards: [],
+      }),
+    );
+    const out = await r.svc.submit(
+      request(dev, [dev.receipt(1)], { lists: [b64(forged)] }),
+      client,
+    );
+    // no valid list was offered or held, so the receipt is judged without one
+    expect(out.rejected[0]?.reason).toBe("list_required");
+    expect((await r.svc.submit(request(dev, [dev.receipt(2)]), client)).accepted).toBe(1);
+  });
+
+  it("refuses a receipt when the only list has run out", async () => {
+    const dev = device();
+    const r = rig(dev);
+    const old = listWith(dev, 5n, [dev.cardHash], T0 + 4000); // ended before NOW
+    const out = await r.svc.submit(request(dev, [dev.receipt(1)], { lists: [b64(old)] }), client);
+    expect(out.rejected[0]?.reason).toBe("list_expired");
+  });
+
+  it("limits the receipts one device may have accepted in a day", async () => {
+    const dev = device();
+    const r = rig(dev, { settings: { perDevicePerDay: 3 } });
+    const out = await r.svc.submit(
+      request(
+        dev,
+        [1, 2, 3, 4, 5].map((i) => dev.receipt(i)),
+      ),
+      client,
+    );
+    expect(out.accepted).toBe(3);
+    expect(out.rejected.map((x) => x.reason)).toEqual(["device_quota", "device_quota"]);
+    const again = await r.svc.submit(request(dev, [dev.receipt(9)]), client);
+    expect(again.rejected[0]?.reason).toBe("device_quota");
   });
 
   it("refuses malformed requests before doing any work", async () => {
@@ -418,7 +501,7 @@ describe("the sponsor's /v1/receipts", () => {
         store: new AnchorStore(":memory:"),
         receipts: {
           chain: {
-            getRoomFlags: async () => 0,
+            getRoomFlags: async () => 8,
             roleOf: async () => 8,
             getDocument: async () => ({ status: 1, epoch: 0n, manifestHash: "00" }),
           },

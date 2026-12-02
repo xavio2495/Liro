@@ -19,6 +19,7 @@ import { type BatchRow, ReceiptStore } from "./receipts-store.js";
 
 export { ReceiptStore };
 
+const ROOM_FLAG_RECEIPTS_REQUIRED = 8;
 const ROOM_FLAG_MIGRATED = 1 << 14;
 const ROOM_FLAG_PAUSED = 1 << 15;
 const HOUR = 3600;
@@ -39,6 +40,8 @@ export interface ReceiptSettings {
   /** Requests one client may make per hour (counted before any work), and how many may be refused first. */
   requestsPerHour: number;
   rejectedPerHour: number;
+  /** Receipts one device (card) may have accepted per UTC day: one device can sign the same event many times with other times. */
+  perDevicePerDay: number;
   /** Days a receipt is kept after its batch ended (it is needed to serve its inclusion proof). */
   retentionDays: number;
   /** A batch that could not be sent for this long is given up on. */
@@ -51,6 +54,7 @@ export const DEFAULT_RECEIPT_SETTINGS: ReceiptSettings = {
   maxPending: 200_000,
   requestsPerHour: 30,
   rejectedPerHour: 300,
+  perDevicePerDay: 500,
   retentionDays: 90,
   maxBatchAgeSeconds: 3 * DAY,
 };
@@ -160,17 +164,18 @@ export class ReceiptService {
       }
       cards.set(hex(v2.deviceCardHash(bytes)), { bytes, account: card.account });
     }
-    const lists = new Map<string, ReturnType<typeof v2.decodeDeviceList>>();
+    // The lists the request brings; the newest list this sponsor holds for an account is what a receipt is judged against.
+    const offered = new Map<string, ReturnType<typeof v2.decodeDeviceList>>();
     for (const [i, l] of req.lists.entries()) {
+      const bytes = b64(l, `lists[${i}]`, 64 * 1024);
       try {
-        const list = v2.decodeDeviceList(b64(l, `lists[${i}]`, 64 * 1024));
-        lists.set(list.account, list);
-      } catch (e) {
-        if (e instanceof ApiError) throw e;
+        const list = v2.decodeDeviceList(bytes);
+        const prev = offered.get(list.account);
+        if (!prev || list.seq > prev.seq) offered.set(list.account, list);
+      } catch {
         throw bad(`lists[${i}] is not a device list`);
       }
     }
-
     // the room, once: the sponsor must be its relayer and it must be taking writes
     let flags: number;
     let roles: number;
@@ -182,9 +187,38 @@ export class ReceiptService {
     }
     if ((roles & ROLE_RELAYER) === 0)
       throw new ApiError("FORBIDDEN", "this sponsor is not the relayer for that room");
+    if ((flags & ROOM_FLAG_RECEIPTS_REQUIRED) === 0)
+      throw new ApiError("CONFLICT", "that room does not use access receipts");
     if (flags & ROOM_FLAG_PAUSED) throw new ApiError("CONFLICT", "that room is paused");
     if (flags & ROOM_FLAG_MIGRATED)
       throw new ApiError("CONFLICT", "that room has moved to a newer contract");
+
+    const keys = new Map<string, Uint8Array | null>();
+    const keyOf = async (account: string): Promise<Uint8Array | null> => {
+      let k = keys.get(account);
+      if (k === undefined) {
+        try {
+          k = await this.d.accountKey(account);
+        } catch {
+          throw unavailable();
+        }
+        keys.set(account, k);
+      }
+      return k;
+    };
+    // a list is kept only when the account's registered key signed it, and only when it is newer than the one held
+    for (const [account, list] of offered) {
+      const key = await keyOf(account);
+      if (!key || !v2.verifyDeviceListSignature(key, list)) continue;
+      const held = this.d.store.list(account);
+      if (!held || list.seq > held.seq)
+        this.d.store.putList(account, list.seq, Number(list.validUntil), v2.encodeDeviceList(list));
+    }
+    const lists = new Map<string, ReturnType<typeof v2.decodeDeviceList>>();
+    for (const account of offered.keys()) {
+      const held = this.d.store.list(account);
+      if (held) lists.set(account, v2.decodeDeviceList(held.bytes));
+    }
 
     const dayStart = Math.floor(now / DAY) * DAY;
     if (this.d.store.createdSince(dayStart) + raw.length > this.s.maxPerDay)
@@ -194,9 +228,22 @@ export class ReceiptService {
 
     const out: SubmitResult = { accepted: 0, duplicate: 0, rejected: [] };
     const docs = new Map<string, boolean>();
-    const keys = new Map<string, Uint8Array | null>();
+    const perDevice = new Map<string, number>();
     for (const [index, bytes] of raw.entries()) {
-      const reason = await this.judge(bytes, roomId, cards, lists, docs, keys, BigInt(now));
+      const reason = await this.judge(
+        bytes,
+        roomId,
+        cards,
+        lists,
+        docs,
+        keyOf,
+        BigInt(now),
+        async (card) => {
+          const n = perDevice.get(card) ?? this.d.store.cardSince(card, dayStart);
+          perDevice.set(card, n + 1);
+          return n < this.s.perDevicePerDay;
+        },
+      );
       if (typeof reason === "string") {
         out.rejected.push({ index, reason });
         continue;
@@ -209,6 +256,7 @@ export class ReceiptService {
         ts: Number(receipt.ts),
         signed: bytes,
         createdAt: now,
+        card: hex(receipt.deviceCardHash),
       });
       if (stored) out.accepted++;
       else out.duplicate++;
@@ -224,8 +272,9 @@ export class ReceiptService {
     cards: Map<string, { bytes: Uint8Array; account: string }>,
     lists: Map<string, ReturnType<typeof v2.decodeDeviceList>>,
     docs: Map<string, boolean>,
-    keys: Map<string, Uint8Array | null>,
+    keyOf: (account: string) => Promise<Uint8Array | null>,
     now: bigint,
+    withinQuota: (card: string) => Promise<boolean>,
   ): Promise<string | { receipt: v2.Receipt }> {
     let receipt: v2.Receipt;
     try {
@@ -238,16 +287,9 @@ export class ReceiptService {
     if (!card) return "card_missing";
     const list = lists.get(card.account);
     // the key the card must be signed by: the account's registered key, read once per request
-    let accountKey = keys.get(card.account);
-    if (accountKey === undefined) {
-      try {
-        accountKey = await this.d.accountKey(card.account);
-      } catch {
-        throw unavailable();
-      }
-      keys.set(card.account, accountKey);
-    }
+    const accountKey = await keyOf(card.account);
     if (!accountKey) return "account_key_missing";
+    if (!(await withinQuota(hex(receipt.deviceCardHash)))) return "device_quota";
     // the cheap, offline checks first; the document is a chain read, so it comes after them
     const verdict = v2.verifyReceipt({
       receipt: bytes,
@@ -423,6 +465,7 @@ export class ReceiptService {
 
   /** Forgets receipts whose batch ended long ago. */
   sweep(): number {
+    this.d.store.purgeLists(this.d.clock.now() - this.s.retentionDays * DAY);
     return this.d.store.purgeEnded(this.d.clock.now() - this.s.retentionDays * DAY);
   }
 

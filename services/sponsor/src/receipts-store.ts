@@ -45,6 +45,11 @@ const MIGRATIONS = [
     to_ts INTEGER NOT NULL, state TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, next_at INTEGER NOT NULL,
     created_at INTEGER NOT NULL, tx_hash TEXT, block INTEGER, reason TEXT);
    CREATE INDEX batches_due ON batches(state, next_at);`,
+  // the newest device list held per account (a receipt is refused when a newer list than the request's leaves its card out),
+  // and the card behind each receipt (a device's receipts per day are limited)
+  `ALTER TABLE receipts ADD COLUMN card TEXT NOT NULL DEFAULT '';
+   CREATE INDEX receipts_card ON receipts(card, created_at);
+   CREATE TABLE device_lists(account TEXT PRIMARY KEY, seq TEXT NOT NULL, valid_until INTEGER NOT NULL, bytes BLOB NOT NULL);`,
 ];
 
 type R = Record<string, unknown>;
@@ -115,13 +120,45 @@ export class ReceiptStore {
     ts: number;
     signed: Uint8Array;
     createdAt: number;
+    /** deviceCardHash, 64 hex. */
+    card: string;
   }): boolean {
     const res = this.db
       .prepare(
-        "INSERT OR IGNORE INTO receipts(leaf, body, room, ts, signed, created_at) VALUES(?,?,?,?,?,?)",
+        "INSERT OR IGNORE INTO receipts(leaf, body, room, ts, signed, created_at, card) VALUES(?,?,?,?,?,?,?)",
       )
-      .run(r.leaf, r.body, r.roomId, r.ts, r.signed, r.createdAt);
+      .run(r.leaf, r.body, r.roomId, r.ts, r.signed, r.createdAt, r.card);
     return Number(res.changes) === 1;
+  }
+
+  /** Receipts held for a device since a time. */
+  cardSince(card: string, t: number): number {
+    return (
+      this.db
+        .prepare("SELECT COUNT(*) AS n FROM receipts WHERE card = ? AND created_at >= ?")
+        .get(card, t) as { n: number }
+    ).n;
+  }
+
+  /** The newest device list held for an account. */
+  list(account: string): { seq: bigint; bytes: Uint8Array } | undefined {
+    const r = this.db
+      .prepare("SELECT seq, bytes FROM device_lists WHERE account = ?")
+      .get(account) as R | undefined;
+    return r && { seq: BigInt(r.seq as string), bytes: new Uint8Array(r.bytes as Uint8Array) };
+  }
+  putList(account: string, seq: bigint, validUntil: number, bytes: Uint8Array): void {
+    this.db
+      .prepare(
+        `INSERT INTO device_lists(account, seq, valid_until, bytes) VALUES(?,?,?,?)
+         ON CONFLICT(account) DO UPDATE SET seq = excluded.seq, valid_until = excluded.valid_until, bytes = excluded.bytes`,
+      )
+      .run(account, String(seq), validUntil, bytes);
+  }
+  purgeLists(expiredBefore: number): number {
+    return Number(
+      this.db.prepare("DELETE FROM device_lists WHERE valid_until < ?").run(expiredBefore).changes,
+    );
   }
 
   pendingCount(): number {
