@@ -357,6 +357,59 @@ contract RoomsGovTest is RoomsBase {
         rooms.removeRoles(room, uploader, 1);
     }
 
+    function test_aMigrationProposalCanBeWithdrawnByTheAdminOrAGuardian() public {
+        uint256 t0 = 1_000_000;
+        vm.warp(t0);
+        address target = address(this);
+        vm.prank(admin);
+        rooms.proposeMigration(room, target, bytes32(uint256(5)));
+        _ingest();
+        vm.prank(stranger);
+        vm.expectRevert(ILiroRooms.NotAuthorized.selector);
+        rooms.cancelMigration(room);
+        vm.expectEmit(true, false, false, true, address(rooms));
+        emit ILiroRooms.MigrationCancelled(room, target, bytes32(uint256(5)));
+        vm.prank(guardian);
+        rooms.cancelMigration(room);
+        _assertLogHead(room);
+        vm.warp(t0 + 3 days);
+        vm.prank(admin);
+        vm.expectRevert(ILiroRooms.NoPending.selector); // nothing left to execute
+        rooms.executeMigration(room);
+        vm.prank(admin);
+        vm.expectRevert(ILiroRooms.NoPending.selector);
+        rooms.cancelMigration(room);
+        // the admin can withdraw its own proposal, and propose again afterwards
+        vm.startPrank(admin);
+        rooms.proposeMigration(room, target, bytes32(uint256(6)));
+        rooms.cancelMigration(room);
+        rooms.proposeMigration(room, target, bytes32(uint256(7)));
+        vm.stopPrank();
+        _assertLogHead(room);
+    }
+
+    function test_aMigrationCanBeCancelledWhilePausedButNotAfterItRan() public {
+        uint256 t0 = 1_000_000;
+        vm.warp(t0);
+        vm.prank(admin);
+        rooms.proposeMigration(room, address(this), bytes32(uint256(5)));
+        vm.prank(guardian);
+        rooms.pause(room);
+        vm.prank(guardian);
+        rooms.cancelMigration(room);
+        vm.prank(admin);
+        rooms.unpause(room);
+        vm.startPrank(admin);
+        rooms.proposeMigration(room, address(this), bytes32(uint256(6)));
+        vm.warp(t0 + 3 days);
+        rooms.executeMigration(room);
+        vm.expectRevert(ILiroRooms.RoomMigrated.selector);
+        rooms.cancelMigration(room);
+        vm.stopPrank();
+        vm.expectRevert(ILiroRooms.UnknownRoom.selector);
+        rooms.cancelMigration(bytes32(uint256(0xdead)));
+    }
+
     function test_aSecondProposalReplacesTheFirst() public {
         uint256 t0 = 1_000_000;
         vm.warp(t0);

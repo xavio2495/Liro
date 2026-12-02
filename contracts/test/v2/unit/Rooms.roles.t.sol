@@ -228,7 +228,10 @@ contract RoomsRolesTest is RoomsBase {
         bytes32 id = rooms.proposeCompromised(room, uploader, uint64(clock - 60 days));
         cancelRoom = room;
         _ingest();
-        vm.prank(guardian);
+        vm.prank(guardian); // a guardian may not withdraw a compromise date, least of all one that may name itself
+        vm.expectRevert(ILiroRooms.NotAuthorized.selector);
+        rooms.cancelRoleChange(id);
+        vm.prank(admin);
         rooms.cancelRoleChange(id);
         _at(clock + 1 hours);
         vm.expectRevert(ILiroRooms.NoPending.selector);

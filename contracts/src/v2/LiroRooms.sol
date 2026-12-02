@@ -441,11 +441,16 @@ contract LiroRooms is ILiroRooms {
         _commit(p.roomId, w, uint32(w >> 176), RolesChanged.selector, keccak256(abi.encode(p.roomId, account, newMask)));
     }
 
+    /// @notice Withdraw a pending role addition (admin or guardian) or a pending compromise date (admin only: a guardian
+    ///         could otherwise cancel the very proposal that names that guardian).
     function cancelRoleChange(bytes32 id) external {
         Pending memory p = pending[id];
         if (p.roomId == 0) revert NoPending();
         uint256 w = s1[p.roomId];
-        if (msg.sender != address(uint160(w)) && _role(p.roomId, msg.sender) & GUARDIAN == 0) revert NotAuthorized();
+        if (msg.sender != address(uint160(w))) {
+            // mask 0 marks a compromise record
+            if (uint8(p.data >> 160) == 0 || _role(p.roomId, msg.sender) & GUARDIAN == 0) revert NotAuthorized();
+        }
         delete pending[id];
         delete pendingSince[id];
         emit RoleChangeCancelled(id);
@@ -469,6 +474,10 @@ contract LiroRooms is ILiroRooms {
     ///         or a guardian, for a date at most 30 days back. It does not change the account's roles (use
     ///         `removeRoles` for that). It can only set the date or lower it, never move it later, so a distrust that
     ///         was recorded cannot be softened. A date between 30 and 90 days back needs `proposeCompromised`.
+    ///         The date is permanent: a marked address that is granted UPLOADER again stays unauthorised for anything
+    ///         anchored at or after `since`, so give the replacement key a new address. An account that never held a
+    ///         role (or whose whole role word is zero) is refused with `NoChange`. Pending proposals survive an admin
+    ///         handover; the new admin cancels the old admin's if it does not want them.
     function markCompromised(bytes32 roomId, address account, uint64 since) external {
         uint256 w = s1[roomId];
         address adminAddr = address(uint160(w));
@@ -618,6 +627,24 @@ contract LiroRooms is ILiroRooms {
             uint32(w >> 176),
             MigrationProposed.selector,
             keccak256(abi.encode(roomId, newContract, newRoomId, eta))
+        );
+    }
+
+    /// @notice Withdraw a proposed migration (admin or guardian), so a stale proposal cannot be executed later by a
+    ///         compromised admin key. Allowed while the room is paused; refused once the room has migrated.
+    function cancelMigration(bytes32 roomId) external {
+        uint256 w = s1[roomId];
+        address adminAddr = address(uint160(w));
+        if (adminAddr == address(0)) revert UnknownRoom();
+        if (msg.sender != adminAddr && _role(roomId, msg.sender) & GUARDIAN == 0) revert NotAuthorized();
+        if ((w >> 160) & MIGRATED != 0) revert RoomMigrated();
+        Migrate memory mg = migrate[roomId];
+        if (mg.target == 0) revert NoPending();
+        delete migrate[roomId];
+        address to = address(uint160(mg.target));
+        emit MigrationCancelled(roomId, to, mg.newRoomId);
+        _commit(
+            roomId, w, uint32(w >> 176), MigrationCancelled.selector, keccak256(abi.encode(roomId, to, mg.newRoomId))
         );
     }
 

@@ -374,6 +374,19 @@ export const liroRoomsAbi = [
   },
   {
     "type": "function",
+    "name": "cancelMigration",
+    "inputs": [
+      {
+        "name": "roomId",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
     "name": "cancelRoleChange",
     "inputs": [
       {
@@ -1362,6 +1375,31 @@ export const liroRoomsAbi = [
         "type": "bytes32[]",
         "indexed": false,
         "internalType": "bytes32[]"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
+    "name": "MigrationCancelled",
+    "inputs": [
+      {
+        "name": "roomId",
+        "type": "bytes32",
+        "indexed": true,
+        "internalType": "bytes32"
+      },
+      {
+        "name": "newContract",
+        "type": "address",
+        "indexed": false,
+        "internalType": "address"
+      },
+      {
+        "name": "newRoomId",
+        "type": "bytes32",
+        "indexed": false,
+        "internalType": "bytes32"
       }
     ],
     "anonymous": false

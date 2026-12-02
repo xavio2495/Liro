@@ -326,7 +326,7 @@ contract RoomsHandler is RoomsBase {
         vm.prank(a);
         try rooms.cancelRoleChange(id) {
             ++successes;
-            if (a != ghostAdmin[room] && _roleOf(room, a) & 4 == 0) ++unauthorisedSuccess;
+            if (a != ghostAdmin[room] && (pendingIsComp[id] || _roleOf(room, a) & 4 == 0)) ++unauthorisedSuccess;
             pendingRoom[id] = 0;
         } catch {}
         _ingest();
@@ -387,6 +387,20 @@ contract RoomsHandler is RoomsBase {
                 ghostMigrated[room] = true;
             } catch {}
         }
+        _ingest();
+    }
+
+    function cancelMig(uint256 r, uint256 who) external {
+        bytes32 room = _room(r);
+        address a = _who(who, 0, 4, 4);
+        _tick();
+        vm.prank(a);
+        try rooms.cancelMigration(room) {
+            ++successes;
+            if (a != ghostAdmin[room] && _roleOf(room, a) & 4 == 0) ++unauthorisedSuccess;
+            if (ghostMigrated[room]) ++unauthorisedSuccess; // a room that migrated cannot be un-migrated
+            ghostMigratedTo[room] = 0;
+        } catch {}
         _ingest();
     }
 
@@ -511,7 +525,7 @@ contract RoomsInvariantTest is RoomsBase {
         vm.stopPrank();
         handler.setRooms(ids[0], ids[1]);
         targetContract(address(handler));
-        bytes4[] memory sel = new bytes4[](17);
+        bytes4[] memory sel = new bytes4[](18);
         sel[0] = RoomsHandler.warp.selector;
         sel[1] = RoomsHandler.anchorNew.selector;
         sel[2] = RoomsHandler.advance.selector;
@@ -529,6 +543,7 @@ contract RoomsInvariantTest is RoomsBase {
         sel[14] = RoomsHandler.markComp.selector;
         sel[15] = RoomsHandler.proposeComp.selector;
         sel[16] = RoomsHandler.executeComp.selector;
+        sel[17] = RoomsHandler.cancelMig.selector;
         targetSelector(FuzzSelector({addr: address(handler), selectors: sel}));
     }
 

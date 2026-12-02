@@ -75,6 +75,7 @@ describe("generated ABIs", () => {
         "anchorsPage",
         "attestAccess",
         "cancelAdminChange",
+        "cancelMigration",
         "cancelRoleChange",
         "createRoom",
         "docCount",

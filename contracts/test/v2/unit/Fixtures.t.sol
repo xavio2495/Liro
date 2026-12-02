@@ -41,6 +41,7 @@ contract FixturesTest is RoomsBase {
         if (t == ILiroRooms.AdminChangeCancelled.selector) return "AdminChangeCancelled";
         if (t == ILiroRooms.MigrationProposed.selector) return "MigrationProposed";
         if (t == ILiroRooms.MigrationExecuted.selector) return "MigrationExecuted";
+        if (t == ILiroRooms.MigrationCancelled.selector) return "MigrationCancelled";
         revert("unknown event");
     }
 
@@ -236,6 +237,12 @@ contract FixturesTest is RoomsBase {
         vm.roll(170);
         vm.prank(newAdmin);
         rooms.acceptAdmin(r1);
+        _capture();
+        vm.prank(newAdmin);
+        rooms.proposeMigration(r1, address(rooms), bytes32(uint256(0x98)));
+        _capture();
+        vm.prank(guardian);
+        rooms.cancelMigration(r1);
         _capture();
         vm.prank(newAdmin);
         rooms.proposeMigration(r1, address(rooms), bytes32(uint256(0x99)));

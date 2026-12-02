@@ -40,6 +40,7 @@ interface ILiroRooms {
     event AdminChangeCancelled(bytes32 indexed roomId, address indexed next);
     event MigrationProposed(bytes32 indexed roomId, address newContract, bytes32 newRoomId, uint64 eta);
     event MigrationExecuted(bytes32 indexed roomId, address newContract, bytes32 newRoomId);
+    event MigrationCancelled(bytes32 indexed roomId, address newContract, bytes32 newRoomId);
 
     // ---- errors (no strings; clients map by selector)
     error NotAuthorized();
@@ -122,6 +123,7 @@ interface ILiroRooms {
     function unpause(bytes32 roomId) external;
     function proposeMigration(bytes32 roomId, address newContract, bytes32 newRoomId) external;
     function executeMigration(bytes32 roomId) external;
+    function cancelMigration(bytes32 roomId) external;
 
     // ---- views
     function getRoom(bytes32 roomId)

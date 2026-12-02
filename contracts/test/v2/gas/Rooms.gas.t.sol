@@ -165,6 +165,12 @@ contract RoomsGasTest is RoomsBase {
         rooms.anchorReceipts(room, bytes32(uint256(1)), 5, 100, 200);
         _gate("anchorReceipts", 40_000);
         vm.prank(admin);
+        rooms.proposeMigration(room, address(this), bytes32(uint256(1)));
+        _g("proposeMigration");
+        vm.prank(guardian);
+        rooms.cancelMigration(room);
+        _g("cancelMigration");
+        vm.prank(admin);
         rooms.proposeAdmin(room, stranger);
         _g("proposeAdmin");
         vm.prank(admin);
@@ -209,6 +215,23 @@ contract RoomsGasTest is RoomsBase {
         vm.prank(_account(5));
         rooms.attestAccess(r, op.docId, 0, _commitOf(5), 0, 5, proof);
         _gate("attestAccess depth 4", 74_000);
+    }
+
+    /// what a deeper tree costs: every level adds one proof word of calldata and one hash
+    function test_gas_attestByDepth() public {
+        uint256[3] memory sizes = [uint256(2), 256, 1024];
+        for (uint256 k; k < 3; ++k) {
+            bytes32 r = _newRoom(200 + k, 2, 0);
+            bytes32[] memory leaves = _leafSet(0, sizes[k]);
+            (bytes32 root, bytes32[] memory proof) = _tree(leaves, 1);
+            ILiroRooms.AnchorOp memory op = _first(r, bytes32(uint256(1)));
+            op.memberRoot = root;
+            _anchorAs(uploader, op);
+            vm.prank(_account(1));
+            rooms.attestAccess(r, op.docId, 0, _commitOf(1), 0, 1, proof);
+            uint256 g = _g(string.concat("attestAccess depth ", vm.toString(proof.length)));
+            assertLe(g, 74_000 + (proof.length > 4 ? (proof.length - 4) * 2_000 : 0), "attest depth");
+        }
     }
 
     function test_gas_views() public {
