@@ -414,6 +414,20 @@
       "use": "structure",
       "owner": "keys",
       "purpose": "Writer tag of a rotation certificate"
+    },
+    {
+      "name": "TAG_RECEIPT_PROOF",
+      "id": "LIRO-RECEIPTPROOF/1",
+      "use": "structure",
+      "owner": "keys",
+      "purpose": "Writer tag of a receipt inclusion proof"
+    },
+    {
+      "name": "RECEIPT_LEAF",
+      "id": "liro/v2/receipt-leaf",
+      "use": "keccak",
+      "owner": "keys",
+      "purpose": "ASCII tag inside the receipt tree leaf preimage: keccak256(0x00 || this || signedReceipt)"
     }
   ]
 }

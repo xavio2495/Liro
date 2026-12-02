@@ -42,6 +42,7 @@ describe("the vector files", () => {
         "links.json",
         "manifest.json",
         "padme.json",
+        "receipt.json",
         "roster.json",
         "stream.json",
         "thumb.json",

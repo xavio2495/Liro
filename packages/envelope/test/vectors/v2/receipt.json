@@ -1,0 +1,614 @@
+{
+  "cases": [
+    {
+      "description": "LIRO-RECEIPT/1 body: str(tag) roomId docId contentId u8(kind) u64(ts) deviceCardHash",
+      "expected": {
+        "body": "0000000e4c49524f2d524543454950542f318c3e7358ad9a616d1539edcad4e3fa2e6ba43d2860793f26165bbf411fe302f8ab9dec1a74ab258fc4ae118c15f777142155149dd3a2a3a669419d2cd55b7af61ffeafd2b0c2b651ef778e01a677f8d502000000006b49d27bcf47d097fe4315ee64c0992b1bdc3e693cae2b46f0c6a2d41601bd9b46f62197",
+        "length": 139
+      },
+      "id": "body",
+      "inputs": {
+        "contentId": "1ffeafd2b0c2b651ef778e01a677f8d5",
+        "deviceCardHash": "cf47d097fe4315ee64c0992b1bdc3e693cae2b46f0c6a2d41601bd9b46f62197",
+        "docId": "ab9dec1a74ab258fc4ae118c15f777142155149dd3a2a3a669419d2cd55b7af6",
+        "kind": 2,
+        "roomId": "8c3e7358ad9a616d1539edcad4e3fa2e6ba43d2860793f26165bbf411fe302f8",
+        "ts": 1800000123
+      }
+    },
+    {
+      "description": "signed receipt = bytes(body) bytes(signature 4627)",
+      "expected": {
+        "head": "0000008b0000000e4c49524f2d524543454950542f318c3e7358ad9a616d1539edcad4e3fa2e6ba4",
+        "length": 4774,
+        "sha256": "8094d4c376f32eb2b5b343d94fec0cbf4dfd16075e9cd43cd05718fed6f7e697"
+      },
+      "id": "signed",
+      "inputs": {
+        "body": "0000000e4c49524f2d524543454950542f318c3e7358ad9a616d1539edcad4e3fa2e6ba43d2860793f26165bbf411fe302f8ab9dec1a74ab258fc4ae118c15f777142155149dd3a2a3a669419d2cd55b7af61ffeafd2b0c2b651ef778e01a677f8d502000000006b49d27bcf47d097fe4315ee64c0992b1bdc3e693cae2b46f0c6a2d41601bd9b46f62197",
+        "signatureSeed": "i*31+7 mod 256",
+        "signatureSha256": "e931484f34cc92dcbcb0e0764faba7b9bee8ac679c76dc0d6e1d23c3c99e9d5d"
+      }
+    },
+    {
+      "description": "leaf = keccak256(0x00 || 'liro/v2/receipt-leaf' || signed receipt)",
+      "expected": {
+        "leaf": "0a361def9bc223af138fdc480d34d47aa1116bca785ca472afe0789d88fb47ae"
+      },
+      "id": "leaf",
+      "inputs": {
+        "signedLength": 4774,
+        "signedSha256": "8094d4c376f32eb2b5b343d94fec0cbf4dfd16075e9cd43cd05718fed6f7e697"
+      }
+    },
+    {
+      "description": "an unknown kind is refused",
+      "id": "body-kind-3",
+      "inputs": {
+        "kind": 3
+      },
+      "reject": "MALFORMED"
+    },
+    {
+      "description": "an unknown kind is refused",
+      "id": "body-kind-0",
+      "inputs": {
+        "kind": 0
+      },
+      "reject": "MALFORMED"
+    },
+    {
+      "description": "RFC 9162 tree over 1 sorted keccak leaves (node = keccak256(0x01 || l || r)); root = keccak256(u32 count || treeRoot)",
+      "expected": {
+        "leaves": [
+          "146cf509a84ea3a78722ecf9ff293098b4f3a67029311e5665c5c8113b3b46f4"
+        ],
+        "paths": {
+          "0": []
+        },
+        "root": "5f7bca5d006a61ffbb9da8afcb3d7f7a3894599424cd4f778bd8251857632ebe",
+        "treeRoot": "146cf509a84ea3a78722ecf9ff293098b4f3a67029311e5665c5c8113b3b46f4"
+      },
+      "id": "tree-1",
+      "inputs": {
+        "count": 1,
+        "leafSeedPrefix": "receipt-test-leaf-"
+      }
+    },
+    {
+      "description": "RFC 9162 tree over 2 sorted keccak leaves (node = keccak256(0x01 || l || r)); root = keccak256(u32 count || treeRoot)",
+      "expected": {
+        "leaves": [
+          "146cf509a84ea3a78722ecf9ff293098b4f3a67029311e5665c5c8113b3b46f4",
+          "444564caa20e060b374ee786f31f7b1ccbd41c87152482f7668926bcd6ed1b71"
+        ],
+        "paths": {
+          "0": [
+            "444564caa20e060b374ee786f31f7b1ccbd41c87152482f7668926bcd6ed1b71"
+          ],
+          "1": [
+            "146cf509a84ea3a78722ecf9ff293098b4f3a67029311e5665c5c8113b3b46f4"
+          ]
+        },
+        "root": "45e729928a4323c9c1f53cc88fd2f140471f6207d4fc39eb8c7aa55a11f09597",
+        "treeRoot": "d88981f684eb9a1a8c6111d4db34cf1b25bd19419509b606f678ae00178e967a"
+      },
+      "id": "tree-2",
+      "inputs": {
+        "count": 2,
+        "leafSeedPrefix": "receipt-test-leaf-"
+      }
+    },
+    {
+      "description": "RFC 9162 tree over 3 sorted keccak leaves (node = keccak256(0x01 || l || r)); root = keccak256(u32 count || treeRoot)",
+      "expected": {
+        "leaves": [
+          "146cf509a84ea3a78722ecf9ff293098b4f3a67029311e5665c5c8113b3b46f4",
+          "17bd303d6ba513450bb1eb394dc0a3d9b9385ba7d4455ca78aa2d8bbe712c896",
+          "444564caa20e060b374ee786f31f7b1ccbd41c87152482f7668926bcd6ed1b71"
+        ],
+        "paths": {
+          "0": [
+            "17bd303d6ba513450bb1eb394dc0a3d9b9385ba7d4455ca78aa2d8bbe712c896",
+            "444564caa20e060b374ee786f31f7b1ccbd41c87152482f7668926bcd6ed1b71"
+          ],
+          "1": [
+            "146cf509a84ea3a78722ecf9ff293098b4f3a67029311e5665c5c8113b3b46f4",
+            "444564caa20e060b374ee786f31f7b1ccbd41c87152482f7668926bcd6ed1b71"
+          ],
+          "2": [
+            "dda1af2b6376ccfa3fdfd58c68d94d731d0c2797ad3c4adad4e177a47e3962a0"
+          ]
+        },
+        "root": "06c073289dc2f8ce91dc8b5e08745a5283ed28c782ac0808f22fda57a9aa410f",
+        "treeRoot": "2338b8bfff765a942fa5f1214827a770c2938d6b8d55f730efef003789325d8e"
+      },
+      "id": "tree-3",
+      "inputs": {
+        "count": 3,
+        "leafSeedPrefix": "receipt-test-leaf-"
+      }
+    },
+    {
+      "description": "RFC 9162 tree over 4 sorted keccak leaves (node = keccak256(0x01 || l || r)); root = keccak256(u32 count || treeRoot)",
+      "expected": {
+        "leaves": [
+          "146cf509a84ea3a78722ecf9ff293098b4f3a67029311e5665c5c8113b3b46f4",
+          "17bd303d6ba513450bb1eb394dc0a3d9b9385ba7d4455ca78aa2d8bbe712c896",
+          "444564caa20e060b374ee786f31f7b1ccbd41c87152482f7668926bcd6ed1b71",
+          "a5b877ebf1fd9cba0fd8c7b8a4d40a1bc53c9891734fa2f55a1b713a45b6f4ae"
+        ],
+        "paths": {
+          "0": [
+            "17bd303d6ba513450bb1eb394dc0a3d9b9385ba7d4455ca78aa2d8bbe712c896",
+            "53d2f03dca40a34f0e536816804bae59c4294239d614ec30d33202ec0098d509"
+          ],
+          "2": [
+            "a5b877ebf1fd9cba0fd8c7b8a4d40a1bc53c9891734fa2f55a1b713a45b6f4ae",
+            "dda1af2b6376ccfa3fdfd58c68d94d731d0c2797ad3c4adad4e177a47e3962a0"
+          ],
+          "3": [
+            "444564caa20e060b374ee786f31f7b1ccbd41c87152482f7668926bcd6ed1b71",
+            "dda1af2b6376ccfa3fdfd58c68d94d731d0c2797ad3c4adad4e177a47e3962a0"
+          ]
+        },
+        "root": "d166c40f6bf03599c151c31112aa0a1c7e51ad1499b7f4bd9b1327ddd48749bd",
+        "treeRoot": "92e24789108d2ed70e1ca1c54201283670626e440d3e35ebe03bd2454c68a989"
+      },
+      "id": "tree-4",
+      "inputs": {
+        "count": 4,
+        "leafSeedPrefix": "receipt-test-leaf-"
+      }
+    },
+    {
+      "description": "RFC 9162 tree over 5 sorted keccak leaves (node = keccak256(0x01 || l || r)); root = keccak256(u32 count || treeRoot)",
+      "expected": {
+        "leaves": [
+          "146cf509a84ea3a78722ecf9ff293098b4f3a67029311e5665c5c8113b3b46f4",
+          "17bd303d6ba513450bb1eb394dc0a3d9b9385ba7d4455ca78aa2d8bbe712c896",
+          "444564caa20e060b374ee786f31f7b1ccbd41c87152482f7668926bcd6ed1b71",
+          "a5b877ebf1fd9cba0fd8c7b8a4d40a1bc53c9891734fa2f55a1b713a45b6f4ae",
+          "c469a0279b52d4e5b247d1605c6b927554f73d161d93211412d763696d619241"
+        ],
+        "paths": {
+          "0": [
+            "17bd303d6ba513450bb1eb394dc0a3d9b9385ba7d4455ca78aa2d8bbe712c896",
+            "53d2f03dca40a34f0e536816804bae59c4294239d614ec30d33202ec0098d509",
+            "c469a0279b52d4e5b247d1605c6b927554f73d161d93211412d763696d619241"
+          ],
+          "2": [
+            "a5b877ebf1fd9cba0fd8c7b8a4d40a1bc53c9891734fa2f55a1b713a45b6f4ae",
+            "dda1af2b6376ccfa3fdfd58c68d94d731d0c2797ad3c4adad4e177a47e3962a0",
+            "c469a0279b52d4e5b247d1605c6b927554f73d161d93211412d763696d619241"
+          ],
+          "4": [
+            "92e24789108d2ed70e1ca1c54201283670626e440d3e35ebe03bd2454c68a989"
+          ]
+        },
+        "root": "5f268791435007b473510409241abb051ef1434389a2af73e7697cb16c2d61ad",
+        "treeRoot": "2a1748d85929bd27c6034af94c6fecb820cb21307d80b1e9064a7fedb3a4d52a"
+      },
+      "id": "tree-5",
+      "inputs": {
+        "count": 5,
+        "leafSeedPrefix": "receipt-test-leaf-"
+      }
+    },
+    {
+      "description": "RFC 9162 tree over 7 sorted keccak leaves (node = keccak256(0x01 || l || r)); root = keccak256(u32 count || treeRoot)",
+      "expected": {
+        "leaves": [
+          "146cf509a84ea3a78722ecf9ff293098b4f3a67029311e5665c5c8113b3b46f4",
+          "17bd303d6ba513450bb1eb394dc0a3d9b9385ba7d4455ca78aa2d8bbe712c896",
+          "32802a24f55a808c2d1b20e3087ae77e63c3276680e58e6a87a3be7ff8bfab46",
+          "444564caa20e060b374ee786f31f7b1ccbd41c87152482f7668926bcd6ed1b71",
+          "a5b877ebf1fd9cba0fd8c7b8a4d40a1bc53c9891734fa2f55a1b713a45b6f4ae",
+          "c469a0279b52d4e5b247d1605c6b927554f73d161d93211412d763696d619241",
+          "d815cea16127209fd62a2faf1a7abb94fd1db4a74322b87b30fcea04e0291c85"
+        ],
+        "paths": {
+          "0": [
+            "17bd303d6ba513450bb1eb394dc0a3d9b9385ba7d4455ca78aa2d8bbe712c896",
+            "b18c0659e826abd75871d1e756605fbc1da0e16d1e82d863831e94a897451050",
+            "12db46ef342d0bf890203eab9948ffea8754301c3c8fb30ba72ab2596c255afb"
+          ],
+          "3": [
+            "32802a24f55a808c2d1b20e3087ae77e63c3276680e58e6a87a3be7ff8bfab46",
+            "dda1af2b6376ccfa3fdfd58c68d94d731d0c2797ad3c4adad4e177a47e3962a0",
+            "12db46ef342d0bf890203eab9948ffea8754301c3c8fb30ba72ab2596c255afb"
+          ],
+          "6": [
+            "1d2f948abd7ad9382c6debfc91b1a2b2a147caed520884db9bd1d11dc9bf5fb7",
+            "d40c34bf63e8a271f3487d2acc1953fb7fe8fa11564f818c12cb7be7f4647297"
+          ]
+        },
+        "root": "e15e400aa91240a7e297a3f355fe96f90421981676d85f199dce638095cf3848",
+        "treeRoot": "33a0de7898762cc08c4965016c20f69778c088d98dfdfec040ca9c2a760b1286"
+      },
+      "id": "tree-7",
+      "inputs": {
+        "count": 7,
+        "leafSeedPrefix": "receipt-test-leaf-"
+      }
+    },
+    {
+      "description": "RFC 9162 tree over 8 sorted keccak leaves (node = keccak256(0x01 || l || r)); root = keccak256(u32 count || treeRoot)",
+      "expected": {
+        "leaves": [
+          "146cf509a84ea3a78722ecf9ff293098b4f3a67029311e5665c5c8113b3b46f4",
+          "17bd303d6ba513450bb1eb394dc0a3d9b9385ba7d4455ca78aa2d8bbe712c896",
+          "32802a24f55a808c2d1b20e3087ae77e63c3276680e58e6a87a3be7ff8bfab46",
+          "444564caa20e060b374ee786f31f7b1ccbd41c87152482f7668926bcd6ed1b71",
+          "a5b877ebf1fd9cba0fd8c7b8a4d40a1bc53c9891734fa2f55a1b713a45b6f4ae",
+          "c469a0279b52d4e5b247d1605c6b927554f73d161d93211412d763696d619241",
+          "d2518d3db8a594d6c72f09ec4438d5d933e54e2d61445fdd6fa279c9ef4c5b07",
+          "d815cea16127209fd62a2faf1a7abb94fd1db4a74322b87b30fcea04e0291c85"
+        ],
+        "paths": {
+          "0": [
+            "17bd303d6ba513450bb1eb394dc0a3d9b9385ba7d4455ca78aa2d8bbe712c896",
+            "b18c0659e826abd75871d1e756605fbc1da0e16d1e82d863831e94a897451050",
+            "f87f73716073ac6b8c1a04944d7f49e9e6e19735708c2813bef48896a870e5d7"
+          ],
+          "4": [
+            "c469a0279b52d4e5b247d1605c6b927554f73d161d93211412d763696d619241",
+            "9075be6ac02494b58a90871fe7e954c0d78fae4f2a525d838a69d2dd04ad2d96",
+            "d40c34bf63e8a271f3487d2acc1953fb7fe8fa11564f818c12cb7be7f4647297"
+          ],
+          "7": [
+            "d2518d3db8a594d6c72f09ec4438d5d933e54e2d61445fdd6fa279c9ef4c5b07",
+            "1d2f948abd7ad9382c6debfc91b1a2b2a147caed520884db9bd1d11dc9bf5fb7",
+            "d40c34bf63e8a271f3487d2acc1953fb7fe8fa11564f818c12cb7be7f4647297"
+          ]
+        },
+        "root": "2b04e0baa602c5fd05b4ba74d9148712a7603009d84f763f575d1d75817ec578",
+        "treeRoot": "79e4993b49cb0f2b7a3a7191ad551b111a0103c8c35e69cdca3ad6fb46cc5e65"
+      },
+      "id": "tree-8",
+      "inputs": {
+        "count": 8,
+        "leafSeedPrefix": "receipt-test-leaf-"
+      }
+    },
+    {
+      "description": "RFC 9162 tree over 9 sorted keccak leaves (node = keccak256(0x01 || l || r)); root = keccak256(u32 count || treeRoot)",
+      "expected": {
+        "leaves": [
+          "146cf509a84ea3a78722ecf9ff293098b4f3a67029311e5665c5c8113b3b46f4",
+          "17bd303d6ba513450bb1eb394dc0a3d9b9385ba7d4455ca78aa2d8bbe712c896",
+          "32802a24f55a808c2d1b20e3087ae77e63c3276680e58e6a87a3be7ff8bfab46",
+          "444564caa20e060b374ee786f31f7b1ccbd41c87152482f7668926bcd6ed1b71",
+          "a5b877ebf1fd9cba0fd8c7b8a4d40a1bc53c9891734fa2f55a1b713a45b6f4ae",
+          "c469a0279b52d4e5b247d1605c6b927554f73d161d93211412d763696d619241",
+          "d2518d3db8a594d6c72f09ec4438d5d933e54e2d61445fdd6fa279c9ef4c5b07",
+          "d387a029462b195d316a119bc604b028171bfd667fb16e348b0069dfe978b035",
+          "d815cea16127209fd62a2faf1a7abb94fd1db4a74322b87b30fcea04e0291c85"
+        ],
+        "paths": {
+          "0": [
+            "17bd303d6ba513450bb1eb394dc0a3d9b9385ba7d4455ca78aa2d8bbe712c896",
+            "b18c0659e826abd75871d1e756605fbc1da0e16d1e82d863831e94a897451050",
+            "1967faf266b5bceb025c0dca56a14e541c9cbe9897399adfc5696437e5c4be55",
+            "d815cea16127209fd62a2faf1a7abb94fd1db4a74322b87b30fcea04e0291c85"
+          ],
+          "4": [
+            "c469a0279b52d4e5b247d1605c6b927554f73d161d93211412d763696d619241",
+            "cc470db228d3f24642a57d30e0e5d98b7f055c6f5f2ccf9f0268f580979040fc",
+            "d40c34bf63e8a271f3487d2acc1953fb7fe8fa11564f818c12cb7be7f4647297",
+            "d815cea16127209fd62a2faf1a7abb94fd1db4a74322b87b30fcea04e0291c85"
+          ],
+          "8": [
+            "7b2fb398a54d3dea33a179971ac56e9592a717fdc72ffc9ab121d0769fdc0edc"
+          ]
+        },
+        "root": "6a30a0484db92c35a473d93d2a803ed97421b45b35759d3cbdd4b77233b3d597",
+        "treeRoot": "c6e0853de097851e14e3a4af82959d6fa17e9d3c380c0d2000de38e9b5a35406"
+      },
+      "id": "tree-9",
+      "inputs": {
+        "count": 9,
+        "leafSeedPrefix": "receipt-test-leaf-"
+      }
+    },
+    {
+      "description": "RFC 9162 tree over 13 sorted keccak leaves (node = keccak256(0x01 || l || r)); root = keccak256(u32 count || treeRoot)",
+      "expected": {
+        "leaves": [
+          "0161246368c9cb2d7dee4617f1643bb7e449665a701f73dc2e93bad42788cf1d",
+          "121024a8102206ebb23a15ad05d7cdfe3d2b761bd96cfefc369917db551160a2",
+          "146cf509a84ea3a78722ecf9ff293098b4f3a67029311e5665c5c8113b3b46f4",
+          "17bd303d6ba513450bb1eb394dc0a3d9b9385ba7d4455ca78aa2d8bbe712c896",
+          "32802a24f55a808c2d1b20e3087ae77e63c3276680e58e6a87a3be7ff8bfab46",
+          "34aed9a3de022856440b86fdcad1bea2bb70ba37fa7a616d41a7dc3c7d0c33fe",
+          "444564caa20e060b374ee786f31f7b1ccbd41c87152482f7668926bcd6ed1b71",
+          "7637e9d886e4bc62722a29a0a1b30e2b1cf8b97da35ea880259c71d6df87b7e8",
+          "a5b877ebf1fd9cba0fd8c7b8a4d40a1bc53c9891734fa2f55a1b713a45b6f4ae",
+          "c469a0279b52d4e5b247d1605c6b927554f73d161d93211412d763696d619241",
+          "d2518d3db8a594d6c72f09ec4438d5d933e54e2d61445fdd6fa279c9ef4c5b07",
+          "d387a029462b195d316a119bc604b028171bfd667fb16e348b0069dfe978b035",
+          "d815cea16127209fd62a2faf1a7abb94fd1db4a74322b87b30fcea04e0291c85"
+        ],
+        "paths": {
+          "0": [
+            "121024a8102206ebb23a15ad05d7cdfe3d2b761bd96cfefc369917db551160a2",
+            "dda1af2b6376ccfa3fdfd58c68d94d731d0c2797ad3c4adad4e177a47e3962a0",
+            "72c40a03901ea47d283bcb5da2bf199d28bc71c6727d219a620563443af08683",
+            "59cb2aa8c49f3cc4ac3ee97b6c567e6f25cc6319b53838ffbaaa3ef64bce5056"
+          ],
+          "12": [
+            "1967faf266b5bceb025c0dca56a14e541c9cbe9897399adfc5696437e5c4be55",
+            "9c429cee186edd9da5b885b3cdca53a5fcdf62d2745b6cc6422f218f4bcacca4"
+          ],
+          "6": [
+            "7637e9d886e4bc62722a29a0a1b30e2b1cf8b97da35ea880259c71d6df87b7e8",
+            "8e537be91fda191a15e0a5c7596894c49e8a6c3e252945bea4815404abf3efba",
+            "fce86aa45c552af53df2cc631b95774b4c62171f0b5351b7b739d65f98acf5a5",
+            "59cb2aa8c49f3cc4ac3ee97b6c567e6f25cc6319b53838ffbaaa3ef64bce5056"
+          ]
+        },
+        "root": "f0c14cd33c793f56d7f19a3f73323b275963f05233884201c2e7190c28941e44",
+        "treeRoot": "258b4a370738c379f12a044970f32662236a30f9b07e8eabf2b62ad875257528"
+      },
+      "id": "tree-13",
+      "inputs": {
+        "count": 13,
+        "leafSeedPrefix": "receipt-test-leaf-"
+      }
+    },
+    {
+      "description": "RFC 9162 tree over 16 sorted keccak leaves (node = keccak256(0x01 || l || r)); root = keccak256(u32 count || treeRoot)",
+      "expected": {
+        "leaves": [
+          "0161246368c9cb2d7dee4617f1643bb7e449665a701f73dc2e93bad42788cf1d",
+          "0faaeabd4f1c57739297ead81bd64ead5e581d5ef34943ff0a2bd8f19f9aa2bb",
+          "121024a8102206ebb23a15ad05d7cdfe3d2b761bd96cfefc369917db551160a2",
+          "146cf509a84ea3a78722ecf9ff293098b4f3a67029311e5665c5c8113b3b46f4",
+          "17bd303d6ba513450bb1eb394dc0a3d9b9385ba7d4455ca78aa2d8bbe712c896",
+          "32802a24f55a808c2d1b20e3087ae77e63c3276680e58e6a87a3be7ff8bfab46",
+          "34aed9a3de022856440b86fdcad1bea2bb70ba37fa7a616d41a7dc3c7d0c33fe",
+          "444564caa20e060b374ee786f31f7b1ccbd41c87152482f7668926bcd6ed1b71",
+          "7637e9d886e4bc62722a29a0a1b30e2b1cf8b97da35ea880259c71d6df87b7e8",
+          "79e8b7f8d421bd204e5ce2670170b3c846a0819a0c3a78c57b91809b23197ece",
+          "91b7cd3111f0a53c1e40aaa32359516f72e1c10e2d4b03f834e90c60abc6ad45",
+          "a5b877ebf1fd9cba0fd8c7b8a4d40a1bc53c9891734fa2f55a1b713a45b6f4ae",
+          "c469a0279b52d4e5b247d1605c6b927554f73d161d93211412d763696d619241",
+          "d2518d3db8a594d6c72f09ec4438d5d933e54e2d61445fdd6fa279c9ef4c5b07",
+          "d387a029462b195d316a119bc604b028171bfd667fb16e348b0069dfe978b035",
+          "d815cea16127209fd62a2faf1a7abb94fd1db4a74322b87b30fcea04e0291c85"
+        ],
+        "paths": {
+          "0": [
+            "0faaeabd4f1c57739297ead81bd64ead5e581d5ef34943ff0a2bd8f19f9aa2bb",
+            "bd6d974265165001b528c097a9ed390972a8050bee64a7b4da961602eaa976d7",
+            "0d4c84fb445030dfc16c1caabe85cda24fcfb9c783a13141a9665fcd4299e9e3",
+            "2ebc1ded3a2cf848f1381a28174c325a7576a4b2973a3d9989d3c6948da67d57"
+          ],
+          "15": [
+            "d387a029462b195d316a119bc604b028171bfd667fb16e348b0069dfe978b035",
+            "ddabb1dc0863f7cf331b7c80eb966e1a7c2552bca8164084dd124f49ed3c8519",
+            "fa9877e37c0ba0ae96617b3e41a34508d11d05f0b1b451e3144ae4f3570d4a63",
+            "d022de17837f768c8d36b06e5b4344dfc3d84c4365dcd2bf275e30d4708dac43"
+          ],
+          "8": [
+            "79e8b7f8d421bd204e5ce2670170b3c846a0819a0c3a78c57b91809b23197ece",
+            "cf515579f0c5bd9086cdb608ef8bf29f7e6fb86f823a3bcf05ddc1f53b897528",
+            "2aeb14f0fdd74f1b3f03efdc4d7f9d77de02af195bd2e0429375aa383bffdf01",
+            "d022de17837f768c8d36b06e5b4344dfc3d84c4365dcd2bf275e30d4708dac43"
+          ]
+        },
+        "root": "85f882a05af6bcf8dddc2ddab114655e3976711209657a27da8c6dd17d7272d1",
+        "treeRoot": "c7c4b240db7e9f4b2a004ce1acac1f9436f5369efc3f83eef4f970e054936f21"
+      },
+      "id": "tree-16",
+      "inputs": {
+        "count": 16,
+        "leafSeedPrefix": "receipt-test-leaf-"
+      }
+    },
+    {
+      "description": "RFC 9162 tree over 17 sorted keccak leaves (node = keccak256(0x01 || l || r)); root = keccak256(u32 count || treeRoot)",
+      "expected": {
+        "leaves": [
+          "0161246368c9cb2d7dee4617f1643bb7e449665a701f73dc2e93bad42788cf1d",
+          "0faaeabd4f1c57739297ead81bd64ead5e581d5ef34943ff0a2bd8f19f9aa2bb",
+          "121024a8102206ebb23a15ad05d7cdfe3d2b761bd96cfefc369917db551160a2",
+          "146cf509a84ea3a78722ecf9ff293098b4f3a67029311e5665c5c8113b3b46f4",
+          "17bd303d6ba513450bb1eb394dc0a3d9b9385ba7d4455ca78aa2d8bbe712c896",
+          "32802a24f55a808c2d1b20e3087ae77e63c3276680e58e6a87a3be7ff8bfab46",
+          "34aed9a3de022856440b86fdcad1bea2bb70ba37fa7a616d41a7dc3c7d0c33fe",
+          "444564caa20e060b374ee786f31f7b1ccbd41c87152482f7668926bcd6ed1b71",
+          "7637e9d886e4bc62722a29a0a1b30e2b1cf8b97da35ea880259c71d6df87b7e8",
+          "79e8b7f8d421bd204e5ce2670170b3c846a0819a0c3a78c57b91809b23197ece",
+          "91b7cd3111f0a53c1e40aaa32359516f72e1c10e2d4b03f834e90c60abc6ad45",
+          "a5b877ebf1fd9cba0fd8c7b8a4d40a1bc53c9891734fa2f55a1b713a45b6f4ae",
+          "c469a0279b52d4e5b247d1605c6b927554f73d161d93211412d763696d619241",
+          "c81db5897239e41f017ff00022cd9ac21efd7431e75ab7984518080c254e9500",
+          "d2518d3db8a594d6c72f09ec4438d5d933e54e2d61445fdd6fa279c9ef4c5b07",
+          "d387a029462b195d316a119bc604b028171bfd667fb16e348b0069dfe978b035",
+          "d815cea16127209fd62a2faf1a7abb94fd1db4a74322b87b30fcea04e0291c85"
+        ],
+        "paths": {
+          "0": [
+            "0faaeabd4f1c57739297ead81bd64ead5e581d5ef34943ff0a2bd8f19f9aa2bb",
+            "bd6d974265165001b528c097a9ed390972a8050bee64a7b4da961602eaa976d7",
+            "0d4c84fb445030dfc16c1caabe85cda24fcfb9c783a13141a9665fcd4299e9e3",
+            "d3dbfaec75c2b5b84f58f33f90dfe8063120aff631c111b13c2af0eaf61594a0",
+            "d815cea16127209fd62a2faf1a7abb94fd1db4a74322b87b30fcea04e0291c85"
+          ],
+          "16": [
+            "dfafbd33f176c9801b5f600343641a7f04a1436f2e1ea5c42f626296a82c2b23"
+          ],
+          "8": [
+            "79e8b7f8d421bd204e5ce2670170b3c846a0819a0c3a78c57b91809b23197ece",
+            "cf515579f0c5bd9086cdb608ef8bf29f7e6fb86f823a3bcf05ddc1f53b897528",
+            "9321fa9073ff86ced7ae59e553d1846cf3c47c4b2bab9a308df90a65ba448eac",
+            "d022de17837f768c8d36b06e5b4344dfc3d84c4365dcd2bf275e30d4708dac43",
+            "d815cea16127209fd62a2faf1a7abb94fd1db4a74322b87b30fcea04e0291c85"
+          ]
+        },
+        "root": "682ede3b7d5a65557285a85ca0a0b2ff8469e16a2ac8d3fd2cd4f5114e0bed57",
+        "treeRoot": "5398de896a60420a94a82130d720512e67277f73eb5ad5bdf7f93183c3b0795f"
+      },
+      "id": "tree-17",
+      "inputs": {
+        "count": 17,
+        "leafSeedPrefix": "receipt-test-leaf-"
+      }
+    },
+    {
+      "description": "RFC 9162 tree over 33 sorted keccak leaves (node = keccak256(0x01 || l || r)); root = keccak256(u32 count || treeRoot)",
+      "expected": {
+        "leaves": [
+          "0161246368c9cb2d7dee4617f1643bb7e449665a701f73dc2e93bad42788cf1d",
+          "0faaeabd4f1c57739297ead81bd64ead5e581d5ef34943ff0a2bd8f19f9aa2bb",
+          "0fff3465ddc6358780c95ffe79471185d7ee5b80ab3a54f4ff6852ad7a07c623",
+          "121024a8102206ebb23a15ad05d7cdfe3d2b761bd96cfefc369917db551160a2",
+          "127b63a9b77feddc16cfda738819d4039eb1ca89010f348d073765cebec3d96a",
+          "146cf509a84ea3a78722ecf9ff293098b4f3a67029311e5665c5c8113b3b46f4",
+          "17bd303d6ba513450bb1eb394dc0a3d9b9385ba7d4455ca78aa2d8bbe712c896",
+          "32802a24f55a808c2d1b20e3087ae77e63c3276680e58e6a87a3be7ff8bfab46",
+          "34aed9a3de022856440b86fdcad1bea2bb70ba37fa7a616d41a7dc3c7d0c33fe",
+          "444564caa20e060b374ee786f31f7b1ccbd41c87152482f7668926bcd6ed1b71",
+          "5e7c45a47df016361b2006b44a6987c5423d091f7d4fe13876cb6940318a4392",
+          "5fab0cfc6be5a85cbb0bfdcf468bfd76ea1038647af90a6eb5f5ea19e31b850e",
+          "7637e9d886e4bc62722a29a0a1b30e2b1cf8b97da35ea880259c71d6df87b7e8",
+          "79e8b7f8d421bd204e5ce2670170b3c846a0819a0c3a78c57b91809b23197ece",
+          "7c3c98a3844e94449ed3ba876e82e574502104ddcba5c9ab98f013d953cc6c3d",
+          "8bbd745d04f3519de7c4691fece75e925472b94ec817f768e7afaeab7a8c234c",
+          "8fc3d1b63e1cacc99cd064772097c2dd30518b5db85832d3c4a68a3fc5428f33",
+          "8fd1034d00075830097e953de5fa211cacaf84bd2a0035ea0c4189abb0948547",
+          "91b7cd3111f0a53c1e40aaa32359516f72e1c10e2d4b03f834e90c60abc6ad45",
+          "9e8046c9cdd4956a024457abecf5d9ebccf20dbdd9fc23e2206d709481650f91",
+          "a5b877ebf1fd9cba0fd8c7b8a4d40a1bc53c9891734fa2f55a1b713a45b6f4ae",
+          "bae2e7c5352424e499754d9e5c2f1e98cd7d7b1912b37aa1e6d019342fcecc7a",
+          "be170687d02465810537f5fd1ced3aa7ca1ed0020d50a9668c2723e6617a619b",
+          "c469a0279b52d4e5b247d1605c6b927554f73d161d93211412d763696d619241",
+          "c81db5897239e41f017ff00022cd9ac21efd7431e75ab7984518080c254e9500",
+          "d2518d3db8a594d6c72f09ec4438d5d933e54e2d61445fdd6fa279c9ef4c5b07",
+          "d387a029462b195d316a119bc604b028171bfd667fb16e348b0069dfe978b035",
+          "d815cea16127209fd62a2faf1a7abb94fd1db4a74322b87b30fcea04e0291c85",
+          "dcde74f8b57c347a4f4b8fa61d808ed6702ecaafb92699721e4d4568b68411cd",
+          "dd8916765b89e4e7170df70dfeea5f5a65c1994969c1534345ba8e836a0f0def",
+          "f31ff7b6f2f1cf6e21b92ebbd6df30ce353d836460793d4488ad3c3d64466f51",
+          "f5b05e7a7b297e1aae269644513ca79425aafeddb56571e8c85976379d75108b",
+          "fb2d93f197374bcf143521fdd1395af13f497a3e73fb204cc4fad05ce5e60375"
+        ],
+        "paths": {
+          "0": [
+            "0faaeabd4f1c57739297ead81bd64ead5e581d5ef34943ff0a2bd8f19f9aa2bb",
+            "5476a3bd70a5ffe73cda6a37f395e012e419cda158e29aadd073d48a57360af7",
+            "8a975ac52d9b715c0391a173301d8cd02546ea1d8592bce88dbba0b3252ef8fa",
+            "41074db88f92f0aa5a30dea25b2388051035847964526143ed81ce9ce10dce14",
+            "a7a7661209a8405487d20c79598360d3a5d26bbb16efdab95b971023edd2c7a3",
+            "fb2d93f197374bcf143521fdd1395af13f497a3e73fb204cc4fad05ce5e60375"
+          ],
+          "16": [
+            "8fd1034d00075830097e953de5fa211cacaf84bd2a0035ea0c4189abb0948547",
+            "68c2dc55c23d3804d3a1e06af95504d8e2020e8d013e596b745e262dc879238a",
+            "e7b7f6b74577e8c0b8b0a11131fd94581a166926dd4934626cd955c5adb1acce",
+            "50681678d1b36ddef6d12d54c0c4659cc617fa1d00e4cd6f8fa0ef29a3d76ff4",
+            "fb258285f3b89fdc41de9e7d6a94c87b731ed3d725494249b732a6411d6609a4",
+            "fb2d93f197374bcf143521fdd1395af13f497a3e73fb204cc4fad05ce5e60375"
+          ],
+          "32": [
+            "81e14a895d410c7e45b2202e311bd32bdd0160b02f5236100933d1ccb3a53f2e"
+          ]
+        },
+        "root": "4b6e85d73c6979b2cb8ea11f98a58473cae4413db95c6fa88b0d4ff08b2a2c4e",
+        "treeRoot": "b1521eb25358d5a449e2b1e69c3d98bdc1d0999580659cb5ee9f1f37e016170e"
+      },
+      "id": "tree-33",
+      "inputs": {
+        "count": 33,
+        "leafSeedPrefix": "receipt-test-leaf-"
+      }
+    },
+    {
+      "description": "inclusion proof bytes: str(tag) bytes(signed) u32 index u32 count u8 depth path...",
+      "expected": {
+        "pathLength": 3,
+        "proof": "000000134c49524f2d5245434549505450524f4f462f31000012a60000008b0000000e4c49524f2d524543454950542f318c3e7358ad9a616d1539edcad4e3fa2e6ba43d2860793f26165bbf411fe302f8ab9dec1a74ab258fc4ae118c15f777142155149dd3a2a3a669419d2cd55b7af61ffeafd2b0c2b651ef778e01a677f8d502000000006b49d27bcf47d097fe4315ee64c0992b1bdc3e693cae2b46f0c6a2d41601bd9b46f62197000012130726456483a2c1e0ff1e3d5c7b9ab9d8f71635547392b1d0ef0e2d4c6b8aa9c8e70625446382a1c0dffe1d3c5b7a99b8d7f61534537291b0cfee0d2c4b6a89a8c7e60524436281a0bfdefd1c3b5a7998b7d6f51433527190afceed0c2b4a6988a7c6e504234261809fbeddfc1b3a597897b6d5f4133251708faecdec0b2a496887a6c5e4032241607f9ebddcfb1a39587796b5d4f31231506f8eadcceb0a29486786a5c4e30221405f7e9dbcdbfa1938577695b4d3f211304f6e8daccbea0928476685a4c3e201203f5e7d9cbbdaf91837567594b3d2f1102f4e6d8cabcae90827466584a3c2e1001f3e5d7c9bbad9f81736557493b2d1f00f2e4d6c8baac9e80726456483a2c1e0ff1e3d5c7b9ab9d8f71635547392b1d0ef0e2d4c6b8aa9c8e70625446382a1c0dffe1d3c5b7a99b8d7f61534537291b0cfee0d2c4b6a89a8c7e60524436281a0bfdefd1c3b5a7998b7d6f51433527190afceed0c2b4a6988a7c6e504234261809fbeddfc1b3a597897b6d5f4133251708faecdec0b2a496887a6c5e4032241607f9ebddcfb1a39587796b5d4f31231506f8eadcceb0a29486786a5c4e30221405f7e9dbcdbfa1938577695b4d3f211304f6e8daccbea0928476685a4c3e201203f5e7d9cbbdaf91837567594b3d2f1102f4e6d8cabcae90827466584a3c2e1001f3e5d7c9bbad9f81736557493b2d1f00f2e4d6c8baac9e80726456483a2c1e0ff1e3d5c7b9ab9d8f71635547392b1d0ef0e2d4c6b8aa9c8e70625446382a1c0dffe1d3c5b7a99b8d7f61534537291b0cfee0d2c4b6a89a8c7e60524436281a0bfdefd1c3b5a7998b7d6f51433527190afceed0c2b4a6988a7c6e504234261809fbeddfc1b3a597897b6d5f4133251708faecdec0b2a496887a6c5e4032241607f9ebddcfb1a39587796b5d4f31231506f8eadcceb0a29486786a5c4e30221405f7e9dbcdbfa1938577695b4d3f211304f6e8daccbea0928476685a4c3e201203f5e7d9cbbdaf91837567594b3d2f1102f4e6d8cabcae90827466584a3c2e1001f3e5d7c9bbad9f81736557493b2d1f00f2e4d6c8baac9e80726456483a2c1e0ff1e3d5c7b9ab9d8f71635547392b1d0ef0e2d4c6b8aa9c8e70625446382a1c0dffe1d3c5b7a99b8d7f61534537291b0cfee0d2c4b6a89a8c7e60524436281a0bfdefd1c3b5a7998b7d6f51433527190afceed0c2b4a6988a7c6e504234261809fbeddfc1b3a597897b6d5f4133251708faecdec0b2a496887a6c5e4032241607f9ebddcfb1a39587796b5d4f31231506f8eadcceb0a29486786a5c4e30221405f7e9dbcdbfa1938577695b4d3f211304f6e8daccbea0928476685a4c3e201203f5e7d9cbbdaf91837567594b3d2f1102f4e6d8cabcae90827466584a3c2e1001f3e5d7c9bbad9f81736557493b2d1f00f2e4d6c8baac9e80726456483a2c1e0ff1e3d5c7b9ab9d8f71635547392b1d0ef0e2d4c6b8aa9c8e70625446382a1c0dffe1d3c5b7a99b8d7f61534537291b0cfee0d2c4b6a89a8c7e60524436281a0bfdefd1c3b5a7998b7d6f51433527190afceed0c2b4a6988a7c6e504234261809fbeddfc1b3a597897b6d5f4133251708faecdec0b2a496887a6c5e4032241607f9ebddcfb1a39587796b5d4f31231506f8eadcceb0a29486786a5c4e30221405f7e9dbcdbfa1938577695b4d3f211304f6e8daccbea0928476685a4c3e201203f5e7d9cbbdaf91837567594b3d2f1102f4e6d8cabcae90827466584a3c2e1001f3e5d7c9bbad9f81736557493b2d1f00f2e4d6c8baac9e80726456483a2c1e0ff1e3d5c7b9ab9d8f71635547392b1d0ef0e2d4c6b8aa9c8e70625446382a1c0dffe1d3c5b7a99b8d7f61534537291b0cfee0d2c4b6a89a8c7e60524436281a0bfdefd1c3b5a7998b7d6f51433527190afceed0c2b4a6988a7c6e504234261809fbeddfc1b3a597897b6d5f4133251708faecdec0b2a496887a6c5e4032241607f9ebddcfb1a39587796b5d4f31231506f8eadcceb0a29486786a5c4e30221405f7e9dbcdbfa1938577695b4d3f211304f6e8daccbea0928476685a4c3e201203f5e7d9cbbdaf91837567594b3d2f1102f4e6d8cabcae90827466584a3c2e1001f3e5d7c9bbad9f81736557493b2d1f00f2e4d6c8baac9e80726456483a2c1e0ff1e3d5c7b9ab9d8f71635547392b1d0ef0e2d4c6b8aa9c8e70625446382a1c0dffe1d3c5b7a99b8d7f61534537291b0cfee0d2c4b6a89a8c7e60524436281a0bfdefd1c3b5a7998b7d6f51433527190afceed0c2b4a6988a7c6e504234261809fbeddfc1b3a597897b6d5f4133251708faecdec0b2a496887a6c5e4032241607f9ebddcfb1a39587796b5d4f31231506f8eadcceb0a29486786a5c4e30221405f7e9dbcdbfa1938577695b4d3f211304f6e8daccbea0928476685a4c3e201203f5e7d9cbbdaf91837567594b3d2f1102f4e6d8cabcae90827466584a3c2e1001f3e5d7c9bbad9f81736557493b2d1f00f2e4d6c8baac9e80726456483a2c1e0ff1e3d5c7b9ab9d8f71635547392b1d0ef0e2d4c6b8aa9c8e70625446382a1c0dffe1d3c5b7a99b8d7f61534537291b0cfee0d2c4b6a89a8c7e60524436281a0bfdefd1c3b5a7998b7d6f51433527190afceed0c2b4a6988a7c6e504234261809fbeddfc1b3a597897b6d5f4133251708faecdec0b2a496887a6c5e4032241607f9ebddcfb1a39587796b5d4f31231506f8eadcceb0a29486786a5c4e30221405f7e9dbcdbfa1938577695b4d3f211304f6e8daccbea0928476685a4c3e201203f5e7d9cbbdaf91837567594b3d2f1102f4e6d8cabcae90827466584a3c2e1001f3e5d7c9bbad9f81736557493b2d1f00f2e4d6c8baac9e80726456483a2c1e0ff1e3d5c7b9ab9d8f71635547392b1d0ef0e2d4c6b8aa9c8e70625446382a1c0dffe1d3c5b7a99b8d7f61534537291b0cfee0d2c4b6a89a8c7e60524436281a0bfdefd1c3b5a7998b7d6f51433527190afceed0c2b4a6988a7c6e504234261809fbeddfc1b3a597897b6d5f4133251708faecdec0b2a496887a6c5e4032241607f9ebddcfb1a39587796b5d4f31231506f8eadcceb0a29486786a5c4e30221405f7e9dbcdbfa1938577695b4d3f211304f6e8daccbea0928476685a4c3e201203f5e7d9cbbdaf91837567594b3d2f1102f4e6d8cabcae90827466584a3c2e1001f3e5d7c9bbad9f81736557493b2d1f00f2e4d6c8baac9e80726456483a2c1e0ff1e3d5c7b9ab9d8f71635547392b1d0ef0e2d4c6b8aa9c8e70625446382a1c0dffe1d3c5b7a99b8d7f61534537291b0cfee0d2c4b6a89a8c7e60524436281a0bfdefd1c3b5a7998b7d6f51433527190afceed0c2b4a6988a7c6e504234261809fbeddfc1b3a597897b6d5f4133251708faecdec0b2a496887a6c5e4032241607f9ebddcfb1a39587796b5d4f31231506f8eadcceb0a29486786a5c4e30221405f7e9dbcdbfa1938577695b4d3f211304f6e8daccbea0928476685a4c3e201203f5e7d9cbbdaf91837567594b3d2f1102f4e6d8cabcae90827466584a3c2e1001f3e5d7c9bbad9f81736557493b2d1f00f2e4d6c8baac9e80726456483a2c1e0ff1e3d5c7b9ab9d8f71635547392b1d0ef0e2d4c6b8aa9c8e70625446382a1c0dffe1d3c5b7a99b8d7f61534537291b0cfee0d2c4b6a89a8c7e60524436281a0bfdefd1c3b5a7998b7d6f51433527190afceed0c2b4a6988a7c6e504234261809fbeddfc1b3a597897b6d5f4133251708faecdec0b2a496887a6c5e4032241607f9ebddcfb1a39587796b5d4f31231506f8eadcceb0a29486786a5c4e30221405f7e9dbcdbfa1938577695b4d3f211304f6e8daccbea0928476685a4c3e201203f5e7d9cbbdaf91837567594b3d2f1102f4e6d8cabcae90827466584a3c2e1001f3e5d7c9bbad9f81736557493b2d1f00f2e4d6c8baac9e80726456483a2c1e0ff1e3d5c7b9ab9d8f71635547392b1d0ef0e2d4c6b8aa9c8e70625446382a1c0dffe1d3c5b7a99b8d7f61534537291b0cfee0d2c4b6a89a8c7e60524436281a0bfdefd1c3b5a7998b7d6f51433527190afceed0c2b4a6988a7c6e504234261809fbeddfc1b3a597897b6d5f4133251708faecdec0b2a496887a6c5e4032241607f9ebddcfb1a39587796b5d4f31231506f8eadcceb0a29486786a5c4e30221405f7e9dbcdbfa1938577695b4d3f211304f6e8daccbea0928476685a4c3e201203f5e7d9cbbdaf91837567594b3d2f1102f4e6d8cabcae90827466584a3c2e1001f3e5d7c9bbad9f81736557493b2d1f00f2e4d6c8baac9e80726456483a2c1e0ff1e3d5c7b9ab9d8f71635547392b1d0ef0e2d4c6b8aa9c8e70625446382a1c0dffe1d3c5b7a99b8d7f61534537291b0cfee0d2c4b6a89a8c7e60524436281a0bfdefd1c3b5a7998b7d6f51433527190afceed0c2b4a6988a7c6e504234261809fbeddfc1b3a597897b6d5f4133251708faecdec0b2a496887a6c5e4032241607f9ebddcfb1a39587796b5d4f31231506f8eadcceb0a29486786a5c4e30221405f7e9dbcdbfa1938577695b4d3f211304f6e8daccbea0928476685a4c3e201203f5e7d9cbbdaf91837567594b3d2f1102f4e6d8cabcae90827466584a3c2e1001f3e5d7c9bbad9f81736557493b2d1f00f2e4d6c8baac9e80726456483a2c1e0ff1e3d5c7b9ab9d8f71635547392b1d0ef0e2d4c6b8aa9c8e70625446382a1c0dffe1d3c5b7a99b8d7f61534537291b0cfee0d2c4b6a89a8c7e60524436281a0bfdefd1c3b5a7998b7d6f51433527190afceed0c2b4a6988a7c6e504234261809fbeddfc1b3a597897b6d5f4133251708faecdec0b2a496887a6c5e4032241607f9ebddcfb1a39587796b5d4f31231506f8eadcceb0a29486786a5c4e30221405f7e9dbcdbfa1938577695b4d3f211304f6e8daccbea0928476685a4c3e201203f5e7d9cbbdaf91837567594b3d2f1102f4e6d8cabcae90827466584a3c2e1001f3e5d7c9bbad9f81736557493b2d1f00f2e4d6c8baac9e80726456483a2c1e0ff1e3d5c7b9ab9d8f71635547392b1d0ef0e2d4c6b8aa9c8e70625446382a1c0dffe1d3c5b7a99b8d7f61534537291b0cfee0d2c4b6a89a8c7e60524436281a0bfdefd1c3b5a7998b7d6f51433527190afceed0c2b4a6988a7c6e504234261809fbeddfc1b3a597897b6d5f4133251708faecdec0b2a496887a6c5e4032241607f9ebddcfb1a39587796b5d4f31231506f8eadcceb0a29486786a5c4e30221405f7e9dbcdbfa1938577695b4d3f211304f6e8daccbea0928476685a4c3e201203f5e7d9cbbdaf91837567594b3d2f1102f4e6d8cabcae90827466584a3c2e1001f3e5d7c9bbad9f81736557493b2d1f00f2e4d6c8baac9e80726456483a2c1e0ff1e3d5c7b9ab9d8f71635547392b1d0ef0e2d4c6b8aa9c8e70625446382a1c0dffe1d3c5b7a99b8d7f61534537291b0cfee0d2c4b6a89a8c7e60524436281a0bfdefd1c3b5a7998b7d6f51433527190afceed0c2b4a6988a7c6e504234261809fbeddfc1b3a597897b6d5f4133251708faecdec0b2a496887a6c5e4032241607f9ebddcfb1a39587796b5d4f31231506f8eadcceb0a29486786a5c4e30221405f7e9dbcdbfa1938577695b4d3f211304f6e8daccbea0928476685a4c3e201203f5e7d9cbbdaf91837567594b3d2f1102f4e6d8cabcae90827466584a3c2e1001f3e5d7c9bbad9f81736557493b2d1f00f2e4d6c8baac9e80726456483a2c1e0ff1e3d5c7b9ab9d8f71635547392b1d0ef0e2d4c6b8aa9c8e70625446382a1c0dffe1d3c5b7a99b8d7f61534537291b0cfee0d2c4b6a89a8c7e60524436281a0bfdefd1c3b5a7998b7d6f51433527190afceed0c2b4a6988a7c6e504234261809fbeddfc1b3a597897b6d5f4133251708faecdec0b2a496887a6c5e4032241607f9ebddcfb1a39587796b5d4f31231506f8eadcceb0a29486786a5c4e30221405f7e9dbcdbfa1938577695b4d3f211304f6e8daccbea0928476685a4c3e201203f5e7d9cbbdaf91837567594b3d2f1102f4e6d8cabcae90827466584a3c2e1001f3e5d7c9bbad9f81736557493b2d1f00f2e4d6c8baac9e80726456483a2c1e0ff1e3d5c7b9ab9d8f71635547392b1d0ef0e2d4c6b8aa9c8e70625446382a1c0dffe1d3c5b7a99b8d7f61534537291b0cfee0d2c4b6a89a8c7e60524436281a0bfdefd1c3b5a7998b7d6f51433527190afceed0c2b4a6988a7c6e504234261809fbeddfc1b3a597897b6d5f4133251708faecdec0b2a496887a6c5e4032241607f9ebddcfb1a39587796b5d4f31231506f8eadcceb0a29486786a5c4e30221405f7e9dbcdbfa1938577695b4d3f211304f6e8daccbea0928476685a4c3e201203f5e7d9cbbdaf91837567594b3d2f1102f4e6d8cabcae90827466584a3c2e1001f3e5d7c9bbad9f81736557493b2d1f00f2e4d6c8baac9e80726456483a2c1e0ff1e3d5c7b9ab9d8f71635000000030000000503444564caa20e060b374ee786f31f7b1ccbd41c87152482f7668926bcd6ed1b71dda1af2b6376ccfa3fdfd58c68d94d731d0c2797ad3c4adad4e177a47e3962a0c469a0279b52d4e5b247d1605c6b927554f73d161d93211412d763696d619241"
+      },
+      "id": "proof-bytes",
+      "inputs": {
+        "count": 5,
+        "index": 3,
+        "path": [
+          "444564caa20e060b374ee786f31f7b1ccbd41c87152482f7668926bcd6ed1b71",
+          "dda1af2b6376ccfa3fdfd58c68d94d731d0c2797ad3c4adad4e177a47e3962a0",
+          "c469a0279b52d4e5b247d1605c6b927554f73d161d93211412d763696d619241"
+        ],
+        "signedSha256": "8094d4c376f32eb2b5b343d94fec0cbf4dfd16075e9cd43cd05718fed6f7e697"
+      }
+    },
+    {
+      "description": "number of hashes in the audit path of leaf index in count leaves",
+      "expected": {
+        "length": 0
+      },
+      "id": "path-length-1-0",
+      "inputs": {
+        "count": 1,
+        "index": 0
+      }
+    },
+    {
+      "description": "number of hashes in the audit path of leaf index in count leaves",
+      "expected": {
+        "length": 1
+      },
+      "id": "path-length-2-1",
+      "inputs": {
+        "count": 2,
+        "index": 1
+      }
+    },
+    {
+      "description": "number of hashes in the audit path of leaf index in count leaves",
+      "expected": {
+        "length": 1
+      },
+      "id": "path-length-5-4",
+      "inputs": {
+        "count": 5,
+        "index": 4
+      }
+    },
+    {
+      "description": "number of hashes in the audit path of leaf index in count leaves",
+      "expected": {
+        "length": 2
+      },
+      "id": "path-length-7-6",
+      "inputs": {
+        "count": 7,
+        "index": 6
+      }
+    },
+    {
+      "description": "number of hashes in the audit path of leaf index in count leaves",
+      "expected": {
+        "length": 3
+      },
+      "id": "path-length-8-3",
+      "inputs": {
+        "count": 8,
+        "index": 3
+      }
+    },
+    {
+      "description": "number of hashes in the audit path of leaf index in count leaves",
+      "expected": {
+        "length": 16
+      },
+      "id": "path-length-65536-65535",
+      "inputs": {
+        "count": 65536,
+        "index": 65535
+      }
+    }
+  ],
+  "topic": "receipt",
+  "version": 1
+}

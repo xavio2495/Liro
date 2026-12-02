@@ -366,9 +366,56 @@ def topic_thumb():
     return cases
 
 
+def topic_receipt():
+    cases = []
+    room, doc, content = spec.seeded("receipt/room", 32), spec.seeded("receipt/doc", 32), spec.seeded("receipt/content", 16)
+    card = spec.seeded("receipt/card", 32)
+    body = spec.receipt_body(room, doc, content, 2, 1_800_000_123, card)
+    sig = bytes((i * 31 + 7) & 0xFF for i in range(spec.MLDSA87_SIG))  # a stand-in: encoding and hashing do not look inside
+    signed = spec.receipt_signed(body, sig)
+    cases.append(case("body", "LIRO-RECEIPT/1 body: str(tag) roomId docId contentId u8(kind) u64(ts) deviceCardHash",
+                      {"roomId": hx(room), "docId": hx(doc), "contentId": hx(content), "kind": 2, "ts": 1_800_000_123, "deviceCardHash": hx(card)},
+                      {"body": hx(body), "length": len(body)}))
+    cases.append(case("signed", "signed receipt = bytes(body) bytes(signature 4627)",
+                      {"body": hx(body), "signatureSha256": hashlib.sha256(sig).hexdigest(), "signatureSeed": "i*31+7 mod 256"},
+                      {"length": len(signed), "sha256": hashlib.sha256(signed).hexdigest(), "head": hx(signed[:40])}))
+    cases.append(case("leaf", "leaf = keccak256(0x00 || 'liro/v2/receipt-leaf' || signed receipt)",
+                      {"signedSha256": hashlib.sha256(signed).hexdigest(), "signedLength": len(signed)}, {"leaf": hx(spec.receipt_leaf(signed))}))
+    for kind in (3, 0):
+        cases.append(case(f"body-kind-{kind}", "an unknown kind is refused", {"kind": kind}, reject="MALFORMED"))
+    for n in (1, 2, 3, 4, 5, 7, 8, 9, 13, 16, 17, 33):
+        leaves = sorted(keccak.keccak256(b"receipt-test-leaf-" + str(i).encode()) for i in range(n))
+        root = spec.receipt_root(leaves)
+        paths = {}
+        for i in sorted({0, n // 2, n - 1}):
+            p = spec.receipt_path(leaves, i)
+            assert spec.receipt_verify_path(leaves[i], i, n, p, root)
+            paths[str(i)] = [hx(x) for x in p]
+        cases.append(case(f"tree-{n}", f"RFC 9162 tree over {n} sorted keccak leaves (node = keccak256(0x01 || l || r)); root = keccak256(u32 count || treeRoot)",
+                          {"count": n, "leafSeedPrefix": "receipt-test-leaf-"}, {"leaves": [hx(x) for x in leaves], "root": hx(root), "treeRoot": hx(spec.receipt_tree_root(leaves)), "paths": paths}))
+    leaves = sorted(keccak.keccak256(b"receipt-test-leaf-" + str(i).encode()) for i in range(5))
+    path = spec.receipt_path(leaves, 3)
+    cases.append(case("proof-bytes", "inclusion proof bytes: str(tag) bytes(signed) u32 index u32 count u8 depth path...",
+                      {"signedSha256": hashlib.sha256(signed).hexdigest(), "index": 3, "count": 5, "path": [hx(x) for x in path]},
+                      {"proof": hx(spec.receipt_proof(signed, 3, 5, path)), "pathLength": len(path)}))
+    for count, index in ((1, 0), (2, 1), (5, 4), (7, 6), (8, 3), (65536, 65535)):
+        n = 0
+        fn, sn = index, count - 1
+        while sn:
+            if fn & 1 or fn == sn:
+                while not fn & 1 and fn != 0:
+                    fn >>= 1
+                    sn >>= 1
+            fn >>= 1
+            sn >>= 1
+            n += 1
+        cases.append(case(f"path-length-{count}-{index}", "number of hashes in the audit path of leaf index in count leaves", {"count": count, "index": index}, {"length": n}))
+    return cases
+
+
 TOPICS = {
     "kmac": topic_kmac, "ids": topic_ids, "leaves": topic_leaves, "links": topic_links, "roster": topic_roster, "manifest": topic_manifest, "padme": topic_padme, "stream": topic_stream,
-    "chunk-tree": topic_chunk_tree, "argon2id": topic_argon2id, "thumb": topic_thumb,
+    "chunk-tree": topic_chunk_tree, "argon2id": topic_argon2id, "thumb": topic_thumb, "receipt": topic_receipt,
 }
 
 

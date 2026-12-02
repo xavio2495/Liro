@@ -62,6 +62,8 @@ export const DOMAIN_NAMES = [
   "TAG_DEVLIST",
   "TAG_RECEIPT",
   "TAG_ROTATE",
+  "TAG_RECEIPT_PROOF",
+  "RECEIPT_LEAF",
 ] as const;
 
 export type DomainName = (typeof DOMAIN_NAMES)[number];

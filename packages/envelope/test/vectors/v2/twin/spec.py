@@ -331,3 +331,81 @@ def manifest_bytes(m: dict) -> bytes:
     out += u8(r["kind"]) + u64(r["sizePadded"]) + fixed(r["root"], 32) + uris_bytes(r["uris"])
     out += fixed(m["rosterRoot"], 32) + fixed(m["rosterKeyCommit"], 32) + fixed(m["bodyCommit"], 32)
     return out
+
+
+# ---- access receipts (spec 7.5): body, signed bytes, leaf, and the RFC 9162 tree over keccak256 ----------------------
+RECEIPT_TAG = "LIRO-RECEIPT/1"
+RECEIPT_LEAF_TAG = b"liro/v2/receipt-leaf"
+RECEIPT_PROOF_TAG = "LIRO-RECEIPTPROOF/1"
+MLDSA87_SIG = 4627
+
+
+def receipt_body(room_id: bytes, doc_id: bytes, content_id: bytes, kind: int, ts: int, card_hash: bytes) -> bytes:
+    assert len(room_id) == 32 and len(doc_id) == 32 and len(content_id) == 16 and len(card_hash) == 32 and kind in (1, 2)
+    return str_(RECEIPT_TAG) + room_id + doc_id + content_id + u8(kind) + u64(ts) + card_hash
+
+
+def receipt_signed(body: bytes, signature: bytes) -> bytes:
+    assert len(signature) == MLDSA87_SIG
+    return bytes_(body) + bytes_(signature)
+
+
+def receipt_leaf(signed: bytes) -> bytes:
+    return keccak.keccak256(b"\x00" + RECEIPT_LEAF_TAG + signed)
+
+
+def _split(n: int) -> int:
+    k = 1
+    while k * 2 < n:
+        k *= 2
+    return k
+
+
+def receipt_tree_root(leaves: list) -> bytes:
+    n = len(leaves)
+    assert 1 <= n <= 65536
+    if n == 1:
+        return leaves[0]
+    k = _split(n)
+    return tree_node(receipt_tree_root(leaves[:k]), receipt_tree_root(leaves[k:]))
+
+
+def receipt_root(leaves: list) -> bytes:
+    """What anchorReceipts records as root: keccak256(u32 count || treeRoot), so the count is bound to the root."""
+    return keccak.keccak256(u32(len(leaves)) + receipt_tree_root(leaves))
+
+
+def receipt_path(leaves: list, index: int) -> list:
+    """RFC 9162 audit path: sibling hashes from the leaf up."""
+    n = len(leaves)
+    if n == 1:
+        return []
+    k = _split(n)
+    if index < k:
+        return receipt_path(leaves[:k], index) + [receipt_tree_root(leaves[k:])]
+    return receipt_path(leaves[k:], index - k) + [receipt_tree_root(leaves[:k])]
+
+
+def receipt_verify_path(leaf: bytes, index: int, count: int, path: list, root: bytes) -> bool:
+    """RFC 9162 section 2.1.3.2, written from the RFC text."""
+    if not (1 <= count <= 65536 and 0 <= index < count):
+        return False
+    fn, sn, r = index, count - 1, leaf
+    for p in path:
+        if sn == 0:
+            return False
+        if fn & 1 or fn == sn:
+            r = tree_node(p, r)
+            if not fn & 1:
+                while not fn & 1 and fn != 0:
+                    fn >>= 1
+                    sn >>= 1
+        else:
+            r = tree_node(r, p)
+        fn >>= 1
+        sn >>= 1
+    return sn == 0 and keccak.keccak256(u32(count) + r) == root
+
+
+def receipt_proof(signed: bytes, index: int, count: int, path: list) -> bytes:
+    return str_(RECEIPT_PROOF_TAG) + bytes_(signed) + u32(index) + u32(count) + u8(len(path)) + b"".join(path)
