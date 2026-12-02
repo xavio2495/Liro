@@ -52,7 +52,10 @@ async function start(): Promise<void> {
     keyStatus = new KeyStatusIngestor({
       store,
       source: new ViemLogSource(addr, { rpcUrls: config.chain.rpcUrls }),
-      state: { cardsNotBefore: (a, b) => ks.cardsNotBefore(a, b) },
+      state: {
+        cardsNotBefore: (a, b) => ks.cardsNotBefore(a, b),
+        cardsNotBeforeMany: (a, b) => ks.cardsNotBeforeMany(a, b),
+      },
       ...(config.chain.rpcUrls.length > 1
         ? {
             witnesses: [new ViemLogSource(addr, { rpcUrls: [...config.chain.rpcUrls].reverse() })],
@@ -86,6 +89,11 @@ async function start(): Promise<void> {
     "indexer_keystatus_stopped",
     "gauge",
     "1 while key-status ingestion is stopped by an error",
+  );
+  metrics.describe(
+    "indexer_keystatus_unwitnessed_ranges",
+    "gauge",
+    "Key-status ranges stored without a second node's agreement (rotation records in them are unchecked)",
   );
   metrics.describe("indexer_stopped", "gauge", "1 while ingestion is stopped by an error");
 
@@ -149,6 +157,7 @@ async function start(): Promise<void> {
         const k = keyStatus.status();
         metrics.set("indexer_keystatus_suspect_accounts", k.suspect.length);
         metrics.set("indexer_keystatus_stopped", k.lastError ? 1 : 0);
+        metrics.set("indexer_keystatus_unwitnessed_ranges", k.unwitnessedRanges);
       }
       running = false;
     }

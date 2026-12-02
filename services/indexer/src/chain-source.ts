@@ -5,6 +5,7 @@ import type { ChainLog, LogSource } from "./ingest.js";
 
 export class ViemLogSource implements LogSource {
   private readonly clients: PublicClient[];
+  private readonly ids: string[];
   constructor(
     private readonly address: `0x${string}`,
     o: { rpcUrls?: string[]; transports?: Transport[] },
@@ -12,6 +13,7 @@ export class ViemLogSource implements LogSource {
     const transports =
       o.transports ?? (o.rpcUrls ?? []).map((u) => http(u, { timeout: 15_000, retryCount: 1 }));
     if (transports.length === 0) throw new Error("no endpoint configured");
+    this.ids = o.transports ? transports.map((_, i) => `transport-${i}`) : (o.rpcUrls ?? []);
     this.clients = transports.map((t) => createPublicClient({ transport: t }));
   }
 
@@ -32,6 +34,11 @@ export class ViemLogSource implements LogSource {
       }
     }
     throw last;
+  }
+
+  /** The endpoint the next call goes to (for comparing two sources: never shown or logged). */
+  endpointId(): string {
+    return this.ids[this.preferred] as string;
   }
 
   /** What this source returned was disproved by the contract: prefer the next endpoint from now on. */

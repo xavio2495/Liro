@@ -255,6 +255,25 @@ describe("the V2 views beyond the access checks", () => {
     );
   });
 
+  it("the key-status reader answers several accounts in order, pinned to a block", async () => {
+    const t = custom({
+      async request({ method, params }: { method: string; params?: unknown }) {
+        if (method !== "eth_call") throw new Error(`unexpected ${method}`);
+        const [{ data }, block] = params as [{ data: Hex }, string];
+        expect(block).toBe("0x4d");
+        const { functionName } = decodeFunctionData({ abi: liroKeyStatusAbi, data });
+        expect(functionName).toBe("cardsNotBeforeMany");
+        return encodeFunctionResult({
+          abi: liroKeyStatusAbi,
+          functionName: "cardsNotBeforeMany",
+          result: [5n, 0n, 9n],
+        } as never);
+      },
+    });
+    const r = new ViemKeyStatusReader({ address: ADDR, transports: [t] });
+    expect(await r.cardsNotBeforeMany([ACCT, ACCT, ACCT], 77n)).toEqual([5n, 0n, 9n]);
+  });
+
   it("the key-status reader pins chain, code and version like the rooms reader", async () => {
     const mk = (o: { chainId?: number; code?: Hex; major?: number } = {}) =>
       custom({

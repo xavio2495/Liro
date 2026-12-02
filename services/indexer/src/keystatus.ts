@@ -47,6 +47,8 @@ export class KeyStatusVerificationError extends Error {
 export interface KeyStatusStateSource {
   /** `cardsNotBefore(account)` as of a block. */
   cardsNotBefore(account: string, block: bigint): Promise<bigint>;
+  /** Several accounts at once, in order (at most 256 per call); used when present. */
+  cardsNotBeforeMany?(accounts: string[], block: bigint): Promise<bigint[]>;
 }
 
 export interface KeyStatusIngestOptions {
@@ -68,6 +70,8 @@ export interface KeyStatusStatus {
   /** Accounts whose stored watermark differed from the contract's at the last audit. */
   suspect: string[];
   lastError: string | null;
+  /** Ranges compared with no second node (none configured, or it was the same node as the first). */
+  unwitnessedRanges: number;
 }
 
 /** Decodes one log of the contract; throws KeyStatusFoldError on anything unexpected. */
@@ -126,6 +130,7 @@ export class KeyStatusIngestor {
   private readonly reread: number;
   private lastError: string | null = null;
   private suspect: string[] = [];
+  private unwitnessed = 0;
 
   constructor(private readonly o: KeyStatusIngestOptions) {
     this.span = o.span ?? 10_000;
@@ -139,6 +144,7 @@ export class KeyStatusIngestor {
       accounts: this.o.store.ksAccounts().length,
       suspect: this.suspect,
       lastError: this.lastError,
+      unwitnessedRanges: this.unwitnessed,
     };
   }
 
@@ -179,13 +185,20 @@ export class KeyStatusIngestor {
     for (let a = from; a <= latest; a += this.span) {
       const b = Math.min(a + this.span - 1, latest);
       const logs = await this.fetchRange(source, a, b);
+      this.assertInside(logs, a, b);
+      const primary = source.endpointId?.();
+      let witnessed = false;
       for (const w of this.o.witnesses ?? []) {
+        // a witness that is the very node the first answer came from proves nothing: skip it
+        if (primary !== undefined && w.endpointId?.() === primary) continue;
+        witnessed = true;
         let other: ChainLog[];
         try {
           other = await this.fetchRange(w, a, b);
         } catch {
           throw new KeyStatusVerificationError([], "witness");
         }
+        this.assertInside(other, a, b);
         const mine = logs.map(canon).sort().join("\n");
         if (other.map(canon).sort().join("\n") !== mine) {
           source.penalize?.();
@@ -193,9 +206,22 @@ export class KeyStatusIngestor {
           throw new KeyStatusVerificationError([], "witness");
         }
       }
+      if (!witnessed && logs.length > 0) {
+        this.unwitnessed++;
+        if (this.unwitnessed === 1) this.o.log?.("keystatus_unwitnessed", { from: a, to: b });
+      }
       events += await this.apply(logs, b);
     }
     return { events };
+  }
+
+  /** A log outside the range that was asked for is the node's doing, not the chain's: refuse the answer. */
+  private assertInside(logs: ChainLog[], from: number, to: number): void {
+    if (logs.some((l) => l.block < from || l.block > to)) {
+      this.o.source.penalize?.();
+      this.o.log?.("keystatus_log_outside_range", { from, to });
+      throw new KeyStatusVerificationError([], "witness");
+    }
   }
 
   private async apply(logs: ChainLog[], endBlock: number): Promise<number> {
@@ -239,7 +265,9 @@ export class KeyStatusIngestor {
       }
       fresh.push(full);
     }
-    if (state && fresh.length > 0) {
+    // A range with no event at all is checked too when accounts are stored: a node that returns nothing for a range with a
+    // raise in it must not be able to move the cursor past that raise.
+    if (state && (fresh.length > 0 || store.ksAccounts().length > 0)) {
       const bad: string[] = [];
       // the accounts the range touches, and (once it reaches new ground) every stored one: a node that left out all
       // of one account's raises in a range would otherwise go unnoticed
@@ -247,15 +275,16 @@ export class KeyStatusIngestor {
       const check = new Set(watermarks.keys());
       if (cursor === undefined || endBlock >= Number(cursor))
         for (const a of store.ksAccounts()) check.add(a);
-      for (const account of check) {
-        let onChain: bigint;
-        try {
-          onChain = await state.cardsNotBefore(`0x${account}`, BigInt(endBlock));
-        } catch {
-          throw new KeyStatusVerificationError([], "state");
-        }
-        if (BigInt(atEnd(account)) !== onChain) bad.push(account);
+      const accounts = [...check];
+      let onChain: bigint[];
+      try {
+        onChain = await this.readWatermarks(state, accounts, BigInt(endBlock));
+      } catch {
+        throw new KeyStatusVerificationError([], "state");
       }
+      accounts.forEach((account, i) => {
+        if (BigInt(atEnd(account)) !== onChain[i]) bad.push(account);
+      });
       if (bad.length > 0) {
         this.o.source.penalize?.();
         this.o.log?.("keystatus_mismatch", { accounts: bad.length });
@@ -267,6 +296,29 @@ export class KeyStatusIngestor {
       store.setMeta("ks_cursor", String(endBlock));
     });
     return fresh.length;
+  }
+
+  private async readWatermarks(
+    state: KeyStatusStateSource,
+    accounts: string[],
+    block: bigint,
+  ): Promise<bigint[]> {
+    if (!state.cardsNotBeforeMany) {
+      const out: bigint[] = [];
+      for (const a of accounts) out.push(await state.cardsNotBefore(`0x${a}`, block));
+      return out;
+    }
+    const out: bigint[] = [];
+    for (let i = 0; i < accounts.length; i += 256) {
+      const part = await state.cardsNotBeforeMany(
+        accounts.slice(i, i + 256).map((a) => `0x${a}`),
+        block,
+      );
+      if (part.length !== Math.min(256, accounts.length - i))
+        throw new Error("the contract answered a different number of watermarks");
+      out.push(...part);
+    }
+    return out;
   }
 
   /** Re-checks every stored watermark against the contract at the cursor block; the differing accounts are remembered. */

@@ -159,7 +159,7 @@ describe("a node that does not tell the whole truth", () => {
     expect(src.penalised).toBe(1);
   });
 
-  it("a raise left out of a range is noticed through the account's later range", async () => {
+  it("a range a node left empty is refused when the account has a raise in it, and the cursor stays", async () => {
     const first = raised(A, 100n, 51);
     const second = raised(A, 300n, 55);
     const all = [first, second];
@@ -174,13 +174,13 @@ describe("a node that does not tell the whole truth", () => {
     });
     await ing.step();
     expect(store.ksWatermark(A.slice(2)).t).toBe(100);
-    src.logs = []; // a node that hides the second raise, and everything else
+    src.logs = [first]; // a node that hides the second raise
     src.latest = 60;
-    // the range holds no event at all, so it is stored; the stored account is checked once an event arrives or at the audit
+    await expect(ing.step()).rejects.toBeInstanceOf(KeyStatusVerificationError);
+    expect(Number(store.getMeta("ks_cursor"))).toBeLessThan(55);
+    src.logs = all; // honest again
     await ing.step();
-    const r = await ing.audit();
-    expect(r.suspect).toEqual([A.slice(2)]);
-    expect(ing.status().suspect).toEqual([A.slice(2)]);
+    expect(store.ksWatermark(A.slice(2)).t).toBe(300);
   });
 
   it("an altered watermark is repaired by the next honest answer", async () => {
@@ -296,6 +296,79 @@ describe("a node that does not tell the whole truth", () => {
     expect(store.ksAccounts()).toEqual([]);
     down = false;
     expect((await ing.step()).events).toBe(1);
+  });
+});
+
+describe("witnesses and batching", () => {
+  it("a witness that is the same node as the first answer is skipped and the range counts as unwitnessed", async () => {
+    const logs = [raised(A, 100n, 51), rotation(A, 7, 52)];
+    const { store, src } = make(logs);
+    const same = source([logs[0] as ChainLog], 60); // would disagree, if it were consulted
+    src.endpointId = () => "node-1";
+    same.endpointId = () => "node-1";
+    const ing = new KeyStatusIngestor({
+      store,
+      source: src,
+      state: stateOf(logs),
+      witnesses: [same],
+      startBlock: START,
+    });
+    expect((await ing.step()).events).toBe(2);
+    expect(ing.status().unwitnessedRanges).toBe(1);
+  });
+
+  it("a different node is consulted", async () => {
+    const logs = [raised(A, 100n, 51), rotation(A, 7, 52)];
+    const { store, src } = make(logs);
+    const other = source([logs[0] as ChainLog], 60);
+    src.endpointId = () => "node-1";
+    other.endpointId = () => "node-2";
+    const ing = new KeyStatusIngestor({
+      store,
+      source: src,
+      witnesses: [other],
+      startBlock: START,
+    });
+    await expect(ing.step()).rejects.toBeInstanceOf(KeyStatusVerificationError);
+  });
+
+  it("the stored accounts are read in batches when the state source can", async () => {
+    const accounts = Array.from(
+      { length: 300 },
+      (_, i) => `0x${(i + 1).toString(16).padStart(40, "0")}` as `0x${string}`,
+    );
+    const logs = accounts.map((a, i) => raised(a, 10n, 51 + Math.floor(i / 100), i % 100));
+    const store = new IndexerStore(":memory:");
+    const calls: number[] = [];
+    const base = stateOf(logs);
+    const ing = new KeyStatusIngestor({
+      store,
+      source: source(logs, 60),
+      state: {
+        cardsNotBefore: base.cardsNotBefore,
+        async cardsNotBeforeMany(a, b) {
+          calls.push(a.length);
+          return Promise.all(a.map((x) => base.cardsNotBefore(x, b)));
+        },
+      },
+      startBlock: START,
+      span: 100,
+    });
+    await ing.step();
+    expect(store.ksAccounts()).toHaveLength(300);
+    expect(Math.max(...calls)).toBeLessThanOrEqual(256);
+    expect(calls.length).toBeLessThanOrEqual(3);
+  });
+
+  it("a node that answers a log outside the asked range is refused and nothing is stored", async () => {
+    const stray = rotation(A, 9, 70);
+    const src = source([], 60);
+    src.getLogs = async () => [stray];
+    const store = new IndexerStore(":memory:");
+    const ing = new KeyStatusIngestor({ store, source: src, startBlock: START });
+    await expect(ing.step()).rejects.toBeInstanceOf(KeyStatusVerificationError);
+    expect(store.getMeta("ks_cursor")).toBeUndefined();
+    expect(src.penalised).toBe(1);
   });
 });
 

@@ -21,6 +21,8 @@ export interface LogSource {
   getLogs(from: number, to: number): Promise<ChainLog[]>;
   /** Called when what this source returned was disproved: prefer another endpoint next time. */
   penalize?(): void;
+  /** Which node the last answer came from, when that is known: two views of the logs from one node prove nothing. */
+  endpointId?(): string;
 }
 
 /** A pass that made the node answer something the contract's own state disproves: nothing was stored. */

@@ -334,6 +334,20 @@ export class ViemKeyStatusReader {
     );
   }
 
+  /** Several accounts at once (the contract allows 256 per call), in the order given. */
+  async cardsNotBeforeMany(accounts: string[], blockNumber?: bigint): Promise<bigint[]> {
+    return [
+      ...((await readAcross(
+        this.clients,
+        this.address,
+        liroKeyStatusAbi,
+        "cardsNotBeforeMany",
+        [accounts as Address[]],
+        blockNumber,
+      )) as readonly bigint[]),
+    ];
+  }
+
   /** Cards signed before this time (Unix seconds) by the account are not accepted; 0 when it never raised it. */
   async cardsNotBefore(account: string, blockNumber?: bigint): Promise<bigint> {
     return (await readAcross(

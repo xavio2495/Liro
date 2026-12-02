@@ -96,7 +96,9 @@ describe("key-status ingestor: recovery after a node lied", () => {
   // KS-1: a node that returns NOTHING for a range with a raise in it: the range has no event, so no check runs, and the
   // cursor moves on. Once the re-read window has passed, honest answers can never bring the raise back, and the next event
   // of any account makes the all-accounts check fail for ever. (The rooms indexer repairs this case with a one-off rewind.)
-  it.fails("an indexer whose node hid a whole range recovers once honest answers come", async () => {
+  // Fixed (KS-1): a range with no event is checked against the contract too once accounts are stored, so a node that hides
+  // a range is refused at once (nothing stored, cursor kept) and honest answers repair it.
+  it("an indexer whose node hid a whole range refuses it and recovers once honest answers come", async () => {
     const first = raised(A, 100n, 51);
     const hidden = raised(A, 300n, 55);
     const later = raised(B, 90n, 90);
@@ -112,8 +114,9 @@ describe("key-status ingestor: recovery after a node lied", () => {
       startBlock: START,
       span: 5,
     });
-    await ing.step(); // the lie: everything looks fine
+    await expect(ing.step()).rejects.toBeInstanceOf(KeyStatusVerificationError);
     expect(store.ksWatermark(A.slice(2)).t).toBe(100);
+    expect(Number(store.getMeta("ks_cursor"))).toBeLessThan(55);
     // honest from now on; the chain moves on and another account raises
     src.getLogs = async (from, to) => all.filter((l) => l.block >= from && l.block <= to);
     src.latest = 95;
@@ -122,29 +125,28 @@ describe("key-status ingestor: recovery after a node lied", () => {
     expect(store.ksWatermark(B.slice(2)).t).toBe(90);
   });
 
-  it("the stall in KS-1 is at least loud: the audit names the account", async () => {
+  // The stall of KS-1 cannot happen any more, but a store damaged some other way is still named by the audit.
+  it("the audit names an account whose stored watermark is not the contract's", async () => {
     const first = raised(A, 100n, 51);
     const hidden = raised(A, 300n, 55);
     const all = [first, hidden];
     const store = new IndexerStore(":memory:");
-    const src = source(all, 80);
-    src.getLogs = async (from, to) =>
-      all.filter((l) => l.block >= from && l.block <= to && l !== hidden);
     const ing = new KeyStatusIngestor({
       store,
-      source: src,
+      source: source([first], 80),
       state: stateOf(all),
       startBlock: START,
       span: 5,
     });
-    await ing.step();
+    await ing.step().catch(() => undefined);
+    store.setMeta("ks_cursor", "80"); // a store that claims to be further than what it holds
     expect((await ing.audit()).suspect).toEqual([A.slice(2)]);
   });
 
   // KS-2: the ingestor never checks that a log lies inside the range it asked for. A node can plant a rotation record at a
   // block that has not happened yet; with no state behind a rotation it stays, and when the chain reaches that block with
   // a real event at the same position, every later pass stops on "block differs from what was stored".
-  it.fails("a log outside the requested range is not stored", async () => {
+  it("a log outside the requested range is not stored", async () => {
     const planted = rotation(A, 9, 70);
     const store = new IndexerStore(":memory:");
     const src = source([planted], 60);
@@ -154,7 +156,7 @@ describe("key-status ingestor: recovery after a node lied", () => {
     expect(store.ksEvents(A.slice(2), "rotation", { block: 0, logIndex: 0 }, 10)).toEqual([]);
   });
 
-  it.fails("a planted future record does not stop ingestion when the chain reaches that block", async () => {
+  it("a planted future record does not stop ingestion when the chain reaches that block", async () => {
     const planted = rotation(A, 9, 70);
     const real = rotation(B, 5, 70); // the real event at the very same position
     const store = new IndexerStore(":memory:");
@@ -206,7 +208,7 @@ describe("key-status ingestor: recovery after a node lied", () => {
     const r = raised(A, 100n, 52);
     const dirty: ChainLog = {
       ...r,
-      topics: [r.topics[0] as string, `0x${"ab".repeat(12)}${A.slice(2)}`],
+      topics: [r.topics[0] as `0x${string}`, `0x${"ab".repeat(12)}${A.slice(2)}`],
     };
     const store = new IndexerStore(":memory:");
     const ing = new KeyStatusIngestor({
