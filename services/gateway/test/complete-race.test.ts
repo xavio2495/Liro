@@ -2,7 +2,9 @@
 // store forgets a multipart upload once it is completed, so the slower call's storage calls fail although the work is done.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FsStorage } from "../src/storage/fs.js";
+import { type GatewayStore, SqliteStore } from "../src/store.js";
 import { bytes, type Harness, makeHarness, PART, sha256, token } from "./support/harness.js";
+import { lazyPgStore } from "./support/pg.js";
 
 const live: Harness[] = [];
 afterEach(() => {
@@ -125,5 +127,44 @@ describe("a concurrent complete", () => {
     });
     const r = await u.complete();
     expect(r.status).toBeGreaterThanOrEqual(500);
+  });
+});
+
+const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** A store whose read of an upload's blobs is slow, as on a database with real latency. */
+function slowReads(): GatewayStore {
+  const base: GatewayStore =
+    process.env.LIRO_TEST_STORE === "pg" ? lazyPgStore() : new SqliteStore(":memory:");
+  return new Proxy(base, {
+    get(t, name) {
+      const v = Reflect.get(t, name) as unknown;
+      if (typeof v !== "function") return v;
+      const call = (...args: unknown[]) => (v as (...a: unknown[]) => unknown).apply(t, args);
+      if (name !== "getBlobsByUpload") return call;
+      return async (...args: unknown[]) => {
+        await pause(100);
+        return call(...args);
+      };
+    },
+  });
+}
+
+describe("the 202 answer of a large upload", () => {
+  it("says verifying, even when the background verifier has already finished", async () => {
+    const h = makeHarness({
+      env: { VERIFY_SYNC_MAX_BYTES: "1024" },
+      overrides: { store: slowReads() },
+    });
+    live.push(h);
+    const u = await openUpload(h);
+    const r = await u.complete();
+    expect(r.status).toBe(202);
+    expect(r.json.blobs[0].state).toBe("verifying");
+    // let the verifier finish before the store is closed
+    for (let i = 0; i < 100 && (await h.gw.store.blobsInState("verifying", 1)).length > 0; i++)
+      await pause(20);
+    await pause(50);
+    expect((await h.gw.store.getBlob(u.blobId))?.state).toBe("ready");
   });
 });

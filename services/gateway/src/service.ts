@@ -426,6 +426,7 @@ export class GatewayService {
     // Pass 2: finish the storage objects, check sizes, then hashes. Any mismatch voids the whole upload.
     const now = this.clock.now();
     let verifying = false;
+    const queued = new Set<string>(); // the blobs this call hands to the background verifier: its answer says so
     try {
       for (const b of toFinish) {
         const plan = plans.get(b.blobId) as {
@@ -451,6 +452,7 @@ export class GatewayService {
           if (b.size > l.verifySyncMaxBytes) {
             await this.store.updateBlob(b.blobId, { state: "verifying" });
             verifying = true;
+            queued.add(b.blobId);
             continue;
           }
           await this.verifySha256(b);
@@ -464,14 +466,18 @@ export class GatewayService {
       throw e;
     }
     await this.store.setUploadState(uploadId, "completed");
-    if (verifying) void this.runVerifier();
+    // read before the verifier starts: on a database with real latency it can finish before a later read
     const after = await this.store.getBlobsByUpload(uploadId);
+    if (verifying) void this.runVerifier();
     return {
       status: verifying ? 202 : 200,
       body: {
         blobs: after.map((b) => ({
           blobId: b.blobId,
-          state: b.state === "verifying" ? ("verifying" as const) : ("ready" as const),
+          state:
+            queued.has(b.blobId) || b.state === "verifying"
+              ? ("verifying" as const)
+              : ("ready" as const),
           size: b.size,
           expiresAt: b.expiresAt ?? now + b.ttlDays * DAY,
         })),
