@@ -1,0 +1,202 @@
+import type { v2 } from "@liro/envelope";
+import { type HeaderWarning, type LightClient, rooms } from "@liro/lightproof";
+import { bech32ToHex } from "@qorechain/sdk";
+import type { ChainContext } from "./bridge/routes.js";
+import { SignerError } from "./config.js";
+
+/**
+ * The envelope's chain reader (`ChainReaderV2`) built over the light client: each fact it asks for is read from the chain's
+ * state and checked against an app hash from a verified block header (`@liro/lightproof`), never taken from a gateway.
+ * A `Provenance` ledger records, for every fact the verification actually used, whether it was PROVEN against headers or came
+ * from the GATEWAY, or was NOT CHECKED; the report prints that list. Reads that lightproof cannot prove yet go through the
+ * `gateway` fallbacks and are labelled so: the answer never claims more than was done.
+ */
+export type Source = "proven" | "gateway" | "not-checked";
+
+export interface Fact {
+  name: string;
+  source: Source;
+}
+
+/** Which source answered each fact. The weakest source wins: one gateway answer makes the fact "gateway". */
+export class Provenance {
+  private readonly facts = new Map<string, Source>();
+  note(name: string, source: Source): void {
+    const had = this.facts.get(name);
+    const rank: Record<Source, number> = { proven: 0, gateway: 1, "not-checked": 2 };
+    if (had === undefined || rank[source] > rank[had]) this.facts.set(name, source);
+  }
+  list(): Fact[] {
+    return [...this.facts].map(([name, source]) => ({ name, source }));
+  }
+}
+
+const hex = (b: Uint8Array): string => Buffer.from(b).toString("hex");
+const bytes32 = (h: string): Uint8Array =>
+  Uint8Array.from(Buffer.from(h.replace(/^0x/, ""), "hex"));
+const evm = (account20: Uint8Array): string => `0x${hex(account20)}`;
+const unprovable = (what: string): SignerError =>
+  new SignerError("LIGHT_UNPROVABLE", `the light client cannot prove ${what}`);
+
+export interface LightContextOptions {
+  client: Pick<LightClient, "reader">;
+  /** the state height every read is made at (`client.latestStateHeight()`) */
+  height: number;
+  /** the LiroRooms address (0x) and the code hashes this network pins for it */
+  roomsAddress: string;
+  pinnedCodeHashes: readonly string[];
+  expected: ChainContext["expected"];
+  /**
+   * What lightproof cannot prove yet. Each present function is used and labelled "gateway"; an absent one is reported as
+   * NOT CHECKED (the verifier then says it skipped that check).
+   */
+  gateway?: {
+    cardsNotBefore?: (account20: Uint8Array) => Promise<bigint | null>;
+    rotationConfirmed?: v2.ChainReaderV2["rotationConfirmed"];
+  };
+  /** the card watermark read from verified state, once lightproof can (labelled "proven") */
+  provenCardsNotBefore?: (account20: Uint8Array, height: number) => Promise<bigint | null>;
+}
+
+export interface LightContext {
+  ctx: ChainContext;
+  provenance: Provenance;
+  /** what the header the reads were checked against says (the same for every read at this height) */
+  header: { stateHeight: number; blockTime?: string; warnings: readonly HeaderWarning[] };
+}
+
+export async function lightChainContext(o: LightContextOptions): Promise<LightContext> {
+  const p = new Provenance();
+  const h = o.height;
+  const read = o.client.reader.slotReader(o.roomsAddress, h);
+  const roomsAddr = o.roomsAddress.toLowerCase();
+
+  // the contract's identity: its code hash, proven; the verifier compares it with the pin
+  const code = await o.client.reader.codeHash(roomsAddr, h);
+  p.note("contract code hash", "proven");
+  const codeHash = code.value && code.value.length > 0 ? `0x${hex(code.value)}` : null;
+
+  const reader: v2.ChainReaderV2 = {
+    async room(roomId) {
+      p.note("room", "proven");
+      const r = await rooms.getRoom(read, `0x${hex(roomId)}`);
+      return r ? { flags: r.flags } : null;
+    },
+    async getDocument(roomId, docId) {
+      p.note("document record", "proven");
+      const r = await rooms.getDocument(read, `0x${hex(roomId)}`, `0x${hex(docId)}`);
+      if (r.status === 0) return null;
+      return {
+        manifestHash: bytes32(r.manifestHash),
+        epoch: BigInt(r.epoch),
+        formatVersion: r.formatVersion,
+        status: r.status,
+        anchoredAt: BigInt(r.anchoredAt),
+        anchoredBlock: BigInt(r.anchoredBlock),
+        registeredAt: BigInt(r.registeredAt),
+        registeredBlock: BigInt(r.registeredBlock),
+      };
+    },
+    async anchorAt(roomId, docId, epoch) {
+      p.note("anchor history", "proven");
+      const r = await rooms.anchorAt(read, `0x${hex(roomId)}`, `0x${hex(docId)}`, Number(epoch));
+      if (r.status === 0) return null;
+      return {
+        manifestHash: bytes32(r.manifestHash),
+        anchoredAt: BigInt(r.anchoredAt),
+        anchoredBlock: BigInt(r.anchoredBlock),
+        status: r.status,
+      };
+    },
+    async uploaderInterval(roomId, account20) {
+      p.note("uploader role", "proven");
+      const r = await rooms.roleInterval(read, `0x${hex(roomId)}`, evm(account20));
+      // an account that never held any role here has no interval at all (the same rule as the gateway reader)
+      if (r.mask === 0 && r.grantedAt === 0 && r.revokedAt === 0 && r.compromisedSince === 0)
+        return null;
+      return {
+        grantedAt: BigInt(r.grantedAt),
+        revokedAt: BigInt(r.revokedAt),
+        compromisedSince: BigInt(r.compromisedSince),
+        regranted: r.regranted,
+      };
+    },
+    async kemKeyOf(account20) {
+      p.note("KEM key", "proven");
+      const r = await o.client.reader.pqcKem(evm(account20), h);
+      if (!r.value) return null;
+      if (r.value.registeredHeight === null)
+        throw unprovable("the height the KEM key was registered at");
+      return { publicKey: r.value.publicKey, registeredHeight: BigInt(r.value.registeredHeight) };
+    },
+  };
+
+  // the card watermark: proven when lightproof can read it, else the gateway's answer (labelled), else not checked
+  const proven = o.provenCardsNotBefore;
+  const gw = o.gateway?.cardsNotBefore;
+  if (proven) {
+    reader.cardsNotBefore = async (a) => {
+      p.note("card watermark", "proven");
+      return proven(a, h);
+    };
+  } else if (gw) {
+    reader.cardsNotBefore = async (a) => {
+      p.note("card watermark", "gateway");
+      return gw(a);
+    };
+  } else {
+    p.note("card watermark", "not-checked");
+  }
+  const rot = o.gateway?.rotationConfirmed;
+  if (rot) {
+    reader.rotationConfirmed = async (cert) => {
+      p.note("key rotation transaction", "gateway");
+      return rot(cert);
+    };
+  } else {
+    p.note("key rotation transaction", "not-checked");
+  }
+
+  const keys: v2.SignerKeysV2 = {
+    resolve: async (ref) => {
+      if (ref.kind === 3) return ref.publicKey; // an anonymous sender's key is in the document itself
+      if (ref.kind === 2) return null; // a device's key comes from its card, judged by the verifier
+      p.note("signing key", "proven");
+      const r = await o.client.reader.pqcAccount(evm(account20Of(ref.account)), h);
+      return r.value ? r.value.publicKey : null;
+    },
+    account20: (address) => account20Of(address),
+  };
+
+  const ctx: ChainContext = {
+    reader,
+    keys,
+    contract: {
+      address: Uint8Array.from(Buffer.from(roomsAddr.replace(/^0x/, ""), "hex")),
+      codeHash,
+      pinnedCodeHashes: o.pinnedCodeHashes,
+    },
+    expected: o.expected,
+    revokedAt: async (room, doc, leaves) => {
+      p.note("revocations", "proven");
+      return Promise.all(
+        leaves.map(async (l) =>
+          BigInt(await rooms.revokedAt(read, `0x${hex(room)}`, `0x${hex(doc)}`, `0x${hex(l)}`)),
+        ),
+      );
+    },
+  };
+  return {
+    ctx,
+    provenance: p,
+    header: {
+      stateHeight: code.stateHeight,
+      ...(code.blockTime ? { blockTime: code.blockTime } : {}),
+      warnings: code.warnings,
+    },
+  };
+}
+
+function account20Of(address: string): Uint8Array {
+  return Uint8Array.from(Buffer.from(bech32ToHex(address).replace(/^0x/, ""), "hex"));
+}

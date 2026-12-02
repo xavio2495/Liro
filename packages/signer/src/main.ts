@@ -88,6 +88,7 @@ import {
   resolvePin,
   verifyEnvelopeFile,
 } from "./verify.js";
+import { formatDocumentReport, verifyDocumentFile } from "./verify-document.js";
 import { readEvmWindow } from "./window.js";
 
 const PACKAGE_DIR = fileURLToPath(new URL("../", import.meta.url));
@@ -753,6 +754,74 @@ async function main(argv: string[]) {
       process.once("SIGINT", quit);
       process.once("SIGTERM", quit);
       await serving.done;
+      return;
+    }
+    case "verify-document": {
+      // Keyless, V2: the chain facts come from the gateway, or with --light from block headers; the report says which.
+      const p = parseArgs(args, {
+        flags: ["--light", "--json"],
+        options: [],
+        repeatable: ["--witness"],
+        positionals: 1,
+      });
+      const file = resolve(p.positionals[0] as string);
+      const light = p.flags.has("--light");
+      const witnesses = p.lists.get("--witness") ?? [];
+      if (witnesses.length && !light) {
+        throw new SignerError("INVALID_ARGUMENT", "--witness only means something with --light");
+      }
+      for (const w of witnesses) {
+        let u: URL;
+        try {
+          u = new URL(w);
+        } catch {
+          throw new SignerError(
+            "INVALID_ARGUMENT",
+            "--witness is a node's RPC address (https://...)",
+          );
+        }
+        const local = u.hostname === "localhost" || u.hostname === "127.0.0.1";
+        if (
+          (u.protocol !== "https:" && !(u.protocol === "http:" && local)) ||
+          u.username ||
+          u.password
+        ) {
+          throw new SignerError(
+            "INVALID_ARGUMENT",
+            "--witness must be an https address (or http on this machine) with no user name or password in it",
+          );
+        }
+      }
+      requireFile(file, "envelope", READ_LIMITS.envelope);
+      const net = networkFromEnv();
+      await assertDianaEndpoints(net);
+      const out = await verifyDocumentFile({
+        net,
+        envelopeFile: file,
+        light,
+        witnessRpcs: witnesses,
+      });
+      console.log(
+        p.flags.has("--json")
+          ? safeJson(
+              JSON.parse(
+                JSON.stringify(
+                  {
+                    verdict: out.verdict,
+                    docId: out.docId,
+                    signer: out.signer,
+                    report: out.report,
+                    trust: out.trust,
+                    facts: out.facts,
+                    header: out.header ?? null,
+                  },
+                  (_k, v) => (typeof v === "bigint" ? v.toString() : v),
+                ),
+              ),
+            )
+          : formatDocumentReport(out),
+      );
+      process.exitCode = out.exitCode;
       return;
     }
     case "verify-envelope": {

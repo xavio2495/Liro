@@ -80,7 +80,18 @@ nothing. Add --broadcast to send it live. Unknown or misspelled flags are an err
                         as failed. LiroRooms and LiroKeyStatus are one per network (LIRO_ROOMS_ADDRESS / LIRO_KEY_STATUS_ADDRESS
                         already holding code refuses a second one unless --force). A council has no defaults: you name its
                         owners, threshold and delay.
+  verify-document <envelope> [--light] [--witness <rpc> ...] [--json]
+                        KEYLESS check of a V2 document (nobody decrypts anything): the signature, the anchor, the uploader's
+                        role and the recipients' keys against the chain. By default the chain facts come from the gateway and
+                        the report SAYS so. --light reads each fact from chain state and checks it against block headers
+                        (from a pinned checkpoint; more than two thirds of the validators' voting power must have signed them), and lists fact by
+                        fact what was proven and what still came from the gateway. A failed proof is a FAILED check (exit 1),
+                        never a quiet fall back to the gateway. --witness <rpc> (repeatable, with --light) cross-checks every
+                        header against a node you run. Header signatures are classical Ed25519 (not post-quantum), and
+                        without a witness one public operator is the only source. Exit 0 authentic, 1 a check failed,
+                        3 partially verified.
   verify-envelope <envelope> [--doc <id>] [--body <file>] [--cards <dir>] [--contract <0x>] [--expect-codehash <0x..>] [--json]
+                        for V1 documents only (the old LiroDataRoom contract); a V2 document is checked with verify-document.
                         KEYLESS: needs no mnemonic and decrypts nothing. Checks the signature against the uploader's
                         on-chain key, the contract's code hash and record, the member set and the epoch.
                         Exit 0 authentic, 1 a check failed, 3 partially verified (not authentic).
@@ -122,7 +133,7 @@ Sending is limited, for now, to the demo personas (owner, alice, bob, outsider) 
 machine: --broadcast from any other mnemonic is refused (NOT_A_PERSONA, exit 2) before the network is touched. Dry runs
 and reads work with any account.
 Exit codes (every command): 0 done, 1 failed (the chain, the contract or a check said no; network trouble),
-2 usage or input error (nothing was sent or verified), 3 verify-envelope only: partially verified.
+2 usage or input error (nothing was sent or verified), 3 verify-envelope and verify-document only: partially verified.
 A Cosmos tx is simulated first and is NEVER sent if the node refuses it or cannot be asked (a node without the
 simulate endpoint cannot be used for register-pqc, register-kem, send or open-window of an existing account).
 Network: every request times out after 15 s; idempotent reads are tried 3 times (400 ms, 800 ms backoff); a send is never retried.
@@ -149,6 +160,7 @@ export const COMMANDS = [
   "card",
   "verify-card",
   "verify-envelope",
+  "verify-document",
   "seal",
   "open",
   "register-doc",
