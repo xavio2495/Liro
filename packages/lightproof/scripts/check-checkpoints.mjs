@@ -5,7 +5,7 @@
 //
 // Exit codes: 0 every pin is fresh, 2 at least one pin is older than --warn-days (refresh soon), 1 at least one is
 // older than --fail-days (do not release). Lines starting ::warning:: and ::error:: are GitHub Actions annotations.
-// Refresh: node packages/lightproof/scripts/capture-checkpoint.mjs --network <id> --rpc <rpc> --compare <second rpc>
+// Refresh: node packages/lightproof/scripts/capture-checkpoint.mjs --network <id> --rpc <rpc> --rest <rest> --compare <second rpc>
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -29,7 +29,7 @@ const ages = checkpointFreshness(PROFILES, now, { warnDays, failDays });
 if (process.argv.includes("--json"))
   console.log(JSON.stringify({ warnDays, failDays, ages }, null, 2));
 const refresh =
-  "refresh with: node packages/lightproof/scripts/capture-checkpoint.mjs --network <id> --rpc <rpc> --compare <second rpc>";
+  "refresh with: node packages/lightproof/scripts/capture-checkpoint.mjs --network <id> --rpc <rpc> --rest <rest> --compare <second rpc>";
 let code = 0;
 for (const a of ages) {
   const line = `checkpoint of ${a.network}: pinned at ${a.pinnedAt}, ${a.ageDays} days old`;

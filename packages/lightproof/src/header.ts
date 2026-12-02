@@ -11,6 +11,10 @@ export interface TrustedHeader {
   chainId: string;
   height: number;
   appHash: Uint8Array;
+  /** the merkle root of the block's transactions (their hashes), as committed in this header */
+  dataHash?: Uint8Array;
+  /** the merkle root of the results of the PREVIOUS block's transactions, as committed in this header */
+  lastResultsHash?: Uint8Array;
   /** the block time of the header, RFC 3339 (shown next to "verified against block headers") */
   time?: string;
   /** things the verification noticed and passed anyway, e.g. a commit that carried invalid signatures */

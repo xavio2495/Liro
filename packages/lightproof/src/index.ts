@@ -50,6 +50,7 @@ export {
 } from "./client.js";
 export {
   addressOf,
+  deterministicResultBytes,
   headerHash,
   merkleRoot,
   nativeCommitVerifier,
@@ -130,3 +131,17 @@ export {
   rpcProofSource,
   storeProofFromEthGetProof,
 } from "./source.js";
+export {
+  confirmRotation,
+  type DecodedMessage,
+  decodeTxMessages,
+  type ExecTxResult,
+  ROTATE_PQC_KEY_TYPE_URL,
+  type RotationFacts,
+  rpcTxSource,
+  type TxFacts,
+  type TxInclusionRequest,
+  TxProofError,
+  type TxSource,
+  verifyTxInclusion,
+} from "./txproof.js";

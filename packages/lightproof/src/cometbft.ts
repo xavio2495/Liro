@@ -96,6 +96,24 @@ export function merkleRoot(items: Uint8Array[]): Uint8Array {
   return innerHash(merkleRoot(items.slice(0, k)), merkleRoot(items.slice(k)));
 }
 
+/**
+ * The part of a transaction result that a header commits to (`last_results_hash` of the next block): code (field 1), data (2), gas
+ * wanted (5) and gas used (6). Events, log, info and codespace are NOT committed.
+ */
+export function deterministicResultBytes(r: {
+  code: number;
+  data: Uint8Array;
+  gasWanted: bigint;
+  gasUsed: bigint;
+}): Uint8Array {
+  return concatBytes(
+    fVarint(1, BigInt(r.code)),
+    fBytes(2, r.data),
+    fVarint(5, r.gasWanted),
+    fVarint(6, r.gasUsed),
+  );
+}
+
 // ---------------------------------------------------------------- header and validator set hashes
 
 function blockIdBytes(id: RpcBlockId): Uint8Array {

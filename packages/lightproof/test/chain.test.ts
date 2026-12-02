@@ -155,7 +155,7 @@ describe("it fails closed", () => {
   it("a height below the checkpoint, and one that has not been committed yet", async () => {
     const fake = stable();
     const chain = chainOver(fake);
-    expect(await code(chain.headerAt(50))).toBe("TOO_OLD");
+    expect(await code(chainOver(fake, { maxBackwardSteps: 10 }).headerAt(50))).toBe("TOO_OLD");
     expect(await code(chain.headerAt(401))).toBe("GAP");
     expect(await code(chain.headerAt(0))).toBe("INVALID");
   });
@@ -398,5 +398,17 @@ describe("witnesses", () => {
     const chain = chainOver(fake, { witnesses: [down] });
     const h = await chain.headerAt(200);
     expect(h.warnings).toEqual([{ height: 200, kind: "witness-unreachable", count: 1 }]);
+  });
+});
+
+describe("below the checkpoint", () => {
+  it("a height just under the pin is reached by the hash chain, further than the limit is refused", async () => {
+    const fake = new FakeChain({ setFor: () => vals(0, 10), from: 50, last: 400 });
+    const chain = chainOver(fake, { maxBackwardSteps: 100 }, 100);
+    const h = await chain.headerAt(60);
+    expect(Buffer.from(h.appHash).toString("hex")).toBe(
+      fake.headers.get(60)?.app_hash.toLowerCase(),
+    );
+    expect(await code(chainOver(fake, { maxBackwardSteps: 10 }, 100).headerAt(60))).toBe("TOO_OLD");
   });
 });

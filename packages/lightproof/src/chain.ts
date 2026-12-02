@@ -165,12 +165,6 @@ export class TrustedHeaderChain implements HeaderSource {
     if (!Number.isSafeInteger(height) || height < 1)
       throw new ChainTrustError("INVALID", "bad height");
     const tip = await this.init();
-    if (height < this.o.checkpoint.height) {
-      throw new ChainTrustError(
-        "TOO_OLD",
-        `height ${height} is below the pinned checkpoint ${this.o.checkpoint.height}`,
-      );
-    }
     const known = this.verified.get(height);
     if (known) return this.out(known);
     if (height > tip.height) {
@@ -189,6 +183,8 @@ export class TrustedHeaderChain implements HeaderSource {
       chainId: this.o.checkpoint.chainId,
       height: t.height,
       appHash: fromHex(t.header.app_hash),
+      dataHash: fromHex(t.header.data_hash),
+      lastResultsHash: fromHex(t.header.last_results_hash),
       time: t.header.time,
       warnings: t.warnings,
     };
@@ -378,7 +374,10 @@ export class TrustedHeaderChain implements HeaderSource {
     if (!anchor)
       throw new ChainTrustError("INVALID", "no trusted header above the requested height");
     if (anchorHeight - height > this.maxBackwardSteps) {
-      throw new ChainTrustError("LIMIT", "too far below the trusted header to check backwards");
+      throw new ChainTrustError(
+        height < this.o.checkpoint.height ? "TOO_OLD" : "LIMIT",
+        `height ${height} is more than ${this.maxBackwardSteps} blocks below the oldest trusted header (${anchorHeight}): too far to check backwards`,
+      );
     }
     let above = anchor;
     for (let h = anchorHeight - 1; h >= height; --h) {
