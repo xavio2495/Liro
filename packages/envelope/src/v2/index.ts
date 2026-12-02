@@ -7,6 +7,7 @@ export {
   type SealedBody,
   sealBody,
 } from "./body.js";
+export { type BodyDigest, digestBody } from "./chunkDigest.js";
 export { chunkLeaf, indexHash, merklePath, merkleRoot, verifyPath } from "./chunkTree.js";
 export { R, W } from "./codec.js";
 export { equalCt, fromHex, keccak256, toHex, wipe } from "./crypto.js";
@@ -131,6 +132,8 @@ export {
   encodeHint,
   encodePack,
   type Pack,
+  type PackSource,
+  readPackStreaming,
   SECTION,
 } from "./liropack.js";
 export {

@@ -123,3 +123,58 @@ export function decodePack(bytes: Uint8Array): Pack {
   if (!pack.envelope) throw new V2Error("MALFORMED", "a .liro file needs an envelope section");
   return pack as Pack;
 }
+
+/** Random-access bytes: a `Blob`, a file handle, a buffer. `read(start, end)` returns bytes `[start, end)`. */
+export interface PackSource {
+  size: number;
+  read(start: number, end: number): Promise<Uint8Array>;
+}
+
+/**
+ * Reads a `.liro` container without loading it: the small sections are read whole (each under its cap), and the body is
+ * returned as a byte range of the source, to be streamed by the caller. The same rules as `decodePack`: magic, version,
+ * ascending distinct section types, the envelope required, caps and lengths checked before a byte is taken.
+ */
+export async function readPackStreaming(src: PackSource): Promise<{
+  pack: Omit<Pack, "body">;
+  body?: { start: number; length: number };
+}> {
+  const head = PACK_MAGIC.length + 5;
+  if (src.size < head) throw new V2Error("UNSUPPORTED_FORMAT", "not a .liro file");
+  const h = await src.read(0, head);
+  if (!PACK_MAGIC.every((b, i) => h[i] === b))
+    throw new V2Error("UNSUPPORTED_FORMAT", "not a .liro file");
+  const r = new R(h.subarray(PACK_MAGIC.length));
+  if (r.u8() !== PACK_VERSION) throw new V2Error("UNSUPPORTED_FORMAT", "unsupported .liro version");
+  const count = r.count(7, "sections");
+  const pack: Partial<Record<keyof Pack, Uint8Array>> = {};
+  let body: { start: number; length: number } | undefined;
+  let lastType = 0;
+  let at = head;
+  for (let i = 0; i < count; i++) {
+    if (at + 9 > src.size) throw new V2Error("MALFORMED", "a section is longer than the file");
+    const sh = new R(await src.read(at, at + 9));
+    const t = sh.u8();
+    const len = sh.u64();
+    at += 9;
+    const key = ORDER.find(([, type]) => type === t)?.[0];
+    if (key === undefined) throw new V2Error("MALFORMED", "unknown section type");
+    if (t <= lastType)
+      throw new V2Error(
+        "NON_CANONICAL",
+        "sections must be in strictly ascending order, without repeats",
+      );
+    lastType = t;
+    if (len > BigInt(CAPS[t] as number))
+      throw new V2Error("TOO_LARGE", "a section is larger than allowed");
+    if (len > BigInt(src.size - at))
+      throw new V2Error("MALFORMED", "a section is longer than the file");
+    const n = Number(len);
+    if (t === SECTION.body) body = { start: at, length: n };
+    else pack[key] = await src.read(at, at + n);
+    at += n;
+  }
+  if (at !== src.size) throw new V2Error("MALFORMED", "bytes after the last section");
+  if (!pack.envelope) throw new V2Error("MALFORMED", "a .liro file needs an envelope section");
+  return { pack: pack as Omit<Pack, "body">, ...(body ? { body } : {}) };
+}

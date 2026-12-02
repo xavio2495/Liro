@@ -125,6 +125,8 @@ export interface VerifyInputV2 {
   epoch0Envelope?: () => Promise<Uint8Array | null>;
   /** Ciphertext chunks of the body, when the caller has them: their Merkle root and sizes are checked. */
   bodyChunks?: readonly Uint8Array[];
+  /** The same check for a body that was read in a stream: its chunk count, size and Merkle root (see `digestBody`). */
+  bodyDigest?: { chunkCount: number; sizePadded: number; root: Uint8Array };
   /** A clear (open) roster's plain bytes, when the caller has them. */
   rosterPlain?: Uint8Array;
   /**
@@ -185,7 +187,10 @@ export async function verifyV2(i: VerifyInputV2): Promise<VerifyReportV2> {
       checks,
       ok: !failed && allPass,
       partial: !failed && !allPass && skipped,
-      unchecked: [...(i.bodyChunks ? [] : ["body"]), ...(i.rosterPlain ? [] : ["roster"])],
+      unchecked: [
+        ...(i.bodyChunks || i.bodyDigest ? [] : ["body"]),
+        ...(i.rosterPlain ? [] : ["roster"]),
+      ],
       isCurrent: true,
       notes,
       ...extra,
@@ -771,12 +776,20 @@ export async function verifyV2(i: VerifyInputV2): Promise<VerifyReportV2> {
   );
 
   // 11. body, 12. roster (optional inputs)
-  if (i.bodyChunks) {
-    const total = BigInt(i.bodyChunks.reduce((n, c) => n + c.length, 0));
-    const rootOk =
-      i.bodyChunks.length === manifest.body.chunkCount &&
-      equalCt(merkleRoot(i.bodyChunks.map((c, k) => chunkLeaf(k, c))), manifest.body.root);
-    const ok = rootOk && total === manifest.body.sizePadded && isPaddedSize("body", Number(total));
+  const bodyFacts = i.bodyChunks
+    ? {
+        chunkCount: i.bodyChunks.length,
+        sizePadded: i.bodyChunks.reduce((n, c) => n + c.length, 0),
+        root: merkleRoot(i.bodyChunks.map((c, k) => chunkLeaf(k, c))),
+      }
+    : i.bodyDigest;
+  if (bodyFacts) {
+    const total = BigInt(bodyFacts.sizePadded);
+    const ok =
+      bodyFacts.chunkCount === manifest.body.chunkCount &&
+      equalCt(bodyFacts.root, manifest.body.root) &&
+      total === manifest.body.sizePadded &&
+      isPaddedSize("body", Number(total));
     add(
       "body",
       "The encrypted file is the one that was signed",
