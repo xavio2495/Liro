@@ -115,6 +115,28 @@ describe("issueCardV2", () => {
     expect(card.evmChainId).toBe(9800);
   });
 
+  it("the embedded card text must be the SDK's canonical text: a trailing newline or a changed case is refused, not issued", async () => {
+    const f = await fixture("canon");
+    const good = issueCardV2({ id: f.id, net: NET, state: f.state(), seq: 1n, now: NOW }).card;
+    const { signature: _s, ...body } = good;
+    // the text the issue path produced regenerates itself: what a reader will require
+    const { recipientCardText } = await import("@qorechain/qoreseal");
+    expect(good.cardText).toBe(recipientCardText(v2.parseCardText(good.cardText)));
+    for (const cardText of [
+      `${good.cardText}\n`,
+      good.cardText.replace(good.account, good.account.toUpperCase()),
+      good.cardText.replace("QoreSeal recipient card v1", "QoreSeal recipient card V1"),
+    ]) {
+      expect(() => v2.signCardV2(f.id.pqc.secretKey, { ...body, cardText })).toThrow();
+    }
+    // a card whose text was altered AFTER signing does not decode either
+    const bytes = v2.encodeCardV2(good);
+    const tampered = Buffer.from(bytes)
+      .toString("latin1")
+      .replace(good.account, good.account.toUpperCase());
+    expect(() => v2.decodeCardV2(Uint8Array.from(Buffer.from(tampered, "latin1")))).toThrow();
+  });
+
   it("refuses keys the chain does not show, a missing registration height, and out-of-range choices", async () => {
     const f = await fixture("refuse");
     const args = { id: f.id, net: NET, seq: 1n, now: NOW };
