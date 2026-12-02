@@ -15,12 +15,14 @@ import {
   checkChatCredential,
   decodeChatMessage,
   encodeChatMessage,
+  noteChatList,
   signChatRequest,
   verifyChatRequest,
 } from "../src/v2/chat/index.js";
 import { W } from "../src/v2/codec.js";
 import {
   CAPS,
+  decodeDeviceList,
   deviceCardHash,
   encodeDeviceCard,
   encodeDeviceList,
@@ -105,6 +107,36 @@ describe("a removed device and the newest list", () => {
     expect(
       checkChatCredential(credential(withTheDevice), { ...facts, cardsNotBefore: NOW - 99n }).ok,
     ).toBe(false);
+  });
+});
+
+describe("one encoding of a signed device list", () => {
+  // The list's decoder drops a byte-order mark before a string and, unlike the card's, does not re-encode and compare: the
+  // signature still verifies over the rebuilt fields, while the bytes (and so their hash) differ. Anyone who carries the
+  // list, the relay first of all, can make such a copy without any key.
+  const reencoded = () => {
+    const l = decodeDeviceList(withTheDevice);
+    const w = new W()
+      .str(`\uFEFF${domain("TAG_DEVLIST")}`)
+      .str(l.account)
+      .u64(l.seq)
+      .u64(l.issuedAt)
+      .u64(l.validUntil)
+      .u32(l.cards.length);
+    for (const h of l.cards) w.fixed(h, 32, "card");
+    return new W().bytes(w.done()).bytes(l.signature).done();
+  };
+  it.fails("a second encoding of a validly signed list is refused", () => {
+    expect(checkChatCredential(credential(reencoded()), facts).ok).toBe(false);
+  });
+  it.fails("the account's own list is still accepted after a carrier's copy of it was seen first", () => {
+    const seen = noteChatList(null, checkChatCredential(credential(reencoded()), facts));
+    const v = checkChatCredential(credential(withTheDevice), {
+      ...facts,
+      highestListSeq: seen?.seq ?? null,
+      highestListHash: seen?.hash ?? null,
+    });
+    expect(v.ok ? "ok" : v.reason).toBe("ok");
   });
 });
 
