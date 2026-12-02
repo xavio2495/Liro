@@ -8,8 +8,8 @@
 # default branch holds that day, and the tests would then run against code nobody reviewed.
 set -euo pipefail
 
-COMMIT="f3dae6e6ee381f25eb6a246f7da9b85c91a68219"   # foundry-rs/forge-std v1.17.0 (2026-09-30)
-SRC_SHA256="c7c08919b63c91af2d765ad8f3954eb9958eb53decdc1e6501c25baf83b0c5b8"   # sha256 of "sha256sum <every file in src/, sorted>"
+COMMIT="15b2df92a05d4d2f76a06653872fefb287e0e01c"   # foundry-rs/forge-std master, "chore: sync Vm interface cheatcodes (#948)", 2026-11-12 (after v1.17.0)
+SRC_SHA256="c7c08919b63c91af2d765ad8f3954eb9958eb53decdc1e6501c25baf83b0c5b8"   # sha256 of "sha256sum <every file in src/, sorted>" at that commit
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 lib="$here/contracts/lib/forge-std"
@@ -18,6 +18,12 @@ tree_hash() { (cd "$lib" && find src -type f | LC_ALL=C sort | xargs sha256sum |
 
 case "${1:-}" in
   install)
+    # repeatable: a matching tree is left alone; a missing or different one is replaced by the pinned commit
+    if [ -d "$lib/src" ] && [ "$(tree_hash)" = "$SRC_SHA256" ]; then
+      echo "forge-std $COMMIT: already installed"
+      exit 0
+    fi
+    rm -rf "$lib"
     (cd "$here/contracts" && forge install "foundry-rs/forge-std@$COMMIT" --no-git)
     "$0" check
     ;;
