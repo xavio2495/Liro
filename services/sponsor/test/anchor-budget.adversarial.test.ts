@@ -100,7 +100,7 @@ describe("the daily fee budget", () => {
   // KNOWN GAP (reported to dev-3): the day is max(clock day, newest day with any spend). One reading of a clock that is far
   // ahead (a wrong RTC, a bad NTP step) books a spend on that far-future day; when the clock is right again every later
   // real day is still counted against that future day, and the sponsor stays stopped until real time reaches it.
-  it.fails("one clock reading far in the future does not stop anchoring for the days after the clock is right again", async () => {
+  it("one clock reading far in the future does not stop anchoring for the days after the clock is right again", async () => {
     const clock = new ManualClock(T0);
     const tx = new PayingTx(60_000);
     const { s } = svc(clock, tx);
@@ -121,7 +121,7 @@ describe("what counts as spent", () => {
   // KNOWN GAP (reported to dev-3): when the transaction is mined and reverts (TX_REVERTED), its fee is spent. The adapter
   // reports only the fee of a window it opened, so a mined revert is not counted and the budget under-counts exactly the
   // transactions that fail.
-  it.fails("a mined revert counts its fee against the day's budget", async () => {
+  it("a mined revert counts its fee against the day's budget", async () => {
     const lib: AnchorSignerLib = {
       async planEvmCall(req) {
         return {

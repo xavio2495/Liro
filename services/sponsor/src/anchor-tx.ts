@@ -139,9 +139,10 @@ export class SignerAnchorTx implements AnchorTxPort {
 
   async submit(ops: AnchorOp[]): Promise<{ txHash: string; block: number; feeUqor: number }> {
     let opened = 0; // fees spent on opening a window, counted even when the call itself then fails
+    let plan: PlanLike | undefined;
     try {
       const req = this.req(encodeAnchor(ops));
-      let plan = await this.o.lib.planEvmCall(req);
+      plan = await this.o.lib.planEvmCall(req);
       if (plan.wouldRevert) throw new AnchorSubmitError("revert", plan.wouldRevert.slice(0, 200));
       // The window is re-read before every decision (a rotation or an earlier tx may have changed it); one writer, so
       // nothing else spends it between this read and the send.
@@ -180,8 +181,14 @@ export class SignerAnchorTx implements AnchorTxPort {
       };
     } catch (e) {
       const c = classify(e);
-      throw opened > 0 && c.spentUqor === undefined
-        ? new AnchorSubmitError(c.kind, c.message, opened)
+      // A transaction that was mined and reverted spent its fee: that is exactly the failure a budget has to bound.
+      const reverted = (e as { code?: string }).code === "TX_REVERTED" && plan !== undefined;
+      const spent =
+        (c.spentUqor ?? 0) +
+        opened +
+        (reverted ? Number(plan?.expectedFeeUqor ?? plan?.windowCostUqor ?? 0n) : 0);
+      throw spent > 0 && spent !== c.spentUqor
+        ? new AnchorSubmitError(c.kind, c.message, spent)
         : c;
     }
   }

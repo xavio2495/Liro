@@ -86,6 +86,8 @@ export interface AnchorDeps {
 
 const DAY = 86_400;
 const HOUR = 3600;
+/** A day with spend this far ahead of the clock (or less) is taken as a clock that was set back. */
+const MAX_CLOCK_SKEW_DAYS = 2;
 /** Calldata of anchorBatch: selector + offset + length + 7 words per op. */
 export const batchCalldataBytes = (n: number): number =>
   n === 1 ? 4 + 7 * 32 : 4 + 64 + n * 7 * 32;
@@ -208,7 +210,12 @@ export class AnchorService {
 
   /** Today's UTC day number, never earlier than the newest day that has spend (a clock set back cannot refill the budget). */
   private day(): number {
-    return Math.max(Math.floor(this.d.clock.now() / DAY), this.d.store.latestSpendDay());
+    const clockDay = Math.floor(this.d.clock.now() / DAY);
+    const latest = this.d.store.latestSpendDay();
+    // A recorded day a little ahead is a clock that was set back. One far ahead is a clock that was wrong once: it is
+    // ignored, or a single bad reading would book every real day against it and stop anchoring for months.
+    if (latest > clockDay && latest <= clockDay + MAX_CLOCK_SKEW_DAYS) return latest;
+    return clockDay;
   }
 
   /** What the sponsor has spent today against its limit. */
