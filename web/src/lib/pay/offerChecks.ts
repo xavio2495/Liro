@@ -7,6 +7,8 @@ import { ESCROW_LIMITS } from '@liro/abi';
 export const COPY = {
 	arbiterReadsFree:
 		'The arbiter can read for free. They have also bought this offer, so if they open a dispute on their own order they can resolve it fully back to themselves. Name a different arbiter.',
+	arbiterReadsFreeForBuyers:
+		'The arbiter of this offer is not independent: they have also bought it, so they can read for free and can rule in their own favour on their own order. Think about that before you pay.',
 	noIndependentArbiter:
 		'There is no independent arbiter. The arbiter of this offer is the seller, so a dispute is decided by the person who was paid.',
 	shortConfirmWindow: (window: string) =>
@@ -58,14 +60,23 @@ export interface OfferTerms {
  * Notices for the seller (and any reader of the offer). `buyers` are the accounts that paid for this offer or were sealed in
  * for it: an arbiter among them reads for free and can rule for themselves.
  */
-export function arbiterNotices(offer: OfferTerms, buyers: readonly string[]): Notice[] {
+export function arbiterNotices(
+	offer: OfferTerms,
+	buyers: readonly string[],
+	/** who is reading: the seller is told to change the arbiter, anyone else what it means for them */
+	reader: 'seller' | 'buyer' = 'seller'
+): Notice[] {
 	const arbiter = normalizeAccount(offer.arbiter);
 	if (!arbiter) return [];
 	const out: Notice[] = [];
 	if (arbiter === normalizeAccount(offer.payee))
 		out.push({ id: 'no-independent-arbiter', severity: 'warn', text: COPY.noIndependentArbiter });
 	if (buyers.some((b) => normalizeAccount(b) === arbiter))
-		out.push({ id: 'arbiter-reads-free', severity: 'warn', text: COPY.arbiterReadsFree });
+		out.push({
+			id: 'arbiter-reads-free',
+			severity: 'warn',
+			text: reader === 'seller' ? COPY.arbiterReadsFree : COPY.arbiterReadsFreeForBuyers
+		});
 	return out;
 }
 

@@ -47,6 +47,8 @@ const profileWith = (codeHashes: string[]) => {
 	};
 };
 const SETTINGS = { tokenAdmin: a(0x01), tokenDelay: 3600n, nativeQuantum: 1n };
+/** a second deployment of the same reviewed code, with other constructor arguments */
+const OTHER_SETTINGS = { tokenAdmin: a(0x7e), tokenDelay: 7_200n, nativeQuantum: 1_000n };
 const clientWith = (code: string, settings: Record<string, unknown> = SETTINGS) =>
 	({
 		getChainId: async () => 9800,
@@ -66,8 +68,8 @@ describe('the escrow identity check', () => {
 	it('accepts a second deployment with other constructor arguments against the same pin', async () => {
 		const e = liveEscrow({
 			profile: profileWith([RUNTIME_CODE_HASHES.LiroEscrow]),
-			client: clientWith(deployedCode(0x7e)),
-			expectImmutables: SETTINGS
+			client: clientWith(deployedCode(0x7e), OTHER_SETTINGS),
+			expectImmutables: OTHER_SETTINGS
 		});
 		await expect(e?.verifyIdentity()).resolves.toBeUndefined();
 	});

@@ -268,6 +268,8 @@ export const payCopy = {
 	badAccount: 'That is not an account address (0x followed by 40 hex characters).',
 	loading: 'Reading the chain…',
 	failed: 'The chain could not be read just now. Nothing was changed. Try again in a moment.',
+	refused:
+		'This page could not set up payments for the network it was built for, so nothing is shown. Nothing was changed.',
 	notReviewed:
 		'This is not the reviewed escrow contract, so nothing here can be trusted. Do not pay.',
 	seller: 'Seller',

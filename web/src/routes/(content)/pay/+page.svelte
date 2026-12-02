@@ -16,6 +16,7 @@
 
 	let escrow = $state<LiveEscrow | null>(null);
 	let ready = $state(false);
+	let refused = $state(false);
 	let offerInput = $state('');
 	let accountInput = $state('');
 	let offerPhase = $state<'idle' | 'loading' | 'done' | 'bad' | 'failed' | 'wrong' | 'missing'>(
@@ -40,7 +41,7 @@
 		offerPhase = 'loading';
 		try {
 			await (escrow as LiveEscrow).verifyIdentity();
-			offer = await loadOffer(await deps(), id);
+			offer = await loadOffer(await deps(), id, asAccount(accountInput.trim()) ?? undefined);
 			offerPhase = offer ? 'done' : 'missing';
 		} catch (e) {
 			offerPhase = e instanceof EscrowChainError ? 'wrong' : 'failed';
@@ -67,7 +68,12 @@
 
 	// a link may carry the offer or the account in the query; read in the browser, since the page is built once for everyone
 	onMount(() => {
-		escrow = liveEscrow();
+		try {
+			escrow = liveEscrow();
+		} catch {
+			// a network profile this build refuses (such as mainnet without its acknowledgement): say so, never a blank page
+			refused = true;
+		}
 		ready = true;
 		const q = new URLSearchParams(location.search);
 		if (escrow && q.get('offer')) {
@@ -86,6 +92,8 @@
 
 {#if !ready}
 	<p class="lede">{t.lede}</p>
+{:else if refused}
+	<p class="lede" role="alert">{t.refused}</p>
 {:else if !escrow}
 	<p class="lede" role="status">{COPY.unavailable}</p>
 	<p class="note">{COPY.unavailableDetail}</p>

@@ -66,7 +66,12 @@ export interface OfferView {
 	orders: number;
 }
 
-export async function loadOffer(deps: PayDeps, offerId: Hex): Promise<OfferView | null> {
+export async function loadOffer(
+	deps: PayDeps,
+	offerId: Hex,
+	/** the account the person looking gave, if any: only the offer's own seller gets the seller's wording */
+	viewer?: Hex
+): Promise<OfferView | null> {
 	let o: EscrowOffer;
 	try {
 		o = await deps.views.offer(offerId);
@@ -85,7 +90,10 @@ export async function loadOffer(deps: PayDeps, offerId: Hex): Promise<OfferView 
 	const notices = [
 		...arbiterNotices(
 			terms,
-			paid.map((p) => p.payer)
+			paid.map((p) => p.payer),
+			viewer !== undefined && normalizeAccount(viewer) === normalizeAccount(o.payee)
+				? 'seller'
+				: 'buyer'
 		),
 		...confirmWindowNotice(terms)
 	];

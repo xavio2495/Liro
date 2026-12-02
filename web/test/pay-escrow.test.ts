@@ -282,6 +282,13 @@ describe('the pages’ data', () => {
 		expect(v?.price).toBe('1.5 QOR');
 		expect(v?.orders).toBe(1);
 		expect(v?.notices.map((n) => n.id)).toEqual(['arbiter-reads-free']);
+		// a buyer (or an unknown reader) is told what it means for them; only the offer's own seller is told to change it
+		expect(v?.notices[0]?.text).not.toMatch(/Name a different arbiter/);
+		expect(v?.notices[0]?.text).toMatch(/can read for free/);
+		const mine = await loadOffer(d, id(1), a(0xaa));
+		expect(mine?.notices[0]?.text).toMatch(/Name a different arbiter/);
+		const someoneElse = await loadOffer(d, id(1), a(0xcc));
+		expect(someoneElse?.notices[0]?.text).not.toMatch(/Name a different arbiter/);
 		expect(v?.checkout[1]).toMatch(/24 hours/);
 		const short = await loadOffer(
 			deps(views({ [id(1)]: offer({ confirmWindow: 3600 }) }, {}), logs()),
