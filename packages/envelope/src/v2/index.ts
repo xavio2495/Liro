@@ -1,0 +1,110 @@
+// The public face of the v2 format. `openStream` and `sealStream` are deliberately not exported: a body is opened only
+// through `openBody`, which checks the key commitment first.
+export {
+  type OpenBodyInput,
+  openBody,
+  type SealBodyInput,
+  type SealedBody,
+  sealBody,
+} from "./body.js";
+export { chunkLeaf, indexHash, merklePath, merkleRoot, verifyPath } from "./chunkTree.js";
+export { R, W } from "./codec.js";
+export { equalCt, fromHex, keccak256, toHex, wipe } from "./crypto.js";
+export {
+  decodeEntryPlaintext,
+  dummyEntry,
+  ENTRY_LEN,
+  ENTRY_PLAINTEXT_LEN,
+  type EntryPlaintext,
+  encodeEntryPlaintext,
+  entryTag,
+  findMyEntry,
+  memberKeyHash,
+  openEntry,
+  randomTag,
+  sealEntry,
+  validateEntry,
+  wrapPurpose,
+  wrapTranscript,
+} from "./entries.js";
+export {
+  decodeAnyEnvelope,
+  decodeTrailer,
+  type EnvelopeV2,
+  encodeEnvelopeV2,
+  encodeTrailer,
+  manifestHashOfEnvelope,
+  TRAILER_TYPE,
+  type TrailerItem,
+} from "./envelope.js";
+export { isV2Error, V2_ERROR_CODES, V2Error, type V2ErrorCode } from "./errors.js";
+export {
+  decodeHandover,
+  encodeHandover,
+  type Handover,
+  isOwnerAt,
+  ownerAt,
+  ownershipTimeline,
+  signHandover,
+  verifyHandoverSignature,
+} from "./handover.js";
+export { bodyCtx, docIdEpoch0 } from "./ids.js";
+export {
+  ARGON2_BOUNDS,
+  deriveLinkSecret,
+  LINK_MODE,
+  linkFetchToken,
+  PHONE_MAX_KIB,
+  passwordBytes,
+  unwrapLink,
+  wrapLink,
+} from "./links.js";
+export {
+  decodeHint,
+  decodePack,
+  encodeHint,
+  encodePack,
+  type Pack,
+  SECTION,
+} from "./liropack.js";
+export {
+  BUCKETS,
+  decodeManifest,
+  encodeManifest,
+  FORMAT_VERSION,
+  type ManifestV2,
+  manifestHashOf,
+  manifestHashOfBytes,
+  signManifest,
+  validateManifest,
+  verifyManifestSignature,
+} from "./manifest.js";
+export {
+  dummyCommit,
+  LEAF_KIND,
+  leafHash,
+  linkCommit,
+  memberCommit,
+  memberPath,
+  memberRoot,
+  memberRootCommitment,
+  padLeaves,
+  verifyMemberPath,
+} from "./members.js";
+export {
+  CHUNK_SIZE,
+  chunkCount,
+  isPaddedSize,
+  padme,
+  type SizeRole,
+  sizePadded,
+} from "./padding.js";
+export {
+  decodeRoster,
+  encodeRoster,
+  openRoster,
+  type RosterRecord,
+  rosterRoot,
+  sealRoster,
+} from "./roster.js";
+export { rosterKeyCommit } from "./schedule.js";

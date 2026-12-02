@@ -43,6 +43,7 @@ export {
   profileFromEnv,
 } from "./profiles.js";
 export * from "./types.js";
+export * as v2 from "./v2/index.js";
 export {
   type Check,
   type CheckStatus,
