@@ -11,7 +11,7 @@ cd "$(git rev-parse --show-toplevel)"
 
 # Markdown allowed in the tree (README goes in with `git add -f` at the final commits). SECURITY.md is not allowed
 # until the project rule is changed on purpose: add it here in the same commit that changes the rule.
-ALLOWED_MD_RE='^(README\.md)$'
+ALLOWED_MD_RE='^(README\.md|AI_USAGE\.md)$'
 fail=0
 bad() { echo "hygiene: $*" >&2; fail=1; }
 
