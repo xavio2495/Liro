@@ -402,8 +402,8 @@
 		>
 			{sendCopy.send}
 		</button>
-		{#if disabledReason(s) ?? peopleMissing}<span class="note" id="why-disabled">
-				{disabledReason(s) ?? peopleMissing}
+		{#if peopleMissing ?? disabledReason(s)}<span class="note" id="why-disabled">
+				{peopleMissing ?? disabledReason(s)}
 			</span>{/if}
 	</p>
 {/if}
