@@ -165,4 +165,23 @@ describe("registering the same document twice (a send resumed in two tabs)", () 
     );
     expect(view.epochs[0].envelopeBlobId).toBe(first.env);
   });
+
+  it("a registration for an epoch that another upload already anchored says so, and is not promoted", async () => {
+    const h = make();
+    const first = await upload(h, realEnvelope, 3);
+    expect((await register(h, first)).json.anchored).toBe(false);
+    anchorOnChain(h);
+    h.clock.advance(31);
+    await h.gw.docs.reconcile();
+    const late = await upload(h, realEnvelope, 4);
+    const res = await register(h, late);
+    expect(res.status, JSON.stringify(res.json)).toBeLessThan(500);
+    expect(res.json).toMatchObject({ anchored: false, alreadyAnchored: true });
+    const view = await h.call("GET", `/v1/d/${DOC}`);
+    expect(view.json.epochs[0].bodyBlobId).toBe(first.body);
+    // the first sender repeating its own registration is simply anchored
+    const again = await register(h, first);
+    expect(again.json).toMatchObject({ anchored: true });
+    expect(again.json.alreadyAnchored).toBeUndefined();
+  });
 });

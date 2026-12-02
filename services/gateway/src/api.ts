@@ -168,6 +168,11 @@ export interface RegisterDocRequest {
 
 export interface RegisterDocResponse {
   anchored: boolean;
+  /**
+   * True when this epoch of the document is already anchored through ANOTHER upload (so this registration will not be
+   * served). The first upload's blobs are the ones the page reads; there is nothing more for this sender to do.
+   */
+  alreadyAnchored?: boolean;
   /** When this registration is dropped if it is still not anchored (Unix seconds). */
   expiresAt: number;
 }

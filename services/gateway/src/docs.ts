@@ -111,19 +111,21 @@ export class DocService {
     if (r === "full")
       throw new ApiError("CONFLICT", "too many pending registrations for this document");
     // The sponsor may have anchored it before the sender registered: look once, right away.
-    const outcome = r === "created" ? await this.check(row) : "pending";
-    const anchored = outcome === "anchored" || (await this.isAnchored(row));
-    return { status: r === "created" ? 201 : 200, body: { anchored, expiresAt: row.expiresAt } };
-  }
-
-  private async isAnchored(row: DocRow): Promise<boolean> {
-    return (await this.d.store.getDocRows(row.docId)).some(
-      (r) =>
-        r.state === "anchored" &&
-        r.epoch === row.epoch &&
-        r.manifestHash === row.manifestHash &&
-        r.uploadId === row.uploadId,
-    );
+    if (r === "created") await this.check(row);
+    const rows = await store.getDocRows(docId);
+    const held = rows.find((x) => x.state === "anchored" && x.epoch === row.epoch);
+    const mine =
+      held !== undefined &&
+      held.manifestHash === row.manifestHash &&
+      held.uploadId === row.uploadId;
+    return {
+      status: r === "created" ? 201 : 200,
+      body: {
+        anchored: mine,
+        ...(held && !mine ? { alreadyAnchored: true } : {}),
+        expiresAt: row.expiresAt,
+      },
+    };
   }
 
   // ---- anchoring ------------------------------------------------------------------------------------------------
