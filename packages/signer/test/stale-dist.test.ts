@@ -60,12 +60,15 @@ describe("the packages the setup builds", () => {
   });
 
   it("build the envelope and the ABI package before the signer (the signer reads their dist)", () => {
-    expect(BUILT_PACKAGES.map((p) => p.dir)).toEqual([
-      "packages/envelope",
-      "packages/abi",
-      "services/chain-reader",
-      "packages/signer",
-    ]);
+    // only the order that matters: what the signer reads is built before it (other packages may be added to the list)
+    const dirs = BUILT_PACKAGES.map((p) => p.dir as string);
+    const at = (d: string) => dirs.indexOf(d);
+    for (const d of ["packages/envelope", "packages/abi", "services/chain-reader"]) {
+      expect(at(d), `${d} is built`).toBeGreaterThanOrEqual(0);
+      expect(at(d), `${d} is built before the signer`).toBeLessThan(at("packages/signer"));
+    }
+    expect(at("packages/envelope")).toBeLessThan(at("packages/abi"));
+    expect(new Set(dirs).size).toBe(dirs.length); // none twice
   });
 });
 
