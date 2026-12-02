@@ -52,6 +52,10 @@ nothing. Add --broadcast to send it live. Unknown or misspelled flags are an err
                         create a V2 room on the deployed LiroRooms (a dry run unless --broadcast). The room id is derived from
                         your account and the label, so the same label is the same room. Needs your EVM window scoped to the
                         LiroRooms address to broadcast; the dry run prints the room id, the gas and the fee.
+  revoke-leaves --room <hex64> --doc <hex64> --leaves <hex64,hex64> [--broadcast]
+                        step 1 of removing someone from a document (a dry run unless --broadcast): from the moment it is
+                        recorded the leaf is refused for every version. Anything already downloaded stays readable to them.
+                        Needs GRANTOR or GUARDIAN of the room, or its admin, and your window scoped to LiroRooms.
   serve --origin <https origin> [--origin ...] [--port 41763] [--keystore <file>] [--idle-lock 15m] [--dev]
                         run the localhost bridge in this terminal so a web page can ask this signer for signatures and
                         keys without ever holding them. Pairing, every confirmation and every key stay here; it locks
@@ -125,6 +129,7 @@ export const COMMANDS = [
   "deploy",
   "serve",
   "create-room",
+  "revoke-leaves",
   "window-status",
   "check-access",
   "card",

@@ -63,6 +63,7 @@ import { assertDianaEndpoints } from "./net.js";
 import { parseSend, registerLocalPersona } from "./personas.js";
 import { redact, safeJson } from "./redact.js";
 import { loadCards, restResolver } from "./resolver.js";
+import { revokeLeaves } from "./revoke.js";
 import { openFile, parseDocId, parseEpoch, parseMembers, sealFile, viemRoomChain } from "./room.js";
 import { createRoom } from "./room-create.js";
 import { keysRotateKem } from "./rotate-kem.js";
@@ -608,6 +609,41 @@ async function main(argv: string[]) {
               grantors: list("--grantors"),
               guardians: list("--guardians"),
               relayers: list("--relayers"),
+            },
+          }),
+        );
+      } finally {
+        handle.lock();
+      }
+    }
+    case "revoke-leaves": {
+      // Step 1 of a removal. Dry run unless --broadcast.
+      const p = parseArgs(args, {
+        flags: ["--broadcast"],
+        options: ["--room", "--doc", "--leaves"],
+      });
+      const need = (k: string) => {
+        const v = p.options.get(k);
+        if (v === undefined) throw new SignerError("INVALID_ARGUMENT", `${k} is required`);
+        return v;
+      };
+      const net = networkFromEnv();
+      const live = p.flags.has("--broadcast");
+      const handle = await loadHandle(live, { personaDir: PACKAGE_DIR });
+      try {
+        await assertDianaEndpoints(net);
+        return json(
+          await revokeLeaves({
+            net,
+            handle,
+            live,
+            request: {
+              room: need("--room"),
+              doc: need("--doc"),
+              leaves: need("--leaves")
+                .split(",")
+                .map((x) => x.trim())
+                .filter((x) => x !== ""),
             },
           }),
         );
