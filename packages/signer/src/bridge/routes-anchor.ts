@@ -147,11 +147,28 @@ export function createAnchorRoute(deps: AnchorDeps = REAL): KeyRoute {
       let windowOpened: string | undefined;
       // once the window transaction is sent, any later failure must say so: a window was opened (or replaced) and its fee
       // is spent, whatever happens to the anchor itself
+      // codes that mean nothing was broadcast; a mined revert WAS sent; anything else is not known
+      const NOT_BROADCAST = new Set([
+        "WOULD_REVERT",
+        "TX_WOULD_FAIL",
+        "WINDOW_NOT_READY",
+        "SEND_NOT_ALLOWED",
+        "CODEHASH_MISMATCH",
+        "INVALID_ARGUMENT",
+      ]);
       const afterWindow = (err: unknown): never => {
-        if (windowOpened === undefined || !(err instanceof SignerError)) throw err;
+        if (windowOpened === undefined) throw err;
+        const code = err instanceof SignerError ? err.code : "UNKNOWN";
+        const message = err instanceof Error ? err.message : String(err);
+        const fate =
+          code === "TX_REVERTED"
+            ? "the anchor WAS sent: it was mined and reverted, and its fee is spent too."
+            : NOT_BROADCAST.has(code)
+              ? "the anchor was not sent."
+              : "whether the anchor was sent is not known: check the chain before trying again.";
         throw new SignerError(
-          err.code,
-          `${err.message} Your EVM window WAS opened first by transaction ${windowOpened} (fee about ${windowPlan?.openFeeUqor} uqor, already spent); the anchor was not sent.`,
+          code,
+          `${message} Your EVM window WAS opened first by transaction ${windowOpened} (fee about ${windowPlan?.openFeeUqor} uqor, already spent); ${fate}`,
         );
       };
       try {
