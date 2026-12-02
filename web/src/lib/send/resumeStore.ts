@@ -167,7 +167,7 @@ interface Meta {
 	fragment: string;
 	fetchToken: string;
 	deleteToken: string;
-	blobs: Array<{ role: 'body' | 'envelope' | 'roster'; size: number; pieces: number[] }>;
+	blobs: Array<{ role: SealedBlob['role']; size: number; pieces: number[] }>;
 	request: SavedRequest;
 	upload: SavedUpload | null;
 }

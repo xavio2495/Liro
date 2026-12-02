@@ -23,6 +23,15 @@ import {
 } from './engine.ts';
 
 const STEP = 4 * 1024 * 1024;
+const concatChunks = (chunks: Uint8Array[]): Uint8Array => {
+	const out = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0));
+	let o = 0;
+	for (const c of chunks) {
+		out.set(c, o);
+		o += c.length;
+	}
+	return out;
+};
 /** A file's bytes in pieces: its own stream when it has one, else it is read once and cut up. */
 function pieces(f: PickedFile): () => AsyncIterable<Uint8Array> {
 	if (f.stream) return f.stream;
@@ -140,6 +149,8 @@ export function realEngine(deps: RealEngineDeps): SendEngine {
 				recipients: [],
 				links: [link],
 				bodyUris: [],
+				// a small encrypted file list, so the download page can show names before it fetches the body
+				fileIndex: true,
 				onBodyChunk: async (ct) => {
 					aborted();
 					await bodyOut.append(ct);
@@ -158,7 +169,13 @@ export function realEngine(deps: RealEngineDeps): SendEngine {
 				epoch: sealed.manifest.epoch
 			});
 			return {
-				blobs: [body, memoryBlob('envelope', sealed.envelopeBytes)],
+				blobs: [
+					body,
+					memoryBlob('envelope', sealed.envelopeBytes),
+					...(sealed.fileIndexBlob
+						? [memoryBlob('sidecar', concatChunks(sealed.fileIndexBlob.chunks))]
+						: [])
+				],
 				fetchToken: sealed.secrets.linkFetchTokens[0] as Uint8Array,
 				deleteToken: rnd(32),
 				docId,
@@ -181,6 +198,7 @@ export function realEngine(deps: RealEngineDeps): SendEngine {
 				manifestHash: hex(p.manifestHash),
 				envelopeBlobId: ctx.blobIds.envelope as string,
 				bodyBlobId: ctx.blobIds.body as string,
+				...(ctx.blobIds.sidecar ? { sidecars: [ctx.blobIds.sidecar] } : {}),
 				sizePadded: p.sizePadded
 			});
 			deps.chain.anchor(deps.room.relayer20, {

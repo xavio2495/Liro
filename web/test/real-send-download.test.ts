@@ -1,4 +1,5 @@
 import { v2 } from '@liro/envelope';
+import { mockGateway } from '@liro/gateway-client';
 import { describe, expect, it } from 'vitest';
 import { FLAG } from '../src/lib/chain/fake.ts';
 import { readerFromViews } from '../src/lib/chain/views.ts';
@@ -118,3 +119,65 @@ describe('a real send and a real download, on the in-memory chain and gateway', 
 	});
 });
 
+describe('the file list comes from the small index, not from the body', () => {
+	it('unlock reads the index and a few body chunks only; the rest of the body is read when the person downloads', async () => {
+		const base = mockGateway({ config: { partSize: 512 * 1024, maxBlobBytes: 100 * 1024 * 1024 } });
+		const reads: number[] = [];
+		const gw = new Proxy(base, {
+			get(t, prop, r) {
+				if (prop === 'getBlob')
+					return async (...a: Parameters<typeof t.getBlob>) => {
+						const out = await t.getBlob(...a);
+						reads.push(out.length);
+						return out;
+					};
+				return Reflect.get(t, prop, r);
+			}
+		});
+		const w = world(undefined, { gateway: gw });
+		const body = 'q'.repeat(12 * 1024 * 1024);
+		const s = await send(w, [{ name: 'big.bin', body }], { message: 'hello' });
+		const f = await open(w, s.docId, s.fragment);
+		expect(f.state.phase).toBe('ready');
+		expect(f.state.contents?.files).toEqual([{ name: 'big.bin', size: body.length }]);
+		expect(f.state.contents?.message).toBe('hello');
+		const beforeDownload = reads.reduce((n, x) => n + x, 0);
+		expect(beforeDownload).toBeLessThan(5 * 1024 * 1024); // the index plus at most four chunks, not 12 MiB
+		await f.download();
+		expect(f.state.phase).toBe('saved');
+		expect((await f.state.files[0]?.blob.text())?.length).toBe(body.length);
+		expect(reads.reduce((n, x) => n + x, 0)).toBeGreaterThan(12 * 1024 * 1024);
+	}, 120_000);
+
+	it('a download limit of one counts one person once, however many ranges they read', async () => {
+		const w = world();
+		const flow = new SendFlow({
+			gateway: w.gateway,
+			engine: w.engine,
+			cursor: memoryCursor(),
+			sleep: noSleep
+		});
+		await flow.init();
+		flow.addFiles([{ name: 'a.txt', size: 5, read: async () => text('hello') }]);
+		flow.setLimit(1);
+		await flow.send();
+		const r = flow.state.result as NonNullable<typeof flow.state.result>;
+		const m = /^\/d\/([0-9a-f]{64})(#.*)$/.exec(r.path) as RegExpExecArray;
+		const f = await open(w, m[1] as string, m[2] as string);
+		expect(f.state.phase).toBe('ready');
+		await f.download();
+		expect(f.state.phase).toBe('saved');
+		expect(await f.state.files[0]?.blob.text()).toBe('hello');
+		// a second person is refused: the one session was used
+		const again = await open(w, m[1] as string, m[2] as string);
+		expect(again.state.phase).not.toBe('ready');
+	});
+
+	it('a wrong passphrase on an indexed document is still just "wrong password"', async () => {
+		const w = world();
+		const s = await send(w, [{ name: 'a.txt', body: 'abc' }], { passphrase: true });
+		const f = await open(w, s.docId, s.fragment);
+		await f.submitPassword('not-the-right-words-at-all-nope-never-no');
+		expect(f.state.phase).toBe('locked');
+	});
+});

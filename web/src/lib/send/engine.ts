@@ -34,7 +34,7 @@ export interface SendRequest {
  * the whole blob in memory.
  */
 export interface SealedBlob {
-	role: 'body' | 'envelope' | 'roster';
+	role: 'body' | 'envelope' | 'roster' | 'sidecar';
 	size: number;
 	/** Bytes `[start, end)`. */
 	read(start: number, end: number): Promise<Uint8Array>;
