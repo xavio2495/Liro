@@ -24,6 +24,7 @@ import {
   receiptRoot,
   receiptTreeRoot,
   signReceipt,
+  verifyAnchoredReceipt,
   verifyInclusion,
   verifyReceipt,
   verifyReceiptPath,
@@ -263,7 +264,7 @@ describe("a device that has been taken out of the list", () => {
     manifestKey: new Uint8Array(0),
     caps: CAPS.receipts,
     issuedAt: T0,
-    expiresAt: T0 + 30n * DAY,
+    expiresAt: T0 + 10n * DAY,
     seq: 1n,
     displayName: "stolen phone",
   });
@@ -297,5 +298,113 @@ describe("a device that has been taken out of the list", () => {
       list: old,
     });
     expect(v.ok).toBe(false);
+  });
+});
+
+describe("a receipt judged at the time of its anchor", () => {
+  // The batcher judges a receipt when it is SUBMITTED; a page judges it at the anchor's block time, up to a batching interval
+  // (hourly) later. The 7-day age rule and the device list's own expiry are both measured against that later time, so an
+  // honest receipt that was fine at submission can fail at the anchor.
+  const acct = addressFromBytes(rnd(20)).bech32;
+  const accountKp = mldsa87.keygen();
+  const receiptKp = mldsa87.keygen();
+  const room = new Uint8Array(32).fill(4);
+  const card = signDeviceCard(accountKp.secretKey, {
+    account: acct,
+    deviceId: rnd(16),
+    sigAlg: 2,
+    mlsSigKey: mldsa87.keygen().publicKey,
+    receiptKey: receiptKp.publicKey,
+    manifestKey: new Uint8Array(0),
+    caps: CAPS.receipts,
+    issuedAt: T0 - 10n * DAY,
+    expiresAt: T0 + 10n * DAY,
+    seq: 1n,
+    displayName: "phone",
+  });
+  const cardBytes = encodeDeviceCard(card);
+  const hash = deviceCardHash(cardBytes);
+  const listUntil = (validUntil: bigint) =>
+    signDeviceList(accountKp.secretKey, {
+      account: acct,
+      seq: 1n,
+      issuedAt: T0 - 10n * DAY,
+      validUntil,
+      cards: [hash],
+    });
+  const setup = (ts: bigint) => {
+    const signed = encodeReceipt(
+      signReceipt(receiptKp.secretKey, {
+        roomId: room,
+        docId: rnd(32),
+        contentId: rnd(16),
+        kind: 1,
+        ts,
+        deviceCardHash: hash,
+      }),
+    );
+    const batch = buildReceiptBatch([signed]);
+    return {
+      signed,
+      proof: encodeInclusion(inclusionProof(batch, 0)),
+      anchor: {
+        roomId: batch.roomId,
+        root: batch.root,
+        count: batch.count,
+        fromTs: batch.fromTs,
+        toTs: batch.toTs,
+      },
+    };
+  };
+
+  it("an ordinary receipt anchored soon after it was signed gives a verdict of ok", () => {
+    const { proof, anchor } = setup(T0 - 100n);
+    const v = verifyAnchoredReceipt({
+      proof,
+      anchor,
+      anchoredAt: T0,
+      card: cardBytes,
+      accountPublicKey: accountKp.publicKey,
+      list: listUntil(T0 + DAY),
+    });
+    expect(v.ok).toBe(true);
+  });
+
+  it.fails("a receipt that was inside the 7 days when it was submitted is still ok when it is anchored an hour later", () => {
+    const submitted = T0 - 1800n;
+    const ts = submitted - 7n * DAY + 60n; // 60 s inside the limit at submission, 29 minutes past it at the anchor
+    const { signed, proof, anchor } = setup(ts);
+    const at = (now: bigint) =>
+      verifyReceipt({
+        receipt: signed,
+        card: cardBytes,
+        accountPublicKey: accountKp.publicKey,
+        now,
+        list: listUntil(T0 + DAY),
+      });
+    expect(at(submitted).ok).toBe(true); // the batcher accepted it
+    const v = verifyAnchoredReceipt({
+      proof,
+      anchor,
+      anchoredAt: T0,
+      card: cardBytes,
+      accountPublicKey: accountKp.publicKey,
+      list: listUntil(T0 + DAY),
+    });
+    expect(v.ok).toBe(true);
+  });
+
+  it.fails("a list that was current when the receipt was submitted but ran out before the anchor is not held against it", () => {
+    const submitted = T0 - 1800n;
+    const { proof, anchor } = setup(submitted - 100n);
+    const v = verifyAnchoredReceipt({
+      proof,
+      anchor,
+      anchoredAt: T0,
+      card: cardBytes,
+      accountPublicKey: accountKp.publicKey,
+      list: listUntil(submitted + 600n), // valid at submission, over 20 minutes before the anchor
+    });
+    expect(v.ok).toBe(true);
   });
 });
