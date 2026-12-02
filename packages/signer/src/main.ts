@@ -8,6 +8,7 @@ import { generateMnemonic } from "@qorechain/sdk";
 import { bytesToHex } from "viem";
 import { type ArgSpec, type Parsed, parseArgs, parseWindow } from "./args.js";
 import { issueCard, parseMaxAgeDays, verifyCardAgainstChain } from "./card.js";
+import { keysCard } from "./card-v2.js";
 import {
   assertAllowancePays,
   assertQorAddress,
@@ -359,6 +360,26 @@ async function main(argv: string[]) {
               ...(p.options.get("--backup")
                 ? { backupOut: resolve(p.options.get("--backup") as string) }
                 : {}),
+            }),
+          );
+        }
+        case "card": {
+          const p = parseArgs(rest, {
+            flags: [],
+            options: ["--keystore", "--ttl-days", "--display-name", "--out"],
+          });
+          const net = networkFromEnv();
+          await assertDianaEndpoints(net);
+          const ttl = p.options.get("--ttl-days");
+          return json(
+            await keysCard({
+              ...common(p),
+              net,
+              ...(ttl !== undefined ? { ttlDays: Number(ttl) } : {}),
+              ...(p.options.get("--display-name") !== undefined
+                ? { displayName: p.options.get("--display-name") as string }
+                : {}),
+              ...(p.options.get("--out") ? { out: resolve(p.options.get("--out") as string) } : {}),
             }),
           );
         }

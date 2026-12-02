@@ -1,0 +1,172 @@
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { v2 } from "@liro/envelope";
+import { generateMnemonic } from "@qorechain/sdk";
+import { afterAll, describe, expect, it } from "vitest";
+import { issueCardV2, keysCard } from "../src/card-v2.js";
+import type { ChainState } from "../src/chain.js";
+import { type Network, SignerError } from "../src/config.js";
+import type { KeysIO } from "../src/keys-cmd.js";
+import { decryptKeystore, encryptKeystore } from "../src/keystore/crypto.js";
+import { decodeKeystoreData, encodeKeystoreData } from "../src/keystore/data.js";
+import { readKeystoreFile, writeKeystoreFile } from "../src/keystore/file.js";
+import { handleFromData, newKeystoreData } from "../src/keystore/handle.js";
+
+const WEAK = { alg: "argon2id", m: 1024, t: 1, p: 1 } as const;
+const PASS = "a long enough passphrase";
+const NET = {
+  chainId: "qorechain-diana",
+  evmChainId: 9800,
+  rest: "http://127.0.0.1:1",
+  rpc: "http://127.0.0.1:1",
+  evmRpc: "http://127.0.0.1:1",
+  profile: "diana",
+} as unknown as Network;
+const root = mkdtempSync(join(tmpdir(), "liro-card2-"));
+afterAll(() => rmSync(root, { recursive: true, force: true }));
+const io = (): KeysIO => ({ passphrase: async () => PASS, ask: async () => "", say: () => {} });
+const code = (f: () => unknown): string | undefined => {
+  try {
+    f();
+  } catch (e) {
+    return e instanceof SignerError ? e.code : `other:${String(e)}`;
+  }
+  return undefined;
+};
+
+async function fixture(name: string) {
+  const dir = join(root, name);
+  mkdirSync(dir);
+  const path = join(dir, "keystore.json");
+  const data = await newKeystoreData({
+    mnemonic: generateMnemonic(256),
+    network: "diana",
+    sendNetworks: [],
+  });
+  writeKeystoreFile(
+    path,
+    encryptKeystore(encodeKeystoreData(data), PASS, data.network, data.address, {
+      kdf: WEAK,
+      allowWeakKdf: true,
+    }),
+  );
+  const read = () =>
+    decodeKeystoreData(
+      decryptKeystore(readKeystoreFile(path, { allowWeakKdf: true }), PASS, { allowWeakKdf: true }),
+    );
+  const id = (await handleFromData(read())).identity();
+  const state = (
+    over: Partial<Pick<ChainState, "pqc" | "kem">> = {},
+  ): Pick<ChainState, "pqc" | "kem"> => ({
+    pqc: { registered: true, publicKey: id.pqc.publicKey },
+    kem: { registered: true, publicKey: id.seal.mlkemPublicKey, registeredHeight: 777n },
+    ...over,
+  });
+  return { dir, path, read, id, state };
+}
+const NOW = new Date("2026-12-02T10:00:00Z");
+
+describe("issueCardV2", () => {
+  it("issues a card that verifies, is bound to the registration height, and defaults to 7 days", async () => {
+    const f = await fixture("ok");
+    const r = issueCardV2({
+      id: f.id,
+      net: NET,
+      state: f.state(),
+      seq: 1n,
+      now: NOW,
+      displayName: "Alice Ltd",
+    });
+    const back = v2.decodeCardV2(r.bytes);
+    expect(v2.verifyCardV2Signature(f.id.pqc.publicKey, back)).toBe(true);
+    expect(back.kemRegisteredHeight).toBe(777n);
+    expect(back.expiresAt - back.issuedAt).toBe(7n * 86_400n);
+    expect(back.displayName).toBe("Alice Ltd");
+    expect(back.seq).toBe(1n);
+    expect(r.hash).toBe(Buffer.from(v2.cardV2Hash(r.bytes)).toString("hex"));
+    // a reader whose chain shows a LATER registration cannot check it, and says so instead of calling it a forgery
+    const later = v2.judgeCardV2(back, {
+      accountKeys: [f.id.pqc.publicKey],
+      kem: { publicKey: f.id.seal.mlkemPublicKey, registeredHeight: 900n },
+      anchoredAt: back.issuedAt,
+    });
+    expect(later).toMatchObject({ ok: false, unverifiable: true });
+  });
+
+  it("refuses keys the chain does not show, a missing registration height, and out-of-range choices", async () => {
+    const f = await fixture("refuse");
+    const args = { id: f.id, net: NET, seq: 1n, now: NOW };
+    expect(
+      code(() =>
+        issueCardV2({
+          ...args,
+          state: f.state({ pqc: { registered: true, publicKey: new Uint8Array(2592).fill(2) } }),
+        }),
+      ),
+    ).toBe("PQC_KEY_MISMATCH");
+    expect(
+      code(() => issueCardV2({ ...args, state: f.state({ pqc: { registered: false } as never }) })),
+    ).toBe("PQC_KEY_MISMATCH");
+    expect(
+      code(() => issueCardV2({ ...args, state: f.state({ kem: { registered: false } }) })),
+    ).toBe("ORDER_NEEDS_KEM_KEY");
+    expect(
+      code(() =>
+        issueCardV2({
+          ...args,
+          state: f.state({
+            kem: {
+              registered: true,
+              publicKey: new Uint8Array(1568).fill(3),
+              registeredHeight: 1n,
+            },
+          }),
+        }),
+      ),
+    ).toBe("KEM_KEY_MISMATCH");
+    expect(
+      code(() =>
+        issueCardV2({
+          ...args,
+          state: f.state({ kem: { registered: true, publicKey: f.id.seal.mlkemPublicKey } }),
+        }),
+      ),
+    ).toBe("NETWORK_UNAVAILABLE");
+    for (const ttlDays of [0, 31, 1.5])
+      expect(code(() => issueCardV2({ ...args, state: f.state(), ttlDays }))).toBe(
+        "INVALID_ARGUMENT",
+      );
+    for (const displayName of ["  padded ", "bell\u0007", "rtl‮evil", "x".repeat(65)]) {
+      expect(code(() => issueCardV2({ ...args, state: f.state(), displayName }))).toBe(
+        "INVALID_ARGUMENT",
+      );
+    }
+    expect(
+      issueCardV2({ ...args, state: f.state(), ttlDays: 30 }).card.expiresAt -
+        BigInt(Math.floor(NOW.getTime() / 1000)),
+    ).toBe(30n * 86_400n);
+  });
+});
+
+describe("keys card", () => {
+  it("advances the card sequence number in the keystore before the card leaves, and every card is distinct", async () => {
+    const f = await fixture("cmd");
+    const deps = { readState: async () => f.state(), now: () => NOW };
+    const out = join(f.dir, "card.bin");
+    const a = await keysCard({ io: io(), path: f.path, allowWeakKdf: true, net: NET, out, deps });
+    expect(a.seq).toBe("1");
+    expect(f.read().counters.cardSeq).toBe(1);
+    expect(v2.decodeCardV2(readFileSync(out)).seq).toBe(1n);
+    const b = await keysCard({ io: io(), path: f.path, allowWeakKdf: true, net: NET, deps });
+    expect(b.seq).toBe("2");
+    expect(b.hash).not.toBe(a.hash);
+    expect(f.read().counters.cardSeq).toBe(2);
+    // a refused issue does not burn a sequence number
+    const bad = { readState: async () => f.state({ kem: { registered: false } }), now: () => NOW };
+    await expect(
+      keysCard({ io: io(), path: f.path, allowWeakKdf: true, net: NET, deps: bad }),
+    ).rejects.toMatchObject({ code: "ORDER_NEEDS_KEM_KEY" });
+    expect(f.read().counters.cardSeq).toBe(2);
+  });
+});

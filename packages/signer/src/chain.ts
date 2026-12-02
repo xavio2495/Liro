@@ -21,7 +21,11 @@ export function assertQorAddress(address: string): string {
 
 export interface ChainState {
   pqc: { registered: boolean; publicKey?: Uint8Array };
-  kem: { registered: boolean; publicKey?: Uint8Array };
+  kem: {
+    registered: boolean;
+    publicKey?: Uint8Array /** height of the registration that published it (a replacement resets it) */;
+    registeredHeight?: bigint;
+  };
   /** null while the account does not exist on chain (never funded). */
   account: { accountNumber: bigint; sequence: bigint } | null;
   balanceUqor: bigint;
@@ -115,7 +119,13 @@ export async function readKeyState(
   ]);
   return {
     pqc: { registered: pqc.registered, publicKey: toBytes(pqc.pubkey) },
-    kem: kem.registered ? { registered: true, publicKey: kem.publicKey } : { registered: false },
+    kem: kem.registered
+      ? {
+          registered: true,
+          publicKey: kem.publicKey,
+          ...(kem.registeredHeight !== undefined ? { registeredHeight: kem.registeredHeight } : {}),
+        }
+      : { registered: false },
   };
 }
 
