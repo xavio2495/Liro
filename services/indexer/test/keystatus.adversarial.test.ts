@@ -230,7 +230,7 @@ describe("key-status ingestor: recovery after a node lied", () => {
 describe("key-status ingestor: second views and idle polls", () => {
   // KS-5: the witness's endpoint is read BEFORE it answers. A witness whose preferred node is down moves to another one
   // while it fetches, and that may be the very node the first answer came from: compared as if independent.
-  it.fails("a witness that fails over onto the primary's node while fetching does not count as a second view", async () => {
+  it("a witness that fails over onto the primary's node while fetching does not count as a second view", async () => {
     const logs = [raised(A, 100n, 51)];
     const store = new IndexerStore(":memory:");
     const src = source(logs, 60);
@@ -256,7 +256,7 @@ describe("key-status ingestor: second views and idle polls", () => {
 
   // KS-4: every poll re-reads the last 12 blocks and, since f1204b7, asks the contract for EVERY stored account again,
   // even when nothing is new: one call per 256 accounts per poll, for ever.
-  it.fails("a poll that finds nothing new does not ask the contract about every account again", async () => {
+  it("a poll that finds nothing new does not ask the contract about every account again", async () => {
     const logs = [raised(A, 100n, 51), raised(B, 90n, 52)];
     const store = new IndexerStore(":memory:");
     let asks = 0;

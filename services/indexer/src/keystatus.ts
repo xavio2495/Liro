@@ -191,7 +191,6 @@ export class KeyStatusIngestor {
       for (const w of this.o.witnesses ?? []) {
         // a witness that is the very node the first answer came from proves nothing: skip it
         if (primary !== undefined && w.endpointId?.() === primary) continue;
-        witnessed = true;
         let other: ChainLog[];
         try {
           other = await this.fetchRange(w, a, b);
@@ -199,6 +198,8 @@ export class KeyStatusIngestor {
           throw new KeyStatusVerificationError([], "witness");
         }
         this.assertInside(other, a, b);
+        // read again AFTER the fetch: a witness whose node was down moves on while fetching, and may now be the first node
+        if (primary === undefined || w.endpointId?.() !== primary) witnessed = true;
         const mine = logs.map(canon).sort().join("\n");
         if (other.map(canon).sort().join("\n") !== mine) {
           source.penalize?.();
@@ -265,9 +266,12 @@ export class KeyStatusIngestor {
       }
       fresh.push(full);
     }
-    // A range with no event at all is checked too when accounts are stored: a node that returns nothing for a range with a
-    // raise in it must not be able to move the cursor past that raise.
-    if (state && (fresh.length > 0 || store.ksAccounts().length > 0)) {
+    // A range with no event at all is checked too when it reaches past the cursor and accounts are stored: a node that
+    // returns nothing for a range with a raise in it must not be able to move the cursor past that raise. A re-read that
+    // finds nothing new adds no ground and asks the contract nothing.
+    const cursorNow = store.getMeta("ks_cursor");
+    const newGround = cursorNow === undefined || endBlock > Number(cursorNow);
+    if (state && (fresh.length > 0 || (newGround && store.ksAccounts().length > 0))) {
       const bad: string[] = [];
       // the accounts the range touches, and (once it reaches new ground) every stored one: a node that left out all
       // of one account's raises in a range would otherwise go unnoticed
