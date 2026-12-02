@@ -221,8 +221,7 @@ function setup(
 // a member card of the keystore's own account, and the chain facts it is judged by: `pay` makes the commitment from the card
 const account20 = (a: string) =>
   Uint8Array.from(Buffer.from(bech32ToHex(a).replace(/^0x/, ""), "hex"));
-const paying = () => {
-  const id = ks.handle.identity();
+const paying = (id: Identity = ks.handle.identity()) => {
   const memberCard = issueCardV2({
     id,
     net: NET,
@@ -253,14 +252,24 @@ const paying = () => {
 };
 
 describe("what the terminal says about a payment", () => {
-  // A hostile page chooses the commitment. It can name SOMEBODY ELSE'S card and a secret only the attacker knows: the person
-  // pays with their own money and the attacker, who holds the secret, is the one who can ask to be let in.
-  it("ESC-BR-2: pay names the member it is buying access for, so a page cannot slip in another one", async () => {
-    const s = setup();
-    const attacker = "ee".repeat(32); // any commitment the page likes
-    await s.run("/v2/pay", { offerId: OFFER, reqCommit: attacker }).catch(() => {});
-    // either the signer refuses a commitment it did not prepare, or the prompt says which member the money buys access for
-    expect(s.sent).toEqual([]);
+  // A hostile page chooses what is paid for. It can hand over SOMEBODY ELSE'S card and a secret only the attacker knows, so
+  // the terminal has to say whose access the money buys.
+  it("ESC-BR-2: pay names the member it is buying access for, loudly when it is another account", async () => {
+    const p = paying(owner);
+    const s = setup({}, { chain: p.chain });
+    await s.run("/v2/pay", p.body);
+    expect(s.text()).toContain("!! ANOTHER ACCOUNT");
+    expect(s.text()).toContain(owner.address);
+  });
+
+  it("ESC-BR-2: a commitment chosen by the page is not accepted at all", async () => {
+    const p = paying();
+    const s = setup({}, { chain: p.chain });
+    await expect(
+      s.run("/v2/pay", { offerId: OFFER, reqCommit: "ee".repeat(32) }),
+    ).rejects.toThrow();
+    await s.run("/v2/pay", { ...p.body, reqCommit: "ee".repeat(32) });
+    expect(s.call().args?.[1]).not.toBe(`0x${"ee".repeat(32)}`);
   });
 
   it("ESC-BR-1: pay shows the offer's terms hash, which is what binds the listing the person read", async () => {
@@ -322,6 +331,7 @@ describe("a retried call that something else finished", () => {
     const out = await s
       .run("/v2/pay/resolve", { orderId: ORDER, toPayerBps: 10_000 })
       .catch((e: unknown) => ({ status: `refused: ${String(e)}` }) as Record<string, string>);
-    expect(out.status).not.toBe("decided");
+    expect(out.status).toBe("not confirmed");
+    expect(out.txHash).toBeUndefined();
   });
 });
