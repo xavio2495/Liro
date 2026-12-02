@@ -149,7 +149,8 @@ export interface VerifyReportV2 {
   notes: string[];
 }
 
-const REQUIRED = [
+/** The checks that must all pass for "authentic"; a skipped one makes the verdict partial. */
+export const REQUIRED_CHECKS = [
   "parse",
   "context",
   "contract",
@@ -177,7 +178,7 @@ export async function verifyV2(i: VerifyInputV2): Promise<VerifyReportV2> {
     checks.push({ id, title, status, detail });
   const report = (extra: Partial<VerifyReportV2> = {}): VerifyReportV2 => {
     const failed = checks.some((c) => c.status === "fail");
-    const needed = REQUIRED.map((id) => checks.find((c) => c.id === id));
+    const needed = REQUIRED_CHECKS.map((id) => checks.find((c) => c.id === id));
     const allPass = needed.every((c) => c?.status === "pass");
     const skipped = needed.some((c) => c?.status === "skip" || c === undefined);
     return {
@@ -191,7 +192,7 @@ export async function verifyV2(i: VerifyInputV2): Promise<VerifyReportV2> {
     };
   };
   const skipRest = (from: string, why: string) => {
-    for (const id of REQUIRED.slice(REQUIRED.indexOf(from))) {
+    for (const id of REQUIRED_CHECKS.slice(REQUIRED_CHECKS.indexOf(from))) {
       if (!checks.some((c) => c.id === id)) add(id, id, "skip", why);
     }
   };

@@ -166,6 +166,7 @@ export {
   type ChainReaderV2,
   type CheckV2,
   type DocRecordV2,
+  REQUIRED_CHECKS,
   ROOM_FLAGS,
   type RoleIntervalV2,
   type SignerKeysV2,
