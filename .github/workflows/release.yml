@@ -31,6 +31,9 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
+      - name: pinned checkpoints are fresh enough to ship
+        # 0 fresh, 2 older than the 7-day warning (allowed here), 1 older than 10 days (fails the release)
+        run: node packages/lightproof/scripts/check-checkpoints.mjs --fail-days 10 || [ $? -eq 2 ]
       - name: package and hash
         run: |
           mkdir -p release

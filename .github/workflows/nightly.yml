@@ -88,3 +88,34 @@ jobs:
         env:
           DISTINGUISHER_N: "10000"
         run: pnpm exec vitest run packages/envelope/test/dummy-distinguisher.test.ts packages/envelope/test/v2-entries.test.ts --maxWorkers=1
+
+  checkpoints:
+    name: pinned checkpoints are fresh
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "24"
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: pinned checkpoints (warn over 7 days, fail over 10)
+        id: cp
+        # exit 2 = a pin is older than 7 days, exit 1 = older than 10 days: either one opens or updates the issue below
+        run: node packages/lightproof/scripts/check-checkpoints.mjs --warn-days 7 --fail-days 10
+        continue-on-error: true
+      - name: open or update the "refresh the pinned checkpoints" issue
+        if: steps.cp.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          title="Refresh the pinned checkpoints"
+          body="A pinned checkpoint is older than the nightly limit (run ${GITHUB_RUN_ID}). Refresh with: node packages/lightproof/scripts/capture-checkpoint.mjs --network <diana|vladi> --rpc <rpc> --rest <rest> --compare <second rpc>. Compare the block hash with a second channel you trust before it goes into a release."
+          n="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "$title in:title" --json number --jq '.[0].number // empty')"
+          if [ -n "$n" ]; then gh issue comment "$n" --repo "$GITHUB_REPOSITORY" --body "$body"; else gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"; fi
