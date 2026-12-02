@@ -41,6 +41,7 @@ async function start(): Promise<void> {
   // the key-status contract, when configured: pinned like the rooms contract, with a second view of the logs from the
   // endpoints in the opposite order (with one endpoint there is no second view, and a rotation record is unchecked)
   let keyStatus: KeyStatusIngestor | undefined;
+  let verifyKeyStatus: (() => Promise<void>) | undefined;
   if (config.keyStatus) {
     const ks = new ViemKeyStatusReader({
       rpcUrls: config.chain.rpcUrls,
@@ -49,6 +50,7 @@ async function start(): Promise<void> {
       ...(config.keyStatus.codeHashes ? { codeHashes: config.keyStatus.codeHashes } : {}),
     });
     await ks.verifyIdentity();
+    verifyKeyStatus = () => ks.verifyIdentity();
     const addr = config.keyStatus.address as `0x${string}`;
     keyStatus = new KeyStatusIngestor({
       store,
@@ -200,7 +202,12 @@ async function start(): Promise<void> {
   // stored data is re-checked against the contract now and then: a damaged store marks its rooms suspect
   const audit = async (): Promise<void> => {
     try {
-      if (watcher) await watcher.checkIdentity(() => reader.verifyIdentity());
+      if (watcher)
+        await watcher.checkIdentity(async () => {
+          // both pinned contracts: a changed code hash at either address is the alert that matters most
+          await reader.verifyIdentity();
+          await verifyKeyStatus?.();
+        });
       if (keyStatus) {
         const k = await keyStatus.audit();
         if (k.suspect.length > 0) log("keystatus_audit_suspect", { accounts: k.suspect.length });
