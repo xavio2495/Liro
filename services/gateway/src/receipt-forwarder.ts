@@ -81,10 +81,11 @@ export class ReceiptForwarder {
         signal: AbortSignal.timeout(15_000),
       });
       await res.body?.cancel().catch(() => {});
-      // 202: taken. 422: the sponsor refused every receipt (they will not get better by waiting): drop them.
-      if (res.ok || res.status === 422 || res.status === 400 || res.status === 409) return true;
+      // 202: taken. 400 and 422: the sponsor refused them for good (waiting does not help): drop. 409 (the room is paused or
+      // has moved) and 429 and 5xx pass: keep them for the next pass, a pause is when the audit matters most.
+      if (res.ok || res.status === 422 || res.status === 400) return true;
       this.o.log?.("receipt_forward_refused", { status: res.status });
-      return res.status < 500 && res.status !== 429 ? true : false;
+      return res.status !== 409 && res.status !== 429 && res.status < 500;
     } catch (e) {
       this.o.log?.("receipt_forward_failed", { error: safeMessage(e, 80) });
       return false;

@@ -10,7 +10,9 @@ export interface AccessPolicy {
     receiptBundle?: ReceiptBundle;
     /** The 32-byte fetch token the request presented (already matched to a registered verifier). */
     token?: Uint8Array;
-  }): Promise<void>;
+    /** True when the request re-signs inside a download session that is still alive (it opens no new download). */
+    sessionLive?: boolean;
+  }): Promise<void | { afterMint?: () => void }>;
 }
 
 /** The registered token hash is the only gate. A chain-gated policy (leaf, revocation, receipts) plugs in here once contract V2 exists. */

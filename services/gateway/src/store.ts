@@ -143,6 +143,13 @@ export interface GatewayStore {
   getDocRows(docId: string): Promise<DocRow[]>;
   /** Anchored registrations that name this blob (as envelope, roster, body or sidecar). */
   getAnchoredDocsForBlob(blobId: string): Promise<DocRow[]>;
+  /** Whether a download session of this blob and token is still alive (a re-sign inside it opens nothing new). */
+  hasLiveSession(
+    blobId: string,
+    verifierHash: string,
+    session: string,
+    now: number,
+  ): Promise<boolean>;
   liveUnanchoredDocs(now: number, limit: number): Promise<DocRow[]>;
   markDocChecked(row: DocRow, now: number): Promise<void>;
   /**
@@ -635,6 +642,21 @@ export class SqliteStore implements GatewayStore {
         );
       return "created" as const;
     });
+  }
+
+  async hasLiveSession(
+    blobId: string,
+    verifierHash: string,
+    session: string,
+    now: number,
+  ): Promise<boolean> {
+    return (
+      this.db
+        .prepare(
+          "SELECT 1 AS x FROM sessions WHERE id = ? AND blob_id = ? AND verifier_hash = ? AND expires_at > ?",
+        )
+        .get(session, blobId, verifierHash, now) !== undefined
+    );
   }
 
   async getAnchoredDocsForBlob(blobId: string): Promise<DocRow[]> {

@@ -120,6 +120,7 @@ async function start(): Promise<void> {
               intervalSeconds: a.receipts.intervalSeconds,
               maxPerDay: a.receipts.maxPerDay,
               retentionDays: a.receipts.retentionDays,
+              requestsPerHour: a.receipts.requestsPerHour,
             },
           }
         : undefined,

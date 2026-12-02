@@ -37,7 +37,13 @@ export interface AnchorConfig {
   /** Leading zero bits of work an anonymous signer must show (0: none, development only). */
   anonPowBits: number;
   /** Access receipts (anchored with the same account and budget); null when switched off. */
-  receipts: { intervalSeconds: number; maxPerDay: number; retentionDays: number } | null;
+  receipts: {
+    intervalSeconds: number;
+    maxPerDay: number;
+    retentionDays: number;
+    /** Requests one client may make an hour: the gateway forwards every reader's receipt from one address, so raise it with the number of active rooms. */
+    requestsPerHour: number;
+  } | null;
 }
 
 export interface SponsorConfig {
@@ -173,6 +179,7 @@ export function parseSponsorConfig(env: Env): SponsorConfig {
               intervalSeconds: int(env, "RECEIPT_BATCH_INTERVAL", 3600, 60, 86_400),
               maxPerDay: int(env, "RECEIPTS_MAX_PER_DAY", 100_000, 1, 10_000_000),
               retentionDays: int(env, "RECEIPT_RETENTION_DAYS", 90, 1, 3650),
+              requestsPerHour: int(env, "RECEIPTS_REQUESTS_PER_HOUR", 30, 1, 100_000),
             },
     };
   }

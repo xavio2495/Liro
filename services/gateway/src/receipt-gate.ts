@@ -25,6 +25,11 @@ export interface ReceiptGateOptions {
   accountKey: AccountKey;
   rotationTime?: RotationTime;
   clock: Clock;
+  /**
+   * How far from now a receipt's time may be (seconds, both ways). A fetch receipt is signed just before the request, so the
+   * gate takes a short window, unlike the sponsor (7 days: a device may hold a receipt offline). Default 300.
+   */
+  windowSeconds?: number;
 }
 
 /** A receipt that passed, with the bytes the sponsor needs to batch it. */
@@ -37,6 +42,8 @@ export interface VerifiedReceipt {
 }
 
 export class ReceiptGate {
+  /** Receipt bodies already used for a download, until their window is over: one receipt buys one download. */
+  private readonly used = new Map<string, number>();
   constructor(private readonly o: ReceiptGateOptions) {}
 
   /** Throws ApiError (403 with the reason, or 503 when the chain cannot be asked); returns what passed. */
@@ -59,6 +66,13 @@ export class ReceiptGate {
       throw refused("malformed");
     }
     if (receipt.kind !== v2.RECEIPT_KIND.fetch) throw refused("not a fetch receipt");
+    const now = this.o.clock.now();
+    const window = this.o.windowSeconds ?? 300;
+    if (receipt.ts + BigInt(window) < BigInt(now)) throw refused("too_old");
+    if (receipt.ts > BigInt(now + window)) throw refused("in_the_future");
+    for (const [k, until] of this.used) if (until <= now) this.used.delete(k);
+    const body = hex(v2.encodeReceiptBody(receipt));
+    if (this.used.has(body)) throw refused("already_used");
     if (hex(receipt.roomId) !== expect.roomId) throw refused("wrong_room");
     if (hex(receipt.docId) !== expect.docId) throw refused("wrong_document");
     if (hex(receipt.contentId) !== expect.contentId) throw refused("wrong_content");
@@ -85,6 +99,8 @@ export class ReceiptGate {
       cache: newJudgeCache(),
     });
     if (why) throw refused(why);
+    // spent only once it has passed everything: a receipt refused for another reason can be fixed and sent again
+    this.used.set(body, now + 2 * window + 1);
     return {
       roomId: expect.roomId,
       receipt: b.receipt,

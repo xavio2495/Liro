@@ -94,9 +94,10 @@ export class ChainGatedPolicy implements AccessPolicy {
     proof?: unknown;
     token?: Uint8Array;
     receiptBundle?: ReceiptBundle;
-  }): Promise<void> {
+    sessionLive?: boolean;
+  }): Promise<void | { afterMint?: () => void }> {
     // a file request is an upload slot for someone who is not a member: nothing on chain to ask
-    if (ctx.kind === "request") return;
+    if (ctx.kind === "request") return undefined;
     const proof = parseProof(ctx.proof);
     const rows = (await this.o.store.getAnchoredDocsForBlob(ctx.blob.blobId)).filter(
       (r) => proof.docId === undefined || r.docId === proof.docId,
@@ -105,15 +106,15 @@ export class ChainGatedPolicy implements AccessPolicy {
     let refusal: ApiError | undefined;
     for (const docId of new Set(rows.map((r) => r.docId))) {
       try {
-        await this.checkDoc(
+        return await this.checkDoc(
           docId,
           rows.filter((r) => r.docId === docId),
           proof,
           ctx.kind,
           ctx.token,
           ctx.receiptBundle,
+          ctx.sessionLive === true,
         );
-        return;
       } catch (e) {
         // a refusal for this document: another document that holds the same blob may still grant access; anything else
         // (the chain cannot be read) ends the request
@@ -131,7 +132,8 @@ export class ChainGatedPolicy implements AccessPolicy {
     kind: "member" | "link",
     token: Uint8Array | undefined,
     bundle: ReceiptBundle | undefined,
-  ): Promise<void> {
+    sessionLive: boolean,
+  ): Promise<void | { afterMint?: () => void }> {
     const { chain } = this.o;
     const roomId = (rows[0] as DocRow).roomId;
     let rec: Awaited<ReturnType<ChainReader["getDocument"]>>;
@@ -185,6 +187,8 @@ export class ChainGatedPolicy implements AccessPolicy {
     // A room that requires receipts serves a member only against the reader's own signed receipt, checked here with the same
     // rules the sponsor applies, and passed on to the sponsor to be batched. Links have no device and no receipt.
     if (kind === "member" && (flags & ROOM_FLAG.RECEIPTS_REQUIRED) !== 0) {
+      // a re-sign inside a live session opens no new download: no new receipt (the checks above still ran)
+      if (sessionLive) return undefined;
       if (!this.o.receipts)
         throw new ApiError(
           "UNAVAILABLE",
@@ -197,8 +201,10 @@ export class ChainGatedPolicy implements AccessPolicy {
         docId,
         contentId: version.contentId,
       });
-      this.o.forwarder?.add(ok, version.manifest);
+      // passed on to the sponsor only once the download is really minted
+      return { afterMint: () => this.o.forwarder?.add(ok, version.manifest) };
     }
+    return undefined;
   }
 
   /** The member leaves and link expiries of an anchored version (decoded once; the manifest hash names them for ever). */

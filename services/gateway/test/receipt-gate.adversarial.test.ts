@@ -121,14 +121,14 @@ describe("what one receipt buys", () => {
   // GRC-1: the gate asks that the receipt is valid, not that it is NEW. One receipt, signed once, buys as many downloads as
   // its holder likes for as long as it passes the age rule of the sponsor's batcher (7 days), so "every fetch through the
   // gateway is signed by the reader" is false: the signature can be reused, and the audit under-counts.
-  it.fails("one receipt buys one download", async () => {
+  it("one receipt buys one download", async () => {
     const h = rig({ forward: true });
     const b = h.r.bundle(h.w);
     await serve(h, b);
     await expect(serve(h, b)).rejects.toMatchObject({ code: "FORBIDDEN" });
   });
 
-  it.fails("a receipt that is fifty minutes old does not buy a download", async () => {
+  it("a receipt that is fifty minutes old does not buy a download", async () => {
     const h = rig();
     await expect(serve(h, h.r.bundle(h.w, { ts: NOW - 3000 }))).rejects.toMatchObject({
       code: "FORBIDDEN",
@@ -205,7 +205,7 @@ describe("the forwarder", () => {
   // GRC-2: 409 is what the sponsor answers when the room is PAUSED or has MOVED, or does not take receipts for now. A pause
   // is the time a room most needs its audit, and it ends: the forwarder drops what it holds (verified receipts of real
   // downloads) for good, and the audit has a hole for exactly that time.
-  it.fails("receipts the sponsor could not take because the room is paused are kept for later", async () => {
+  it("receipts the sponsor could not take because the room is paused are kept for later", async () => {
     const x = forwarder([409]);
     x.f.add(item("aa".repeat(32), 1), null);
     await x.f.flush();

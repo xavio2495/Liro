@@ -11,6 +11,11 @@ import { ask, BODY, hex, NOW, type World, world } from "./support/chain-world.js
 
 const REQUIRED = 8; // the room flag RECEIPTS_REQUIRED
 const b64 = (b: Uint8Array) => Buffer.from(b).toString("base64url");
+/** A request that is served: the policy passes, then the download is minted and the receipt goes to the forwarder. */
+const mint = async (...a: Parameters<typeof ask>) => {
+  const r = await ask(...a);
+  r?.afterMint?.();
+};
 
 /** A reader's device: an account key, a card with the receipts capability, a list that names it, and a way to sign receipts. */
 function reader() {
@@ -100,9 +105,12 @@ function rig(
 describe("a room that requires receipts", () => {
   it("serves a member who sends a valid receipt, and queues it for the sponsor", async () => {
     const h = rig({ forward: true });
-    await expect(
-      ask(h.w, { leaf: h.w.leaf }, "member", BODY, { receiptBundle: h.r.bundle(h.w) }),
-    ).resolves.toBeUndefined();
+    const verdict = await ask(h.w, { leaf: h.w.leaf }, "member", BODY, {
+      receiptBundle: h.r.bundle(h.w),
+    });
+    // nothing is sent on before the download is really minted
+    expect(h.forwarder?.size).toBe(0);
+    verdict?.afterMint?.();
     expect(h.forwarder?.size).toBe(1);
   });
 
@@ -204,11 +212,68 @@ describe("a room that requires receipts", () => {
   });
 });
 
+describe("one receipt, one download", () => {
+  it("a receipt is used once, and only while it is fresh", async () => {
+    const h = rig();
+    const b = h.r.bundle(h.w);
+    await ask(h.w, { leaf: h.w.leaf }, "member", BODY, { receiptBundle: b });
+    await expect(
+      ask(h.w, { leaf: h.w.leaf }, "member", BODY, { receiptBundle: b }),
+    ).rejects.toMatchObject({ message: expect.stringContaining("already_used") });
+    // the same event signed again (hedged signatures differ) is the same body: also used
+    const again = h.r.bundle(h.w);
+    await expect(
+      ask(h.w, { leaf: h.w.leaf }, "member", BODY, { receiptBundle: again }),
+    ).rejects.toMatchObject({ message: expect.stringContaining("already_used") });
+    await expect(
+      ask(h.w, { leaf: h.w.leaf }, "member", BODY, {
+        receiptBundle: h.r.bundle(h.w, { ts: NOW - 3000 }),
+      }),
+    ).rejects.toMatchObject({ message: expect.stringContaining("too_old") });
+  });
+
+  it("a receipt refused for another reason is not spent", async () => {
+    const h = rig();
+    h.w.chain.revoke(h.w.roomId, h.w.docId, h.w.leaf);
+    const b = h.r.bundle(h.w);
+    await expect(
+      ask(h.w, { leaf: h.w.leaf }, "member", BODY, { receiptBundle: b }),
+    ).rejects.toMatchObject({ message: expect.stringContaining("revoked") });
+    // (the chain check comes first: the receipt was never looked at, so it can still be used elsewhere)
+    const other = rig();
+    const b2 = other.r.bundle(other.w, { doc: "7".repeat(64) });
+    await expect(
+      ask(other.w, { leaf: other.w.leaf }, "member", BODY, { receiptBundle: b2 }),
+    ).rejects.toMatchObject({ message: expect.stringContaining("wrong_document") });
+    await expect(
+      ask(other.w, { leaf: other.w.leaf }, "member", BODY, {
+        receiptBundle: other.r.bundle(other.w),
+      }),
+    ).resolves.toBeDefined();
+  });
+
+  it("a re-sign inside a live download session needs no new receipt, but still passes the chain checks", async () => {
+    const h = rig();
+    const live = (bundle?: ReceiptBundle) =>
+      h.w.policy.check({
+        blob: { blobId: BODY },
+        kind: "member",
+        proof: { leaf: h.w.leaf },
+        token: new Uint8Array(32).fill(5),
+        sessionLive: true,
+        ...(bundle ? { receiptBundle: bundle } : {}),
+      });
+    await expect(live()).resolves.toBeUndefined();
+    h.w.chain.revoke(h.w.roomId, h.w.docId, h.w.leaf);
+    await expect(live()).rejects.toMatchObject({ message: expect.stringContaining("revoked") });
+  });
+});
+
 describe("what is passed on to the sponsor", () => {
   it("goes out together, one request per room, with cards, lists and the manifest once each", async () => {
     const h = rig({ forward: true });
     for (let i = 0; i < 3; i++)
-      await ask(h.w, { leaf: h.w.leaf }, "member", BODY, {
+      await mint(h.w, { leaf: h.w.leaf }, "member", BODY, {
         receiptBundle: h.r.bundle(h.w, { ts: NOW - 10 - i }),
       });
     expect(h.sentTo).toHaveLength(0);
@@ -225,7 +290,7 @@ describe("what is passed on to the sponsor", () => {
 
   it("keeps what could not be delivered for the next pass, and drops what the sponsor will never take", async () => {
     const h = rig({ forward: true });
-    await ask(h.w, { leaf: h.w.leaf }, "member", BODY, { receiptBundle: h.r.bundle(h.w) });
+    await mint(h.w, { leaf: h.w.leaf }, "member", BODY, { receiptBundle: h.r.bundle(h.w) });
     h.sentStatus.next = 0;
     // first pass: the sponsor is down
     const f = h.forwarder as ReceiptForwarder;
@@ -236,6 +301,24 @@ describe("what is passed on to the sponsor", () => {
     real.fetchImpl = (async () => new Response(null, { status: 422 })) as unknown as typeof fetch;
     expect(await f.flush()).toEqual({ sent: 1, kept: 0 }); // refused for good: not kept
     real.fetchImpl = ok;
+  });
+
+  it("keeps receipts the sponsor could not take for now (a paused room, a limit, a failure), drops what it refuses for good", async () => {
+    for (const [status, kept] of [
+      [409, 1],
+      [429, 1],
+      [503, 1],
+      [400, 0],
+      [422, 0],
+      [403, 0],
+    ] as const) {
+      const f = new ReceiptForwarder({
+        url: "https://sponsor.example/v1/receipts",
+        fetchImpl: (async () => new Response(null, { status })) as unknown as typeof fetch,
+      });
+      f.add({ roomId: "aa".repeat(32), receipt: "r", card: "c", list: "l", rotations: [] }, null);
+      expect((await f.flush()).kept, String(status)).toBe(kept);
+    }
   });
 
   it("is built only for an https URL without credentials (plain http for localhost)", () => {

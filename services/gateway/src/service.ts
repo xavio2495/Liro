@@ -537,12 +537,16 @@ export class GatewayService {
       throw new ApiError("GONE", "this file has expired or was withdrawn");
 
     // the fetch token, as bytes: what the token itself commits to (a link's leaf) can be recomputed from it
-    await this.policy.check({
+    // a re-sign inside a live session opens nothing new: it does not need a new receipt (the chain checks still run)
+    const sessionLive =
+      req.session !== undefined && (await this.store.hasLiveSession(blobId, h, req.session, now));
+    const verdict = await this.policy.check({
       blob,
       kind: req.kind,
       proof: req.proof,
       receiptBundle: req.receiptBundle,
       token: new Uint8Array(Buffer.from(req.token, "base64url")),
+      sessionLive,
     });
 
     const mint = await this.store.mintDownload({
@@ -555,6 +559,8 @@ export class GatewayService {
     });
     if (!mint.ok)
       throw new ApiError("DOWNLOAD_LIMIT_REACHED", "the download limit has been reached");
+    // a receipt that passed is passed on only for a download that was really minted
+    if (mint.counted) verdict?.afterMint?.();
     if (mint.counted) {
       this.metrics.inc("liro_gateway_downloads_total");
       await this.emit("download", blobId, now);
