@@ -30,6 +30,12 @@ const server = serve(
 );
 const timer = setInterval(() => {
   relay.service.flush().catch(() => log("flush_error"));
+  // entries whose card has expired are removed (a cheap delete on an index)
+  try {
+    relay.directory.purge();
+  } catch {
+    log("directory_purge_error");
+  }
 }, 30_000);
 
 const [mHost, mPort] = (() => {
