@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DEPLOY_DESCRIPTORS } from "@liro/abi";
+import { DEPLOY_DESCRIPTORS, RUNTIME_CODE_HASHES } from "@liro/abi";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { type Network, SignerError } from "../src/config.js";
 import {
@@ -241,6 +241,38 @@ describe("deployV2: a dry run changes nothing, a broadcast verifies", () => {
       singletonEnv: "LIRO_KEY_STATUS_ADDRESS",
     });
     expect(send).not.toHaveBeenCalled();
+  });
+
+  it("the artifact must be the pinned build: a different runtime hash is refused before any network call", async () => {
+    const plan = vi.fn();
+    const send = vi.fn();
+    const own = buildV2Deploy("LiroKeyStatus", undefined, `${root}/`).runtimeCodeHash;
+    const run = (pins: Record<string, string>) =>
+      deployV2({ ...base, live: true }, deps({ plan, send, pins }));
+    expect(await code(run({ LiroKeyStatus: `0x${"00".repeat(32)}` }))).toBe("CODE_NOT_PINNED");
+    expect(await code(run({}))).toBe("CODE_NOT_PINNED"); // no pin at all is not a pass
+    expect(plan).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+    const r = (await deployV2(
+      { ...base, live: false },
+      deps({ pins: { LiroKeyStatus: own.toUpperCase().replace("0X", "0x") } }),
+    )) as Record<string, unknown>;
+    expect(r.pinnedRuntimeHash).toBe(own);
+  });
+
+  it("the repository's real artifacts equal the pins the ABI package carries", async () => {
+    for (const name of ["LiroKeyStatus", "LiroRooms"]) {
+      let build: ReturnType<typeof buildV2Deploy>;
+      try {
+        build = buildV2Deploy(name);
+      } catch (e) {
+        if (e instanceof SignerError && e.code === "NO_ARTIFACT") continue; // contracts not built here
+        throw e;
+      }
+      expect(build.runtimeCodeHash, name).toBe(
+        (RUNTIME_CODE_HASHES as Record<string, string>)[name]?.toLowerCase(),
+      );
+    }
   });
 
   it("says plainly when the singleton guard is not active", async () => {

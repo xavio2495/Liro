@@ -7,6 +7,7 @@ import {
   liroKeyStatusAbi,
   liroRoomsAbi,
   type ReadBack,
+  RUNTIME_CODE_HASHES,
 } from "@liro/abi";
 import { type Abi, encodeDeployData, getAddress, type Hex, isAddress, keccak256 } from "viem";
 import { type Network, SignerError } from "./config.js";
@@ -290,6 +291,11 @@ export interface DeployV2Deps {
   plan?: typeof planDeploy;
   window?: typeof assertDeployWindow;
   hasCode?: (net: Network, address: string) => Promise<boolean>;
+  /**
+   * The pinned runtime code hashes the build must equal. Default: the ABI package's table, whenever the artifacts are the
+   * repository's own; a caller that injects another `root` (tests) gets no pin check unless it passes its own table.
+   */
+  pins?: Readonly<Record<string, string>>;
   send?: (
     net: Network,
     id: Identity,
@@ -329,6 +335,16 @@ async function sendAndRead(
  */
 export async function deployV2(o: DeployV2Options, d: DeployV2Deps = {}) {
   const build = buildV2Deploy(o.name, o.council, d.root);
+  // the hash is computed from the artifact that is about to be deployed, so on its own it would pass a tampered build:
+  // compare it with the hash pinned in a commit (the ABI package regenerates the pins with every contract change)
+  const pins = d.pins ?? (d.root === undefined ? RUNTIME_CODE_HASHES : undefined);
+  const pin = pins?.[build.descriptor.name]?.toLowerCase();
+  if (pins && pin !== build.runtimeCodeHash.toLowerCase()) {
+    throw new SignerError(
+      "CODE_NOT_PINNED",
+      `the ${build.descriptor.name} artifact's runtime code (${build.runtimeCodeHash}) is not the pinned build (${pin ?? "no pin"}): it was built from different source, or it was changed. Rebuild with forge build --force from the committed source and check the pins (pnpm --filter @liro/abi gen:check)`,
+    );
+  }
   const plan = await (d.plan ?? planDeploy)(o.net, o.id, build.data, o.feeMode);
   const window = await (d.window ?? assertDeployWindow)(o.net, o.id, plan);
   const envName = SINGLETON_ENV[build.descriptor.name];
@@ -342,6 +358,7 @@ export async function deployV2(o: DeployV2Options, d: DeployV2Deps = {}) {
     creationSha256: build.creationSha256,
     runtimeBytes: build.runtimeBytes,
     runtimeCodeHash: build.runtimeCodeHash,
+    pinnedRuntimeHash: pin ?? null,
     ...(o.council
       ? {
           council: {
