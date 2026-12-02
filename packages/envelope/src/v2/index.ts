@@ -271,7 +271,7 @@ export {
   rosterRoot,
   sealRoster,
 } from "./roster.js";
-export { rosterKeyCommit } from "./schedule.js";
+export { memberFetchToken, rosterKeyCommit } from "./schedule.js";
 export {
   decodeThumb,
   encodeThumb,

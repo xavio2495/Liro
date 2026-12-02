@@ -9,6 +9,7 @@ import { bodyCtx, docIdEpoch0 } from "../src/v2/ids.js";
 import { chunkCount, isPaddedSize, isThumbSize, padme, sizePadded } from "../src/v2/padding.js";
 import {
   bodySchedule,
+  memberFetchToken,
   fileIndexSchedule,
   rosterKeyCommit,
   rosterSchedule,
@@ -38,6 +39,7 @@ const KMAC_NAMES: Record<string, Parameters<typeof kmac>[0]> = {
   "liro/v2/link-kek": "LINK_KEK",
   "liro/v2/link-fetch": "LINK_FETCH",
   "liro/v2/link-nonce": "LINK_NONCE",
+  "liro/v2/member-fetch": "MEMBER_FETCH",
 };
 
 describe("kmac.json", () => {
@@ -68,6 +70,12 @@ describe("kmac.json", () => {
         expect(toHex(rosterKeyCommit(hx(i.rk), hx(i.bodyCtx)))).toBe(e.rosterKeyCommit);
         // keyed by RK, not by the DEK: the same context with another key gives another schedule
         expect(toHex(rosterSchedule(hx("00".repeat(32)), hx(i.bodyCtx)).encKey)).not.toBe(e.encKey);
+      } else if (c.id === "member-fetch-token") {
+        expect(toHex(memberFetchToken(hx(i.dek), hx(i.contentId)))).toBe(e.token);
+        // another document key or another content id gives another token: a re-keyed body cannot be fetched with an old token
+        expect(toHex(memberFetchToken(hx(i.dek), hx("00".repeat(16))))).not.toBe(e.token);
+        expect(toHex(memberFetchToken(hx("00".repeat(32)), hx(i.contentId)))).not.toBe(e.token);
+        expect(() => memberFetchToken(hx(i.dek), hx("00".repeat(15)))).toThrow(RangeError);
       } else if (c.id.startsWith("derive-")) {
         const name = KMAC_NAMES[i.custom as string];
         expect(name, i.custom).toBeDefined();

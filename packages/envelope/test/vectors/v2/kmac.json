@@ -126,6 +126,30 @@
       }
     },
     {
+      "description": "KMAC256 with customisation liro/v2/member-fetch",
+      "expected": {
+        "out": "c26a0e8be292b8eaadc1329a669e3c0fcef33b0cb86fa6b5ca87e453f661ad79"
+      },
+      "id": "derive-member-fetch",
+      "inputs": {
+        "custom": "liro/v2/member-fetch",
+        "key": "c1b48dee2ce03d87aa3abd70eea1c92be7aa5b2143144efd57820f43481918d9",
+        "msg": "e95585cc5fb4693a2b44a994173d59b951e4e1fc8b33d56b354ad288310e9444c9db108af17830f04db64ea99cb375da",
+        "outLen": 32
+      }
+    },
+    {
+      "description": "member fetch token = KMAC256(DEK, contentId, 256 bits, liro/v2/member-fetch)",
+      "expected": {
+        "token": "cf10c31ff76d3cf7158223c95ecff055dba1778bcb4a99244616ae6213b273fe"
+      },
+      "id": "member-fetch-token",
+      "inputs": {
+        "contentId": "69fa03be100ba2b5e5361b85f93f4890",
+        "dek": "4453daefe9c7872aca668958c3b502cfb1082a2ec6c4a237c1fc5ec847bfca4a"
+      }
+    },
+    {
       "description": "the 32-byte output is NOT a prefix of the 64-byte output",
       "expected": {
         "out32": "097c34f7e8d3558ac74bdc7de539df029dd9fec8cbee5f541d2535229ec64d1f",

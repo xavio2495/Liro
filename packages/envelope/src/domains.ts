@@ -30,6 +30,7 @@ export const DOMAIN_NAMES = [
   "TAG",
   "LINK_KEK",
   "LINK_NONCE",
+  "MEMBER_FETCH",
   "LINK_FETCH",
   "LINK_2F",
   "MANIFEST_SIG",

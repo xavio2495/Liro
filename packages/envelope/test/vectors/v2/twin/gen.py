@@ -56,12 +56,15 @@ def topic_kmac():
                       {**{k: hx(v) for k, v in rs.items()}, "rosterKeyCommit": hx(spec.roster_key_commit(rk, ctx)),
                        "sameAsDekKeyed": rs["okm"] == spec.roster_schedule(dek, ctx)["okm"]}))
     for name, custom in (("tag", b"liro/v2/tag"), ("link-kek", b"liro/v2/link-kek"), ("link-fetch", b"liro/v2/link-fetch"),
-                         ("link-nonce", b"liro/v2/link-nonce")):
+                         ("link-nonce", b"liro/v2/link-nonce"), ("member-fetch", b"liro/v2/member-fetch")):
         k, x = spec.seeded(f"kmac/{name}/key", 32), spec.seeded(f"kmac/{name}/msg", 48)
         n = 16 if name == "tag" else 12 if name == "link-nonce" else 32
         cases.append(case(f"derive-{name}", f"KMAC256 with customisation {custom.decode()}",
                           {"key": hx(k), "msg": hx(x), "outLen": n, "custom": custom.decode()},
                           {"out": hx(keccak.kmac256(k, x, n, custom))}))
+    dek, cid = spec.seeded("kmac/member-fetch/dek", 32), spec.seeded("kmac/member-fetch/contentId", 16)
+    cases.append(case("member-fetch-token", "member fetch token = KMAC256(DEK, contentId, 256 bits, liro/v2/member-fetch)",
+                      {"dek": hx(dek), "contentId": hx(cid)}, {"token": hx(keccak.kmac256(dek, cid, 32, b"liro/v2/member-fetch"))}))
     # the output length is bound into KMAC: 32 bytes is not a prefix of 64 bytes
     k = spec.seeded("kmac/len/key", 32)
     a, b = keccak.kmac256(k, b"m", 32, b"s"), keccak.kmac256(k, b"m", 64, b"s")

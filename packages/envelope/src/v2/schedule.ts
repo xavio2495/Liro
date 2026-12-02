@@ -69,3 +69,14 @@ export function checkBodyCommit(
     wipe(s.encKey, s.noncePrefix, s.bodyCommit);
   }
 }
+
+/**
+ * The fetch token a member of a document presents to the gateway (SPEC-ENVELOPE-V2 §3.5, DESIGN-V2 §5.1):
+ * KMAC256(DEK, contentId, 256 bits, "liro/v2/member-fetch"). The gateway holds only its SHA-256, registered at upload, and a
+ * member derives it from the document key, which is why it is derived where the DEK is (the local signer) and handed to the page.
+ */
+export const memberFetchToken = (dek: Uint8Array, contentId: Uint8Array): Uint8Array => {
+  if (dek.length !== 32) throw new RangeError("the document key is 32 bytes");
+  if (contentId.length !== 16) throw new RangeError("a content id is 16 bytes");
+  return kmac("MEMBER_FETCH", dek, contentId, 32);
+};

@@ -192,6 +192,13 @@
       "purpose": "link wrap nonce"
     },
     {
+      "name": "MEMBER_FETCH",
+      "id": "liro/v2/member-fetch",
+      "use": "kmac",
+      "owner": "envelope",
+      "purpose": "member fetch token: KMAC256(DEK, contentId), registered at the gateway by hash"
+    },
+    {
       "name": "LINK_FETCH",
       "id": "liro/v2/link-fetch",
       "use": "kmac",
