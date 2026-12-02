@@ -57,7 +57,15 @@ describe('the limits (the Limits page and the README are generated from this lis
 		expect(vault?.body).toMatch(/read every document sealed to that key/);
 	});
 
-	it('does not claim a light client that does not exist', () => {
-		expect(all).toMatch(/no light client yet/);
+	it('says what the block-header check covers and what it does not', () => {
+		const item = LIMITS.find((l) => /one operator/.test(l.title));
+		expect(item?.body).toMatch(/On the Verify page you can also check/);
+		expect(item?.body).toMatch(/something you ask for/);
+		expect(item?.body).toMatch(/not its event history/);
+		expect(item?.body).toMatch(/not quantum-safe/);
+		expect(item?.body).toMatch(/other pages still believe the node/);
+		expect(item?.body).toMatch(/cannot yet ask a second one/);
+		expect(item?.details).toMatch(/No independent witness/);
+		expect(all).not.toMatch(/no light client yet/);
 	});
 });

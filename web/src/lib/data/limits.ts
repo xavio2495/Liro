@@ -47,8 +47,10 @@ export const LIMITS: ReadonlyArray<Limit> = [
 			'Authorship rests on the uploader’s ML-DSA-87 key. Write access to the room contract rests on classical secp256k1 keys, usable only inside windows that an ML-DSA-signed transaction opens. Team rooms use a k-of-n council with a timelock. QoreChain mainnet has no post-quantum signature check inside contracts, so none of this is claimed for mainnet.'
 	},
 	{
-		title: 'Facts from the chain come from one place',
-		body: 'Everything the page reads from QoreChain comes through one gateway, with no light client yet to check it against block headers. A compromised gateway could show a matching forged key and record. Pinning the contract’s code and checking more than one source are on the list; until then this is a limit.'
+		title: 'Facts from the chain come from one operator',
+		body: 'The pages read QoreChain through one public node. On the Verify page you can also check a file’s chain records against the chain’s signed block headers, so a node that lies about them is caught. That check is something you ask for, covers what the chain stores and not its event history, and is not quantum-safe, because the validators sign with ordinary keys. The other pages still believe the node. One operator runs the public endpoints and the page cannot yet ask a second one, so a node that is wrong and consistent with itself would go unnoticed.',
+		details:
+			'The header check starts from a checkpoint pinned in the page (14-day trusting period; the newest verified header is then kept in the browser), requires Ed25519 commit signatures from more than two thirds of the validators’ voting power, and proves contract storage, the contract’s code hash and registered keys against the app hash. Events and logs are not committed in a header. No independent witness is configured. A checkpoint that has gone stale needs a new page release.'
 	},
 	{
 		title: 'A link is a secret',
