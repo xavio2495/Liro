@@ -20,7 +20,6 @@ import {
   networkFromEnv,
   profileOrRefuse,
   readMnemonic,
-  readSigningMnemonic,
   SignerError,
 } from "./config.js";
 import {
@@ -45,6 +44,7 @@ import {
 import { parseFeeMode } from "./gas.js";
 import { helpRequest, USAGE } from "./help.js";
 import { safeFetch } from "./http.js";
+import { loadIdentity } from "./identity-source.js";
 import { deriveIdentity } from "./keys.js";
 import {
   type KeysIO,
@@ -56,7 +56,7 @@ import {
 } from "./keys-cmd.js";
 import { ttyPassphrase } from "./keystore/sources.js";
 import { assertDianaEndpoints } from "./net.js";
-import { assertLivePersona, parseSend, registerLocalPersona } from "./personas.js";
+import { parseSend, registerLocalPersona } from "./personas.js";
 import { redact, safeJson } from "./redact.js";
 import { loadCards, restResolver } from "./resolver.js";
 import { openFile, parseDocId, parseEpoch, parseMembers, sealFile, viemRoomChain } from "./room.js";
@@ -114,10 +114,7 @@ async function contractTx(call: RoomCall, live: boolean, p: Parsed, expectedUplo
 
 /** The identity for a command that signs. A live (--broadcast) run needs a persona; a dry run may use any account. */
 async function signingIdentity(live: boolean) {
-  if (live) assertSendAllowed(); // a network without a pinned deployment never sends
-  const id = await deriveIdentity(readSigningMnemonic(live));
-  if (live) assertLivePersona(id.address, PACKAGE_DIR);
-  return id;
+  return loadIdentity(live, { personaDir: PACKAGE_DIR });
 }
 
 async function txStep(step: Step, p: Parsed, extraIn: ExtraOpts = {}) {
@@ -328,7 +325,7 @@ async function main(argv: string[]) {
     }
     case "address": {
       parseArgs(args, { flags: [], options: [] });
-      const id = await deriveIdentity(readMnemonic());
+      const id = await loadIdentity(false);
       json({ address: id.address, evmAddress: id.evmAddress });
       return;
     }
@@ -352,7 +349,7 @@ async function main(argv: string[]) {
         });
         return;
       }
-      const id = await deriveIdentity(readMnemonic());
+      const id = await loadIdentity(false);
       const s = await readChainState(net, id.address);
       json({
         address: id.address,
@@ -387,7 +384,7 @@ async function main(argv: string[]) {
       if (!to || !amount) {
         throw new SignerError("INVALID_ARGUMENT", "--to and --amount-uqor are required");
       }
-      const from = (await deriveIdentity(readMnemonic())).address;
+      const from = (await loadIdentity(false)).address;
       return txStep("send", p, { send: parseSend(from, to, amount) });
     }
     case "open-window": {
@@ -626,7 +623,7 @@ async function main(argv: string[]) {
       parseArgs(args, { flags: [], options: [] });
       const net = networkFromEnv();
       await assertDianaEndpoints(net);
-      const id = await deriveIdentity(readMnemonic());
+      const id = await loadIdentity(false);
       const w = await readEvmWindow(net, id.address);
       json(JSON.parse(JSON.stringify(w, (_k, v) => (typeof v === "bigint" ? v.toString() : v))));
       return;
@@ -635,7 +632,7 @@ async function main(argv: string[]) {
       const p = parseArgs(args, { flags: [], options: ["--out"] });
       const net = networkFromEnv();
       await assertDianaEndpoints(net);
-      const id = await deriveIdentity(readMnemonic());
+      const id = await loadIdentity(false);
       const state = await readKeyState(net, id.address);
       const card = issueCard(id, net.chainId, state);
       const out = p.options.get("--out");
@@ -684,7 +681,7 @@ async function main(argv: string[]) {
       }
       const net = networkFromEnv();
       await assertDianaEndpoints(net);
-      const id = await deriveIdentity(readMnemonic());
+      const id = await loadIdentity(false);
       const resolver = restResolver({ net, cards: loadCards(cardsDir) });
       json(
         await sealFile({
@@ -717,7 +714,7 @@ async function main(argv: string[]) {
       const contract = p.options.get("--contract") ?? readRoomAddress();
       const net = networkFromEnv();
       await assertDianaEndpoints(net);
-      const id = await deriveIdentity(readMnemonic());
+      const id = await loadIdentity(false);
       // Trust root: the contract's runtime code must be the one we expect before any record from it is believed.
       const pinned = await assertCodeHash(net, contract, p.options.get("--expect-codehash"));
       const ownerPin = pinnedContractInfo(contract, null).pinnedOwner;
