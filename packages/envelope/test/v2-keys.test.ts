@@ -1,0 +1,591 @@
+import { mldsa87 } from "@qorechain/pqc";
+import { addressFromBytes } from "@qorechain/qoresign";
+import { describe, expect, it } from "vitest";
+import { mldsaKeyFingerprint, qorToEvmAddress } from "../src/encoding.js";
+import { fromHex, toHex } from "../src/v2/bytes.js";
+import { type RoomContext, sealDocumentV2 } from "../src/v2/document.js";
+import { TRAILER_TYPE } from "../src/v2/envelope.js";
+import { isV2Error } from "../src/v2/errors.js";
+import {
+  CAPS,
+  type DeviceCard,
+  decodeDeviceCard,
+  decodeDeviceList,
+  deviceCardHash,
+  encodeDeviceCard,
+  encodeDeviceList,
+  signDeviceCard,
+  signDeviceList,
+  validDisplayName,
+} from "../src/v2/keys/device.js";
+import {
+  decodeRotationCert,
+  encodeRotationCert,
+  judgeKeyPeriod,
+  keyPeriods,
+  REASON,
+  signRotationCert,
+  verifyRotationCert,
+} from "../src/v2/keys/rotation.js";
+import type { SignerRef } from "../src/v2/manifest.js";
+import { type VerifyInputV2, verifyV2 } from "../src/v2/verify.js";
+import { rnd } from "./support/v2-fixtures.js";
+
+const code = (f: () => unknown) => {
+  try {
+    f();
+    return "no error";
+  } catch (e) {
+    return isV2Error(e) ? e.code : String(e);
+  }
+};
+const fpOf = (k: Uint8Array) => fromHex(mldsaKeyFingerprint(k).slice(2));
+const account = () => {
+  const a20 = rnd(20);
+  return { a20, address: addressFromBytes(a20).bech32 };
+};
+const T0 = 1_800_000_000n;
+
+describe("device cards", () => {
+  const acct = account();
+  const accountKp = mldsa87.keygen();
+  const base = (over: Partial<DeviceCard> = {}): Omit<DeviceCard, "signature"> => ({
+    account: acct.address,
+    deviceId: rnd(16),
+    sigAlg: 2,
+    mlsSigKey: mldsa87.keygen().publicKey,
+    receiptKey: mldsa87.keygen().publicKey,
+    manifestKey: mldsa87.keygen().publicKey,
+    caps: CAPS.signManifest | CAPS.chat,
+    issuedAt: T0,
+    expiresAt: T0 + 3600n,
+    seq: 1n,
+    displayName: "Alice's laptop",
+    ...over,
+  });
+
+  it("round trips, hashes and verifies under the account key only", () => {
+    const c = signDeviceCard(accountKp.secretKey, base());
+    const bytes = encodeDeviceCard(c);
+    const back = decodeDeviceCard(bytes);
+    expect(back.displayName).toBe("Alice's laptop");
+    expect(toHex(deviceCardHash(bytes)).length).toBe(64);
+  });
+
+  it("K-1: a sign-manifest card needs its own ML-DSA-87 manifest key, a card without that capability carries none, and no key signs two kinds of object", () => {
+    expect(
+      code(() => signDeviceCard(accountKp.secretKey, base({ manifestKey: new Uint8Array(0) }))),
+    ).toBe("CARD_INVALID");
+    expect(code(() => signDeviceCard(accountKp.secretKey, base({ caps: CAPS.chat })))).toBe(
+      "CARD_INVALID",
+    ); // a manifest key without bit 4
+    const k = mldsa87.keygen().publicKey;
+    expect(
+      code(() => signDeviceCard(accountKp.secretKey, base({ manifestKey: k, receiptKey: k }))),
+    ).toBe("CARD_INVALID");
+    expect(
+      code(() => signDeviceCard(accountKp.secretKey, base({ manifestKey: k, mlsSigKey: k }))),
+    ).toBe("CARD_INVALID");
+    expect(
+      code(() =>
+        signDeviceCard(
+          accountKp.secretKey,
+          base({
+            sigAlg: 1,
+            mlsSigKey: new Uint8Array(32).fill(1),
+            manifestKey: new Uint8Array(32),
+          }),
+        ),
+      ),
+    ).toBe("CARD_INVALID"); // an Ed25519 key cannot be the manifest key
+    expect(() =>
+      signDeviceCard(
+        accountKp.secretKey,
+        base({ caps: CAPS.chat, manifestKey: new Uint8Array(0) }),
+      ),
+    ).not.toThrow();
+  });
+
+  it("lifetimes: at most 30 days, and 24 hours when the card can sign manifests", () => {
+    expect(code(() => signDeviceCard(accountKp.secretKey, base({ expiresAt: T0 + 86_401n })))).toBe(
+      "CARD_INVALID",
+    );
+    expect(() =>
+      signDeviceCard(
+        accountKp.secretKey,
+        base({ caps: CAPS.chat, manifestKey: new Uint8Array(0), expiresAt: T0 + 30n * 86_400n }),
+      ),
+    ).not.toThrow();
+    expect(
+      code(() =>
+        signDeviceCard(
+          accountKp.secretKey,
+          base({
+            caps: CAPS.chat,
+            manifestKey: new Uint8Array(0),
+            expiresAt: T0 + 30n * 86_400n + 1n,
+          }),
+        ),
+      ),
+    ).toBe("CARD_INVALID");
+    expect(code(() => signDeviceCard(accountKp.secretKey, base({ expiresAt: T0 - 1n })))).toBe(
+      "CARD_INVALID",
+    );
+  });
+
+  it("display names: NFC, at most 64 characters, no control, format or bidi characters, no edge spaces", () => {
+    for (const bad of [" x", "x ", "a‮b", "a\u0000b", "é", "x".repeat(65), "a​b"])
+      expect(validDisplayName(bad), JSON.stringify(bad)).toBe(false);
+    expect(validDisplayName("Alice · Büro")).toBe(true);
+  });
+
+  it("a trailing byte or a changed signature does not decode as the same card", () => {
+    const bytes = encodeDeviceCard(signDeviceCard(accountKp.secretKey, base()));
+    expect(["MALFORMED", "NON_CANONICAL"]).toContain(
+      code(() => decodeDeviceCard(new Uint8Array([...bytes, 0]))),
+    );
+  });
+});
+
+describe("device lists", () => {
+  const accountKp = mldsa87.keygen();
+  const acct = account();
+  it("round trip; strictly ascending entries; at most 30 days; at most 64 devices", () => {
+    const h = [rnd(32), rnd(32)].sort((a, b) => Buffer.compare(a, b));
+    const l = signDeviceList(accountKp.secretKey, {
+      account: acct.address,
+      seq: 1n,
+      issuedAt: T0,
+      validUntil: T0 + 3600n,
+      cards: h,
+    });
+    expect(decodeDeviceList(encodeDeviceList(l)).cards.length).toBe(2);
+    expect(
+      code(() =>
+        signDeviceList(accountKp.secretKey, {
+          account: acct.address,
+          seq: 1n,
+          issuedAt: T0,
+          validUntil: T0 + 3600n,
+          cards: [h[1] as Uint8Array, h[0] as Uint8Array],
+        }),
+      ),
+    ).toBe("NON_CANONICAL");
+    expect(
+      code(() =>
+        signDeviceList(accountKp.secretKey, {
+          account: acct.address,
+          seq: 1n,
+          issuedAt: T0,
+          validUntil: T0 + 31n * 86_400n,
+          cards: [],
+        }),
+      ),
+    ).toBe("CARD_INVALID");
+    expect(
+      code(() =>
+        signDeviceList(accountKp.secretKey, {
+          account: acct.address,
+          seq: 1n,
+          issuedAt: T0,
+          validUntil: T0 + 1n,
+          cards: Array.from({ length: 65 }, (_, i) => new Uint8Array(32).fill(i)),
+        }),
+      ),
+    ).toBe("CARD_INVALID");
+  });
+});
+
+describe("rotation certificates", () => {
+  const acct = account();
+  const k = [mldsa87.keygen(), mldsa87.keygen(), mldsa87.keygen()] as const;
+  const cert = (from: 0 | 1, reason: 1 | 2 = 1, seq = 1n, time = T0 + 1000n, height = 500n) =>
+    signRotationCert(k[from].secretKey, k[(from + 1) as 1 | 2].secretKey, {
+      account: acct.address,
+      oldKeyFp: fpOf(k[from].publicKey),
+      oldKey: k[from].publicKey,
+      newKeyFp: fpOf(k[(from + 1) as 1 | 2].publicKey),
+      newKey: k[(from + 1) as 1 | 2].publicKey,
+      effectiveTime: time,
+      reason,
+      rotationSeq: seq,
+      rotationTxHash: rnd(32),
+      rotationHeight: height,
+    });
+
+  it("round trips, hashes, and needs both signatures", () => {
+    const c = cert(0);
+    expect(verifyRotationCert(decodeRotationCert(encodeRotationCert(c)))).toBe(true);
+    expect(verifyRotationCert({ ...c, sigOld: c.sigNew })).toBe(false);
+    expect(verifyRotationCert({ ...c, sigNew: c.sigOld })).toBe(false);
+    expect(verifyRotationCert({ ...c, rotationHeight: 501n })).toBe(false);
+  });
+
+  it("each fingerprint must equal the fingerprint of the key beside it, and the key must change", () => {
+    const c = cert(0);
+    expect(code(() => encodeRotationCert({ ...c, oldKeyFp: rnd(32) }))).toBe("CARD_INVALID");
+    expect(code(() => encodeRotationCert({ ...c, newKeyFp: rnd(32) }))).toBe("CARD_INVALID");
+    expect(code(() => encodeRotationCert({ ...c, newKey: c.oldKey, newKeyFp: c.oldKeyFp }))).toBe(
+      "CARD_INVALID",
+    );
+  });
+
+  it("a chain K0 to K1 to K2 ends at the current key; a broken chain, a wrong account, a repeated sequence or a different end is refused", () => {
+    const c1 = cert(0, 1, 1n);
+    const c2 = cert(1, 1, 2n);
+    const ok = keyPeriods(acct.address, k[2].publicKey, [c2, c1]); // order of arrival does not matter
+    expect(ok.ok && ok.periods.length).toBe(3);
+    expect(keyPeriods(acct.address, k[2].publicKey, [])).toMatchObject({ ok: true });
+    expect(keyPeriods(acct.address, k[1].publicKey, [c1, c2])).toMatchObject({
+      ok: false,
+      reason: /does not end at the account's current key/,
+    });
+    expect(keyPeriods(acct.address, k[2].publicKey, [c2])).toMatchObject({ ok: true }); // a partial chain that still ends at the current key
+    expect(keyPeriods(acct.address, k[2].publicKey, [c1])).toMatchObject({ ok: false });
+    expect(keyPeriods(account().address, k[2].publicKey, [c1, c2])).toMatchObject({
+      ok: false,
+      reason: /another account/,
+    });
+    expect(keyPeriods(acct.address, k[2].publicKey, [cert(0, 1, 2n), c2])).toMatchObject({
+      ok: false,
+      reason: /strictly increase/,
+    });
+  });
+
+  it("judgement: a normal rotation does not invalidate earlier versions; compromised rejects anchors after it and warns about earlier ones; the chain's height beats the owner's claimed time", () => {
+    const p = (reason: 1 | 2) => ({
+      key: k[0].publicKey,
+      retiredBy: cert(0, reason, 1n, T0 + 1000n, 500n),
+    });
+    const early = { anchoredAt: T0, anchoredBlock: 400n };
+    const late = { anchoredAt: T0 + 2000n, anchoredBlock: 600n };
+    expect(judgeKeyPeriod(p(1), early, true)).toMatchObject({ status: "pass" });
+    expect(judgeKeyPeriod(p(1), late, true)).toMatchObject({ status: "fail" });
+    expect(judgeKeyPeriod(p(2), early, true)).toMatchObject({
+      status: "pass",
+      warning: /later reported compromised/,
+    });
+    expect(judgeKeyPeriod(p(2), late, true)).toMatchObject({
+      status: "fail",
+      detail: /compromised/,
+    });
+    expect(judgeKeyPeriod(p(1), early, false).warning).toMatch(/owner's claim/);
+    // height wins when confirmed: late in time but early in blocks passes, and the reverse fails
+    expect(judgeKeyPeriod(p(1), { anchoredAt: T0 + 5000n, anchoredBlock: 400n }, true).status).toBe(
+      "pass",
+    );
+    expect(judgeKeyPeriod(p(1), { anchoredAt: T0, anchoredBlock: 600n }, true).status).toBe("fail");
+    expect(judgeKeyPeriod({ key: k[2].publicKey, retiredBy: null }, late, true).status).toBe(
+      "pass",
+    );
+  });
+});
+
+// ---- the verifier with rotated keys and devices -------------------------------------------------------------------------
+import type { ChainReaderV2 } from "../src/v2/verify.js";
+
+const PIN = `0x${"6d".repeat(32)}`;
+const ctx: RoomContext = {
+  chainId: "qorechain-diana",
+  evmChainId: 9800,
+  contract: rnd(20),
+  roomId: rnd(32),
+  appId: "liro",
+  purpose: "dataroom/doc",
+};
+const bundle = {
+  title: "t",
+  message: "m",
+  files: [
+    { name: "a.txt", mime: "text/plain", mtime: 1n, data: new TextEncoder().encode("hello") },
+  ],
+};
+
+function chainFor(
+  d: { docId: Uint8Array; manifestHash: Uint8Array },
+  a20: Uint8Array,
+  at = T0,
+  over: { watermark?: bigint } = {},
+): ChainReaderV2 {
+  return {
+    room: async () => ({ flags: 0 }),
+    getDocument: async () => ({
+      manifestHash: d.manifestHash,
+      epoch: 0n,
+      formatVersion: 2,
+      status: 1,
+      anchoredAt: at,
+      anchoredBlock: 450n,
+      registeredAt: at,
+      registeredBlock: 450n,
+    }),
+    uploaderInterval: async (_r, acct) =>
+      toHex(acct) === toHex(a20)
+        ? { grantedAt: 1n, revokedAt: 0n, compromisedSince: 0n, regranted: false }
+        : null,
+    ...(over.watermark !== undefined
+      ? { cardsNotBefore: async () => over.watermark as bigint }
+      : {}),
+  };
+}
+const verifyInput = (
+  envelopeBytes: Uint8Array,
+  docId: Uint8Array,
+  reader: ChainReaderV2,
+  current: Uint8Array,
+  a20: Uint8Array,
+): VerifyInputV2 => ({
+  envelopeBytes,
+  docId,
+  reader,
+  keys: {
+    resolve: async (ref) => (ref.kind === 3 ? ref.publicKey : current),
+    account20: () => a20,
+  },
+  contract: { address: ctx.contract, codeHash: PIN, pinnedCodeHashes: [PIN] },
+  expected: {
+    chainId: ctx.chainId,
+    evmChainId: ctx.evmChainId,
+    appId: ctx.appId,
+    purpose: ctx.purpose,
+  },
+});
+const st = (r: Awaited<ReturnType<typeof verifyV2>>, id: string) =>
+  r.checks.find((c) => c.id === id);
+
+describe("verifyV2 with a rotated account key", () => {
+  const acct = account();
+  const k0 = mldsa87.keygen();
+  const k1 = mldsa87.keygen();
+  const ref: SignerRef = { kind: 1, account: acct.address };
+  const rot = (reason: 1 | 2) =>
+    signRotationCert(k0.secretKey, k1.secretKey, {
+      account: acct.address,
+      oldKeyFp: fpOf(k0.publicKey),
+      oldKey: k0.publicKey,
+      newKeyFp: fpOf(k1.publicKey),
+      newKey: k1.publicKey,
+      effectiveTime: T0 + 1000n,
+      reason,
+      rotationSeq: 1n,
+      rotationTxHash: rnd(32),
+      rotationHeight: 500n,
+    });
+  const run = async (
+    signWith: ReturnType<typeof mldsa87.keygen>,
+    certs: Uint8Array[],
+    at: bigint,
+  ) => {
+    const d = await sealDocumentV2({
+      ctx,
+      signer: { ref, secretKey: signWith.secretKey },
+      privacy: 1,
+      bundle,
+      recipients: [],
+      links: [{ mode: 1, secret: rnd(32), expiresAt: 0n }],
+      bodyUris: [],
+      trailer: certs.map((bytes) => ({ type: TRAILER_TYPE.rotationCertificate, bytes })),
+    });
+    return verifyV2(
+      verifyInput(d.envelopeBytes, d.docId, chainFor(d, acct.a20, at), k1.publicKey, acct.a20),
+    );
+  };
+
+  it("signed with the old key before the rotation: authentic, with the warning that the rotation time is a claim", async () => {
+    const r = await run(k0, [encodeRotationCert(rot(1))], T0);
+    expect(st(r, "signature")?.status).toBe("pass");
+    expect(r.notes.join(" ")).toMatch(/owner's claim/);
+    expect(r.ok).toBe(true);
+  });
+
+  it("signed with the old key after the rotation: not verified; with a compromised rotation also not verified", async () => {
+    expect(st(await run(k0, [encodeRotationCert(rot(1))], T0 + 5000n), "signature")?.status).toBe(
+      "fail",
+    );
+    const comp = await run(k0, [encodeRotationCert(rot(2))], T0 + 5000n);
+    expect(st(comp, "signature")?.detail).toMatch(/compromised/);
+    expect(comp.ok).toBe(false);
+  });
+
+  it("an old-key signature with no certificate does not verify; the current key needs none", async () => {
+    expect(st(await run(k0, [], T0), "signature")?.status).toBe("fail");
+    const r = await run(k1, [], T0);
+    expect(st(r, "signature")?.status).toBe("pass");
+    expect(r.ok).toBe(true);
+  });
+
+  it("a certificate chain that does not end at the account's current key is a failure", async () => {
+    const stray = mldsa87.keygen();
+    const other = signRotationCert(k0.secretKey, stray.secretKey, {
+      account: acct.address,
+      oldKeyFp: fpOf(k0.publicKey),
+      oldKey: k0.publicKey,
+      newKeyFp: fpOf(stray.publicKey),
+      newKey: stray.publicKey,
+      effectiveTime: T0 + 1000n,
+      reason: 1,
+      rotationSeq: 1n,
+      rotationTxHash: rnd(32),
+      rotationHeight: 500n,
+    });
+    expect(st(await run(k0, [encodeRotationCert(other)], T0), "signature")?.status).toBe("fail");
+  });
+});
+
+describe("verifyV2 with a device signer", () => {
+  const acct = account();
+  const accountKp = mldsa87.keygen();
+  const manifestKp = mldsa87.keygen();
+  const receiptKp = mldsa87.keygen();
+  const card = signDeviceCard(accountKp.secretKey, {
+    account: acct.address,
+    deviceId: rnd(16),
+    sigAlg: 2,
+    mlsSigKey: mldsa87.keygen().publicKey,
+    receiptKey: receiptKp.publicKey,
+    manifestKey: manifestKp.publicKey,
+    caps: CAPS.signManifest,
+    issuedAt: T0 - 100n,
+    expiresAt: T0 + 3000n,
+    seq: 1n,
+    displayName: "laptop",
+  });
+  const cardBytes = encodeDeviceCard(card);
+  const cardHash = deviceCardHash(cardBytes);
+  const listAt = (issuedAt: bigint, validUntil: bigint, cards = [cardHash]) =>
+    encodeDeviceList(
+      signDeviceList(accountKp.secretKey, {
+        account: acct.address,
+        seq: 1n,
+        issuedAt,
+        validUntil,
+        cards,
+      }),
+    );
+  const ref: SignerRef = { kind: 2, account: acct.address, deviceCardHash: cardHash };
+  const run = async (opts: {
+    sign?: ReturnType<typeof mldsa87.keygen>;
+    trailer?: Array<{ type: number; bytes: Uint8Array }>;
+    at?: bigint;
+    watermark?: bigint;
+  }) => {
+    const d = await sealDocumentV2({
+      ctx,
+      signer: { ref, secretKey: (opts.sign ?? manifestKp).secretKey },
+      privacy: 1,
+      bundle,
+      recipients: [],
+      links: [{ mode: 1, secret: rnd(32), expiresAt: 0n }],
+      bodyUris: [],
+      trailer: opts.trailer ?? [
+        { type: TRAILER_TYPE.deviceCard, bytes: cardBytes },
+        { type: TRAILER_TYPE.deviceList, bytes: listAt(T0 - 50n, T0 + 2000n) },
+      ],
+    });
+    return verifyV2(
+      verifyInput(
+        d.envelopeBytes,
+        d.docId,
+        chainFor(
+          d,
+          acct.a20,
+          opts.at ?? T0,
+          opts.watermark !== undefined ? { watermark: opts.watermark } : {},
+        ),
+        accountKp.publicKey,
+        acct.a20,
+      ),
+    );
+  };
+
+  it("a card the account signed, a list that covers the time and names it, and the dedicated manifest key: authentic", async () => {
+    const r = await run({});
+    expect(st(r, "signature")?.status).toBe("pass");
+    expect(r.ok).toBe(true);
+  });
+
+  it("K-1: a manifest signed by the receipt key, or by any other key, does not verify", async () => {
+    expect(st(await run({ sign: receiptKp }), "signature")?.status).toBe("fail");
+    expect(st(await run({ sign: mldsa87.keygen() }), "signature")?.status).toBe("fail");
+  });
+
+  it("K-2: no list, a list that does not cover the anchor time, or one that does not name the device: 'device list not current', a failure", async () => {
+    const none = await run({ trailer: [{ type: TRAILER_TYPE.deviceCard, bytes: cardBytes }] });
+    expect(st(none, "signature")?.detail).toMatch(/device list not current/);
+    expect(none.ok).toBe(false);
+    const stale = await run({
+      trailer: [
+        { type: TRAILER_TYPE.deviceCard, bytes: cardBytes },
+        { type: TRAILER_TYPE.deviceList, bytes: listAt(T0 - 3000n, T0 - 2000n) },
+      ],
+    });
+    expect(st(stale, "signature")?.status).toBe("fail");
+    const unnamed = await run({
+      trailer: [
+        { type: TRAILER_TYPE.deviceCard, bytes: cardBytes },
+        { type: TRAILER_TYPE.deviceList, bytes: listAt(T0 - 50n, T0 + 2000n, [rnd(32)]) },
+      ],
+    });
+    expect(st(unnamed, "signature")?.status).toBe("fail");
+  });
+
+  it("the card must cover the anchor time (judged then, not today), and have been signed by this account", async () => {
+    expect(st(await run({ at: T0 + 4000n }), "signature")?.detail).toMatch(/did not cover/);
+    const otherAccount = account();
+    const foreign = encodeDeviceCard(
+      signDeviceCard(mldsa87.keygen().secretKey, {
+        ...card,
+        account: otherAccount.address,
+        signature: undefined as never,
+      } as never),
+    );
+    void foreign;
+    const strangerKp = mldsa87.keygen();
+    const forged = encodeDeviceCard(
+      signDeviceCard(strangerKp.secretKey, {
+        account: acct.address,
+        deviceId: rnd(16),
+        sigAlg: 2,
+        mlsSigKey: mldsa87.keygen().publicKey,
+        receiptKey: receiptKp.publicKey,
+        manifestKey: manifestKp.publicKey,
+        caps: CAPS.signManifest,
+        issuedAt: T0 - 100n,
+        expiresAt: T0 + 3000n,
+        seq: 1n,
+        displayName: "x",
+      }),
+    );
+    const ref2: SignerRef = {
+      kind: 2,
+      account: acct.address,
+      deviceCardHash: deviceCardHash(forged),
+    };
+    const d = await sealDocumentV2({
+      ctx,
+      signer: { ref: ref2, secretKey: manifestKp.secretKey },
+      privacy: 1,
+      bundle,
+      recipients: [],
+      links: [{ mode: 1, secret: rnd(32), expiresAt: 0n }],
+      bodyUris: [],
+      trailer: [
+        { type: TRAILER_TYPE.deviceCard, bytes: forged },
+        {
+          type: TRAILER_TYPE.deviceList,
+          bytes: listAt(T0 - 50n, T0 + 2000n, [deviceCardHash(forged)]),
+        },
+      ],
+    });
+    const r = await verifyV2(
+      verifyInput(d.envelopeBytes, d.docId, chainFor(d, acct.a20), accountKp.publicKey, acct.a20),
+    );
+    expect(st(r, "signature")?.detail).toMatch(/not signed by this account/);
+  });
+
+  it("the watermark: a card issued before it is revoked only for anchors after the raise (current watermark, no history)", async () => {
+    expect(st(await run({ watermark: T0 }), "signature")?.detail).toMatch(/revoked/); // issuedAt < watermark and the anchor is at/after watermark - 5 min
+    expect(st(await run({ watermark: T0 + 10_000n }), "signature")?.status).toBe("pass"); // the raise came much later: it must not un-sign this document
+    expect(st(await run({ watermark: T0 - 1000n }), "signature")?.status).toBe("pass"); // the card was issued after the watermark
+  });
+});

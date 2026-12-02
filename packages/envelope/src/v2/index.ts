@@ -61,6 +61,36 @@ export {
 } from "./handover.js";
 export { bodyCtx, docIdEpoch0 } from "./ids.js";
 export {
+  CAPS,
+  type DeviceCard,
+  type DeviceList,
+  decodeDeviceCard,
+  decodeDeviceList,
+  deviceCardHash,
+  deviceCardValidAt,
+  deviceListCovers,
+  encodeDeviceCard,
+  encodeDeviceList,
+  signDeviceCard,
+  signDeviceList,
+  validDisplayName,
+  verifyDeviceCardSignature,
+  verifyDeviceListSignature,
+} from "./keys/device.js";
+export {
+  decodeRotationCert,
+  encodeRotationCert,
+  judgeKeyPeriod,
+  type KeyJudgement,
+  type KeyPeriod,
+  keyPeriods,
+  REASON as ROTATION_REASON,
+  type RotationCert,
+  rotationCertHash,
+  signRotationCert,
+  verifyRotationCert,
+} from "./keys/rotation.js";
+export {
   ARGON2_BOUNDS,
   deriveLinkSecret,
   LINK_MODE,

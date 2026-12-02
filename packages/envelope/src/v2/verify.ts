@@ -14,6 +14,23 @@ import {
 import { hashPure } from "./hash.js";
 import { docIdEpoch0 } from "./ids.js";
 import {
+  CAPS,
+  decodeDeviceCard,
+  decodeDeviceList,
+  deviceCardHash,
+  deviceCardValidAt,
+  deviceListCovers,
+  verifyDeviceCardSignature,
+  verifyDeviceListSignature,
+} from "./keys/device.js";
+import {
+  decodeRotationCert,
+  judgeKeyPeriod,
+  type KeyPeriod,
+  keyPeriods,
+  type RotationCert,
+} from "./keys/rotation.js";
+import {
   decodeManifest,
   encodeSignerRef,
   FORMAT_VERSION,
@@ -57,6 +74,8 @@ export interface ChainReaderV2 {
   anchorAt?(roomId: Uint8Array, docId: Uint8Array, epoch: bigint): Promise<AnchorAtV2 | null>;
   /** The UPLOADER interval of an account (contract `roleIntervalOf`). Optional: without it authorisation is `skip`. */
   uploaderInterval?(roomId: Uint8Array, account20: Uint8Array): Promise<RoleIntervalV2 | null>;
+  /** `LiroKeyStatus.cardsNotBefore` of an account (the card watermark): raise-only, read now. Optional. */
+  cardsNotBefore?(account20: Uint8Array): Promise<bigint | null>;
 }
 export interface SignerKeysV2 {
   /** The ML-DSA-87 public key for a signer reference, or null when it cannot be resolved. */
@@ -338,28 +357,160 @@ export async function verifyV2(i: VerifyInputV2): Promise<VerifyReportV2> {
     }
   }
 
-  // 6. signature
-  let signerKey: Uint8Array | null = null;
-  try {
-    signerKey = await i.keys.resolve(manifest.signer);
-  } catch {
-    signerKey = null;
-  }
-  if (!signerKey)
+  // 6. signature: under the signer's key (an old key through a rotation chain, or a device's dedicated manifest key)
+  const sigTitle = "The signature is valid under the signer's key";
+  const sigAt = anchored && anchored.status !== 0 ? anchored : null;
+  if (manifest.signer.kind === 3) {
+    const ok = verifyManifestSignature(manifest.signer.publicKey, manifestBytes, env.signature);
     add(
       "signature",
-      "The signature is valid under the signer's key",
-      "skip",
-      "the signer's key could not be found",
-    );
-  else {
-    const ok = verifyManifestSignature(signerKey, manifestBytes, env.signature);
-    add(
-      "signature",
-      "The signature is valid under the signer's key",
+      sigTitle,
       ok ? "pass" : "fail",
-      ok ? "ML-DSA-87" : "the signature does not verify",
+      ok ? "ML-DSA-87 (a one-time sender key)" : "the signature does not verify",
     );
+  } else {
+    const account = manifest.signer.account;
+    let currentKey: Uint8Array | null = null;
+    try {
+      currentKey = await i.keys.resolve({ kind: 1, account });
+    } catch {
+      currentKey = null;
+    }
+    if (!currentKey) add("signature", sigTitle, "skip", "the account's key could not be found");
+    else {
+      let certs: RotationCert[] = [];
+      let certError: string | null = null;
+      try {
+        certs = env.trailer
+          .filter((t) => t.type === TRAILER_TYPE.rotationCertificate)
+          .map((t) => decodeRotationCert(t.bytes));
+      } catch (e) {
+        certError = e instanceof V2Error ? e.message : "unreadable certificate";
+      }
+      const chain = certError
+        ? ({ ok: false, reason: certError } as const)
+        : keyPeriods(account, currentKey, certs);
+      if (!chain.ok) add("signature", sigTitle, "fail", chain.reason);
+      else {
+        // which of the account's keys signs? a manifest names no key, so try each period's key
+        const judgeAt = (p: KeyPeriod) => (sigAt ? judgeKeyPeriod(p, sigAt, false) : null);
+        if (manifest.signer.kind === 1) {
+          const signing = chain.periods.find((p) =>
+            verifyManifestSignature(p.key, manifestBytes, env.signature),
+          );
+          if (!signing)
+            add(
+              "signature",
+              sigTitle,
+              "fail",
+              "the signature does not verify under any key of this account",
+            );
+          else {
+            const j = judgeAt(signing);
+            if (!j)
+              add(
+                "signature",
+                sigTitle,
+                signing.retiredBy ? "skip" : "pass",
+                signing.retiredBy
+                  ? "signed with an earlier key and the time it was recorded is unknown"
+                  : "ML-DSA-87",
+              );
+            else {
+              add("signature", sigTitle, j.status, j.detail);
+              if (j.warning) notes.push(j.warning);
+            }
+          }
+        } else {
+          // device signer (K-1/K-2): the card, the list and the dedicated manifest key
+          const wantHash = manifest.signer.deviceCardHash;
+          let result: { status: CheckStatus; detail: string } = {
+            status: "fail",
+            detail: "no device card for this signer came with the file",
+          };
+          const cardItem = env.trailer.find(
+            (t) => t.type === TRAILER_TYPE.deviceCard && equalCt(deviceCardHash(t.bytes), wantHash),
+          );
+          if (cardItem) {
+            try {
+              const card = decodeDeviceCard(cardItem.bytes);
+              const cardKeyOk =
+                card.account === account &&
+                chain.periods.some((p) => verifyDeviceCardSignature(p.key, card));
+              if (!cardKeyOk)
+                result = {
+                  status: "fail",
+                  detail: "the device card is not signed by this account",
+                };
+              else if ((card.caps & CAPS.signManifest) === 0)
+                result = { status: "fail", detail: "this device is not allowed to sign documents" };
+              else if (!sigAt)
+                result = {
+                  status: "skip",
+                  detail:
+                    "the time the version was recorded is unknown, so the device card cannot be judged",
+                };
+              else if (!deviceCardValidAt(card, sigAt.anchoredAt))
+                result = {
+                  status: "fail",
+                  detail: "the device card did not cover the time this version was recorded",
+                };
+              else {
+                const watermark = i.reader.cardsNotBefore
+                  ? await i.reader.cardsNotBefore(i.keys.account20(account)).catch(() => null)
+                  : null;
+                const revoked =
+                  watermark !== null &&
+                  card.issuedAt < watermark &&
+                  sigAt.anchoredAt >= watermark - 300n;
+                const lists = env.trailer
+                  .filter((t) => t.type === TRAILER_TYPE.deviceList)
+                  .flatMap((t) => {
+                    try {
+                      return [decodeDeviceList(t.bytes)];
+                    } catch {
+                      return [];
+                    }
+                  });
+                const list = lists.find(
+                  (l) =>
+                    l.account === account &&
+                    deviceListCovers(l, sigAt.anchoredAt, wantHash) &&
+                    chain.periods.some((p) => verifyDeviceListSignature(p.key, l)),
+                );
+                if (revoked)
+                  result = {
+                    status: "fail",
+                    detail: "the device card was revoked before this version was recorded",
+                  };
+                else if (!list)
+                  result = {
+                    status: "fail",
+                    detail:
+                      "device list not current: no signed list covering that time names this device",
+                  };
+                else if (!verifyManifestSignature(card.manifestKey, manifestBytes, env.signature))
+                  result = {
+                    status: "fail",
+                    detail: "the signature does not verify under the device's manifest key",
+                  };
+                else
+                  result = {
+                    status: "pass",
+                    detail: "signed by a device the account's list names",
+                  };
+              }
+            } catch (e) {
+              result = {
+                status: "fail",
+                detail: e instanceof V2Error ? e.message : "unreadable device card",
+              };
+            }
+          }
+          add("signature", sigTitle, result.status, result.detail);
+        }
+      }
+    }
   }
 
   // 6b. authorised, judged at the time the version was anchored
