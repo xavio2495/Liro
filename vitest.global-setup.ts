@@ -61,7 +61,13 @@ export const BUILT_PACKAGES = [
     dir: "packages/signer",
     marker: "dist/main.bundle.mjs",
     after: "scripts/bundle.mjs",
-    dependsOnDist: ["packages/envelope/dist", "packages/abi/dist", "services/chain-reader/dist"],
+    dependsOnDist: [
+      "packages/envelope/dist",
+      "packages/abi/dist",
+      "services/chain-reader/dist",
+      // the bundle inlines the light client
+      "packages/lightproof/dist",
+    ],
   },
 ] as const satisfies readonly {
   dir: string;
