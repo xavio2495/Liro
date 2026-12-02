@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { page } from '$app/state';
+	import { onMount, type Component } from 'svelte';
 	import '#lib/styles/tokens.css';
 	import '#lib/styles/prose.css';
 	import Preloader from '#lib/components/Preloader.svelte';
@@ -9,6 +10,16 @@
 	import { pageMorph } from '#lib/motion/pageMorph.ts';
 
 	let { children } = $props();
+
+	// the lander's picture is decoration: it is fetched after the page is up, so it costs the first load nothing
+	let Board = $state<Component | null>(null);
+	onMount(() => {
+		void import('#lib/components/RoomBoard.svelte')
+			.then((m) => (Board = m.default))
+			.catch(() => {
+				// a failed fetch leaves the plain sky
+			});
+	});
 
 	// Any route but home opens a tile: the lander retiles to the left half and the route
 	// content morphs into a second rounded window on the right. Docs pages share one key so
@@ -41,6 +52,7 @@
 <main class="frame">
 	<div class="tiles" class:open>
 		<section class="lander">
+			{#if Board}<Board />{/if}
 			<NavNotch />
 			<Hero {open} />
 		</section>
@@ -104,6 +116,19 @@
 	}
 	.lander {
 		container: lander / inline-size;
+		background: var(--sky);
+	}
+	/* an outline drawn over each window, so it stands apart from the frame and from the artwork inside it */
+	.lander::after,
+	.tiles.open .tile-wrap::after {
+		content: '';
+		position: absolute;
+		inset: 0;
+		border: 1px solid var(--window-edge);
+		border-radius: inherit;
+		pointer-events: none;
+		/* under the notch (20), which draws its own sides, and over the picture and the page */
+		z-index: 15;
 	}
 	.route {
 		position: absolute;

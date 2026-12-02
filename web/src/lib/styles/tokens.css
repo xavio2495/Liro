@@ -25,6 +25,8 @@
 	--hairline: rgba(16, 32, 40, 0.1);
 	/* the edge of a control (drop zone, field, button): 3:1 against the paper, which a hairline is not */
 	--control-edge: rgba(16, 32, 40, 0.55);
+	/* the outline of a window, the notch and a panel over the artwork: the surfaces alone differ by almost nothing */
+	--window-edge: rgba(16, 32, 40, 0.28);
 
 	/* ink */
 	--ink-0: #102028;
@@ -62,6 +64,7 @@
 	--surface-2: #1b2b33;
 	--hairline: rgba(200, 230, 235, 0.1);
 	--control-edge: rgba(200, 230, 235, 0.5);
+	--window-edge: rgba(200, 230, 235, 0.26);
 
 	--ink-0: #e6eef0;
 	--ink-1: #9db0b7;

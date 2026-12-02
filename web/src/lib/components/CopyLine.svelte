@@ -36,7 +36,7 @@
 		margin: 0 0 1.2em;
 		padding: 6px 6px 6px 14px;
 		background: var(--surface-1);
-		border: 1px solid var(--hairline);
+		border: 1px solid var(--window-edge);
 		border-radius: var(--radius-sm);
 	}
 	code {

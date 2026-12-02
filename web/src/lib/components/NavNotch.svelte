@@ -43,6 +43,8 @@
 		height: 46px;
 		padding: 0 12px 0 24px;
 		background: var(--paper);
+		border: 1px solid var(--window-edge);
+		border-top: 0;
 		border-radius: 0 0 20px 20px;
 		transform: translate(-50%, -110%);
 		opacity: 0;
