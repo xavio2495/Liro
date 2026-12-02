@@ -24,7 +24,13 @@ function rig(o: { down?: () => boolean; now?: number } = {}) {
       sent.push(a);
     },
   };
-  return { sent, clock, make: () => new BudgetAlerts({ sink, clock }) };
+  // what a restarted sponsor finds again: the store behind it outlives the process
+  const kept = new Set<string>();
+  const told = {
+    has: (d: number, l: string) => kept.has(`${d}:${l}`),
+    mark: (d: number, l: string) => void kept.add(`${d}:${l}`),
+  };
+  return { sent, clock, make: () => new BudgetAlerts({ sink, clock, told }) };
 }
 
 describe("budget alerts", () => {
@@ -70,7 +76,7 @@ describe("budget alerts", () => {
   // BUD-A1: what has been told is kept in memory only. The sponsor restarts (a deploy, a crash loop) several times in a day;
   // each restart tells the stop again, and a crash loop mails the operators for as long as it runs, spending the same mail
   // budget the indexer's and the relay's own health alerts share.
-  it.fails("a stop told today is not told again by a restarted sponsor", async () => {
+  it("a stop told today is not told again by a restarted sponsor", async () => {
     const r = rig();
     await r.make().check(budget({ ratio: 1, stopped: true }));
     await r.make().check(budget({ ratio: 1, stopped: true })); // the process started again

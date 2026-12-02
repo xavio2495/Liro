@@ -166,6 +166,14 @@ async function start(): Promise<void> {
         sink: new RelayAlertSink(config.alerts.url, config.alerts.secret, {
           allowHttp: config.profile === "dev",
         }),
+        ...(sponsor.anchorStore
+          ? {
+              told: {
+                has: (d: number, l: string) => sponsor.anchorStore?.toldHas(d, l) ?? false,
+                mark: (d: number, l: string) => sponsor.anchorStore?.toldMark(d, l),
+              },
+            }
+          : {}),
         log,
       })
     : undefined;

@@ -48,6 +48,7 @@ function rig(
   const watcher = new Watcher({ store, sink, rooms: "all", clock });
   const r = rest(answers);
   const cw = new ChainWatch({
+    clock,
     store,
     sink,
     rest: "https://rest.example/",
@@ -271,5 +272,34 @@ describe("where alerts go", () => {
         WATCH_RELAY_SECRET: "r".repeat(40),
       }),
     ).toThrow(/https/);
+  });
+});
+
+describe("a watch that cannot read the chain says so", () => {
+  it("tells once after a long run of failed reads, and again only after the renotify period, and clears when a read works", async () => {
+    let up = false;
+    const h = rig({
+      [PLAN]: () => (up ? { body: { plan: null } } : { status: 503, body: {} }),
+    });
+    for (let i = 0; i < 20; i++) {
+      await h.cw.checkUpgrade(1);
+      h.clock.advance(60);
+    }
+    expect(h.sent.filter((a) => a.kind === "chain_watch_blind")).toHaveLength(0); // 20 minutes: not yet
+    for (let i = 0; i < 20; i++) {
+      await h.cw.checkUpgrade(1);
+      h.clock.advance(60);
+    }
+    expect(h.sent.filter((a) => a.kind === "chain_watch_blind")).toHaveLength(1);
+    expect(h.sent.at(-1)?.severity).toBe("warning");
+    up = true;
+    await h.cw.checkUpgrade(1);
+    up = false;
+    for (let i = 0; i < 40; i++) {
+      await h.cw.checkUpgrade(1);
+      h.clock.advance(60);
+    }
+    // the first good read cleared it, so the next run of failures is told again
+    expect(h.sent.filter((a) => a.kind === "chain_watch_blind")).toHaveLength(2);
   });
 });

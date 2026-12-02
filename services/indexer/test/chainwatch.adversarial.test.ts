@@ -48,6 +48,7 @@ function rig(
   const watcher = new Watcher({ store, sink, rooms: "all", clock });
   const r = rest(answers);
   const cw = new ChainWatch({
+    clock,
     store,
     sink,
     rest: "https://rest.example/",
@@ -71,7 +72,7 @@ const account = (found: boolean, key = "AAAA", extra: object = {}) => ({
 describe("what the chain watch does when the chain cannot be read", () => {
   // CW-1: a failed read is only logged. A wrong REST address, a firewall or a node that is down for good means the operator
   // believes upgrades and key changes are watched when nothing is read at all. Nothing ever says so.
-  it.fails("a watch that has not been able to read the chain for a long time says so", async () => {
+  it("a watch that has not been able to read the chain for a long time says so", async () => {
     const h = rig(
       { [PLAN]: () => ({ status: 503, body: {} }), [KEY]: () => ({ status: 503, body: {} }) },
       { accounts: [ACCOUNT] },

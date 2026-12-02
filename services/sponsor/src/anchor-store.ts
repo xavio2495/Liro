@@ -38,6 +38,8 @@ const MIGRATIONS = [
    CREATE INDEX anchors_due ON anchors(state, next_at, created_at);`,
   // what the sponsor spent on fees, per UTC day: the hard stop must survive a restart
   "CREATE TABLE spend(day INTEGER PRIMARY KEY, uqor INTEGER NOT NULL);",
+  // which budget alerts were told on which UTC day (a restart must not tell them again)
+  "CREATE TABLE alerts_told(day INTEGER NOT NULL, level TEXT NOT NULL, PRIMARY KEY(day, level));",
 ];
 
 type R = Record<string, unknown>;
@@ -82,6 +84,19 @@ export class AnchorStore {
         throw e;
       }
     }
+  }
+
+  toldHas(day: number, level: string): boolean {
+    return (
+      this.db
+        .prepare("SELECT 1 AS x FROM alerts_told WHERE day = ? AND level = ?")
+        .get(day, level) !== undefined
+    );
+  }
+  toldMark(day: number, level: string): void {
+    this.db.prepare("INSERT OR IGNORE INTO alerts_told(day, level) VALUES(?, ?)").run(day, level);
+    // only the last few days are of any use
+    this.db.prepare("DELETE FROM alerts_told WHERE day < ?").run(day - 7);
   }
 
   get(id: string): AnchorRow | undefined {

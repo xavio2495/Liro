@@ -98,3 +98,18 @@ describe("the alert relay in the sponsor's configuration", () => {
     ).toThrow(/credentials/);
   });
 });
+
+describe("what was told survives a restart", () => {
+  it("is kept in the anchor store by day and level, and old days are forgotten", async () => {
+    const { AnchorStore } = await import("../src/anchor.js");
+    const s = new AnchorStore(":memory:");
+    expect(s.toldHas(20_000, "stopped")).toBe(false);
+    s.toldMark(20_000, "stopped");
+    s.toldMark(20_000, "stopped"); // twice is harmless
+    expect(s.toldHas(20_000, "stopped")).toBe(true);
+    expect(s.toldHas(20_000, "warning")).toBe(false);
+    expect(s.toldHas(20_001, "stopped")).toBe(false);
+    s.toldMark(20_020, "warning");
+    expect(s.toldHas(20_000, "stopped")).toBe(false);
+  });
+});

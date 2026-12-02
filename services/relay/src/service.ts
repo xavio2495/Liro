@@ -70,6 +70,7 @@ const SERVICE_ALERTS = new Set([
   "upgrade_planned",
   "upgrade_imminent",
   "pqc_key_changed",
+  "chain_watch_blind",
   "sponsor_budget_warning",
   "sponsor_budget_stopped",
 ]);

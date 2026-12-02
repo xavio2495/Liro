@@ -3,8 +3,16 @@
 import { type AlertPayload, type Clock, systemClock } from "@liro/service-kit";
 import type { AnchorBudget } from "./anchor.js";
 
+/** What has been told today, kept across restarts (a crash loop must not mail the operators every start). */
+export interface ToldStore {
+  has(day: number, level: string): boolean;
+  mark(day: number, level: string): void;
+}
+
 export interface BudgetAlertOptions {
   sink: { send(alert: AlertPayload): Promise<void> };
+  /** Where the levels told are kept; absent: in memory only (tests). */
+  told?: ToldStore;
   /** The share of the day's budget at which the warning is sent (percent). */
   warnPct?: number;
   clock?: Clock;
@@ -12,17 +20,18 @@ export interface BudgetAlertOptions {
 }
 
 export class BudgetAlerts {
-  private told = new Set<string>();
-  private day = -1;
-  constructor(private readonly o: BudgetAlertOptions) {}
+  private readonly told: ToldStore;
+  constructor(private readonly o: BudgetAlertOptions) {
+    const mem = new Set<string>();
+    this.told = o.told ?? {
+      has: (d, l) => mem.has(`${d}:${l}`),
+      mark: (d, l) => void mem.add(`${d}:${l}`),
+    };
+  }
 
   async check(b: AnchorBudget): Promise<number> {
     if (b.limitUqor <= 0) return 0; // no limit (development): nothing to warn about
     const today = Math.floor((this.o.clock ?? systemClock).now() / 86_400);
-    if (today !== this.day) {
-      this.day = today;
-      this.told.clear();
-    }
     const level = b.stopped
       ? "stopped"
       : b.ratio * 100 >= (this.o.warnPct ?? 80)
@@ -30,7 +39,8 @@ export class BudgetAlerts {
         : null;
     if (level === null) return 0;
     // a stop includes the warning: say only the stronger one
-    if (this.told.has(level) || (level === "warning" && this.told.has("stopped"))) return 0;
+    if (this.told.has(today, level) || (level === "warning" && this.told.has(today, "stopped")))
+      return 0;
     const alert: AlertPayload =
       level === "stopped"
         ? {
@@ -49,7 +59,7 @@ export class BudgetAlerts {
       this.o.log?.("alert_delivery_failed", { kind: alert.kind });
       return 0;
     }
-    this.told.add(level);
+    this.told.mark(today, level);
     return 1;
   }
 }

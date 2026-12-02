@@ -2,7 +2,7 @@
 // block and the contracts' behaviour may change with it) and a change of the registered ML-DSA key of accounts the operator
 // names (the sponsor's, an admin's). Both are read from the chain's REST API, public data only. A failed read is not an
 // alert: it is logged and tried again on the next pass.
-import { type Clock, sha256Hex } from "@liro/service-kit";
+import { type Clock, sha256Hex, systemClock } from "@liro/service-kit";
 import type { Alert, AlertSink } from "./watcher.js";
 
 export interface ChainWatchOptions {
@@ -16,6 +16,8 @@ export interface ChainWatchOptions {
   upgradeCriticalBlocks?: number;
   /** The watcher's "alert while it stays true" helper: sends now, and again only after its renotify period. */
   notify: (key: string, active: boolean, alert: Alert) => Promise<boolean>;
+  /** Seconds of failed reads in a row after which the watch says it is blind (default 30 minutes). */
+  blindAfterSeconds?: number;
   fetchImpl?: typeof fetch;
   clock?: Clock;
   log?: (event: string, fields?: Record<string, string | number>) => void;
@@ -26,8 +28,33 @@ const NAME = /^[A-Za-z0-9._-]{1,64}$/;
 
 export class ChainWatch {
   private readonly rest: string;
+  /** Since when each kind of read has been failing without one good answer in between. */
+  private readonly failingSince = new Map<string, number>();
   constructor(private readonly o: ChainWatchOptions) {
     this.rest = o.rest.replace(/\/+$/, "");
+  }
+
+  private readFailed(what: string): void {
+    if (!this.failingSince.has(what))
+      this.failingSince.set(what, (this.o.clock ?? systemClock).now());
+  }
+  private readOk(what: string): void {
+    this.failingSince.delete(what);
+  }
+
+  /**
+   * A watch that cannot read the chain watches nothing, and a failed read is otherwise only logged: after a long run of failed
+   * reads (a wrong address, a firewall, a node down for good) the operator is told, and told again when it works.
+   */
+  private async settleBlind(): Promise<void> {
+    const now = (this.o.clock ?? systemClock).now();
+    const limit = this.o.blindAfterSeconds ?? 1800;
+    const stuck = [...this.failingSince.entries()].filter(([, since]) => now - since >= limit);
+    await this.o.notify("chain_watch_blind", stuck.length > 0, {
+      kind: "chain_watch_blind",
+      severity: "warning",
+      message: `The chain watch cannot read the chain (${stuck.map(([w]) => w).join(", ")}): planned upgrades and key changes are not being watched.`,
+    });
   }
 
   private async get(path: string): Promise<unknown> {
@@ -51,14 +78,18 @@ export class ChainWatch {
       plan = body.plan ?? null;
     } catch {
       this.o.log?.("upgrade_check_failed");
+      this.readFailed("upgrade plan");
+      await this.settleBlind();
       return;
     }
+    this.readOk("upgrade plan");
+    await this.settleBlind();
     const prev = this.o.store.getMeta("upgrade:last");
     const height =
       plan && typeof plan.height === "string" && /^\d{1,16}$/.test(plan.height)
         ? Number(plan.height)
         : null;
-    if (prev !== undefined && Number(prev) !== height) {
+    if (prev !== undefined && prev !== "" && prev !== (height === null ? "" : String(height))) {
       // the plan changed or went away: what was said about it is not true any more
       await this.o.notify(`upgrade_planned:${prev}`, false, STUB);
       await this.o.notify(`upgrade_imminent:${prev}`, false, STUB);
@@ -121,8 +152,10 @@ export class ChainWatch {
             : NONE;
       } catch {
         this.o.log?.("key_check_failed");
+        this.readFailed("account keys");
         continue;
       }
+      this.readOk("account keys");
       const k = `pqc:${account}`;
       const raw = this.o.store.getMeta(k);
       if (raw === undefined) {
@@ -151,6 +184,7 @@ export class ChainWatch {
       this.o.store.setMeta(k, JSON.stringify(now));
       sent++;
     }
+    await this.settleBlind();
     return sent;
   }
 }
