@@ -112,8 +112,14 @@ export function httpGateway(
     if (knownOrigins && !sameAsGateway && !knownOrigins.has(u.origin)) {
       bad("the upload link points outside the storage origins the gateway announced");
     }
+    // x-amz-* for S3-style storage; for a Google bucket exactly its write-once condition and the date its lifecycle rule
+    // reads, not x-goog-*, which also holds ACL and metadata headers
     for (const k of Object.keys(req.headers ?? {})) {
-      if (!/^(content-type|content-length|if-none-match|x-amz-[a-z0-9-]+)$/i.test(k)) {
+      if (
+        !/^(content-type|content-length|if-none-match|x-amz-[a-z0-9-]+|x-goog-if-generation-match|x-goog-custom-time)$/i.test(
+          k,
+        )
+      ) {
         bad(`the upload link asks for a header that is not allowed: ${k.slice(0, 40)}`);
       }
     }
