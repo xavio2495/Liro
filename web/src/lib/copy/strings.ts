@@ -253,3 +253,31 @@ export const abuseCopy = {
 		'A host can take a link down. It cannot read what is in it, and it cannot remove the record of the document on QoreChain.',
 	unavailable: 'Reports cannot be sent from this page.'
 } as const;
+
+/** The paid-access page: an offer, a person's purchases and sales. Reading only; nothing on it holds a key or moves money. */
+export const payCopy = {
+	title: 'Paid access',
+	lede: 'Look up an offer before you pay for it, or see where your own orders stand.',
+	offerHeading: 'An offer',
+	offerLabel: 'Offer id',
+	offerGo: 'Look up',
+	accountHeading: 'Your orders',
+	accountLabel: 'Your account address (0x…)',
+	accountGo: 'Show my orders',
+	badOffer: 'That is not an offer id (0x followed by 64 hex characters).',
+	badAccount: 'That is not an account address (0x followed by 40 hex characters).',
+	loading: 'Reading the chain…',
+	failed: 'The chain could not be read just now. Nothing was changed. Try again in a moment.',
+	seller: 'Seller',
+	arbiter: 'Arbiter',
+	price: 'Price',
+	none: 'none named',
+	ordersPaid: (n: number) => `${n} ${n === 1 ? 'order' : 'orders'} paid so far`,
+	checkoutHeading: 'If you pay',
+	purchases: 'Things you bought',
+	sales: 'Things you sold',
+	trust:
+		'These answers come from the network’s public node and the escrow contract’s own records. They are not yet checked against block headers the way a document’s record is.',
+	disclaimer:
+		'A payment is made from your own signer or wallet. This page only reads, and never holds a key or sends money.'
+} as const;
