@@ -11,9 +11,15 @@ import {
   CREATION_CODE_SHA256,
   DEPLOY_DESCRIPTORS,
   DOC_STATUS,
+  ESCROW_CLOSE_REASON,
+  ESCROW_LIMITS,
+  ESCROW_NATIVE_TOKEN,
+  ESCROW_ORDER_STATE,
   FORMAT_VERSION,
+  IMMUTABLE_RANGES,
   LIMITS,
   liroCouncilAbi,
+  liroEscrowAbi,
   liroKeyStatusAbi,
   liroRoomsAbi,
   ROLE,
@@ -283,26 +289,126 @@ describe("code pins", () => {
   });
 
   it("pins every contract, as 32-byte hashes", () => {
-    for (const name of ["LiroRooms", "LiroKeyStatus", "LiroCouncil"] as const) {
+    for (const name of ["LiroRooms", "LiroKeyStatus", "LiroCouncil", "LiroEscrow"] as const) {
       expect(RUNTIME_CODE_HASHES[name]).toMatch(/^0x[0-9a-f]{64}$/);
       expect(CREATION_CODE_SHA256[name]).toMatch(/^[0-9a-f]{64}$/);
     }
-    expect(new Set(Object.values(RUNTIME_CODE_HASHES)).size).toBe(3);
+    expect(new Set(Object.values(RUNTIME_CODE_HASHES)).size).toBe(4);
   });
 
   it("the pins are the hashes of the built artifacts", () => {
-    for (const name of ["LiroRooms", "LiroKeyStatus", "LiroCouncil"] as const) {
+    for (const name of ["LiroRooms", "LiroKeyStatus", "LiroCouncil", "LiroEscrow"] as const) {
       const a = JSON.parse(
         readFileSync(join(repo, `contracts/out-v2/${name}.sol/${name}.json`), "utf8"),
       );
-      expect(keccak256(hexToBytes(a.deployedBytecode.object.slice(2)))).toBe(
-        RUNTIME_CODE_HASHES[name],
-      );
+      const code = hexToBytes(a.deployedBytecode.object.slice(2));
+      // the immutables of a contract (the escrow's constructor arguments) are zeroed before hashing
+      for (const [start, length] of (
+        IMMUTABLE_RANGES as Record<string, readonly (readonly number[])[]>
+      )[name] ?? [])
+        code.fill(0, start, start + (length as number));
+      expect(keccak256(code)).toBe(RUNTIME_CODE_HASHES[name]);
       expect(
         createHash("sha256")
           .update(hexToBytes(a.bytecode.object.slice(2)))
           .digest("hex"),
       ).toBe(CREATION_CODE_SHA256[name]);
     }
+  });
+});
+
+describe("LiroEscrow", () => {
+  const src = readFileSync(join(repo, "contracts/src/v2/LiroEscrow.sol"), "utf8");
+  const art = JSON.parse(
+    readFileSync(join(repo, "contracts/out-v2/LiroEscrow.sol/LiroEscrow.json"), "utf8"),
+  );
+  /** `uint256 public constant NAME = N;` / `N days` / `N hours`, in seconds */
+  const seconds = (name: string): number => {
+    const m = new RegExp(`constant ${name} = (\\d+)( days| hours)?;`).exec(src);
+    if (!m?.[1]) throw new Error(`constant ${name} not found in LiroEscrow.sol`);
+    return Number(m[1]) * (m[2] === " days" ? 86_400 : m[2] === " hours" ? 3_600 : 1);
+  };
+  const enumOf = (name: string): string[] => {
+    const m = new RegExp(`enum ${name} \\{([^}]*)\\}`).exec(src);
+    if (!m?.[1]) throw new Error(`enum ${name} not found`);
+    return m[1].split(",").map((x) => x.trim());
+  };
+
+  it("exposes the payment surface", () => {
+    expect(names(liroEscrowAbi, "function")).toEqual(
+      [
+        "MAX_CONFIRM_WINDOW",
+        "MAX_DELIVER_WINDOW",
+        "MAX_DISPUTE_WINDOW",
+        "MIN_CONFIRM_WINDOW",
+        "MIN_DELIVER_WINDOW",
+        "MIN_DISPUTE_WINDOW",
+        "MIN_TOKEN_DELAY",
+        "activateToken",
+        "cancelTokenProposal",
+        "claim",
+        "closeOffer",
+        "confirm",
+        "createOffer",
+        "creditOf",
+        "decline",
+        "dispute",
+        "markDelivered",
+        "nativeQuantum",
+        "offer",
+        "offerCount",
+        "offerIdOf",
+        "order",
+        "orderIdOf",
+        "pay",
+        "proposeToken",
+        "refund",
+        "removeToken",
+        "resolve",
+        "settleSplit",
+        "tokenAdmin",
+        "tokenConfig",
+        "tokenDelay",
+        "tokenProposal",
+        "withdraw",
+      ].sort(),
+    );
+    expect(names(liroEscrowAbi, "event")).toEqual(
+      [
+        "OfferClosed",
+        "OfferCreated",
+        "OrderClosed",
+        "OrderConfirmed",
+        "OrderDelivered",
+        "OrderDisputed",
+        "OrderPaid",
+        "TokenActivated",
+        "TokenProposalCancelled",
+        "TokenProposed",
+        "TokenRemoved",
+        "Withdrawn",
+      ].sort(),
+    );
+    expect(liroEscrowAbi).toEqual(art.abi);
+  });
+
+  it("the typed constants are the Solidity ones", () => {
+    for (const k of Object.keys(ESCROW_LIMITS) as (keyof typeof ESCROW_LIMITS)[])
+      expect(seconds(k), k).toBe(ESCROW_LIMITS[k]);
+    expect(enumOf("State").map((n) => n.toUpperCase())).toEqual(Object.keys(ESCROW_ORDER_STATE));
+    expect(Object.values(ESCROW_ORDER_STATE)).toEqual([0, 1, 2, 3, 4, 5]);
+    expect(enumOf("Reason").map((n) => n.toUpperCase())).toEqual(Object.keys(ESCROW_CLOSE_REASON));
+    expect(Object.values(ESCROW_CLOSE_REASON)).toEqual([0, 1, 2, 3, 4]);
+    expect(ESCROW_NATIVE_TOKEN).toBe("0x0000000000000000000000000000000000000000");
+  });
+
+  it("has immutables, so its code pin is the hash of the code with their ranges zeroed", () => {
+    const refs = Object.values(art.deployedBytecode.immutableReferences).flat() as {
+      start: number;
+      length: number;
+    }[];
+    expect(refs.length).toBeGreaterThan(0);
+    expect(IMMUTABLE_RANGES.LiroEscrow.length).toBe(refs.length);
+    expect("LiroRooms" in IMMUTABLE_RANGES).toBe(false);
   });
 });

@@ -3,7 +3,10 @@
 //   node packages/abi/scripts/gen.mjs                  (writes packages/abi/src/generated.ts)
 //   node packages/abi/scripts/gen.mjs --check          (exits 1 if the file differs from the artifacts)
 // From an artifact it takes the ABI, the keccak256 of the runtime code and the sha256 of the creation code. The build
-// has no metadata hash and no immutables, so these are the same on every machine (the checks below enforce that).
+// has no metadata hash, so these are the same on every machine (the checks below enforce that). A contract with
+// immutables (LiroEscrow: its constructor arguments) has them in its runtime code: its pin is the hash of the runtime
+// code with every immutable byte range set to zero, and the ranges are exported (IMMUTABLE_RANGES) so a verifier can
+// zero the same bytes of the code a node returns. The immutables themselves are read back through the contract's views.
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -14,7 +17,7 @@ import { bytesToHex, hexToBytes } from "@noble/hashes/utils.js";
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "..", "..", "..");
 const outFile = join(here, "..", "src", "generated.ts");
-const CONTRACTS = ["LiroRooms", "LiroKeyStatus", "LiroCouncil"];
+const CONTRACTS = ["LiroRooms", "LiroKeyStatus", "LiroCouncil", "LiroEscrow"];
 
 function artifactOf(name) {
   const path = join(root, "contracts", "out-v2", `${name}.sol`, `${name}.json`);
@@ -42,24 +45,35 @@ function render() {
     "// Regenerate: (cd contracts && FOUNDRY_PROFILE=v2 forge build) && pnpm --filter @liro/abi gen\n\n";
   const runtime = {};
   const creation = {};
+  const ranges = {};
   for (const name of CONTRACTS) {
     const artifact = artifactOf(name);
     const const_ = name[0].toLowerCase() + name.slice(1);
     out += `export const ${const_}Abi = ${JSON.stringify(artifact.abi, null, 2)} as const;\n\n`;
     const refs = artifact.deployedBytecode?.immutableReferences ?? {};
-    if (Object.keys(refs).length > 0)
-      throw new Error(`${name}: immutables make the runtime hash depend on the deploy`);
-    runtime[name] =
-      `0x${bytesToHex(keccak_256(hexToBytes(codeOf(name, artifact, "deployedBytecode").slice(2))))}`;
+    const code = hexToBytes(codeOf(name, artifact, "deployedBytecode").slice(2));
+    const spans = Object.values(refs)
+      .flat()
+      .map((r) => [r.start, r.length])
+      .sort((a, b) => a[0] - b[0]);
+    for (const [start, length] of spans) {
+      if (start + length > code.length)
+        throw new Error(`${name}: immutable range outside the code`);
+      code.fill(0, start, start + length);
+    }
+    if (spans.length > 0) ranges[name] = spans;
+    runtime[name] = `0x${bytesToHex(keccak_256(code))}`;
     creation[name] = createHash("sha256")
       .update(hexToBytes(codeOf(name, artifact, "bytecode").slice(2)))
       .digest("hex");
   }
   out +=
-    "/** keccak256 of the runtime code of each contract as built (profile v2): what `eth_getCode` must hash to. */\n" +
+    "/** keccak256 of the runtime code of each contract as built (profile v2): what `eth_getCode` must hash to. A contract listed in IMMUTABLE_RANGES is hashed with those byte ranges zeroed. */\n" +
     `export const RUNTIME_CODE_HASHES = ${JSON.stringify(runtime, null, 2)} as const;\n\n` +
     "/** sha256 (hex) of the creation code of each contract as built; the constructor arguments are not part of it. */\n" +
-    `export const CREATION_CODE_SHA256 = ${JSON.stringify(creation, null, 2)} as const;\n`;
+    `export const CREATION_CODE_SHA256 = ${JSON.stringify(creation, null, 2)} as const;\n\n` +
+    "/** [start, length] byte ranges of the runtime code that hold constructor-set immutables, per contract that has any. */\n" +
+    `export const IMMUTABLE_RANGES = ${JSON.stringify(ranges, null, 2)} as const;\n`;
   return out.trimEnd() + "\n";
 }
 

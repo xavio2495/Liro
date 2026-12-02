@@ -72,7 +72,7 @@ contract LiroEscrow {
 
     uint256 public constant MIN_DELIVER_WINDOW = 1 hours;
     uint256 public constant MAX_DELIVER_WINDOW = 30 days;
-    uint256 public constant MIN_CONFIRM_WINDOW = 1 hours;
+    uint256 public constant MIN_CONFIRM_WINDOW = 1 days;
     uint256 public constant MAX_CONFIRM_WINDOW = 14 days;
     uint256 public constant MIN_DISPUTE_WINDOW = 1 days;
     uint256 public constant MAX_DISPUTE_WINDOW = 60 days;
@@ -245,6 +245,13 @@ contract LiroEscrow {
             revert ValueNotAllowed();
         }
 
+        // the money moves first (the lock is held), so no hook on the token can see an order that is not yet funded
+        if (o.token != address(0)) {
+            uint256 before = _balanceOf(o.token, address(this));
+            _safeTransferFrom(o.token, msg.sender, address(this), o.price);
+            if (_balanceOf(o.token, address(this)) - before != o.price) revert FeeOnTransfer();
+        }
+
         od.payer = msg.sender;
         od.paidAt = uint40(block.timestamp);
         od.deliverBy = uint40(block.timestamp + o.deliverWindow);
@@ -252,12 +259,6 @@ contract LiroEscrow {
         od.amount = o.price;
         od.offerIx = ix;
         od.reqCommit = reqCommit;
-
-        if (o.token != address(0)) {
-            uint256 before = _balanceOf(o.token, address(this));
-            _safeTransferFrom(o.token, msg.sender, address(this), o.price);
-            if (_balanceOf(o.token, address(this)) - before != o.price) revert FeeOnTransfer();
-        }
         emit OrderPaid(orderId, offerId, msg.sender, o.price);
     }
 
@@ -394,6 +395,11 @@ contract LiroEscrow {
     function removeToken(address token) external onlyTokenAdmin {
         if (!tokenConfig[token].allowed) revert TokenNotAllowed();
         tokenConfig[token].allowed = false;
+        // a proposal still waiting would switch the token back on when its delay ends: the removal must stand
+        if (tokenProposal[token].eta != 0) {
+            delete tokenProposal[token];
+            emit TokenProposalCancelled(token);
+        }
         emit TokenRemoved(token);
     }
 
@@ -449,11 +455,13 @@ contract LiroEscrow {
     }
 
     function _safeTransfer(address token, address to, uint256 amount) private {
+        if (token.code.length == 0) revert TransferFailed();
         (bool ok, bytes memory ret) = token.call(abi.encodeWithSelector(0xa9059cbb, to, amount));
         if (!ok || (ret.length != 0 && !abi.decode(ret, (bool)))) revert TransferFailed();
     }
 
     function _safeTransferFrom(address token, address from, address to, uint256 amount) private {
+        if (token.code.length == 0) revert TransferFailed();
         (bool ok, bytes memory ret) = token.call(abi.encodeWithSelector(0x23b872dd, from, to, amount));
         if (!ok || (ret.length != 0 && !abi.decode(ret, (bool)))) revert TransferFailed();
     }

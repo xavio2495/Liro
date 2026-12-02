@@ -99,6 +99,7 @@ contract EscrowOffersTest is EscrowBase {
         vm.expectRevert(LiroEscrow.BadWindow.selector);
         _create(address(0), 5 ether, address(0), maxD + 1, CONFIRM, DISPUTE, keccak256("t"));
 
+        assertEq(escrow.MIN_CONFIRM_WINDOW(), 1 days, "a payer offline for an hour must not lose the price");
         uint24 minC = uint24(escrow.MIN_CONFIRM_WINDOW());
         uint24 maxC = uint24(escrow.MAX_CONFIRM_WINDOW());
         _create(address(0), 5 ether, address(0), DELIVER, minC, DISPUTE, keccak256("t"));
@@ -245,6 +246,42 @@ contract EscrowOffersTest is EscrowBase {
         _at(clock + TOKEN_DELAY);
         vm.expectRevert(LiroEscrow.NoProposal.selector);
         escrow.activateToken(address(t));
+    }
+
+    function test_removingATokenCancelsAPendingProposalSoItCannotBeReactivated() public {
+        vm.startPrank(tokenAdmin);
+        escrow.proposeToken(address(usdc), 2_000_000, TOKEN_FLOOR); // a routine change, waiting out the delay
+        vm.expectEmit(true, false, false, false, address(escrow));
+        emit LiroEscrow.TokenProposalCancelled(address(usdc));
+        escrow.removeToken(address(usdc)); // the token turns out hostile
+        vm.stopPrank();
+        (uint64 eta,,) = escrow.tokenProposal(address(usdc));
+        assertEq(eta, 0, "no proposal left");
+        _at(clock + TOKEN_DELAY + 30 days);
+        vm.prank(stranger);
+        vm.expectRevert(LiroEscrow.NoProposal.selector);
+        escrow.activateToken(address(usdc));
+        (bool allowed,,) = escrow.tokenConfig(address(usdc));
+        assertFalse(allowed, "only a new proposal, after the delay, brings it back");
+        // and the council can still bring it back the normal way
+        _allow(address(usdc), TOKEN_MIN, TOKEN_FLOOR);
+        (allowed,,) = escrow.tokenConfig(address(usdc));
+        assertTrue(allowed);
+    }
+
+    function test_removingATokenWithNoProposalEmitsOnlyTheRemoval() public {
+        vm.recordLogs();
+        vm.prank(tokenAdmin);
+        escrow.removeToken(address(usdc));
+        assertEq(vm.getRecordedLogs().length, 1);
+    }
+
+    function test_aTokenWithNoCodeIsRefusedByTheTransferWrappers() public {
+        bytes32 id = _tokenOffer(2_000_000);
+        vm.etch(address(usdc), "");
+        vm.prank(payer);
+        vm.expectRevert(LiroEscrow.TransferFailed.selector);
+        escrow.pay(id, _commit(1));
     }
 
     function test_removingATokenStopsNewOffersAndOrdersButNotOrdersInFlight() public {

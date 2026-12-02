@@ -37,7 +37,7 @@ contract SelfDealer {
     }
 
     function offer(address token, uint96 price) external returns (bytes32) {
-        return escrow.createOffer(bytes32("s"), token, price, address(0), 1 hours, 1 hours, 1 days, bytes32("t"));
+        return escrow.createOffer(bytes32("s"), token, price, address(0), 1 hours, 1 days, 1 days, bytes32("t"));
     }
 
     function approveToken(address token) external {
@@ -63,9 +63,9 @@ contract SelfDealer {
 contract LiroEscrowAuditTest is EscrowBase {
     // ---------------------------------------------------------------- token list
 
-    /// GAP (ESC-1): `removeToken` leaves a pending proposal in place, so once its delay passes anyone can switch the
-    /// removed token back on. An emergency removal (a token that was found to be hostile) is undone by a stale proposal.
-    function test_GAP_aRemovedTokenIsSwitchedBackOnByAProposalThatWasAlreadyPending() public {
+    /// ESC-1 (fixed): `removeToken` cancels a pending proposal, so an emergency removal cannot be undone by a stale
+    /// proposal when its delay passes.
+    function test_aRemovedTokenIsNotSwitchedBackOnByAProposalThatWasAlreadyPending() public {
         address tok = address(new MockToken());
         _allow(tok, 1_000, 10_000);
         // the council proposes new limits (a routine change) ...
@@ -78,17 +78,18 @@ contract LiroEscrowAuditTest is EscrowBase {
         assertFalse(allowed, "removed");
         _at(clock + TOKEN_DELAY);
         vm.prank(stranger);
-        escrow.activateToken(tok); // does not revert
+        vm.expectRevert(LiroEscrow.NoProposal.selector);
+        escrow.activateToken(tok);
         (allowed,,) = escrow.tokenConfig(tok);
-        assertTrue(allowed, "GAP: the removal was undone by anyone, with no council action");
+        assertFalse(allowed, "the removal stands");
     }
 
     // ---------------------------------------------------------------- CEI in pay
 
-    /// pay writes the order before the token moves money, so a payer hook sees an order that is not funded yet. A payer
-    /// that is also the payee can decline it in that window. The accounting still balances (the delta check then passes
-    /// because the money does arrive): nothing is lost, and nothing is paid twice.
-    function test_aPayerHookThatDeclinesTheOrderBeforeItIsFundedLeavesTheBooksBalanced() public {
+    /// ESC-D4 (fixed): `pay` moves the money before it writes the order, so a payer hook sees no order. A payer that is
+    /// also the payee cannot decline an order that is not yet funded: its call fails (the mock swallows the failure) and
+    /// the order is then funded and open, as any other.
+    function test_aPayerHookCannotTouchTheOrderBeforeItIsFunded() public {
         PreHookToken tok = new PreHookToken();
         _allow(address(tok), 1, 1_000_000_000_000);
         SelfDealer sd = new SelfDealer(escrow);
@@ -97,13 +98,9 @@ contract LiroEscrowAuditTest is EscrowBase {
         bytes32 id = sd.offer(address(tok), 10_000);
         tok.arm(address(sd));
         sd.pay(id, _commit(1));
-        // declined mid-pay: the order is closed, credit 10_000 is the payer's, the money did arrive afterwards
-        assertEq(uint8(_state(sd.order())), uint8(LiroEscrow.State.Closed));
-        assertEq(escrow.creditOf(address(tok), address(sd)), 10_000);
-        assertEq(tok.balanceOf(address(escrow)), 10_000, "balance equals credit: conserved");
-        sd.withdraw(address(tok));
-        assertEq(tok.balanceOf(address(escrow)), 0);
-        assertEq(tok.balanceOf(address(sd)), 50_000, "made whole");
+        assertEq(uint8(_state(sd.order())), uint8(LiroEscrow.State.Paid), "the hook could not decline it");
+        assertEq(escrow.creditOf(address(tok), address(sd)), 0);
+        assertEq(tok.balanceOf(address(escrow)), 10_000, "funded");
     }
 
     // ---------------------------------------------------------------- economics (stated limits, pinned)
@@ -139,17 +136,20 @@ contract LiroEscrowAuditTest is EscrowBase {
     }
 
     /// A payee can mark an order delivered the second after it is paid, with nothing sealed. The payer's only protection
-    /// is the confirm window the offer names, and the contract allows one hour. A payer who is offline for that hour
-    /// loses the whole price to `claim`.
+    /// is the confirm window the offer names, and the contract allows at least 24 hours (it was one hour). A payer who
+    /// is offline for the whole window still loses the price to `claim`; an offer cannot name a shorter one.
     function test_aPayerWhoIsOfflineForTheConfirmWindowLosesTheOrder() public {
         vm.prank(payee);
+        vm.expectRevert(LiroEscrow.BadWindow.selector);
+        escrow.createOffer(bytes32("short"), address(0), 5 ether, address(0), 1 days, 1 hours, 1 days, keccak256("l"));
+        vm.prank(payee);
         bytes32 id = escrow.createOffer(
-            bytes32("short"), address(0), 5 ether, address(0), 1 days, 1 hours, 1 days, keccak256("l")
+            bytes32("short"), address(0), 5 ether, address(0), 1 days, 1 days, 1 days, keccak256("l")
         );
         bytes32 order = _payNative(id, payer, 7);
         _at(clock + 1);
         _deliver(order); // nothing was sealed
-        _at(clock + 1 hours);
+        _at(clock + 1 days);
         vm.prank(payer);
         vm.expectRevert(LiroEscrow.TooLate.selector);
         escrow.dispute(order);
@@ -161,17 +161,18 @@ contract LiroEscrowAuditTest is EscrowBase {
 
     // ---------------------------------------------------------------- token that loses its code
 
-    /// Hardening (ESC-3): a token whose code is gone (a call to it succeeds and returns nothing) is treated as a
-    /// successful transfer by the no-return-value wrapper: `withdraw` zeroes the credit and no money moves.
-    function test_aTokenWithNoCodeAtWithdrawSwallowsTheCredit() public {
+    /// ESC-3 (fixed): a token whose code is gone is refused by the transfer wrapper: `withdraw` reverts and the credit
+    /// stays, instead of being zeroed with no money moved.
+    function test_aTokenWithNoCodeAtWithdrawRevertsAndKeepsTheCredit() public {
         bytes32 id = _tokenOffer(2_000_000);
         bytes32 order = _payToken(id, payer, 1);
         _at(clock + DELIVER + 1);
         escrow.refund(order);
         vm.etch(address(usdc), "");
         vm.prank(payer);
-        escrow.withdraw(address(usdc), payer); // does not revert
-        assertEq(escrow.creditOf(address(usdc), payer), 0, "the credit is gone");
+        vm.expectRevert(LiroEscrow.TransferFailed.selector);
+        escrow.withdraw(address(usdc), payer);
+        assertEq(escrow.creditOf(address(usdc), payer), 2_000_000, "the credit is kept");
     }
 
     // ---------------------------------------------------------------- helpers

@@ -34,6 +34,8 @@ export interface ProfileV2Deployment {
   readonly rooms: ProfileContract;
   readonly keyStatus: ProfileContract;
   readonly council?: ProfileContract;
+  /** the escrow behind paid access; absent until one is deployed and reviewed (`address` is then its address) */
+  readonly escrow?: ProfileContract;
   readonly deployBlock: number;
 }
 

@@ -10,12 +10,12 @@
   "decline": "41285",
   "dispute": "36195",
   "markDelivered": "36624",
-  "pay (native)": "107811",
-  "pay (token)": "146705",
+  "pay (native)": "107802",
+  "pay (token)": "146825",
   "proposeToken": "46798",
   "refund": "56183",
   "resolve": "83516",
   "settleSplit": "63609",
   "withdraw (native)": "34441",
-  "withdraw (token)": "54109"
+  "withdraw (token)": "54228"
 }
