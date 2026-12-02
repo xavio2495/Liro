@@ -105,7 +105,9 @@ export const sendErrors = {
 	notRecorded:
 		"Your files are uploaded but not recorded on QoreChain yet. We'll keep trying. You can share the link once it says Ready.",
 	tooMany: 'Too many sends from this network. Try again later.',
-	generic: 'Something went wrong. Nothing was sent. Try again.'
+	generic: 'Something went wrong. Nothing was sent. Try again.',
+	resumeStale:
+		'An earlier send from an older version of this page could not be finished, so it was removed. Choose the files again to send them.'
 } as const;
 
 export const downloadCopy = {

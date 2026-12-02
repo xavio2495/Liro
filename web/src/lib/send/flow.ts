@@ -176,6 +176,13 @@ export class SendFlow {
 			this.set({ error: { kind: 'unreachable', message: sendErrors.unreachable } });
 		}
 		const saved = await this.deps.resume?.load().catch(() => null);
+		if (saved && this.deps.engine.needsRecord && !saved.sealed.record) {
+			// kept by an older version of this page, which did not keep what recording needs: it can never be finished, so
+			// say so once and clear it, rather than offering a Continue that cannot work
+			await this.deps.resume?.clear().catch(() => {});
+			this.set({ error: { kind: 'generic', message: sendErrors.resumeStale } });
+			return;
+		}
 		if (saved) {
 			this.saved = saved;
 			this.set({

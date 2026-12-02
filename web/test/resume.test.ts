@@ -12,6 +12,7 @@ import {
 	opfsKV
 } from '../src/lib/send/resumeStore.ts';
 import { memoryBlob } from '../src/lib/send/engine.ts';
+import { sendErrors } from '../src/lib/copy/strings.ts';
 import { noSleep, rnd, send, text, world } from './support/world.ts';
 
 const roomy = async () => ({ usage: 0, quota: 10 * 1024 * 1024 * 1024 });
@@ -548,5 +549,27 @@ describe('a clean-up that was cut short', () => {
 		order.length = 0;
 		await st.clear();
 		expect(order[0]).toBe('send.json');
+	});
+});
+
+describe('a saved send that cannot be finished', () => {
+	it('from a version that did not keep what recording needs is removed once, with a plain message, and Continue is not offered', async () => {
+		const w = world();
+		const store = kvResumeStore(memoryKV(), { estimate: roomy });
+		// what an older page left behind: pieces and secrets, but no record data
+		await store.save({ sealed: { ...sealed(), record: undefined } as never, request });
+		const flow = new SendFlow({
+			gateway: w.gateway,
+			engine: w.freshEngine(),
+			cursor: memoryCursor(),
+			resume: store,
+			sleep: noSleep
+		});
+		await flow.init();
+		expect(flow.state.resumable).toBeNull();
+		expect(flow.state.error?.message).toBe(sendErrors.resumeStale);
+		expect(await store.load()).toBeNull();
+		await flow.continueSaved(); // nothing to continue: no effect, no loop
+		expect(flow.state.phase).toBe('empty');
 	});
 });

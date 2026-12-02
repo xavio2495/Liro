@@ -95,6 +95,7 @@ export function realEngine(deps: RealEngineDeps): SendEngine {
 	const now = deps.now ?? (() => Math.floor(Date.now() / 1000));
 	const derive = deps.deriveSecret ?? deriveLinkSecretOffThread;
 	return {
+		needsRecord: true,
 		async seal(
 			req: SendRequest,
 			signal?: AbortSignal,
