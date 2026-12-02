@@ -7,6 +7,7 @@ import {
   EthNativeSigner,
   msg,
   openEvmWindowMsg,
+  rotatePqcKeyMsg,
   signProofOfPossession,
 } from "@qorechain/sdk";
 import { assertQorAddress, type ChainState, type FetchLike } from "./chain.js";
@@ -23,6 +24,7 @@ export type Step =
   | "register-pqc"
   | "register-kem"
   | "rotate-kem"
+  | "rotate-mldsa"
   | "open-window"
   | "close-window"
   | "send"
@@ -31,6 +33,8 @@ export type Step =
 export interface ExtraOpts {
   window?: WindowOpts;
   send?: SendOpts;
+  /** the new ML-DSA key and both consent signatures of a `rotate-mldsa` step */
+  rotation?: { newPublicKey: Uint8Array; oldSignature: Uint8Array; newSignature: Uint8Array };
   /** the messages of a `native` step (a service's own transaction) */
   messages?: readonly { typeUrl: string; value: unknown }[];
   /** qor1 account that pays the fee through x/feegrant (the tx is still signed by the sender) */
@@ -51,6 +55,8 @@ const FIXED_GAS: Record<Step, bigint> = {
   "register-pqc": 600_000n,
   "register-kem": 400_000n,
   "rotate-kem": 400_000n,
+  /** measured on diana: 460,144 gas */
+  "rotate-mldsa": 800_000n,
   "open-window": 300_000n,
   "close-window": 300_000n,
   send: 250_000n,
@@ -84,6 +90,16 @@ export function assertStepAllowed(step: Step, state: ChainState, id: Identity): 
       throw new SignerError(
         "ORDER_NEEDS_PQC_KEY",
         `${id.address} needs its own ML-DSA key on chain before it can sign a hybrid tx (open a window, send).`,
+      );
+    }
+    return;
+  }
+  if (step === "rotate-mldsa") {
+    // the OLD key signs the tx (id.pqc is the currently registered one); the new key is in the message
+    if (!state.pqc.registered || !equalBytes(state.pqc.publicKey, id.pqc.publicKey)) {
+      throw new SignerError(
+        "ORDER_NEEDS_PQC_KEY",
+        `${id.address} can only rotate from the ML-DSA key registered on chain.`,
       );
     }
     return;
@@ -170,6 +186,7 @@ const GAS_CEILING: Record<Step, bigint> = {
   "register-pqc": 1_200_000n,
   "register-kem": 800_000n,
   "rotate-kem": 800_000n,
+  "rotate-mldsa": 1_600_000n,
   "open-window": 600_000n,
   "close-window": 600_000n,
   send: 500_000n,
@@ -277,6 +294,23 @@ function buildMessages(step: Step, id: Identity, net: Network, extra: ExtraOpts)
       throw new SignerError("INVALID_ARGUMENT", "a native transaction needs at least one message");
     }
     return [...extra.messages];
+  }
+  if (step === "rotate-mldsa") {
+    const r = extra.rotation;
+    if (!r)
+      throw new SignerError(
+        "INVALID_ARGUMENT",
+        "rotate-mldsa needs the new key and both signatures",
+      );
+    return [
+      rotatePqcKeyMsg({
+        sender: id.address,
+        oldPublicKey: id.pqc.publicKey,
+        newPublicKey: r.newPublicKey,
+        oldSignature: r.oldSignature,
+        newSignature: r.newSignature,
+      }),
+    ];
   }
   if (step === "close-window") return [closeEvmWindowMsg(id.address)];
   if (step === "register-pqc") {

@@ -17,6 +17,11 @@ nothing. Add --broadcast to send it live. Unknown or misspelled flags are an err
                         status                public facts only: address, key generations, networks it may send on
                         backup <file>         a verified encrypted copy (mode 600, never over an existing file)
                         allow-send <network>  let this keystore send live transactions on that network
+                        rotate-mldsa [--reason normal|compromised] [--backup <file>] [--broadcast] [--no-reopen-window]
+                          replace your ML-DSA signing key on chain (costs about 52k uqor). The chain DELETES your EVM
+                          window when the key rotates: this reads it first and opens an equivalent one with the new key
+                          afterwards. Same pending/backup/resume safety as rotate-kem, and it issues a rotation
+                          certificate signed by BOTH keys so documents signed with the old key stay verifiable.
                         rotate-kem --fresh [--backup <file>] [--broadcast]  register a new RANDOM seal key (dry run by
                           default, writes nothing). Live: the new key is recorded as pending, a verified backup is made
                           first (--backup is required), the chain replaces the old KEM key, then the new key becomes

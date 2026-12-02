@@ -61,6 +61,7 @@ import { redact, safeJson } from "./redact.js";
 import { loadCards, restResolver } from "./resolver.js";
 import { openFile, parseDocId, parseEpoch, parseMembers, sealFile, viemRoomChain } from "./room.js";
 import { keysRotateKem } from "./rotate-kem.js";
+import { keysRotateMldsa } from "./rotate-mldsa.js";
 import {
   grantCall,
   type RegisterDocFields,
@@ -331,6 +332,30 @@ async function main(argv: string[]) {
               ...common(p),
               net,
               live: p.flags.has("--broadcast"),
+              ...(p.options.get("--backup")
+                ? { backupOut: resolve(p.options.get("--backup") as string) }
+                : {}),
+            }),
+          );
+        }
+        case "rotate-mldsa": {
+          const p = parseArgs(rest, {
+            flags: ["--broadcast", "--no-reopen-window"],
+            options: ["--keystore", "--backup", "--reason"],
+          });
+          const reason = p.options.get("--reason") ?? "normal";
+          if (reason !== "normal" && reason !== "compromised") {
+            throw new SignerError("INVALID_ARGUMENT", "--reason must be normal or compromised");
+          }
+          const net = networkFromEnv();
+          await assertDianaEndpoints(net);
+          return json(
+            await keysRotateMldsa({
+              ...common(p),
+              net,
+              live: p.flags.has("--broadcast"),
+              reason,
+              reopenWindow: !p.flags.has("--no-reopen-window"),
               ...(p.options.get("--backup")
                 ? { backupOut: resolve(p.options.get("--backup") as string) }
                 : {}),

@@ -51,6 +51,8 @@ export interface KeystoreData {
   sealGenerations: SealGeneration[];
   mldsaGenerations: MldsaGeneration[];
   counters: KeystoreCounters;
+  /** every rotation certificate this account issued, as base64 of the encoded certificate (SPEC-KEYS §5) */
+  rotationCerts?: string[];
   /** networks on which this account may send live transactions (replaces the interim persona allow-list) */
   sendNetworks: string[];
   createdAt: number;
@@ -85,6 +87,7 @@ export function encodeKeystoreData(d: KeystoreData): Uint8Array {
     sealGenerations: d.sealGenerations.map((g) => ({ ...g, seed: g.seed ? b64(g.seed) : null })),
     mldsaGenerations: d.mldsaGenerations.map((g) => ({ ...g, seed: g.seed ? b64(g.seed) : null })),
     counters: d.counters,
+    rotationCerts: d.rotationCerts ?? [],
     sendNetworks: d.sendNetworks,
     createdAt: d.createdAt,
   };
@@ -102,6 +105,17 @@ export function validateKeystoreData(d: KeystoreData): void {
   if (!isUint(d.createdAt)) bad("createdAt");
   for (const k of ["deviceListSeq", "rotationSeq", "cardSeq"] as const) {
     if (!isUint(d.counters?.[k])) bad(`counters.${k}`);
+  }
+  if (d.rotationCerts !== undefined) {
+    if (
+      !Array.isArray(d.rotationCerts) ||
+      d.rotationCerts.length > 64 ||
+      d.rotationCerts.some(
+        (c) => typeof c !== "string" || c.length > 40_000 || !/^[A-Za-z0-9+/]*={0,2}$/.test(c),
+      )
+    ) {
+      bad("rotationCerts");
+    }
   }
   if (!Array.isArray(d.sendNetworks) || d.sendNetworks.some((n) => !NETWORK.test(n))) {
     bad("sendNetworks");
@@ -164,6 +178,7 @@ export function decodeKeystoreData(bytes: Uint8Array): KeystoreData {
     sealGenerations: list(raw.sealGenerations).map(gen),
     mldsaGenerations: list(raw.mldsaGenerations).map(gen),
     counters: raw.counters,
+    rotationCerts: raw.rotationCerts ?? [],
     sendNetworks: raw.sendNetworks,
     createdAt: raw.createdAt,
   } as unknown as KeystoreData;
