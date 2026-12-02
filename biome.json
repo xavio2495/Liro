@@ -9,6 +9,7 @@
       "!contracts/out",
       "!contracts/out-v2",
       "!contracts/cache",
+      "!packages/abi/src/generated.ts",
       "!claude-docs",
       "!web"
     ]
