@@ -1,3 +1,4 @@
+import type { v2 } from "@liro/envelope";
 import { SignerError } from "../config.js";
 import type { Identity } from "../keys.js";
 import type { KeystoreSession } from "../keystore/session.js";
@@ -10,6 +11,19 @@ import type { BridgeUi } from "./server.js";
  * from the bytes it is about to sign, and after a yes it re-checks that the session and the keystore are still alive. A
  * route signs only after `confirm`, and signs the very bytes the confirmation described.
  */
+/** What the envelope's verifier needs about the chain (SPEC-BRIDGE §6.5): one reader, signer-key lookup, the pinned contract. */
+export interface ChainContext {
+  reader: v2.ChainReaderV2;
+  keys: v2.SignerKeysV2;
+  contract: {
+    address: Uint8Array;
+    codeHash: string | null;
+    pinnedCodeHashes: readonly string[];
+    codeHashError?: string;
+  };
+  expected: { chainId: string; evmChainId: number; appId: string; purpose: string };
+}
+
 export interface RouteCtx {
   path: string;
   origin: string;
@@ -17,6 +31,10 @@ export interface RouteCtx {
   ks: KeystoreSession;
   id: Identity;
   ui: BridgeUi;
+  /** The chain this bridge verifies against; throws NOT_CONFIGURED when no V2 contract is configured. */
+  chain(): Promise<ChainContext>;
+  /** Seal a secret result for the page: AES-GCM under this message's key, bound to this path, sequence and request MAC. */
+  sealResult(plaintext: Uint8Array): string;
   /** Ask in the terminal. Resolves on a yes; throws CONFIRM_REFUSED on a no or no answer, LOCKED if the bridge locked meanwhile. */
   confirm(op: { title: string; lines: string[]; typeCount?: number }): Promise<void>;
 }

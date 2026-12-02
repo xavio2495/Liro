@@ -11,10 +11,11 @@ import { SignerError } from "../config.js";
 import type { KeyHandle } from "../keystore/handle.js";
 import type { KeystoreSession } from "../keystore/session.js";
 import { escapeControl, redact } from "../redact.js";
-import { b64u, unb64u } from "./crypto.js";
+import { aadResponse, b64u, sealField, unb64u } from "./crypto.js";
 import { Pairings, type PairingUi } from "./pairing.js";
-import type { KeyRoute, RouteCtx } from "./routes.js";
+import type { ChainContext, KeyRoute, RouteCtx } from "./routes.js";
 import { DEVICE_ROUTES } from "./routes-device.js";
+import { OPEN_ROUTES } from "./routes-open.js";
 import { type BridgeSession, SessionTable } from "./session.js";
 import type { Operation } from "./terminal.js";
 
@@ -51,8 +52,10 @@ export interface BridgeOptions {
   handle: () => KeyHandle | undefined;
   /** the unlocked keystore session (counters, key operations), or undefined while locked */
   keystore?: () => KeystoreSession | undefined;
-  /** the key-using endpoints this bridge serves (default: the device routes) */
+  /** the key-using endpoints this bridge serves (default: the device and open routes) */
   routes?: Record<string, KeyRoute>;
+  /** the chain context for verification, built on first use; absent = "not configured" */
+  chain?: () => Promise<ChainContext>;
   now?: () => number;
   /** read timeout for headers and body (default 10 s); tests shorten it */
   bodyTimeoutMs?: number;
@@ -87,6 +90,11 @@ const STATUS: Record<string, number> = {
   TOO_MANY_SESSIONS: 409,
   NETWORK_MISMATCH: 409,
   NOT_FOUND: 404,
+  NOT_CONFIGURED: 409,
+  VERIFY_FAILED: 409,
+  NOT_A_RECIPIENT: 409,
+  CODEHASH_MISMATCH: 409,
+  MANIFEST_NOT_ANCHORED: 409,
   METHOD_NOT_ALLOWED: 405,
   TOO_LARGE: 413,
   BAD_HOST: 421,
@@ -184,7 +192,7 @@ export async function startBridge(o: BridgeOptions): Promise<RunningBridge> {
     now,
   });
   const recent: number[] = [];
-  const routes = o.routes ?? DEVICE_ROUTES;
+  const routes = o.routes ?? { ...DEVICE_ROUTES, ...OPEN_ROUTES };
   let activity = now();
 
   const server: Server = createServer(
@@ -443,6 +451,17 @@ export async function startBridge(o: BridgeOptions): Promise<RunningBridge> {
           ks,
           id: ks.handle.identity(),
           ui: o.ui,
+          chain: async () => {
+            if (!o.chain) {
+              throw new SignerError(
+                "NOT_CONFIGURED",
+                "this bridge has no V2 contract configured (set LIRO_ROOMS_ADDRESS)",
+              );
+            }
+            return o.chain();
+          },
+          sealResult: (plaintext) =>
+            sealField(session.key, "s2c", auth.seq, aadResponse(path, auth.seq, reqMac), plaintext),
           confirm: async (op) => {
             const yes = await o.ui.confirmOperation({ ...op, origin });
             if (!yes)

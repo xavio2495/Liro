@@ -3,6 +3,8 @@ import { defaultKeystorePath } from "../keystore/file.js";
 import { acquireBridgeLock } from "../keystore/lock.js";
 import { type KeystoreSession, openKeystoreSession } from "../keystore/session.js";
 import type { PassphraseReader } from "../keystore/sources.js";
+import { chainContextFrom } from "./chain-context.js";
+import type { ChainContext } from "./routes.js";
 import { type RunningBridge, startBridge } from "./server.js";
 import { Terminal } from "./terminal.js";
 
@@ -30,6 +32,8 @@ export interface ServeDeps {
   terminal: Terminal;
   passphrase: PassphraseReader;
   now?: () => number;
+  /** tests only: the chain context instead of the one built from the environment */
+  chain?: () => Promise<ChainContext>;
   /** how often the idle check runs (default 10 s) */
   idleCheckMs?: number;
   log?: (line: string) => void;
@@ -101,6 +105,8 @@ export async function runServe(o: ServeOptions, d: ServeDeps): Promise<Serving> 
     release();
     throw err;
   }
+  // the V2 contract the bridge verifies against (LIRO_ROOMS_ADDRESS); without it open/seal answer "not configured"
+  const chainFactory = d.chain ?? chainContextFrom(o.net);
   let bridge: Awaited<ReturnType<typeof startBridge>>;
   try {
     bridge = await startBridge({
@@ -112,6 +118,7 @@ export async function runServe(o: ServeOptions, d: ServeDeps): Promise<Serving> 
       ui: d.terminal,
       handle: () => ks?.handle,
       keystore: () => ks,
+      ...(chainFactory ? { chain: chainFactory } : {}),
       now,
     });
   } catch (err) {

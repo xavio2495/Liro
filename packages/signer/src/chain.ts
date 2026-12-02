@@ -31,7 +31,7 @@ export interface ChainState {
   balanceUqor: bigint;
 }
 
-function toBytes(v: string | Uint8Array | undefined): Uint8Array | undefined {
+export function toBytes(v: string | Uint8Array | undefined): Uint8Array | undefined {
   if (v === undefined) return undefined;
   if (typeof v !== "string") return v;
   const h = v.startsWith("0x") ? v.slice(2) : v;
