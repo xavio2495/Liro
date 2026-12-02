@@ -75,8 +75,15 @@ export class EnvelopePrecheck implements AnchorPrecheck {
     try {
       return await this.checkInner(body, client, ctx);
     } catch (e) {
-      // the work was spent on a request that is refused after all: it is given back
-      if (ctx.admitted) this.o.releaseAnonymous?.(body);
+      // The work is given back only when the refusal is not the sender's doing: our own chain trouble (UNAVAILABLE) or a state
+      // that moved (CONFLICT: the epoch order, a room paused). An honest client never gets FORBIDDEN or BAD_REQUEST, so work
+      // spent on those stays spent, and one solved challenge cannot be reused for a stream of refused requests.
+      if (
+        ctx.admitted &&
+        e instanceof ApiError &&
+        (e.code === "CONFLICT" || e.code === "UNAVAILABLE")
+      )
+        this.o.releaseAnonymous?.(body);
       throw e;
     }
   }

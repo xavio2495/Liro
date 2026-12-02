@@ -139,3 +139,36 @@ describe("work that bought nothing is given back", () => {
     expect(released).toEqual([{ n: 2 }]); // the repeat bought nothing
   });
 });
+
+describe("which refusals give the work back", () => {
+  it("only the ones that are not the sender's doing", async () => {
+    const { EnvelopePrecheck } = await import("../src/precheck.js");
+    const { ApiError } = await import("@liro/service-kit");
+    const released: string[] = [];
+    const mk = (code: "CONFLICT" | "FORBIDDEN" | "UNAVAILABLE" | "BAD_REQUEST") => {
+      const p = new EnvelopePrecheck({
+        chain: {} as never,
+        expected: { chainId: "x", evmChainId: 1, contract: "0x" },
+        relayer: "0x",
+        signerKey: async () => null,
+        evmOf: () => "0x",
+        releaseAnonymous: () => void released.push(code),
+      });
+      // a request that reaches the admission and is refused afterwards, as the given code
+      (p as unknown as { checkInner: unknown }).checkInner = async (
+        _b: unknown,
+        _c: unknown,
+        ctx: { admitted: boolean },
+      ) => {
+        ctx.admitted = true;
+        throw new ApiError(code, "refused");
+      };
+      return p;
+    };
+    for (const code of ["CONFLICT", "FORBIDDEN", "UNAVAILABLE", "BAD_REQUEST"] as const)
+      await mk(code)
+        .check({}, client)
+        .catch(() => {});
+    expect(released).toEqual(["CONFLICT", "UNAVAILABLE"]);
+  });
+});
