@@ -10,6 +10,7 @@
 	import { getEngine, getGateway, getRelay } from '#lib/services.ts';
 	import { canSend, disabledReason, memoryCursor, SendFlow } from '#lib/send/flow.ts';
 	import { filePieces } from '#lib/send/filePieces.ts';
+	import { browserPlatform, makePreview } from '#lib/thumbs/make.ts';
 	import { browserResumeStore } from '#lib/send/resumeStore.ts';
 
 	const flow = new SendFlow({ gateway: getGateway(), engine: getEngine(), cursor: memoryCursor() });
@@ -72,7 +73,12 @@
 				type: f.type,
 				modified: Math.floor(f.lastModified / 1000),
 				// read a slice at a time when sealing, not when chosen: the file is never held whole
-				stream: filePieces(f)
+				stream: filePieces(f),
+				// a small preview of an image for the recipient, made here; other files have none
+				preview: async () => {
+					const platform = browserPlatform();
+					return platform ? makePreview(f, f.type, platform) : null;
+				}
 			}))
 		);
 	}

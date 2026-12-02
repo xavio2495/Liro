@@ -120,6 +120,7 @@ export const downloadCopy = {
 	senderUnknown: 'Sender not identified',
 	recordedOn: (date: string) => `Recorded on QoreChain on ${date}`,
 	notChanged: 'Not changed since then',
+	previewNote: 'Small previews, made by the sender. They are not checked against the files.',
 	saveOne: 'Save',
 	savedOneNote: "This file's check passed. The other files were not downloaded.",
 	chooseAnother: 'Choose another file',

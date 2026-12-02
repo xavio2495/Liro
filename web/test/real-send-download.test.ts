@@ -203,3 +203,83 @@ describe('a password link carries no key, so it can be mailed as a bare /d/<docI
 		expect((await open(w, s.docId, '')).state.phase).toBe('incomplete');
 	});
 });
+
+describe('previews of images, end to end', () => {
+	const preview =
+		(n: number, w = 320, h = 200) =>
+		async () => ({
+			format: 1 as const,
+			width: w,
+			height: h,
+			bytes: new Uint8Array(n).fill(9)
+		});
+	const sendFiles = async (
+		w: ReturnType<typeof world>,
+		files: Array<{ name: string; preview?: ReturnType<typeof preview> }>
+	) => {
+		const flow = new SendFlow({
+			gateway: w.gateway,
+			engine: w.engine,
+			cursor: memoryCursor(),
+			sleep: noSleep
+		});
+		await flow.init();
+		flow.addFiles(
+			files.map((f, i) => ({
+				name: f.name,
+				size: 3,
+				type: 'image/png',
+				read: async () => text(`f${i}.`.slice(0, 3)),
+				...(f.preview ? { preview: f.preview } : {})
+			}))
+		);
+		await flow.send();
+		const r = flow.state.result as NonNullable<typeof flow.state.result>;
+		const m = /^\/d\/([0-9a-f]{64})(#.*)$/.exec(r.path) as RegExpExecArray;
+		return { docId: m[1] as string, fragment: m[2] as string };
+	};
+
+	it('previews of two of three files reach the page, by file index, after the list is shown', async () => {
+		const w = world();
+		const s = await sendFiles(w, [
+			{ name: 'a.png', preview: preview(2000) },
+			{ name: 'b.txt' },
+			{ name: 'c.png', preview: preview(30_000, 100, 100) }
+		]);
+		const f = await open(w, s.docId, s.fragment);
+		expect(f.state.phase).toBe('ready');
+		await new Promise((r) => setTimeout(r, 50));
+		expect([...f.state.previews.keys()].sort()).toEqual([0, 2]);
+		const b = f.state.previews.get(2) as Blob;
+		expect(b.type).toBe('image/webp');
+		expect(b.size).toBe(30_000);
+	});
+
+	it('a failing preview maker costs only that preview', async () => {
+		const w = world();
+		const s = await sendFiles(w, [
+			{
+				name: 'a.png',
+				preview: async () => {
+					throw new Error('decoder crashed');
+				}
+			},
+			{ name: 'b.png', preview: preview(500) }
+		]);
+		const f = await open(w, s.docId, s.fragment);
+		await new Promise((r) => setTimeout(r, 50));
+		expect([...f.state.previews.keys()]).toEqual([1]);
+		await f.download();
+		expect(f.state.phase).toBe('saved');
+	});
+
+	it('a document with no previews shows none, and the files still arrive', async () => {
+		const w = world();
+		const s = await send(w, [{ name: 'a.txt', body: 'plain' }]);
+		const f = await open(w, s.docId, s.fragment);
+		await new Promise((r) => setTimeout(r, 20));
+		expect(f.state.previews.size).toBe(0);
+		await f.download();
+		expect(await f.state.files[0]?.blob.text()).toBe('plain');
+	});
+});

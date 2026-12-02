@@ -74,6 +74,8 @@ export interface DocSource {
 			signal?: AbortSignal;
 		}
 	): Promise<{ name: string; blob: Blob }>;
+	/** Optional: the previews the sender made of some files, by file index. They are the sender's rendering, not checked against the files. */
+	previews?(docId: string, fragment: string): Promise<Map<number, Blob>>;
 	/** Optional: forget what was kept for this document (the link secret). */
 	release?(docId: string): void;
 	/** Mint access and fetch the body; returns the files ready to save. Reports bytes as it goes. */
@@ -117,6 +119,8 @@ export interface DownloadState {
 	files: Array<{ name: string; blob: Blob }>;
 	/** True when only one file of a longer list was fetched: the others were not read. */
 	savedOne: boolean;
+	/** Previews by file index, once they have loaded; never required for anything else. */
+	previews: Map<number, Blob>;
 	error: string | null;
 }
 
@@ -129,6 +133,7 @@ export class DownloadFlow {
 		pct: 0,
 		files: [],
 		savedOne: false,
+		previews: new Map(),
 		error: null
 	};
 	private listeners = new Set<() => void>();
@@ -177,6 +182,7 @@ export class DownloadFlow {
 		try {
 			const contents = await this.source.unlock(this.docId, this.fragment);
 			this.set({ phase: 'ready', view, contents });
+			void this.loadPreviews();
 		} catch {
 			this.set({
 				phase: 'unreachable',
@@ -196,6 +202,7 @@ export class DownloadFlow {
 			const contents = await this.source.unlock(this.docId, this.fragment, text);
 			this.password = text;
 			this.set({ phase: 'ready', contents, passwordError: null });
+			void this.loadPreviews();
 		} catch (e) {
 			// the same sentence for a wrong password and for anything else that stops the unlock: no oracle
 			this.set({ passwordError: downloadCopy.passwordWrong });
@@ -264,8 +271,22 @@ export class DownloadFlow {
 		this.ctl?.abort(new Error('cancelled'));
 	}
 
+	private disposed = false;
+
+	/** Previews are a courtesy that loads after the list: a failure shows no preview and changes nothing else. */
+	private async loadPreviews() {
+		if (!this.source.previews) return;
+		try {
+			const previews = await this.source.previews(this.docId, this.fragment);
+			if (!this.disposed && previews.size > 0) this.set({ previews });
+		} catch {
+			/* no previews */
+		}
+	}
+
 	/** The page is going away: forget the link secret held for this document. */
 	dispose() {
+		this.disposed = true;
 		this.source.release?.(this.docId);
 	}
 }

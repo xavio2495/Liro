@@ -23,6 +23,12 @@ import {
 } from './engine.ts';
 
 const STEP = 4 * 1024 * 1024;
+const sidecarIds = (ctx: RecordContext): string[] =>
+	ctx.blobList
+		? ctx.blobList.filter((b) => b.role === 'sidecar').map((b) => b.blobId)
+		: ctx.blobIds.sidecar
+			? [ctx.blobIds.sidecar]
+			: [];
 const concatChunks = (chunks: Uint8Array[]): Uint8Array => {
 	const out = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0));
 	let o = 0;
@@ -140,6 +146,19 @@ export function realEngine(deps: RealEngineDeps): SendEngine {
 			aborted();
 
 			const keys = mldsa87.keygen();
+			// previews of the files that have one (images), at most 63 so the file index still fits
+			const thumbnails: Array<{ index: number; thumb: v2.Thumb }> = [];
+			for (let k = 0; k < req.files.length && thumbnails.length < 63; k++) {
+				const f = req.files[k] as PickedFile;
+				if (!f.preview) continue;
+				try {
+					const thumb = await f.preview();
+					if (thumb) thumbnails.push({ index: k, thumb });
+				} catch {
+					/* a preview is a courtesy: no preview for this file */
+				}
+				aborted();
+			}
 			// the body is written to the spool one chunk at a time: a large file is never held whole
 			const bodyOut = spool.create('body');
 			const sealed = await v2.sealDocumentV2Streaming({
@@ -152,6 +171,7 @@ export function realEngine(deps: RealEngineDeps): SendEngine {
 				bodyUris: [],
 				// a small encrypted file list, so the download page can show names before it fetches the body
 				fileIndex: true,
+				thumbnails,
 				onBodyChunk: async (ct) => {
 					aborted();
 					await bodyOut.append(ct);
@@ -173,6 +193,8 @@ export function realEngine(deps: RealEngineDeps): SendEngine {
 				blobs: [
 					body,
 					memoryBlob('envelope', sealed.envelopeBytes),
+					// sidecars in manifest order: previews by file index, then the file index
+					...(sealed.thumbBlobs ?? []).map((t) => memoryBlob('sidecar', concatChunks(t.chunks))),
 					...(sealed.fileIndexBlob
 						? [memoryBlob('sidecar', concatChunks(sealed.fileIndexBlob.chunks))]
 						: [])
@@ -202,7 +224,7 @@ export function realEngine(deps: RealEngineDeps): SendEngine {
 				manifestHash: hex(p.manifestHash),
 				envelopeBlobId: ctx.blobIds.envelope as string,
 				bodyBlobId: ctx.blobIds.body as string,
-				...(ctx.blobIds.sidecar ? { sidecars: [ctx.blobIds.sidecar] } : {}),
+				...(sidecarIds(ctx).length ? { sidecars: sidecarIds(ctx) } : {}),
 				sizePadded: p.sizePadded
 			});
 			deps.chain.anchor(deps.room.relayer20, {

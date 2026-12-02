@@ -16,6 +16,8 @@ export interface PickedFile {
 	read?: () => Promise<Uint8Array>;
 	/** The file's bytes in pieces, read as needed: the real engine uses this so a large file is never held whole. */
 	stream?: () => AsyncIterable<Uint8Array>;
+	/** A small preview of this file for the recipient, made by the page (images); null or absent for none. */
+	preview?: () => Promise<import('@liro/envelope').v2.Thumb | null>;
 }
 
 export interface SendRequest {
@@ -98,6 +100,8 @@ export interface Recorded {
 export interface RecordContext {
 	/** The gateway's id for each uploaded blob, by role. */
 	blobIds: Record<string, string>;
+	/** Every blob in upload order (the same order as the sealed blobs), for roles that repeat, like sidecars. */
+	blobList?: Array<{ role: string; blobId: string }>;
 	/** The upload's capability, which registers the document with the gateway. */
 	uploadCap?: string;
 }

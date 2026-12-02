@@ -479,10 +479,13 @@ export function realDocSource(deps: RealSourceDeps): DocSource {
 			sessions.get(docId)?.close();
 			sessions.set(docId, s);
 			try {
-				if (s.indexRef && s.epoch.sidecars[0]) {
+				// the gateway lists a document's sidecars in manifest order: the index is at its manifest position
+				const indexPos = s.manifest.sidecars.findIndex((x) => x.kind === 3);
+				const indexBlobId = indexPos >= 0 ? s.epoch.sidecars[indexPos] : undefined;
+				if (s.indexRef && indexBlobId) {
 					// the file list comes from the small index: names and sizes now, the body only when the person downloads
 					const idx = split(
-						await s.readAll(s.epoch.sidecars[0], Number(s.indexRef.sizePadded), s.indexToken())
+						await s.readAll(indexBlobId, Number(s.indexRef.sizePadded), s.indexToken())
 					);
 					const lead = await s.readRange(
 						s.epoch.bodyBlobId,
@@ -566,6 +569,40 @@ export function realDocSource(deps: RealSourceDeps): DocSource {
 				await out.abort().catch(() => {});
 				return wrongPassword(e);
 			}
+		},
+
+		async previews(docId, fragment) {
+			const s = sessions.get(docId);
+			if (!s?.list) return new Map();
+			const wanted = s.manifest.sidecars
+				.map((ref, pos) => ({ ref, blobId: s.epoch.sidecars[pos] }))
+				.filter((x) => x.ref.kind === 2 && x.blobId !== undefined);
+			if (wanted.length === 0) return new Map();
+			const fetched = new Map<number, Uint8Array[]>();
+			for (const w of wanted) {
+				try {
+					// a preview is one small block: fetched whole, and judged by the envelope
+					const bytes = await s.readAll(w.blobId as string, Number(w.ref.sizePadded));
+					fetched.set(w.ref.index, split(bytes));
+				} catch {
+					/* no preview for that file */
+				}
+			}
+			const r = await v2.openThumbnailsViaLink({
+				envelopeBytes: s.bytes,
+				expected: expectedFor(s.manifest),
+				signerKey: () => s.signerKey,
+				linkId: s.rec.linkId,
+				deriveSecret: () => s.secret.slice(),
+				fileCount: s.list.header.files.length,
+				chunksFor: async (i) => fetched.get(i) ?? null
+			});
+			const out = new Map<number, Blob>();
+			const mime = { 1: 'image/webp', 2: 'image/jpeg', 3: 'image/png' } as const;
+			for (const [i, t] of r.thumbs)
+				out.set(i, new Blob([t.bytes as BlobPart], { type: mime[t.format] }));
+			void fragment;
+			return out;
 		},
 
 		release(docId) {

@@ -16,6 +16,16 @@
 	let password = $state('');
 	let proofOpen = $state(false);
 	let heading: HTMLHeadingElement | undefined = $state();
+	// previews are the sender's small images; each is shown as a plain <img> from a blob: address, never inlined
+	let previewUrls = $state<Record<number, string>>({});
+	$effect(() => {
+		const urls: Record<number, string> = {};
+		for (const [i, b] of s.previews) urls[i] = URL.createObjectURL(b);
+		previewUrls = urls;
+		return () => {
+			for (const u of Object.values(urls)) URL.revokeObjectURL(u);
+		};
+	});
 
 	onMount(() => {
 		const off = flow.subscribe(() => (s = flow.state));
@@ -175,10 +185,19 @@
 {:else if s.phase === 'ready' || s.phase === 'downloading' || s.phase === 'finishing' || s.phase === 'saved' || s.phase === 'failed'}
 	{#if s.contents}
 		{#if s.contents.message}<blockquote><p>{s.contents.message}</p></blockquote>{/if}
+		{#if Object.keys(previewUrls).length > 0}<p class="note">{downloadCopy.previewNote}</p>{/if}
 		<ul class="files" aria-label="Files">
 			{#each s.contents.files as f, i (f.name)}
 				<li>
-					<span class="name">{f.name}</span><span class="size">{fmtSize(f.size)}</span>
+					<span class="name">
+						{#if previewUrls[i]}<img
+								class="thumb"
+								src={previewUrls[i]}
+								alt=""
+								width="48"
+								height="48"
+							/>{/if}{f.name}
+					</span><span class="size">{fmtSize(f.size)}</span>
 					{#if s.phase === 'ready' && flow.canFetchOne}
 						<button
 							type="button"
@@ -277,6 +296,15 @@
 		list-style: none;
 		padding: 0;
 		margin: 0 0 16px;
+	}
+	.thumb {
+		width: 48px;
+		height: 48px;
+		object-fit: cover;
+		border-radius: 6px;
+		margin-right: 10px;
+		vertical-align: middle;
+		background: var(--surface-0);
 	}
 	.files .btn.small {
 		min-height: 44px;
