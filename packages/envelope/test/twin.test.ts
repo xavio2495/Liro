@@ -35,6 +35,7 @@ describe("the vector files", () => {
     expect(files.sort()).toEqual(
       [
         "argon2id.json",
+        "chat.json",
         "chunk-tree.json",
         "dir-email.json",
         "ids.json",

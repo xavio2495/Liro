@@ -491,6 +491,48 @@
       "use": "structure",
       "owner": "services",
       "purpose": "Writer tag of a paid-access mailbox request message"
+    },
+    {
+      "name": "CHAT_GROUP",
+      "id": "liro/v2/chat-group",
+      "use": "hash",
+      "owner": "envelope",
+      "purpose": "a room chat's group id, from public room facts"
+    },
+    {
+      "name": "CHAT_MAILBOX",
+      "id": "liro/v2/chat-mailbox",
+      "use": "kmac",
+      "owner": "envelope",
+      "purpose": "the secret of one chat epoch's relay mailbox, from the MLS exporter"
+    },
+    {
+      "name": "CHAT_REQUEST",
+      "id": "liro/v2/chat-request",
+      "use": "signature",
+      "owner": "services",
+      "purpose": "a device's signature over a request to the chat relay"
+    },
+    {
+      "name": "TAG_CHAT_REQUEST",
+      "id": "LIRO-CHATREQ/1",
+      "use": "structure",
+      "owner": "services",
+      "purpose": "Writer tag of a chat relay request message"
+    },
+    {
+      "name": "CHAT_SAFETY",
+      "id": "liro/v2/chat-safety",
+      "use": "hash",
+      "owner": "envelope",
+      "purpose": "the safety number of a chat's members and their account keys"
+    },
+    {
+      "name": "TAG_CHAT_FRAME",
+      "id": "LIRO-CHAT/1",
+      "use": "structure",
+      "owner": "envelope",
+      "purpose": "Writer tag of a chat message inside MLS protection"
     }
   ]
 }

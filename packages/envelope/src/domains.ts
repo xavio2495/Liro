@@ -73,6 +73,12 @@ export const DOMAIN_NAMES = [
   "TAG_DIR_EMAIL",
   "PAY_INBOX",
   "TAG_PAY_INBOX",
+  "CHAT_GROUP",
+  "CHAT_MAILBOX",
+  "CHAT_REQUEST",
+  "TAG_CHAT_REQUEST",
+  "CHAT_SAFETY",
+  "TAG_CHAT_FRAME",
 ] as const;
 
 export type DomainName = (typeof DOMAIN_NAMES)[number];

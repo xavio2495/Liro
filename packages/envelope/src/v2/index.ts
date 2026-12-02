@@ -12,6 +12,7 @@ export {
   type SealedBody,
   sealBody,
 } from "./body.js";
+export * from "./chat/index.js";
 export { type BodyDigest, digestBody } from "./chunkDigest.js";
 export { chunkLeaf, indexHash, merklePath, merkleRoot, verifyPath } from "./chunkTree.js";
 export { R, W } from "./codec.js";

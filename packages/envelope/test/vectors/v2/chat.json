@@ -1,0 +1,119 @@
+{
+  "cases": [
+    {
+      "description": "H(liro/v2/chat-group, chainId, u64 evmChainId, contract, roomId, docId or empty)",
+      "expected": {
+        "groupId": "7f41b55bf3893b80c2152bb36e4b6b34ab5341e4fdd096a5818ed9e1b58feb00"
+      },
+      "id": "group-id-room",
+      "inputs": {
+        "chainId": "qorechain-diana",
+        "contract": "71833333b7688b17398c9cd70eba0911147b943e",
+        "docId": "",
+        "evmChainId": 9800,
+        "roomId": "dd4b546a65dda15fbc3b4535c146842c96bf202d2543325db25a55f50815c2ca"
+      }
+    },
+    {
+      "description": "H(liro/v2/chat-group, chainId, u64 evmChainId, contract, roomId, docId or empty)",
+      "expected": {
+        "groupId": "6c5059fa3e8799d56070234885ed8ae9e0c7f86ad1f73ad980e43dcf078dbb84"
+      },
+      "id": "group-id-document",
+      "inputs": {
+        "chainId": "qorechain-diana",
+        "contract": "71833333b7688b17398c9cd70eba0911147b943e",
+        "docId": "86c5a72b8b474ff6ed945f44bfbae7375001d2bb37d6bd70b932f6ed30cf0cee",
+        "evmChainId": 9800,
+        "roomId": "dd4b546a65dda15fbc3b4535c146842c96bf202d2543325db25a55f50815c2ca"
+      }
+    },
+    {
+      "description": "secret = KMAC256(exporter, u64 epoch, 256, liro/v2/chat-mailbox); id = SHA-256(secret)",
+      "expected": {
+        "mailboxId": "0ae992e8ce80ab333766e390d9937518e31dbfececeb0098f5e6694361634dda",
+        "secret": "32d3fae255e50b1a79ffed06e18bd51ed0120fa15754462cf7921e7a2614d9df"
+      },
+      "id": "mailbox-epoch-0",
+      "inputs": {
+        "epoch": 0,
+        "exporter": "49d6e31a17fcdda0a8b41d082a9d597024f6d85f78063555cbc42b8d45e1c7b9"
+      }
+    },
+    {
+      "description": "secret = KMAC256(exporter, u64 epoch, 256, liro/v2/chat-mailbox); id = SHA-256(secret)",
+      "expected": {
+        "mailboxId": "0981368198da01ff25a612cf670873e6712a3a49a618a59acdd6cc2fe83e31e9",
+        "secret": "e50819bacfdb196b7e6c3ee6a7045038f3d2e39cdb28d7bd28f2505994a0275b"
+      },
+      "id": "mailbox-epoch-7",
+      "inputs": {
+        "epoch": 7,
+        "exporter": "49d6e31a17fcdda0a8b41d082a9d597024f6d85f78063555cbc42b8d45e1c7b9"
+      }
+    },
+    {
+      "description": "bytes(str(tag) u8 version u8 kind u64 sentAt bytes(body)) then zeros to the Padme size",
+      "expected": {
+        "padded": "000000220000000b4c49524f2d434841542f310101000000006b49d2000000000568656c6c6f0000"
+      },
+      "id": "frame-text",
+      "inputs": {
+        "sentAt": 1800000000,
+        "text": "hello"
+      }
+    },
+    {
+      "description": "a document reference: contract20 roomId32 docId32 u64 epoch manifestHash32",
+      "expected": {
+        "padded": "000000990000000b4c49524f2d434841542f310102000000006b49d2000000007c6514573066f0fbae963083ba6597dcd6be43fa39dd4b546a65dda15fbc3b4535c146842c96bf202d2543325db25a55f50815c2ca86c5a72b8b474ff6ed945f44bfbae7375001d2bb37d6bd70b932f6ed30cf0cee000000000000000352bd095a917e3b755a0fc6b5269ad738d56f720b80d101a1ed09aa42414b49f7000000"
+      },
+      "id": "frame-doc-ref",
+      "inputs": {
+        "contract": "6514573066f0fbae963083ba6597dcd6be43fa39",
+        "docId": "86c5a72b8b474ff6ed945f44bfbae7375001d2bb37d6bd70b932f6ed30cf0cee",
+        "epoch": 3,
+        "manifestHash": "52bd095a917e3b755a0fc6b5269ad738d56f720b80d101a1ed09aa42414b49f7",
+        "roomId": "dd4b546a65dda15fbc3b4535c146842c96bf202d2543325db25a55f50815c2ca",
+        "sentAt": 1800000000
+      }
+    },
+    {
+      "description": "Writer{str(domain) str(tag) u8 op u64 chainId str(relay) deviceId16 u64 ts nonce16 SHA-256(body)}",
+      "expected": {
+        "message": "000000146c69726f2f76322f636861742d726571756573740000000e4c49524f2d434841545245512f310200000000000026480000001568747470733a2f2f72656c61792e6578616d706c65a96293e220327f863246f1f6d94d6c2b000000006b49d200ef38f9dcd54a77fa61a93e4d32ad295e338490e8a1b58659a6ab5062c4c16abd6537eb947c547012a07345a361c987b4"
+      },
+      "id": "request-take-packages",
+      "inputs": {
+        "body": "7b226163636f756e74223a22716f723178227d",
+        "chainId": 9800,
+        "deviceId": "a96293e220327f863246f1f6d94d6c2b",
+        "nonce": "ef38f9dcd54a77fa61a93e4d32ad295e",
+        "op": "takePackages",
+        "relay": "https://relay.example",
+        "ts": 1800000000
+      }
+    },
+    {
+      "description": "SHAKE256(str(domain) u32 n || sorted(str(account) SHA3-256(key)), 60 bytes) as 12 groups of 5 digits",
+      "expected": {
+        "number": "92947 90728 22314 03214 44468 48411 23998 60157 02560 49677 46253 60802"
+      },
+      "id": "safety-number",
+      "inputs": {
+        "members": [
+          {
+            "account": "qor15n3jjkmpc86q79cc6xwwxl5xuh9xmqswzvwvwt",
+            "keySeed": "chat/key-a"
+          },
+          {
+            "account": "qor1lgwn74jvwlqymec04gk2myzqmyl989fz84zx94",
+            "keySeed": "chat/key-b"
+          }
+        ]
+      }
+    }
+  ],
+  "topic": "chat",
+  "version": 1
+}

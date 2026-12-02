@@ -460,9 +460,52 @@ def topic_dir_email():
     return cases
 
 
+def topic_chat():
+    """Room chat names, the message frame, the relay request message and the safety number (PLAN-CHAT)."""
+    cases = []
+    contract, room, doc = spec.seeded("chat/contract", 20), spec.seeded("chat/room", 32), spec.seeded("chat/doc", 32)
+    for name, d in (("room", b""), ("document", doc)):
+        gid = spec.H("liro/v2/chat-group", b"qorechain-diana", spec.u64(9800), contract, room, d)
+        cases.append(case(f"group-id-{name}", "H(liro/v2/chat-group, chainId, u64 evmChainId, contract, roomId, docId or empty)",
+                          {"chainId": "qorechain-diana", "evmChainId": 9800, "contract": hx(contract), "roomId": hx(room), "docId": hx(d)},
+                          {"groupId": hx(gid)}))
+    ex = spec.seeded("chat/exporter", 32)
+    for epoch in (0, 7):
+        secret = keccak.kmac256(ex, spec.u64(epoch), 32, b"liro/v2/chat-mailbox")
+        cases.append(case(f"mailbox-epoch-{epoch}", "secret = KMAC256(exporter, u64 epoch, 256, liro/v2/chat-mailbox); id = SHA-256(secret)",
+                          {"exporter": hx(ex), "epoch": epoch}, {"secret": hx(secret), "mailboxId": hx(hashlib.sha256(secret).digest())}))
+    sent = 1_800_000_000
+    frame = spec.str_("LIRO-CHAT/1") + spec.u8(1) + spec.u8(1) + spec.u64(sent) + spec.bytes_("hello".encode())
+    framed = spec.bytes_(frame)
+    padded = framed + bytes(spec.padme(len(framed)) - len(framed))
+    cases.append(case("frame-text", "bytes(str(tag) u8 version u8 kind u64 sentAt bytes(body)) then zeros to the Padme size",
+                      {"sentAt": sent, "text": "hello"}, {"padded": hx(padded)}))
+    ref = spec.seeded("chat/ref-contract", 20) + room + doc + spec.u64(3) + spec.seeded("chat/manifest", 32)
+    frame = spec.str_("LIRO-CHAT/1") + spec.u8(1) + spec.u8(2) + spec.u64(sent) + spec.bytes_(ref)
+    framed = spec.bytes_(frame)
+    padded = framed + bytes(spec.padme(len(framed)) - len(framed))
+    cases.append(case("frame-doc-ref", "a document reference: contract20 roomId32 docId32 u64 epoch manifestHash32",
+                      {"sentAt": sent, "contract": hx(spec.seeded("chat/ref-contract", 20)), "roomId": hx(room), "docId": hx(doc), "epoch": 3,
+                       "manifestHash": hx(spec.seeded("chat/manifest", 32))}, {"padded": hx(padded)}))
+    device, nonce, body = spec.seeded("chat/device", 16), spec.seeded("chat/nonce", 16), b'{"account":"qor1x"}'
+    msg = (spec.str_("liro/v2/chat-request") + spec.str_("LIRO-CHATREQ/1") + spec.u8(2) + spec.u64(9800) + spec.str_("https://relay.example")
+           + device + spec.u64(sent) + nonce + hashlib.sha256(body).digest())
+    cases.append(case("request-take-packages", "Writer{str(domain) str(tag) u8 op u64 chainId str(relay) deviceId16 u64 ts nonce16 SHA-256(body)}",
+                      {"op": "takePackages", "chainId": 9800, "relay": "https://relay.example", "deviceId": hx(device), "ts": sent,
+                       "nonce": hx(nonce), "body": hx(body)}, {"message": hx(msg)}))
+    members = [("qor15n3jjkmpc86q79cc6xwwxl5xuh9xmqswzvwvwt", spec.seeded("chat/key-a", 2592)),
+               ("qor1lgwn74jvwlqymec04gk2myzqmyl989fz84zx94", spec.seeded("chat/key-b", 2592))]
+    entries = sorted(spec.str_(a) + hashlib.sha3_256(k).digest() for a, k in members)
+    digest = keccak.shake256(spec.str_("liro/v2/chat-safety") + spec.u32(len(entries)) + b"".join(entries), 60)
+    number = " ".join(str(int.from_bytes(digest[i:i + 5], "big") % 100_000).zfill(5) for i in range(0, 60, 5))
+    cases.append(case("safety-number", "SHAKE256(str(domain) u32 n || sorted(str(account) SHA3-256(key)), 60 bytes) as 12 groups of 5 digits",
+                      {"members": [{"account": a, "keySeed": "chat/key-" + s} for (a, _), s in zip(members, "ab")]}, {"number": number}))
+    return cases
+
+
 TOPICS = {
     "kmac": topic_kmac, "ids": topic_ids, "leaves": topic_leaves, "links": topic_links, "roster": topic_roster, "manifest": topic_manifest, "padme": topic_padme, "stream": topic_stream,
-    "chunk-tree": topic_chunk_tree, "argon2id": topic_argon2id, "thumb": topic_thumb, "receipt": topic_receipt, "voucher": topic_voucher, "dir-email": topic_dir_email,
+    "chunk-tree": topic_chunk_tree, "argon2id": topic_argon2id, "thumb": topic_thumb, "receipt": topic_receipt, "voucher": topic_voucher, "dir-email": topic_dir_email, "chat": topic_chat,
 }
 
 
