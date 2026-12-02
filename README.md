@@ -7,6 +7,7 @@
 
 <br>
 
+[![Built on QoreChain](https://build.qorechain.io/badge/liro.svg)](https://build.qorechain.io/p/liro)
 [![License: MIT](https://img.shields.io/badge/License-MIT-3fcfaa?style=flat-square)](./LICENSE)
 [![Network: qorechain-diana 9800](https://img.shields.io/badge/Network-qorechain--diana_9800-222222?style=flat-square)](#where-it-lives)
 [![ML-KEM-1024](https://img.shields.io/badge/KEM-ML--KEM--1024-222222?style=flat-square)](#qorechain-integration)
@@ -27,6 +28,21 @@
 
 > ### ⚠️ testnet · prototype · unaudited
 > Hackathon prototype on the QoreChain testnet `qorechain-diana` (EVM chain id 9800) only. The v2 cryptography has been reviewed internally by the team; an external review is pending. Nothing here has been audited by a third party, and nothing runs on mainnet.
+
+---
+
+## Screenshots
+
+Captured from the live page, <https://liro.xavio.dev>, on 2026-12-02.
+
+| | |
+|---|---|
+| ![The landing page: the room picture behind the title](docs/screenshots/home.png) | ![Send: sealing a file (demo mode on the hosted page)](docs/screenshots/send.png) |
+| **Landing page.** The background is a picture of a room: the owner, three members who can open the document, an outsider who can't, and the chain record. | **Send.** On the hosted page this is demo mode until a storage service is hosted; real sends run with the local setup. |
+| ![Rooms: the demo room read from the chain](docs/screenshots/rooms.png) | ![Verify: check a file against the chain](docs/screenshots/verify.png) |
+| **Rooms.** The demo room's documents and members per epoch, read from the chain in the browser. | **Verify.** Drop a file to check who signed it and that the chain record matches, optionally against signed block headers. |
+| ![How it works](docs/screenshots/how-it-works.png) | <img src="docs/screenshots/phone.png" alt="The landing page on a phone" width="260"> |
+| **How it works.** | **On a phone.** |
 
 ---
 
