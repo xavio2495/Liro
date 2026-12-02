@@ -9,7 +9,7 @@
 // Clients treat both as hints: the watermark is read from the contract itself, and a rotation certificate authenticates
 // itself (and the record names the transaction, so its receipt can be checked).
 import { liroKeyStatusAbi } from "@liro/abi";
-import { safeMessage } from "@liro/service-kit";
+import { type Clock, safeMessage, systemClock } from "@liro/service-kit";
 import { decodeEventLog, getAbiItem, toEventSelector } from "viem";
 import { type ChainLog, HistoryChangedError, type LogSource } from "./ingest.js";
 import type { IndexerStore, KeyStatusEvent } from "./store.js";
@@ -59,6 +59,7 @@ export interface KeyStatusIngestOptions {
   /** Other endpoints: each must return the very same logs for a range or the range is refused. */
   witnesses?: LogSource[];
   startBlock: number;
+  clock?: Clock;
   span?: number;
   reread?: number;
   log?: (event: string, fields?: Record<string, string | number>) => void;
@@ -130,12 +131,23 @@ export class KeyStatusIngestor {
   private readonly reread: number;
   private lastError: string | null = null;
   private suspect: string[] = [];
-  private unwitnessed = 0;
+  /** When (Unix seconds) each range stored without a second node's agreement was stored: only the last day counts. */
+  private unwitnessedAt: number[] = [];
 
   constructor(private readonly o: KeyStatusIngestOptions) {
     this.span = o.span ?? 10_000;
     this.reread = o.reread ?? 12;
     this.suspect = JSON.parse(o.store.getMeta("ks_suspect") ?? "[]") as string[];
+  }
+
+  private nowS(): number {
+    return (this.o.clock ?? systemClock).now();
+  }
+  /** Ranges stored without a witness in the last 24 h (a second node that came back clears the alert after a day). */
+  private recentUnwitnessed(): number {
+    const cut = this.nowS() - 86_400;
+    this.unwitnessedAt = this.unwitnessedAt.filter((t) => t > cut);
+    return this.unwitnessedAt.length;
   }
 
   status(): KeyStatusStatus {
@@ -144,7 +156,7 @@ export class KeyStatusIngestor {
       accounts: this.o.store.ksAccounts().length,
       suspect: this.suspect,
       lastError: this.lastError,
-      unwitnessedRanges: this.unwitnessed,
+      unwitnessedRanges: this.recentUnwitnessed(),
     };
   }
 
@@ -207,9 +219,12 @@ export class KeyStatusIngestor {
           throw new KeyStatusVerificationError([], "witness");
         }
       }
-      if (!witnessed && logs.length > 0) {
-        this.unwitnessed++;
-        if (this.unwitnessed === 1) this.o.log?.("keystatus_unwitnessed", { from: a, to: b });
+      // With no second node configured on purpose (a testnet deployment) there is nothing to warn about every day: the start-up
+      // log says so once. The warning is for a witness that was configured and is not being consulted (the same node, or none).
+      if (!witnessed && logs.length > 0 && (this.o.witnesses?.length ?? 0) > 0) {
+        if (this.recentUnwitnessed() === 0)
+          this.o.log?.("keystatus_unwitnessed", { from: a, to: b });
+        this.unwitnessedAt.push(this.nowS());
       }
       events += await this.apply(logs, b);
     }

@@ -471,3 +471,30 @@ describe("configuration", () => {
     });
   });
 });
+
+describe("unwitnessed ranges are counted over the last day", () => {
+  it("a configured witness that is the same node counts, and the count fades after a day; no witness configured: nothing to warn about", async () => {
+    const logs = [raised(A, 100n, 51)];
+    const clock = new ManualClock(1_800_000_000);
+    const store = new IndexerStore(":memory:");
+    const src = source(logs, 60);
+    src.endpointId = () => "n1";
+    const same = source(logs, 60);
+    same.endpointId = () => "n1";
+    const ing = new KeyStatusIngestor({
+      store,
+      source: src,
+      state: stateOf(logs),
+      witnesses: [same],
+      startBlock: START,
+      clock,
+    });
+    await ing.step();
+    expect(ing.status().unwitnessedRanges).toBe(1);
+    clock.advance(86_401);
+    expect(ing.status().unwitnessedRanges).toBe(0);
+    const alone = make(logs);
+    await alone.ing.step();
+    expect(alone.ing.status().unwitnessedRanges).toBe(0);
+  });
+});
