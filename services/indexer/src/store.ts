@@ -309,6 +309,15 @@ export class IndexerStore {
         .all(block, block, logIndex, limit) as R[]
     ).map(toKs);
   }
+  /** The chain position of the newest stored key-status event, or null when there is none. */
+  ksLastPosition(): { block: number; logIndex: number } | null {
+    const r = this.db
+      .prepare(
+        "SELECT block, log_index FROM keystatus_events ORDER BY block DESC, log_index DESC LIMIT 1",
+      )
+      .get() as R | undefined;
+    return r ? { block: r.block as number, logIndex: r.log_index as number } : null;
+  }
   /** Every meta key and value (small: cursors, alert state, caps). */
   allMeta(): { k: string; v: string }[] {
     return this.db.prepare("SELECT k, v FROM meta").all() as { k: string; v: string }[];

@@ -37,6 +37,15 @@ export interface IndexerConfig {
   keyStatus: { address: string; codeHashes: string[] | undefined; startBlock: number } | null;
   /** Health turns red when ingestion is further behind than this many blocks. */
   maxLagBlocks: number;
+  /** Postgres (a secret): when set, everything ingested is copied there and restored from there, so the disk can be ephemeral. */
+  databaseUrl: string | null;
+  /**
+   * `serve`: one process ingests continuously and serves (the default). `job`: one catch-up run, then exit (a scheduled job:
+   * needs DATABASE_URL). `api`: only serves what the job stored in Postgres (scales to zero; needs DATABASE_URL, reads no chain).
+   */
+  mode: "serve" | "job" | "api";
+  /** A job stops catching up after this many seconds (the next run continues). */
+  jobSeconds: number;
 }
 
 export function parseIndexerConfig(env: Env): IndexerConfig {
@@ -161,6 +170,14 @@ export function parseIndexerConfig(env: Env): IndexerConfig {
       startBlock: int(env, "KEYSTATUS_START_BLOCK", 0, 0, 2 ** 31),
     };
   }
+  const databaseUrl = read(env, "DATABASE_URL") ?? null;
+  if (databaseUrl !== null && !/^postgres(ql)?:\/\//.test(databaseUrl))
+    throw new ConfigError("DATABASE_URL must be a postgres:// URL");
+  const mode = read(env, "INDEXER_MODE") ?? "serve";
+  if (mode !== "serve" && mode !== "job" && mode !== "api")
+    throw new ConfigError('INDEXER_MODE must be "serve", "job" or "api"');
+  if (mode !== "serve" && databaseUrl === null)
+    throw new ConfigError(`INDEXER_MODE=${mode} needs DATABASE_URL`);
   return {
     profile,
     watch,
@@ -182,5 +199,8 @@ export function parseIndexerConfig(env: Env): IndexerConfig {
     parallel: int(env, "GETLOGS_PARALLEL", 3, 1, 8),
     perClientPerMinute: int(env, "PER_CLIENT_PER_MINUTE", 120, 1, 100_000),
     maxLagBlocks: int(env, "MAX_LAG_BLOCKS", 100, 1, 1_000_000),
+    databaseUrl,
+    mode,
+    jobSeconds: int(env, "JOB_SECONDS", 50, 5, 3000),
   };
 }

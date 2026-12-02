@@ -1,10 +1,10 @@
 // A durable copy of the indexer's data in Postgres, for a host whose disk is ephemeral (Cloud Run). The indexer keeps working
 // on its in-process SQLite store, because everything that reads or writes it is synchronous; after each pass this mirror copies
 // what is new into Postgres in ONE transaction together with the cursor, so Postgres always holds a consistent prefix. On start,
-// `restore` loads that prefix back, and ingestion resumes from the stored cursor (a crash between a pass and its copy only means
+// `pull` loads that prefix back, and ingestion resumes from the stored cursor (a crash between a pass and its copy only means
 // those blocks are read again). Everything copied is public chain data. Events are append-only, so the copy is incremental;
 // the small tables (rooms, meta, documents, proposals) are written whole each time.
-import { migrate, type Sql } from "@liro/service-kit";
+import { migrate, type Sql, STATE_MIGRATION } from "@liro/service-kit";
 import type { IndexerStore, KeyStatusEvent, StoredEvent } from "./store.js";
 
 export const MIRROR_MIGRATIONS: string[] = [
@@ -24,6 +24,8 @@ export const MIRROR_MIGRATIONS: string[] = [
     topics TEXT NOT NULL, data TEXT NOT NULL,
     PRIMARY KEY(block, log_index));
   `,
+  // single-use marks: the job's lock
+  STATE_MIGRATION,
 ];
 
 const BATCH = 500;
@@ -39,12 +41,16 @@ export class PgMirror {
     return new PgMirror(sql, store);
   }
 
-  /** Loads what Postgres holds into the (empty) local store. Returns the number of events restored. */
-  async restore(): Promise<number> {
+  /**
+   * Loads what Postgres holds that the local store does not have yet: events after the local newest, the small tables whole.
+   * Idempotent. A job calls it once at start (the local store is empty); the read API calls it again now and then to follow
+   * the job. Returns the number of events loaded.
+   */
+  async pull(): Promise<number> {
     const { store, sql } = this;
-    if (store.cursor() !== null || store.lastPosition() !== null) return 0; // a local copy exists: nothing to restore
     let n = 0;
-    let pos = { block: -1, logIndex: -1 };
+    const own = store.lastPosition();
+    let pos = { block: own?.block ?? -1, logIndex: own?.logIndex ?? -1 };
     for (;;) {
       const rows = await sql.all<Record<string, unknown>>(
         "SELECT * FROM events WHERE block > ? OR (block = ? AND log_index > ?) ORDER BY block, log_index LIMIT ?",
@@ -59,12 +65,13 @@ export class PgMirror {
       pos = { block: last.block as number, logIndex: last.log_index as number };
     }
     for (const r of await sql.all<Record<string, unknown>>("SELECT room, suspect FROM rooms"))
-      if (r.suspect === 1) store.markSuspect(r.room as string, true);
+      if (store.room(r.room as string)) store.markSuspect(r.room as string, r.suspect === 1);
     for (const r of await sql.all<{ id: string; room: string }>("SELECT id, room FROM proposals"))
       store.saveProposal(r.id, r.room);
     for (const r of await sql.all<{ doc: string; room: string }>("SELECT doc, room FROM docs"))
       store.saveDoc(r.doc, r.room);
-    let kpos = { block: -1, logIndex: -1 };
+    const kown = store.ksLastPosition();
+    let kpos = { block: kown?.block ?? -1, logIndex: kown?.logIndex ?? -1 };
     for (;;) {
       const rows = await sql.all<Record<string, unknown>>(
         "SELECT * FROM keystatus_events WHERE block > ? OR (block = ? AND log_index > ?) ORDER BY block, log_index LIMIT ?",

@@ -1,13 +1,21 @@
 #!/usr/bin/env node
 import { serve } from "@hono/node-server";
 import { ViemChainReader, ViemKeyStatusReader } from "@liro/chain-reader";
-import { ConfigError, Metrics, RelayAlertSink, safeMessage } from "@liro/service-kit";
+import {
+  ConfigError,
+  Metrics,
+  PgOnce,
+  RelayAlertSink,
+  type Sql,
+  safeMessage,
+} from "@liro/service-kit";
 import { createIndexerApp } from "./app.js";
 import { ViemLogSource } from "./chain-source.js";
 import { ChainWatch } from "./chainwatch.js";
-import { parseIndexerConfig } from "./config.js";
+import { type IndexerConfig, parseIndexerConfig } from "./config.js";
 import { Ingestor } from "./ingest.js";
 import { KeyStatusIngestor } from "./keystatus.js";
+import { PgMirror } from "./mirror.js";
 import { writeSnapshots } from "./snapshots.js";
 import { IndexerStore } from "./store.js";
 import { MultiSink, Watcher, WebhookSink } from "./watcher.js";
@@ -16,8 +24,84 @@ const log = (event: string, fields: Record<string, string | number> = {}): void 
   process.stdout.write(`${JSON.stringify({ t: new Date().toISOString(), event, ...fields })}\n`);
 };
 
+async function openSql(config: IndexerConfig): Promise<Sql | undefined> {
+  if (!config.databaseUrl) return undefined;
+  // imported only here: a SQLite-only deployment never loads the driver
+  const { postgresSql } = await import("@liro/service-kit/postgres");
+  return postgresSql(config.databaseUrl, { max: 3 });
+}
+
+/** The read API on its own: it serves what the job stored in Postgres and reads no chain, so it can scale to zero. */
+async function startApi(config: IndexerConfig): Promise<void> {
+  const sql = await openSql(config);
+  if (!sql) throw new ConfigError("INDEXER_MODE=api needs DATABASE_URL");
+  const store = new IndexerStore(":memory:");
+  const mirror = await PgMirror.open(sql, store);
+  await mirror.pull();
+  // follow the job: events are pulled again when the last pull is older than this
+  let lastPull = Date.now();
+  let pulling: Promise<unknown> | null = null;
+  const refresh = async (): Promise<void> => {
+    if (Date.now() - lastPull < 5000) return;
+    pulling ??= mirror.pull().finally(() => {
+      lastPull = Date.now();
+      pulling = null;
+    });
+    await pulling.catch(() => log("pull_error"));
+  };
+  const status = () => {
+    const raw = store.getMeta("job_status");
+    const j = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+    const cursor = store.cursor()?.block ?? 0;
+    const latest = typeof j.latest === "number" ? j.latest : cursor;
+    return {
+      cursor,
+      latest,
+      lagBlocks: Math.max(0, latest - cursor),
+      suspectRooms: store
+        .rooms()
+        .filter((r) => r.suspect)
+        .map((r) => r.roomId),
+      lastError: (typeof j.lastError === "string" ? j.lastError : null) as string | null,
+      verifyErrors: typeof j.verifyErrors === "number" ? j.verifyErrors : 0,
+      getLogsErrors: typeof j.getLogsErrors === "number" ? j.getLogsErrors : 0,
+      getLogsLatencyMs: typeof j.getLogsLatencyMs === "number" ? j.getLogsLatencyMs : 0,
+    };
+  };
+  const app = createIndexerApp({
+    store,
+    status,
+    maxLagBlocks: config.maxLagBlocks,
+    trustedCidrs: config.trustedCidrs,
+    perClientPerMinute: config.perClientPerMinute,
+    metrics: new Metrics(),
+    log,
+  });
+  const server = serve(
+    {
+      fetch: async (req) => {
+        await refresh();
+        return app.fetch(req);
+      },
+      port: config.port,
+      hostname: config.host,
+    },
+    (i) => log("listening", { port: i.port, mode: "api" }),
+  );
+  const shutdown = (): void => {
+    server.close(() => {
+      store.close();
+      void sql.close().finally(() => process.exit(0));
+    });
+    setTimeout(() => process.exit(1), 10_000).unref();
+  };
+  process.on("SIGTERM", shutdown);
+  process.on("SIGINT", shutdown);
+}
+
 async function start(): Promise<void> {
   const config = parseIndexerConfig(process.env);
+  if (config.mode === "api") return startApi(config);
   const reader = new ViemChainReader({
     rpcUrls: config.chain.rpcUrls,
     address: config.chain.roomsAddress as `0x${string}`,
@@ -26,7 +110,13 @@ async function start(): Promise<void> {
   });
   // never index a chain or contract that is not the pinned one
   await reader.verifyIdentity();
-  const store = new IndexerStore(`${config.dataDir}/indexer.sqlite`);
+  // a job keeps its working copy in memory: Postgres is the durable one
+  const store = new IndexerStore(
+    config.mode === "job" ? ":memory:" : `${config.dataDir}/indexer.sqlite`,
+  );
+  const sql = await openSql(config);
+  const mirror = sql ? await PgMirror.open(sql, store) : undefined;
+  if (mirror) log("restored", { events: await mirror.pull() });
   const ingestor = new Ingestor({
     store,
     source: new ViemLogSource(config.chain.roomsAddress as `0x${string}`, {
@@ -118,9 +208,12 @@ async function start(): Promise<void> {
     metrics,
     log,
   });
-  const server = serve({ fetch: app.fetch, port: config.port, hostname: config.host }, (i) =>
-    log("listening", { port: i.port, startBlock: config.chain.startBlock }),
-  );
+  const server =
+    config.mode === "job"
+      ? undefined
+      : serve({ fetch: app.fetch, port: config.port, hostname: config.host }, (i) =>
+          log("listening", { port: i.port, startBlock: config.chain.startBlock }),
+        );
 
   const sinks = config.watch
     ? [
@@ -235,6 +328,47 @@ async function start(): Promise<void> {
       log("snapshot_error");
     }
   };
+  if (config.mode === "job") {
+    // One catch-up run (a scheduled job): take the lock, ingest until caught up or out of time, copy to Postgres, exit.
+    // A second run that starts while this one works finds the lock held and leaves at once.
+    if (!sql || !mirror) throw new ConfigError("INDEXER_MODE=job needs DATABASE_URL");
+    const once = new PgOnce(sql);
+    const now = (): number => Math.floor(Date.now() / 1000);
+    if (!(await once.claim("indexer-job", now() + 300, now()))) {
+      log("job_skipped", { why: "another run holds the lock" });
+      process.exit(0);
+    }
+    const t0 = Date.now();
+    let code = 0;
+    try {
+      for (let i = 0; i < 500 && Date.now() - t0 < config.jobSeconds * 1000; i++) {
+        await pass();
+        await mirror.sync(); // each pass is durable before the next begins
+        const s = ingestor.status();
+        if (s.lagBlocks === 0 || s.lastError) break;
+      }
+      // the identity and stored-data checks: not on every run (they call the chain's node several times)
+      if (now() - Number(store.getMeta("audit_at") ?? "0") > 600) {
+        await audit();
+        store.setMeta("audit_at", String(now()));
+      }
+      store.setMeta("job_status", JSON.stringify({ ...ingestor.status(), at: now() }));
+      await mirror.sync();
+      log("job_done", {
+        seconds: Math.round((Date.now() - t0) / 1000),
+        lag: ingestor.status().lagBlocks,
+      });
+      if (ingestor.status().lastError) code = 1;
+    } catch (e) {
+      log("job_error", { error: safeMessage(e, 160) });
+      code = 1;
+    } finally {
+      await once.release("indexer-job");
+      store.close();
+      await sql.close();
+    }
+    process.exit(code);
+  }
   void pass().then(snapshot);
   const snapshotTimer = setInterval(snapshot, 6 * 3600_000);
   const auditTimer = setInterval(() => void audit(), 10 * 60_000);
@@ -260,7 +394,7 @@ async function start(): Promise<void> {
     clearInterval(auditTimer);
     clearInterval(snapshotTimer);
     metricsServer.close();
-    server.close(() => {
+    server?.close(() => {
       store.close();
       process.exit(0);
     });
