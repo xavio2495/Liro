@@ -211,13 +211,21 @@ export class BridgeClient {
 		return (BridgeClient.parse(bytes).result ?? {}) as never;
 	}
 
-	/** Pairs with the code shown in the signer's terminal. Nothing secret is sent before the bridge's proof verifies. */
-	async pair(typedCode: string): Promise<BridgeSession> {
+	/**
+	 * The first half of pairing: asks the signer to pair. The person answers "show a code?" at its terminal, reads the words, and
+	 * the page then asks for them: `finish(words)` is the second half. Each half can wait for the person (up to the terminal's own
+	 * timeout), so each has the long wait.
+	 */
+	async pairStart(): Promise<{ finish(typedCode: string): Promise<BridgeSession> }> {
 		this.end();
 		const start = pageBegin();
-		// a malformed code fails before the first request: type it wrong and nothing goes out
-		normaliseCode(typedCode);
-		const a = await this.raw('POST', '/v2/pair/start', te.encode(JSON.stringify(start.body)));
+		const a = await this.raw(
+			'POST',
+			'/v2/pair/start',
+			te.encode(JSON.stringify(start.body)),
+			{},
+			CONFIRM_MS
+		);
 		const first = BridgeClient.parse(a.bytes);
 		if (!a.res.ok || !first.result)
 			throw new BridgeError(
@@ -225,26 +233,45 @@ export class BridgeClient {
 				first.error?.message ?? 'the bridge refused',
 				a.res.status
 			);
-		const fin = pageFinish(this.o.origin, start, first.result as BridgeStartReply, typedCode);
-		const b = await this.raw('POST', '/v2/pair/finish', te.encode(JSON.stringify(fin.body)));
-		const second = BridgeClient.parse(b.bytes);
-		if (!b.res.ok || !second.result)
-			throw new BridgeError(
-				second.error?.code ?? 'ERROR',
-				second.error?.message ?? 'the bridge refused',
-				b.res.status
-			);
-		const { sessionKey, reply } = fin.verify(second.result as PairFinishReply);
-		this.key = sessionKey;
-		this.sessionId = reply.sessionId;
-		this.seq = 0n;
-		this.info = {
-			address: reply.address,
-			network: reply.network,
-			bridgeId: reply.bridgeId,
-			expiresAt: Number(reply.expiresAt)
+		return {
+			finish: async (typedCode: string): Promise<BridgeSession> => {
+				// a malformed code fails before the second request: type it wrong and nothing more goes out
+				normaliseCode(typedCode);
+				const fin = pageFinish(this.o.origin, start, first.result as BridgeStartReply, typedCode);
+				const b = await this.raw(
+					'POST',
+					'/v2/pair/finish',
+					te.encode(JSON.stringify(fin.body)),
+					{},
+					CONFIRM_MS
+				);
+				const second = BridgeClient.parse(b.bytes);
+				if (!b.res.ok || !second.result)
+					throw new BridgeError(
+						second.error?.code ?? 'ERROR',
+						second.error?.message ?? 'the bridge refused',
+						b.res.status
+					);
+				const { sessionKey, reply } = fin.verify(second.result as PairFinishReply);
+				this.key = sessionKey;
+				this.sessionId = reply.sessionId;
+				this.seq = 0n;
+				this.info = {
+					address: reply.address,
+					network: reply.network,
+					bridgeId: reply.bridgeId,
+					expiresAt: Number(reply.expiresAt)
+				};
+				return this.info;
+			}
 		};
-		return this.info;
+	}
+
+	/** Pairs when the code is already known (a test, or a signer that shows it first). Nothing secret is sent before the bridge's proof verifies. */
+	async pair(typedCode: string): Promise<BridgeSession> {
+		// a malformed code fails before the first request: type it wrong and nothing goes out
+		normaliseCode(typedCode);
+		return (await this.pairStart()).finish(typedCode);
 	}
 
 	private tail: Promise<unknown> = Promise.resolve();

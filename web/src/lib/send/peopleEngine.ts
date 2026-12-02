@@ -1,0 +1,243 @@
+// Sending to people through the local signer (SPEC-BRIDGE §6.4 to §6.6): the signer keeps the document key and the sender's
+// signing key; the page encrypts the files with the key schedules it is given, the signer builds and signs the manifest (the
+// person confirms it at the terminal), and the signer anchors it (confirmed again). The page checks the signer's answers
+// against what it encrypted (documents.ts) and confirms the anchor on the chain itself before it says "recorded".
+import { v2 } from '@liro/envelope';
+import { type GatewayClient } from '@liro/gateway-client';
+import { anchorManifests } from '../bridge/removal.ts';
+import { type BridgeClient } from '../bridge/client.ts';
+import { sealBegin, sealFinish } from '../bridge/documents.ts';
+import type { RoomsViews } from '../chain/views.ts';
+import {
+	type BlobSpool,
+	memoryBlob,
+	memorySpool,
+	type PickedFile,
+	type RecordContext,
+	type Recorded,
+	type SealedTransfer,
+	type SendEngine,
+	type SendRequest
+} from './engine.ts';
+
+const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+const rnd = (n: number) => crypto.getRandomValues(new Uint8Array(n));
+const STEP = 4 * 1024 * 1024;
+const concat = (chunks: Uint8Array[]): Uint8Array => {
+	const out = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0));
+	let o = 0;
+	for (const c of chunks) {
+		out.set(c, o);
+		o += c.length;
+	}
+	return out;
+};
+function pieces(f: PickedFile): () => AsyncIterable<Uint8Array> {
+	if (f.stream) return f.stream;
+	const read = f.read;
+	if (!read) throw new Error('a file could not be read');
+	return async function* () {
+		const all = await read();
+		for (let o = 0; o < all.length; o += STEP)
+			yield all.subarray(o, Math.min(all.length, o + STEP));
+	};
+}
+
+export interface PeopleEngineDeps {
+	/** A paired bridge session. */
+	bridge: BridgeClient;
+	room: Uint8Array;
+	/** The recipients' cards (card v2 bytes, from the directory or files); the signer verifies each against the chain. */
+	recipients: Uint8Array[];
+	gateway: GatewayClient;
+	/** The chain the page reads, to confirm what the signer says it anchored. */
+	views: Pick<RoomsViews, 'getDocument'>;
+	/** Called before each step that waits for the person at the signer's terminal. */
+	onWaiting?: (step: 'seal' | 'anchor') => void;
+	sleep?: (ms: number) => Promise<void>;
+	pollMs?: number;
+	maxPolls?: number;
+}
+
+export class DifferentVersionRecorded extends Error {
+	constructor() {
+		super('A different version was recorded for this document.');
+		this.name = 'DifferentVersionRecorded';
+	}
+}
+export class NotConfirmed extends Error {
+	constructor() {
+		super('The document was sent but is not confirmed on QoreChain yet. Try again in a moment.');
+		this.name = 'NotConfirmed';
+	}
+}
+
+export function peopleEngine(deps: PeopleEngineDeps): SendEngine {
+	const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+	return {
+		needsRecord: true,
+		async seal(
+			req: SendRequest,
+			signal?: AbortSignal,
+			spool: BlobSpool = memorySpool()
+		): Promise<SealedTransfer> {
+			const aborted = () => {
+				if (signal?.aborted) throw signal.reason ?? new Error('cancelled');
+			};
+			if (req.mode !== 'people') throw new Error('this engine sends to people');
+			if (deps.recipients.length === 0) throw new Error('choose at least one recipient');
+			aborted();
+			const begun = await sealBegin(deps.bridge, { room: deps.room, privacy: 1 });
+			const files = req.files.map((f) => ({
+				name: f.name,
+				mime: f.type || 'application/octet-stream',
+				mtime: BigInt(f.modified ?? Math.floor(Date.now() / 1000)),
+				size: BigInt(f.size),
+				stream: pieces(f)
+			}));
+			const bodyOut = spool.create('body');
+			const sealed = await v2.sealBundleWithKeys({
+				keys: begun.pageKeys.body,
+				bodyCtx: begun.pageKeys.bodyCtx,
+				bundle: {
+					title: files.length === 1 ? (files[0] as { name: string }).name : `${files.length} files`,
+					message: req.message ?? '',
+					files
+				},
+				onBodyChunk: async (ct) => {
+					aborted();
+					await bodyOut.append(ct);
+				}
+			});
+			aborted();
+			const index = await v2.sealFileIndexWithKeys({
+				keys: begun.pageKeys.fileIndex,
+				bodyCtx: begun.pageKeys.bodyCtx,
+				prefix: sealed.prefix
+			});
+			// previews of the files that have one (at most 63, so the file index still fits)
+			const thumbs: Array<{
+				index: number;
+				sizePadded: number;
+				root: Uint8Array;
+				chunks: Uint8Array[];
+			}> = [];
+			for (let k = 0; k < req.files.length && thumbs.length < 63; k++) {
+				const f = req.files[k] as PickedFile;
+				if (!f.preview) continue;
+				try {
+					const thumb = await f.preview();
+					if (!thumb) continue;
+					const t = await v2.sealThumbWithKeys({
+						keys: begun.pageKeys.thumbs[k] as v2.KeySchedule,
+						bodyCtx: begun.pageKeys.bodyCtx,
+						thumb
+					});
+					thumbs.push({ index: k, sizePadded: t.sizePadded, root: t.root, chunks: t.chunks });
+				} catch {
+					/* a preview is a courtesy */
+				}
+				aborted();
+			}
+			deps.onWaiting?.('seal');
+			const done = await sealFinish(
+				deps.bridge,
+				{
+					sealId: begun.sealId,
+					begun,
+					body: sealed.body,
+					fileCount: sealed.fileCount,
+					fileIndex: { sizePadded: index.sizePadded, root: index.root },
+					...(thumbs.length
+						? {
+								thumbs: thumbs.map((t) => ({
+									index: t.index,
+									sizePadded: t.sizePadded,
+									root: t.root
+								}))
+							}
+						: {}),
+					recipients: deps.recipients.map((card) => ({ card }))
+				},
+				{}
+			);
+			aborted();
+			const rb = done.rosterBlob;
+			const body = bodyOut.finish();
+			const docId = hex(done.docId);
+			return {
+				record: {
+					roomId: hex(deps.room),
+					manifestHash: hex(done.manifestHash),
+					epoch: Number(done.epoch),
+					sizePadded: body.size
+				},
+				blobs: [
+					body,
+					memoryBlob('envelope', done.envelope),
+					...(rb ? [memoryBlob('roster', 'chunks' in rb ? concat(rb.chunks) : rb.plain)] : []),
+					// sidecars in manifest order: previews by file index, then the file index
+					...thumbs.map((t) => memoryBlob('sidecar', concat(t.chunks))),
+					memoryBlob('sidecar', concat(index.chunks))
+				],
+				// a member's fetch token is derived from the document key, which the page never has: the gateway grants a member
+				// from the chain (a proof of the member's leaf), so this value only fills the field
+				fetchToken: rnd(32),
+				deleteToken: rnd(32),
+				watchToken: rnd(32),
+				docId,
+				fragment: ''
+			};
+		},
+
+		async record(
+			sealed: SealedTransfer,
+			signal?: AbortSignal,
+			ctx?: RecordContext
+		): Promise<Recorded> {
+			if (signal?.aborted) throw signal.reason ?? new Error('cancelled');
+			const r = sealed.record;
+			if (!r || !ctx?.uploadCap) throw new Error('nothing to record');
+			const room = v2.fromHex(String(r.roomId));
+			const manifestHash = v2.fromHex(String(r.manifestHash));
+			const docId = v2.fromHex(sealed.docId);
+			const sidecars = ctx.blobList
+				? ctx.blobList.filter((b) => b.role === 'sidecar').map((b) => b.blobId)
+				: [];
+			// the gateway indexes the document by id and keeps it unanchored until the chain matches
+			await deps.gateway.registerDoc(sealed.docId, ctx.uploadCap, {
+				roomId: hex(room),
+				epoch: Number(r.epoch),
+				manifestHash: hex(manifestHash),
+				envelopeBlobId: ctx.blobIds.envelope as string,
+				...(ctx.blobIds.roster ? { rosterBlobId: ctx.blobIds.roster } : {}),
+				bodyBlobId: ctx.blobIds.body as string,
+				...(sidecars.length ? { sidecars } : {}),
+				sizePadded: Number(r.sizePadded)
+			});
+			const read = async () => {
+				const d = await deps.views.getDocument(room, docId);
+				if ((d.status & 0x0f) === 0) return null;
+				return d;
+			};
+			const check = (d: Awaited<ReturnType<typeof read>>): Recorded | null => {
+				if (!d) return null;
+				if (!v2.equalCt(d.manifestHash, manifestHash)) throw new DifferentVersionRecorded();
+				return { recordedAt: Number(d.anchoredAt), block: Number(d.anchoredBlock) };
+			};
+			// a retry after a closed tab or a lost answer: the chain may already hold exactly this document
+			const already = check(await read());
+			if (already) return already;
+			deps.onWaiting?.('anchor');
+			const a = await anchorManifests(deps.bridge, [manifestHash]);
+			if (a.anchoredMatches === false) throw new DifferentVersionRecorded();
+			const polls = deps.maxPolls ?? 10;
+			for (let n = 0; n < polls; n++) {
+				const got = check(await read());
+				if (got) return got;
+				await sleep(deps.pollMs ?? 3000);
+			}
+			throw new NotConfirmed();
+		}
+	};
+}
