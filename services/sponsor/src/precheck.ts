@@ -1,0 +1,170 @@
+// The checks the sponsor makes BEFORE it queues an anchor (SPEC-SERVICES §4). None needs a user key: it reads the signed
+// envelope and the chain. The contract does not check the manifest signature, so a sponsor that skipped this would pay to
+// anchor anything; readers still verify everything themselves, but junk costs gas, so it is refused here.
+//
+// What is checked: the envelope is canonical; it is for this chain and contract; the request's ids match it; the docId
+// derivation holds; the ML-DSA signature verifies under the signer's key; the signer holds UPLOADER in the room (or the
+// room is an anonymous drop and the signer is a bare key); the sponsor itself holds RELAYER there; and the epoch follows
+// the chain's record. What is NOT checked: vouchers (the queue's per-client and daily limits apply instead).
+import { v2 } from "@liro/envelope";
+import { ApiError, type ClientId } from "@liro/service-kit";
+
+type ManifestV2 = ReturnType<typeof v2.decodeManifest>;
+
+import type { AnchorOp, AnchorPrecheck } from "./anchor.js";
+
+export const ROLE_UPLOADER = 1;
+export const ROLE_RELAYER = 8;
+export const ROOM_FLAG_ANON_DROP = 32;
+const MAX_ENVELOPE_BYTES = 1024 * 1024;
+
+/** The chain reads the precheck needs (the gateway's ChainReader satisfies it). */
+export interface AnchorChain {
+  /** status 0 means no such document; manifestHash is 64 lowercase hex. */
+  getDocument(
+    roomId: string,
+    docId: string,
+  ): Promise<{ status: number; epoch: bigint; manifestHash: string }>;
+  /** Role bits of an account (0x + 40 hex) in a room. */
+  roleOf(roomId: string, account: string): Promise<number>;
+  getRoomFlags(roomId: string): Promise<number>;
+}
+
+export interface PrecheckOptions {
+  chain: AnchorChain;
+  /** The chain and contract this sponsor serves (a manifest for another one is refused). */
+  expected: { chainId: string; evmChainId: number; contract: string };
+  /** The sponsor's own EVM address (0x…): it must hold RELAYER in the room. */
+  relayer: string;
+  /** The ML-DSA public key registered for a qor1 account, or null. Kinds 1 and 2 only. */
+  signerKey(account: string): Promise<Uint8Array | null>;
+  /** The 0x… 20-byte address of a qor1 account. */
+  evmOf(account: string): string;
+  /** Admission for anonymous (bare key) signers in a drop room, e.g. proof of work. Absent: they are refused. */
+  admitAnonymous?(body: Record<string, unknown>, client: ClientId): void;
+}
+
+const B64URL = /^[A-Za-z0-9_-]+$/;
+const HEX32 = /^[0-9a-f]{64}$/;
+const KEYS = new Set(["envelope", "roomId", "docId", "epoch", "voucher", "pow"]);
+
+function b64urlDecode(s: string): Uint8Array {
+  if (!B64URL.test(s)) throw new ApiError("BAD_REQUEST", "envelope is not base64url");
+  return new Uint8Array(Buffer.from(s, "base64url"));
+}
+
+const bad = (m: string) => new ApiError("BAD_REQUEST", m);
+const unavailable = () => new ApiError("UNAVAILABLE", "the chain cannot be read right now", 30);
+const swallow = async <T>(p: Promise<T>): Promise<T> =>
+  p.catch(() => Promise.reject(unavailable()));
+
+export class EnvelopePrecheck implements AnchorPrecheck {
+  constructor(private readonly o: PrecheckOptions) {}
+
+  async check(body: unknown, client: ClientId): Promise<AnchorOp> {
+    if (typeof body !== "object" || body === null || Array.isArray(body)) {
+      throw bad("request must be an object");
+    }
+    const req = body as Record<string, unknown>;
+    for (const k of Object.keys(req)) if (!KEYS.has(k)) throw bad(`unknown field "${k}"`);
+    if (
+      typeof req.envelope !== "string" ||
+      req.envelope.length > Math.ceil((MAX_ENVELOPE_BYTES * 4) / 3)
+    ) {
+      throw bad("envelope must be a base64url string within the size limit");
+    }
+    for (const k of ["roomId", "docId"] as const) {
+      if (typeof req[k] !== "string" || !HEX32.test(req[k] as string)) {
+        throw bad(`${k} must be 64 lowercase hex characters`);
+      }
+    }
+    const envelopeBytes = b64urlDecode(req.envelope);
+
+    let manifest: ManifestV2;
+    let manifestBytes: Uint8Array;
+    let signature: Uint8Array;
+    try {
+      const env = v2.decodeEnvelopeV2(envelopeBytes);
+      manifestBytes = env.manifestBytes;
+      signature = env.signature;
+      manifest = v2.decodeManifest(manifestBytes);
+    } catch {
+      throw bad("the envelope is not in its canonical form");
+    }
+    const manifestHash = v2.manifestHashOfBytes(manifestBytes);
+    const roomId = v2.toHex(manifest.roomId);
+    const { expected } = this.o;
+
+    if (
+      manifest.chainId !== expected.chainId ||
+      manifest.evmChainId !== BigInt(expected.evmChainId) ||
+      `0x${v2.toHex(manifest.contract)}` !== expected.contract.toLowerCase()
+    ) {
+      throw bad("the document is for another chain or contract");
+    }
+    if (roomId !== req.roomId) throw bad("roomId does not match the envelope");
+    if (req.epoch !== undefined && String(req.epoch) !== manifest.epoch.toString()) {
+      throw bad("epoch does not match the envelope");
+    }
+    // the docId: derived at epoch 0, carried in the manifest afterwards
+    const docId =
+      manifest.epoch === 0n
+        ? v2.toHex(v2.docIdEpoch0(manifest.roomId, manifestHash))
+        : v2.toHex(manifest.docIdField);
+    if (docId !== req.docId) throw bad("docId does not match the envelope");
+
+    // the signature, under the key the signer reference names
+    const ref = manifest.signer;
+    let publicKey: Uint8Array | null;
+    if (ref.kind === 3) publicKey = ref.publicKey;
+    else publicKey = await swallow(this.o.signerKey(ref.account));
+    if (!publicKey) throw new ApiError("FORBIDDEN", "the signer has no registered ML-DSA key");
+    if (!v2.verifyManifestSignature(publicKey, manifestBytes, signature)) {
+      throw new ApiError("FORBIDDEN", "the manifest signature does not verify");
+    }
+
+    // roles
+    const [relayerRoles, flags] = await swallow(
+      Promise.all([this.o.chain.roleOf(roomId, this.o.relayer), this.o.chain.getRoomFlags(roomId)]),
+    );
+    if ((relayerRoles & ROLE_RELAYER) === 0) {
+      throw new ApiError("FORBIDDEN", "this sponsor is not the relayer for that room");
+    }
+    if (ref.kind === 3) {
+      if ((flags & ROOM_FLAG_ANON_DROP) === 0 || !this.o.admitAnonymous) {
+        throw new ApiError("FORBIDDEN", "this room does not accept anonymous uploads");
+      }
+      this.o.admitAnonymous(req, client);
+    } else {
+      const roles = await swallow(this.o.chain.roleOf(roomId, this.o.evmOf(ref.account)));
+      if ((roles & ROLE_UPLOADER) === 0) {
+        throw new ApiError("FORBIDDEN", "the signer is not an uploader in that room");
+      }
+    }
+
+    // epoch order against the chain's record
+    const rec = await swallow(this.o.chain.getDocument(roomId, docId));
+    const hash = v2.toHex(manifestHash);
+    const prev = v2.toHex(manifest.prevManifestHash);
+    if (rec.status === 0) {
+      if (manifest.epoch !== 0n)
+        throw new ApiError("CONFLICT", "that document has no earlier epoch on chain");
+    } else if (rec.epoch === manifest.epoch && rec.manifestHash === hash) {
+      // already anchored: let it through, the queue recognises it as done
+    } else if (manifest.epoch !== rec.epoch + 1n) {
+      throw new ApiError("CONFLICT", `the next epoch is ${rec.epoch + 1n}`);
+    } else if (prev !== rec.manifestHash) {
+      throw new ApiError("CONFLICT", "prevManifestHash does not match the anchored epoch");
+    }
+
+    return {
+      roomId,
+      docId,
+      epoch: manifest.epoch.toString(),
+      manifestHash: hash,
+      prevManifestHash: prev,
+      formatVersion: 2,
+      memberRoot: v2.toHex(manifest.memberRoot),
+    };
+  }
+}

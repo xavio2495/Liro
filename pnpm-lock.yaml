@@ -183,6 +183,9 @@ importers:
       '@liro/abi':
         specifier: workspace:*
         version: link:../../packages/abi
+      '@liro/envelope':
+        specifier: workspace:*
+        version: link:../../packages/envelope
       '@liro/service-kit':
         specifier: workspace:*
         version: link:../service-kit
@@ -198,6 +201,10 @@ importers:
       viem:
         specifier: 2.58.8
         version: 2.58.8(typescript@6.0.3)
+    devDependencies:
+      '@qorechain/pqc':
+        specifier: 0.2.3
+        version: 0.2.3
 
   web:
     dependencies:
