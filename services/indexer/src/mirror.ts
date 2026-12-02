@@ -1,0 +1,216 @@
+// A durable copy of the indexer's data in Postgres, for a host whose disk is ephemeral (Cloud Run). The indexer keeps working
+// on its in-process SQLite store, because everything that reads or writes it is synchronous; after each pass this mirror copies
+// what is new into Postgres in ONE transaction together with the cursor, so Postgres always holds a consistent prefix. On start,
+// `restore` loads that prefix back, and ingestion resumes from the stored cursor (a crash between a pass and its copy only means
+// those blocks are read again). Everything copied is public chain data. Events are append-only, so the copy is incremental;
+// the small tables (rooms, meta, documents, proposals) are written whole each time.
+import { migrate, type Sql } from "@liro/service-kit";
+import type { IndexerStore, KeyStatusEvent, StoredEvent } from "./store.js";
+
+export const MIRROR_MIGRATIONS: string[] = [
+  `
+  CREATE TABLE events(
+    room TEXT NOT NULL, seq BIGINT NOT NULL, block BIGINT NOT NULL, log_index INTEGER NOT NULL,
+    block_hash TEXT NOT NULL, tx_hash TEXT NOT NULL, topics TEXT NOT NULL, data TEXT NOT NULL, head TEXT NOT NULL,
+    PRIMARY KEY(room, seq));
+  CREATE UNIQUE INDEX events_pos ON events(block, log_index);
+  CREATE TABLE rooms(room TEXT PRIMARY KEY, seq BIGINT NOT NULL, head TEXT NOT NULL, suspect INTEGER NOT NULL DEFAULT 0);
+  CREATE TABLE proposals(id TEXT PRIMARY KEY, room TEXT NOT NULL);
+  CREATE TABLE docs(doc TEXT PRIMARY KEY, room TEXT NOT NULL);
+  CREATE TABLE meta(k TEXT PRIMARY KEY, v TEXT NOT NULL);
+  CREATE TABLE keystatus_events(
+    block BIGINT NOT NULL, log_index INTEGER NOT NULL, block_hash TEXT NOT NULL, tx_hash TEXT NOT NULL,
+    kind TEXT NOT NULL, account TEXT NOT NULL, t BIGINT, fingerprint TEXT, cert_hash TEXT,
+    topics TEXT NOT NULL, data TEXT NOT NULL,
+    PRIMARY KEY(block, log_index));
+  `,
+];
+
+const BATCH = 500;
+
+export class PgMirror {
+  private constructor(
+    private readonly sql: Sql,
+    private readonly store: IndexerStore,
+  ) {}
+
+  static async open(sql: Sql, store: IndexerStore): Promise<PgMirror> {
+    await migrate(sql, "indexer", MIRROR_MIGRATIONS);
+    return new PgMirror(sql, store);
+  }
+
+  /** Loads what Postgres holds into the (empty) local store. Returns the number of events restored. */
+  async restore(): Promise<number> {
+    const { store, sql } = this;
+    if (store.cursor() !== null || store.lastPosition() !== null) return 0; // a local copy exists: nothing to restore
+    let n = 0;
+    let pos = { block: -1, logIndex: -1 };
+    for (;;) {
+      const rows = await sql.all<Record<string, unknown>>(
+        "SELECT * FROM events WHERE block > ? OR (block = ? AND log_index > ?) ORDER BY block, log_index LIMIT ?",
+        [pos.block, pos.block, pos.logIndex, BATCH],
+      );
+      if (rows.length === 0) break;
+      store.tx(() => {
+        for (const r of rows) store.insert(toEvent(r));
+      });
+      n += rows.length;
+      const last = rows[rows.length - 1] as Record<string, unknown>;
+      pos = { block: last.block as number, logIndex: last.log_index as number };
+    }
+    for (const r of await sql.all<Record<string, unknown>>("SELECT room, suspect FROM rooms"))
+      if (r.suspect === 1) store.markSuspect(r.room as string, true);
+    for (const r of await sql.all<{ id: string; room: string }>("SELECT id, room FROM proposals"))
+      store.saveProposal(r.id, r.room);
+    for (const r of await sql.all<{ doc: string; room: string }>("SELECT doc, room FROM docs"))
+      store.saveDoc(r.doc, r.room);
+    let kpos = { block: -1, logIndex: -1 };
+    for (;;) {
+      const rows = await sql.all<Record<string, unknown>>(
+        "SELECT * FROM keystatus_events WHERE block > ? OR (block = ? AND log_index > ?) ORDER BY block, log_index LIMIT ?",
+        [kpos.block, kpos.block, kpos.logIndex, BATCH],
+      );
+      if (rows.length === 0) break;
+      store.tx(() => {
+        for (const r of rows) store.ksInsert(toKs(r));
+      });
+      const last = rows[rows.length - 1] as Record<string, unknown>;
+      kpos = { block: last.block as number, logIndex: last.log_index as number };
+    }
+    // the cursors last: they say how far the events above are complete
+    for (const r of await sql.all<{ k: string; v: string }>("SELECT k, v FROM meta")) {
+      if (r.k === "cursor") {
+        const c = JSON.parse(r.v) as { block: number; hash: string };
+        store.setCursor(c.block, c.hash);
+      } else store.setMeta(r.k, r.v);
+    }
+    return n;
+  }
+
+  /** Copies what is new into Postgres, in one transaction. Reads the local store first, synchronously, so ingestion cannot interleave. */
+  async sync(): Promise<{ events: number }> {
+    const { store, sql } = this;
+    const mark = await sql.get<{ block: number; log_index: number }>(
+      "SELECT block, log_index FROM events ORDER BY block DESC, log_index DESC LIMIT 1",
+    );
+    const kmark = await sql.get<{ block: number; log_index: number }>(
+      "SELECT block, log_index FROM keystatus_events ORDER BY block DESC, log_index DESC LIMIT 1",
+    );
+    // a consistent snapshot of the local store, taken without yielding
+    const events: StoredEvent[] = [];
+    let p = { block: mark?.block ?? -1, logIndex: mark?.log_index ?? -1 };
+    for (;;) {
+      const batch = store.eventsAfterPosition(p.block, p.logIndex, 2000);
+      events.push(...batch);
+      const last = batch[batch.length - 1];
+      if (!last || batch.length < 2000) break;
+      p = { block: last.block, logIndex: last.logIndex };
+    }
+    const ks: KeyStatusEvent[] = [];
+    let kp = { block: kmark?.block ?? -1, logIndex: kmark?.log_index ?? -1 };
+    for (;;) {
+      const batch = store.ksAfterPosition(kp.block, kp.logIndex, 2000);
+      ks.push(...batch);
+      const last = batch[batch.length - 1];
+      if (!last || batch.length < 2000) break;
+      kp = { block: last.block, logIndex: last.logIndex };
+    }
+    const rooms = store.rooms();
+    const proposals = store.proposals();
+    const docs = store.allDocs();
+    const meta = store.allMeta();
+
+    await sql.tx(async (t) => {
+      for (const e of events) {
+        await t.run(
+          `INSERT INTO events(room, seq, block, log_index, block_hash, tx_hash, topics, data, head)
+           VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING`,
+          [
+            e.roomId,
+            e.seq,
+            e.block,
+            e.logIndex,
+            e.blockHash,
+            e.txHash,
+            JSON.stringify(e.topics),
+            e.data,
+            e.head,
+          ],
+        );
+      }
+      for (const e of ks) {
+        await t.run(
+          `INSERT INTO keystatus_events(block, log_index, block_hash, tx_hash, kind, account, t, fingerprint, cert_hash, topics, data)
+           VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING`,
+          [
+            e.block,
+            e.logIndex,
+            e.blockHash,
+            e.txHash,
+            e.kind,
+            e.account,
+            e.t ?? null,
+            e.fingerprint ?? null,
+            e.certHash ?? null,
+            JSON.stringify(e.topics),
+            e.data,
+          ],
+        );
+      }
+      for (const r of rooms) {
+        await t.run(
+          `INSERT INTO rooms(room, seq, head, suspect) VALUES(?,?,?,?)
+           ON CONFLICT(room) DO UPDATE SET seq = excluded.seq, head = excluded.head, suspect = excluded.suspect`,
+          [r.roomId, r.seq, r.head, r.suspect ? 1 : 0],
+        );
+      }
+      for (const r of proposals)
+        await t.run("INSERT INTO proposals(id, room) VALUES(?,?) ON CONFLICT DO NOTHING", [
+          r.id,
+          r.room,
+        ]);
+      for (const r of docs)
+        await t.run("INSERT INTO docs(doc, room) VALUES(?,?) ON CONFLICT DO NOTHING", [
+          r.doc,
+          r.room,
+        ]);
+      for (const r of meta) {
+        await t.run(
+          "INSERT INTO meta(k, v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v = excluded.v",
+          [r.k, r.v],
+        );
+      }
+    });
+    return { events: events.length };
+  }
+
+  close(): Promise<void> {
+    return this.sql.close();
+  }
+}
+
+const toEvent = (r: Record<string, unknown>): StoredEvent => ({
+  roomId: r.room as string,
+  seq: r.seq as number,
+  block: r.block as number,
+  logIndex: r.log_index as number,
+  blockHash: r.block_hash as string,
+  txHash: r.tx_hash as string,
+  topics: JSON.parse(r.topics as string) as string[],
+  data: r.data as string,
+  head: r.head as string,
+});
+
+const toKs = (r: Record<string, unknown>): KeyStatusEvent => ({
+  block: r.block as number,
+  logIndex: r.log_index as number,
+  blockHash: r.block_hash as string,
+  txHash: r.tx_hash as string,
+  kind: r.kind as "raised" | "rotation",
+  account: r.account as string,
+  ...(r.t !== null ? { t: r.t as number } : {}),
+  ...(r.fingerprint !== null ? { fingerprint: r.fingerprint as string } : {}),
+  ...(r.cert_hash !== null ? { certHash: r.cert_hash as string } : {}),
+  topics: JSON.parse(r.topics as string) as string[],
+  data: r.data as string,
+});

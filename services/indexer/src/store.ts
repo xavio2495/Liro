@@ -298,6 +298,26 @@ export class IndexerStore {
     ).map(toKs);
   }
 
+  /** Key-status events after a chain position, oldest first (for the durable copy). */
+  ksAfterPosition(block: number, logIndex: number, limit: number): KeyStatusEvent[] {
+    return (
+      this.db
+        .prepare(
+          `SELECT * FROM keystatus_events WHERE block > ? OR (block = ? AND log_index > ?)
+           ORDER BY block, log_index LIMIT ?`,
+        )
+        .all(block, block, logIndex, limit) as R[]
+    ).map(toKs);
+  }
+  /** Every meta key and value (small: cursors, alert state, caps). */
+  allMeta(): { k: string; v: string }[] {
+    return this.db.prepare("SELECT k, v FROM meta").all() as { k: string; v: string }[];
+  }
+  /** Every (document, room) pair. */
+  allDocs(): { doc: string; room: string }[] {
+    return this.db.prepare("SELECT doc, room FROM docs").all() as { doc: string; room: string }[];
+  }
+
   close(): void {
     this.db.close();
   }

@@ -23,3 +23,5 @@ export { Metrics, nullMetrics } from "./metrics.js";
 export { leadingZeroBits, Pow, requiredBits, solve } from "./pow.js";
 export { Windows } from "./ratelimit.js";
 export { oneLine, safeMessage, scrubUrls } from "./scrub.js";
+export type { Sql, SqlDriver, SqlRow, SqlRunner } from "./sql.js";
+export { makeSql, migrate, numberPlaceholders } from "./sql.js";
