@@ -99,11 +99,15 @@ export async function runServe(o: ServeOptions, d: ServeDeps): Promise<Serving> 
     return s;
   };
 
+  // the terminal's own reader must not see the passphrase line the person types now: it is paused for the prompt
+  d.terminal.suspend();
   try {
     ks = await open(); // starts locked: nothing is served until the passphrase was right
   } catch (err) {
     release();
     throw err;
+  } finally {
+    d.terminal.resume();
   }
   // the V2 contract the bridge verifies against (LIRO_ROOMS_ADDRESS); without it open/seal answer "not configured"
   const chainFactory = d.chain ?? chainContextFrom(o.net);
