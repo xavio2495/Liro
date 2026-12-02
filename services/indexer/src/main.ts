@@ -334,7 +334,8 @@ async function start(): Promise<void> {
     if (!sql || !mirror) throw new ConfigError("INDEXER_MODE=job needs DATABASE_URL");
     const once = new PgOnce(sql);
     const now = (): number => Math.floor(Date.now() / 1000);
-    if (!(await once.claim("indexer-job", now() + 300, now()))) {
+    const me = `${process.pid}-${Date.now()}`;
+    if (!(await once.claim("indexer-job", now() + 300, now(), me))) {
       log("job_skipped", { why: "another run holds the lock" });
       process.exit(0);
     }
@@ -363,7 +364,7 @@ async function start(): Promise<void> {
       log("job_error", { error: safeMessage(e, 160) });
       code = 1;
     } finally {
-      await once.release("indexer-job");
+      await once.release("indexer-job", me);
       store.close();
       await sql.close();
     }

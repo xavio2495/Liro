@@ -14,10 +14,16 @@ export interface Limiter {
 
 /** Marks that can be taken once until they expire (a spent proof of work, a used receipt). */
 export interface Once {
-  /** True when the mark was free (or its time had run out) and is now held until `until`; false when it is held. */
-  claim(key: string, until: number, now: number): Promise<boolean>;
-  /** Gives a mark back (the request that took it did nothing). */
-  release(key: string): Promise<void>;
+  /**
+   * True when the mark was free (or its time had run out) and is now held until `until`; false when it is held. `holder` names
+   * who took it, so only that holder can give it back.
+   */
+  claim(key: string, until: number, now: number, holder?: string): Promise<boolean>;
+  /**
+   * Gives a mark back (the request that took it did nothing). With `holder`, only if the mark is still that holder's: a run
+   * that overran its time must not free the mark of the run that took over.
+   */
+  release(key: string, holder?: string): Promise<void>;
   gc(now: number): Promise<void>;
 }
 
@@ -35,25 +41,26 @@ export class MemoryLimiter implements Limiter {
 }
 
 export class MemoryOnce implements Once {
-  private readonly m = new Map<string, number>();
-  async claim(key: string, until: number, now: number) {
+  private readonly m = new Map<string, { until: number; holder: string | undefined }>();
+  async claim(key: string, until: number, now: number, holder?: string) {
     const cur = this.m.get(key);
-    if (cur !== undefined && cur > now) return false;
-    this.m.set(key, until);
+    if (cur !== undefined && cur.until > now) return false;
+    this.m.set(key, { until, holder });
     return true;
   }
-  async release(key: string) {
+  async release(key: string, holder?: string) {
+    if (holder !== undefined && this.m.get(key)?.holder !== holder) return;
     this.m.delete(key);
   }
   async gc(now: number) {
-    for (const [k, u] of this.m) if (u <= now) this.m.delete(k);
+    for (const [k, v] of this.m) if (v.until <= now) this.m.delete(k);
   }
 }
 
 /** The tables the two Postgres classes use; a service adds this to its own migrations. */
 export const STATE_MIGRATION = `
   CREATE TABLE rate_windows(key TEXT PRIMARY KEY, start BIGINT NOT NULL, n BIGINT NOT NULL);
-  CREATE TABLE once_marks(key TEXT PRIMARY KEY, until BIGINT NOT NULL);
+  CREATE TABLE once_marks(key TEXT PRIMARY KEY, until BIGINT NOT NULL, holder TEXT);
   CREATE INDEX once_marks_until ON once_marks(until);
 `;
 
@@ -88,17 +95,18 @@ export class PgLimiter implements Limiter {
 export class PgOnce implements Once {
   constructor(private readonly sql: Sql) {}
 
-  async claim(key: string, until: number, now: number) {
+  async claim(key: string, until: number, now: number, holder?: string) {
     const n = await this.sql.run(
-      `INSERT INTO once_marks(key, until) VALUES(?, ?)
-       ON CONFLICT(key) DO UPDATE SET until = excluded.until WHERE once_marks.until <= ?`,
-      [key, until, now],
+      `INSERT INTO once_marks(key, until, holder) VALUES(?, ?, ?)
+       ON CONFLICT(key) DO UPDATE SET until = excluded.until, holder = excluded.holder WHERE once_marks.until <= ?`,
+      [key, until, holder ?? null, now],
     );
     return n > 0;
   }
 
-  async release(key: string) {
-    await this.sql.run("DELETE FROM once_marks WHERE key = ?", [key]);
+  async release(key: string, holder?: string) {
+    if (holder === undefined) await this.sql.run("DELETE FROM once_marks WHERE key = ?", [key]);
+    else await this.sql.run("DELETE FROM once_marks WHERE key = ? AND holder = ?", [key, holder]);
   }
 
   async gc(now: number) {

@@ -31,11 +31,42 @@ export interface Sql extends SqlRunner {
   close(): Promise<void>;
 }
 
-/** `?` to `$n`. */
+/**
+ * `?` to `$n`, outside string literals only. A literal is walked as a literal ('' is an escaped quote), so a `?` between two
+ * literals is a placeholder; a `?` really inside a literal is refused (it would be a placeholder the author did not mean).
+ */
 export function numberPlaceholders(text: string): string {
-  if (/'[^']*\?[^']*'/.test(text)) throw new Error("a statement has a ? inside a string literal");
+  let out = "";
   let n = 0;
-  return text.replace(/\?/g, () => `$${++n}`);
+  let i = 0;
+  while (i < text.length) {
+    const ch = text[i] as string;
+    if (ch === "'") {
+      let j = i + 1;
+      for (;;) {
+        if (j >= text.length) throw new Error("a statement has an unterminated string literal");
+        const c = text[j];
+        if (c === "'") {
+          if (text[j + 1] === "'") {
+            j += 2;
+            continue;
+          }
+          break;
+        }
+        if (c === "?") throw new Error("a statement has a ? inside a string literal");
+        j++;
+      }
+      out += text.slice(i, j + 1);
+      i = j + 1;
+    } else if (ch === "?") {
+      out += `$${++n}`;
+      i++;
+    } else {
+      out += ch;
+      i++;
+    }
+  }
+  return out;
 }
 
 /** The lock every transaction takes (any constant; it only has to be the same everywhere). */

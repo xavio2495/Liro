@@ -1,7 +1,7 @@
 // The ops service: the same image as the public gateway, a different door. It is NOT public: on Cloud Run it runs with internal
 // ingress and requires an IAM invoker, so the only callers are the scheduler's service account (the tick) and an operator who
 // has been given the invoker role (the takedown, which is also signed with the admin secret). Nothing here serves a blob.
-import type { Clock } from "@liro/service-kit";
+import { type Clock, randomId } from "@liro/service-kit";
 import { Hono } from "hono";
 import { createAdminApp } from "./admin.js";
 import type { createGateway } from "./gateway.js";
@@ -17,7 +17,9 @@ export async function runTick(
   log: Log,
 ): Promise<Record<string, unknown>> {
   const now = gw.clock.now();
-  if (!(await gw.once.claim("tick", now + TICK_LOCK_SECONDS, now)))
+  // a token of our own: a tick that overran its lock must not free the lock of the one that took over
+  const me = randomId();
+  if (!(await gw.once.claim("tick", now + TICK_LOCK_SECONDS, now, me)))
     return { skipped: "another tick is running" };
   const out: Record<string, unknown> = {};
   const attempt = async (name: string, fn: () => Promise<unknown>): Promise<void> => {
@@ -35,7 +37,7 @@ export async function runTick(
     if (gw.receiptForwarder)
       await attempt("receipts", () => gw.receiptForwarder?.flush() ?? Promise.resolve());
   } finally {
-    await gw.once.release("tick");
+    await gw.once.release("tick", me);
   }
   return out;
 }

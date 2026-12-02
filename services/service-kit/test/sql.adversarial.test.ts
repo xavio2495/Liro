@@ -30,8 +30,7 @@ describe("the statements the services write", () => {
   // refused by numberPlaceholders at run time ("a statement has a ? inside a string literal"). The Postgres paths have never
   // run (the test driver is not installed), so nothing has met this yet.
   for (const f of FILES) {
-    const t = f === "gateway/src/store-pg.ts" ? it.fails : it;
-    t(`${f}: each survives the placeholder rewrite and keeps its count of parameters`, () => {
+    it(`${f}: each survives the placeholder rewrite and keeps its count of parameters`, () => {
       const list = statements(f).filter((s) => !/\$\{/.test(s) && !/\$\d/.test(s));
       for (const s of list) {
         const n = (s.match(/\?/g) ?? []).length;
@@ -56,7 +55,7 @@ describe("the rewrite itself", () => {
 
   // SQL-1: the check for "a ? inside a string literal" is a regular expression over the whole statement: it matches the text
   // BETWEEN two literals as if it were one. A statement with a parameter between two literals is refused, though it is valid.
-  it.fails("a placeholder between two string literals is a placeholder", () => {
+  it("a placeholder between two string literals is a placeholder", () => {
     expect(numberPlaceholders("SELECT 1 WHERE a = 'x' AND b = ? AND c = 'y'")).toBe(
       "SELECT 1 WHERE a = 'x' AND b = $1 AND c = 'y'",
     );

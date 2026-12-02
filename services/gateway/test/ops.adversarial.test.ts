@@ -59,7 +59,7 @@ describe("the tick", () => {
   // OPS-1: the lock lasts 55 seconds and a tick that runs longer loses it; a second tick then starts while the first is still
   // working, and when the FIRST finishes it releases the lock the SECOND holds, so a third tick starts while the second is still
   // running. The release is by key, not by owner. Two ticks doing the same sweep and delivery at once is what the lock is for.
-  it.fails("a tick that overran its lock does not release the lock of the tick that took over", async () => {
+  it("a tick that overran its lock does not release the lock of the tick that took over", async () => {
     const r = rig();
     const first = tick(r);
     await settle(); // the first tick holds the lock and is inside sweepAll
