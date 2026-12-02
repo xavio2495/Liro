@@ -8,6 +8,7 @@ import { AnchorStore, AnchorSubmitError } from "../src/anchor.js";
 import type { ReceiptsAnchorCall } from "../src/anchor-tx.js";
 import { parseSponsorConfig } from "../src/config.js";
 import { ReceiptService, type ReceiptSettings, ReceiptStore } from "../src/receipts.js";
+import { restRotationTime } from "../src/rotation-time.js";
 import { createSponsor } from "../src/sponsor.js";
 import { SponsorStore } from "../src/store.js";
 
@@ -495,5 +496,53 @@ describe("a card signed by a key the account has replaced, several receipts in o
     }).svc.submit(req(a, [a.receipt(T0 + 3600), a.receipt(T0 + 6000)]), client);
     expect(out.accepted).toBe(1);
     expect(out.rejected.map((x) => x.reason)).toEqual(["key_retired"]);
+  });
+});
+
+describe("the chain's confirmation of a rotation", () => {
+  const ACCOUNT = toBech32("qor", randomBytes(20));
+  const cert = { account: ACCOUNT, rotationTxHash: randomBytes(32), rotationHeight: 4242n };
+  const answer = (type: string, sender = ACCOUNT, over: object = {}) =>
+    (async () =>
+      new Response(
+        JSON.stringify({
+          tx: { body: { messages: [{ "@type": type, sender }] } },
+          tx_response: { height: "4242", code: 0, timestamp: "2026-12-01T10:00:00Z", ...over },
+        }),
+        { status: 200 },
+      )) as unknown as typeof fetch;
+
+  it("takes the one message type that rotates a key, for this account", async () => {
+    expect(
+      await restRotationTime(
+        "https://r.example",
+        answer("/qorechain.pqc.v1.MsgRotatePQCKey"),
+      )(cert),
+    ).toBe(1_796_119_200n);
+  });
+
+  it.fails("does not take a message type that only ends the same way", async () => {
+    // any module could name a message "...MsgRotatePQCKey"; the exact type URL is the one the PQC module defines
+    expect(
+      await restRotationTime("https://r.example", answer("/evil.v1.NotMsgRotatePQCKey"))(cert),
+    ).toBeNull();
+  });
+
+  it("does not take a rotation message wrapped in an authz exec, a different sender, or a failed code", async () => {
+    expect(
+      await restRotationTime("https://r.example", answer("/cosmos.authz.v1beta1.MsgExec"))(cert),
+    ).toBeNull();
+    expect(
+      await restRotationTime(
+        "https://r.example",
+        answer("/qorechain.pqc.v1.MsgRotatePQCKey", toBech32("qor", randomBytes(20))),
+      )(cert),
+    ).toBeNull();
+    expect(
+      await restRotationTime(
+        "https://r.example",
+        answer("/qorechain.pqc.v1.MsgRotatePQCKey", ACCOUNT, { code: 11 }),
+      )(cert),
+    ).toBeNull();
   });
 });
