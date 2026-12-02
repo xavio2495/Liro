@@ -42,6 +42,8 @@ const MIGRATIONS = [
   "CREATE TABLE alerts_told(day INTEGER NOT NULL, level TEXT NOT NULL, PRIMARY KEY(day, level));",
   // how many operations each room-signed voucher has paid for (keyed by issuer and voucherId)
   "CREATE TABLE vouchers(id TEXT PRIMARY KEY, used INTEGER NOT NULL, expires_at INTEGER NOT NULL);",
+  // what each voucher ISSUER has handed out per UTC day, across all its vouchers (a room is cheap to make: one issuer must not mint unlimited budget)
+  "CREATE TABLE voucher_issuers(issuer TEXT NOT NULL, day INTEGER NOT NULL, used INTEGER NOT NULL, PRIMARY KEY(issuer, day));",
 ];
 
 type R = Record<string, unknown>;
@@ -92,7 +94,13 @@ export class AnchorStore {
    * Counts one operation against a voucher, atomically: false when it has paid for `maxOps` already. A voucher that has
    * expired for more than a day is forgotten.
    */
-  takeVoucher(id: string, maxOps: number, expiresAt: number, now: number): boolean {
+  takeVoucher(
+    id: string,
+    maxOps: number,
+    expiresAt: number,
+    now: number,
+    issuer?: { name: string; perDay: number },
+  ): boolean {
     this.db.exec("BEGIN IMMEDIATE");
     try {
       this.db.prepare("DELETE FROM vouchers WHERE expires_at < ?").run(now - 86_400);
@@ -102,6 +110,23 @@ export class AnchorStore {
       if (r && r.used >= maxOps) {
         this.db.exec("COMMIT");
         return false;
+      }
+      if (issuer) {
+        // the issuer's whole day, over all its vouchers
+        const day = Math.floor(now / 86_400);
+        this.db.prepare("DELETE FROM voucher_issuers WHERE day < ?").run(day - 2);
+        const u = this.db
+          .prepare("SELECT used FROM voucher_issuers WHERE issuer = ? AND day = ?")
+          .get(issuer.name, day) as { used: number } | undefined;
+        if ((u?.used ?? 0) >= issuer.perDay) {
+          this.db.exec("COMMIT");
+          return false;
+        }
+        this.db
+          .prepare(
+            "INSERT INTO voucher_issuers(issuer, day, used) VALUES(?, ?, 1) ON CONFLICT(issuer, day) DO UPDATE SET used = used + 1",
+          )
+          .run(issuer.name, day);
       }
       if (r) this.db.prepare("UPDATE vouchers SET used = used + 1 WHERE id = ?").run(id);
       else

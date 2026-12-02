@@ -91,6 +91,7 @@ async function start(): Promise<void> {
       check: new EnvelopePrecheck({
         admitAnonymous: (body, client) => anon.admit(body, client),
         releaseAnonymous: (body) => anon.release(body),
+        ...(a.voucherIssuers ? { voucherIssuers: new Set(a.voucherIssuers) } : {}),
         chain: reader,
         expected: { chainId: net.chainId, evmChainId: a.evmChainId, contract: a.roomsAddress },
         relayer: key.evmAddress,
@@ -132,6 +133,7 @@ async function start(): Promise<void> {
         maxPerDay: a.maxPerDay,
         perClientPerDay: a.perClientPerDay,
         maxSpendPerDayUqor: a.maxSpendPerDayUqor,
+        voucherIssuerPerDay: a.voucherIssuerPerDay,
       },
     };
     log("anchoring_enabled", { contract: a.roomsAddress, chainId: a.evmChainId });

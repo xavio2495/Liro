@@ -117,7 +117,7 @@ describe("who may give out budget", () => {
   // replaces the proof of work and the per-client volume, so with self-made vouchers one client uploads without any of the
   // anonymous limits, into the long storage class (up to 365 days), bounded only by the gateway-wide upload rate. Nothing
   // bounds what ONE issuer may hand out in total.
-  it.fails("one issuer's vouchers together cannot buy more storage than an anonymous client could", async () => {
+  it("one issuer's vouchers together cannot buy more storage than an anonymous client could", async () => {
     const h = mk();
     let stored = 0;
     for (let i = 0; i < 6; i++) {

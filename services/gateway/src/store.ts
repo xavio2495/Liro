@@ -151,6 +151,7 @@ export interface GatewayStore {
     expiresAt: number,
     bytes: number,
     now: number,
+    issuer?: { name: string; bytesPerDay: number },
   ): Promise<boolean>;
   hasLiveSession(
     blobId: string,
@@ -212,7 +213,8 @@ const MIGRATIONS: string[] = [
   `,
   `ALTER TABLE blobs ADD COLUMN watch_hash TEXT;`,
   // bytes each room-signed voucher has paid for (keyed by issuer and voucherId)
-  `CREATE TABLE vouchers(id TEXT PRIMARY KEY, used_bytes INTEGER NOT NULL, expires_at INTEGER NOT NULL);`,
+  `CREATE TABLE vouchers(id TEXT PRIMARY KEY, used_bytes INTEGER NOT NULL, expires_at INTEGER NOT NULL);
+   CREATE TABLE voucher_issuers(issuer TEXT NOT NULL, day INTEGER NOT NULL, used_bytes INTEGER NOT NULL, PRIMARY KEY(issuer, day));`,
 ];
 
 type Row = Record<string, unknown>;
@@ -660,6 +662,7 @@ export class SqliteStore implements GatewayStore {
     expiresAt: number,
     bytes: number,
     now: number,
+    issuer?: { name: string; bytesPerDay: number },
   ): Promise<boolean> {
     return this.tx(() => {
       // a voucher that expired more than a day ago is forgotten
@@ -669,6 +672,20 @@ export class SqliteStore implements GatewayStore {
         | undefined;
       const used = r?.used_bytes ?? 0;
       if (used + bytes > maxBytes) return false;
+      if (issuer) {
+        // the issuer's whole day over all its vouchers: a room is cheap to make, one issuer must not mint unlimited budget
+        const day = Math.floor(now / 86_400);
+        this.db.prepare("DELETE FROM voucher_issuers WHERE day < ?").run(day - 2);
+        const u = this.db
+          .prepare("SELECT used_bytes FROM voucher_issuers WHERE issuer = ? AND day = ?")
+          .get(issuer.name, day) as { used_bytes: number } | undefined;
+        if ((u?.used_bytes ?? 0) + bytes > issuer.bytesPerDay) return false;
+        this.db
+          .prepare(
+            "INSERT INTO voucher_issuers(issuer, day, used_bytes) VALUES(?, ?, ?) ON CONFLICT(issuer, day) DO UPDATE SET used_bytes = used_bytes + excluded.used_bytes",
+          )
+          .run(issuer.name, day, bytes);
+      }
       if (r)
         this.db
           .prepare("UPDATE vouchers SET used_bytes = used_bytes + ? WHERE id = ?")

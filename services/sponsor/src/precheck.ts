@@ -37,6 +37,7 @@ export interface AnchorChain {
 
 /** What a valid voucher gives the request: its counter key (issuer and voucherId) and the budget it carries. */
 export interface VoucherInfo {
+  issuer: string;
   key: string;
   maxOps: number;
   expiresAt: number;
@@ -54,6 +55,8 @@ export interface PrecheckOptions {
   evmOf(account: string): string;
   /** Admission for anonymous (bare key) signers in a drop room, e.g. proof of work. Absent: they are refused. */
   admitAnonymous?(body: Record<string, unknown>, client: ClientId): void;
+  /** Issuers whose vouchers are honoured (qor1…); absent: any room admin or uploader. A voucher spends THIS service's resources. */
+  voucherIssuers?: ReadonlySet<string>;
   /** The checker's clock in Unix seconds (default: the system's). */
   now?: () => number;
   /** Gives back what `admitAnonymous` spent when the request is refused after it (or queues nothing new). */
@@ -102,6 +105,8 @@ export class EnvelopePrecheck implements AnchorPrecheck {
     } catch {
       throw new ApiError("FORBIDDEN", "the voucher is not valid: malformed");
     }
+    if (this.o.voucherIssuers && !this.o.voucherIssuers.has(issuer))
+      throw new ApiError("FORBIDDEN", "this sponsor does not honour that issuer's vouchers");
     const key = await swallow(this.o.signerKey(issuer));
     if (!key) throw new ApiError("FORBIDDEN", "the voucher's issuer has no registered key");
     const now = BigInt(this.o.now ? this.o.now() : Math.floor(Date.now() / 1000));
@@ -126,6 +131,7 @@ export class EnvelopePrecheck implements AnchorPrecheck {
       );
     const v = verdict.voucher;
     return {
+      issuer,
       key: `${issuer}:${Buffer.from(v.voucherId).toString("hex")}`,
       maxOps: v.maxOps,
       expiresAt: Number(v.expiresAt),

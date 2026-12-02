@@ -148,6 +148,14 @@ export class GatewayService {
     if (req.blobs.reduce((a, b) => a + b.size, 0) > l.maxUploadBytes) {
       throw new ApiError("TOO_LARGE", "the upload is larger than the maximum");
     }
+    // a voucher is looked at first: whether it is good decides which lifetimes are allowed (nothing is counted yet)
+    let checked: Awaited<ReturnType<VoucherGate["inspect"]>> | undefined;
+    if (req.voucher !== undefined) {
+      if (!this.voucherGate)
+        throw new ApiError("BAD_REQUEST", "this gateway does not take vouchers");
+      if (req.roomId === undefined) throw new ApiError("BAD_REQUEST", "a voucher needs the roomId");
+      checked = await this.voucherGate.inspect(req.voucher, req.roomId);
+    }
     for (const b of req.blobs) {
       if (b.size > l.maxBlobBytes)
         throw new ApiError("TOO_LARGE", "blob is larger than the maximum");
@@ -155,7 +163,7 @@ export class GatewayService {
         throw new ApiError("SIZE_NOT_PADDED", "size is not a valid padded size");
       }
       const ttl = b.ttlDays ?? l.defaultTtlDays;
-      const allowed = req.voucher ? [...l.ttlDays.drop, ...l.ttlDays.room] : l.ttlDays.drop;
+      const allowed = checked?.longClass ? [...l.ttlDays.drop, ...l.ttlDays.room] : l.ttlDays.drop;
       if (!allowed.includes(ttl)) {
         throw new ApiError("BAD_REQUEST", `ttlDays must be one of ${allowed.join(", ")}`);
       }
@@ -169,13 +177,8 @@ export class GatewayService {
     // Admission control (proof of work, quotas, capacity) before anything is created. The reservation covers the gap
     // until the upload row is committed, so parallel requests cannot all slip under a limit.
     const total = req.blobs.reduce((a, b) => a + b.size, 0);
-    // A voucher the room signed pays for the upload (and is counted in bytes) instead of the anonymous quotas.
-    if (req.voucher !== undefined) {
-      if (!this.voucherGate)
-        throw new ApiError("BAD_REQUEST", "this gateway does not take vouchers");
-      if (req.roomId === undefined) throw new ApiError("BAD_REQUEST", "a voucher needs the roomId");
-      await this.voucherGate.admit(req.voucher, req.roomId, total);
-    }
+    // A voucher the room signed pays for the upload (counted in bytes, per voucher and per issuer's day) instead of the anonymous quotas.
+    if (checked) await (this.voucherGate as VoucherGate).charge(checked, total);
     const reservation =
       this.guard && ctx.client
         ? await this.guard.admitUpload(ctx.client, total, req.pow, {
@@ -183,7 +186,7 @@ export class GatewayService {
           })
         : null;
     try {
-      return await this.createUpload(req, ctx);
+      return await this.createUpload(req, ctx, checked?.longClass === true);
     } finally {
       reservation?.release();
     }
@@ -192,11 +195,12 @@ export class GatewayService {
   private async createUpload(
     req: InitUploadRequest,
     ctx: { client?: ClientId },
+    longClass: boolean,
   ): Promise<InitUploadResponse> {
     const l = this.cfg.limits;
     const now = this.clock.now();
     // what a voucher pays for lives in the long storage class
-    const cls: "drop" | "room" = req.voucher !== undefined ? "room" : "drop";
+    const cls: "drop" | "room" = longClass ? "room" : "drop";
     const uploadId = randomId();
     const uploadCap = randomBytesB64u(32);
     const upload: UploadRow = {

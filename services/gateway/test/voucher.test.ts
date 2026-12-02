@@ -65,8 +65,8 @@ const init = (h: Harness, extra: Record<string, unknown>, size = 500, ttlDays?: 
   });
 
 describe("a room-signed voucher at the gateway", () => {
-  it("pays for an upload that an anonymous one could not make: no proof of work, no per-client quota, the long class", async () => {
-    const h = mk();
+  it("pays for an upload that an anonymous one could not make: no proof of work, no per-client quota, the long class for a named issuer", async () => {
+    const h = mk({ env: { VOUCHER_ISSUERS: ISSUER } });
     // anonymous: proof of work required first
     expect((await init(h, {})).status).toBe(429);
     const ok = await init(h, { roomId: ROOM, voucher: voucher() }, 500, 90);
@@ -79,9 +79,29 @@ describe("a room-signed voucher at the gateway", () => {
     expect(big.status).toBe(201);
   });
 
-  it("long lifetimes are for vouchers only", async () => {
+  it("long lifetimes are for vouchers of issuers the operator named, and nobody else", async () => {
     const h = mk();
     expect((await init(h, { roomId: ROOM }, 100, 90)).status).toBe(400);
+    // a voucher of an issuer nobody named pays for a short-lived drop only
+    expect((await init(h, { roomId: ROOM, voucher: voucher() }, 100, 90)).status).toBe(400);
+    const ok = await init(h, { roomId: ROOM, voucher: voucher() }, 100, 7);
+    expect(ok.status).toBe(201);
+    expect((await h.gw.store.getBlob(ok.json.blobs[0].blobId))?.blobClass).toBe("drop");
+  });
+
+  it("honours only the issuers the operator named, when it named any", async () => {
+    const h = mk({ env: { VOUCHER_ISSUERS: evmToQorAddress(`0x${"08".repeat(20)}`) } });
+    const r = await init(h, { roomId: ROOM, voucher: voucher() });
+    expect(r.status).toBe(403);
+    expect(r.json.error.message).toContain("does not honour");
+  });
+
+  it("one issuer's vouchers together are bounded per day", async () => {
+    const h = mk({ env: { VOUCHER_ISSUER_BYTES_PER_DAY: "1000" } });
+    expect((await init(h, { roomId: ROOM, voucher: voucher({ id: 31 }) }, 600)).status).toBe(201);
+    const second = await init(h, { roomId: ROOM, voucher: voucher({ id: 32 }) }, 600);
+    expect(second.status).toBe(429);
+    expect(second.json.error.message).toContain("issuer has no bytes left");
   });
 
   it("counts the bytes against the voucher and refuses past maxBytes, per issuer and voucherId", async () => {

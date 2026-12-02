@@ -26,6 +26,8 @@ export interface AnchorSettings {
   failuresPerHour: number;
   /** Seconds a recovered in-flight op waits before it may be sent again (its first transaction may still be in the mempool). */
   recoveryGraceSeconds: number;
+  /** Operations all the vouchers of ONE issuer may pay for per UTC day (a room is cheap to make: one issuer must not mint unlimited budget). */
+  voucherIssuerPerDay: number;
   /** Fees the sponsor may spend per UTC day on anchoring (uqor); 0 means no limit (development only). */
   maxSpendPerDayUqor: number;
   /** The share of the day's budget at which a warning is logged. */
@@ -43,6 +45,7 @@ export const DEFAULT_ANCHOR_SETTINGS: AnchorSettings = {
   failuresPerHour: 20,
   recoveryGraceSeconds: 60,
   maxSpendPerDayUqor: 0,
+  voucherIssuerPerDay: 600,
   spendWarnPct: 80,
 };
 
@@ -53,7 +56,9 @@ export interface AnchorPrecheck {
   /** Gives back what `check` spent (a proof of work) when the request queued nothing new: a retry of an op already held. */
   release?(body: unknown): void;
   /** The voucher a checked request carried (a room-paid budget), if any. */
-  voucherOf?(op: AnchorOp): { key: string; maxOps: number; expiresAt: number } | undefined;
+  voucherOf?(
+    op: AnchorOp,
+  ): { issuer: string; key: string; maxOps: number; expiresAt: number } | undefined;
 }
 
 export type AnchorFailure = "too_large" | "revert" | "unavailable";
@@ -130,6 +135,9 @@ export class AnchorService {
 
   constructor(private readonly d: AnchorDeps) {
     this.s = { ...DEFAULT_ANCHOR_SETTINGS, ...d.settings };
+    // unless set, one issuer's vouchers together may pay for a few times what one client could do alone in a day
+    if (d.settings?.voucherIssuerPerDay === undefined)
+      this.s.voucherIssuerPerDay = 3 * this.s.perClientPerDay;
   }
 
   /** One writer: drains never overlap, so the sponsor account's nonces and window are used in order. */
@@ -189,8 +197,17 @@ export class AnchorService {
     if (store.queuedCount() >= this.s.maxQueued) {
       throw new ApiError("UNAVAILABLE", "the anchor queue is full, try again later", 60);
     }
-    if (voucher && !store.takeVoucher(voucher.key, voucher.maxOps, voucher.expiresAt, now))
-      throw new ApiError("QUOTA_EXCEEDED", "this voucher has no operations left");
+    if (
+      voucher &&
+      !store.takeVoucher(voucher.key, voucher.maxOps, voucher.expiresAt, now, {
+        name: voucher.issuer,
+        perDay: this.s.voucherIssuerPerDay,
+      })
+    )
+      throw new ApiError(
+        "QUOTA_EXCEEDED",
+        "this voucher or its issuer has no operations left today",
+      );
     if (!voucher) this.w.add(`ac:${client.key}`, 1, DAY, now);
     this.w.add("day", 1, DAY, now);
     if (existing) {

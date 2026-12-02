@@ -68,6 +68,8 @@ export function createGateway(config: Config, o: GatewayOverrides = {}) {
     : undefined;
   const voucherGate = config.chainRest
     ? new VoucherGate({
+        issuers: config.voucher.issuers ? new Set(config.voucher.issuers) : null,
+        issuerBytesPerDay: config.voucher.issuerBytesPerDay,
         accountKey: restAccountKey(config.chainRest, o.fetch),
         chain,
         store,

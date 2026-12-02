@@ -43,6 +43,8 @@ export interface Config {
   /** The V2 contract the gateway reads (anchors, roles, revocations). Without it registrations never anchor. */
   /** `chain`: a token also needs a proof the chain agrees with (member in the current version, not revoked, room live). */
   accessPolicy: "verifier" | "chain";
+  /** Room-signed vouchers: who is honoured (null: any room admin or uploader, short class only) and what one issuer may hand out a day. */
+  voucher: { issuers: string[] | null; issuerBytesPerDay: number };
   /** The chain's REST endpoint: the account keys and key rotations that decide whether a receipt is believed. */
   chainRest: string | null;
   /** Where verified receipts go to be batched (the sponsor's /v1/receipts), and how often the queue is sent. */
@@ -224,6 +226,10 @@ export function parseConfig(env: Env): Config {
       throw new ConfigError("QORE_REST must be https (http only in the dev profile)");
     if (u.username || u.password) throw new ConfigError("QORE_REST must not carry credentials");
   }
+  const voucherIssuers = list(env, "VOUCHER_ISSUERS");
+  for (const a of voucherIssuers)
+    if (!/^qor1[02-9ac-hj-np-z]{20,80}$/.test(a))
+      throw new ConfigError("VOUCHER_ISSUERS is a list of qor1… addresses");
   const forwardRaw = read(env, "RECEIPT_FORWARD_URL");
   if (forwardRaw) {
     let u: URL;
@@ -301,6 +307,16 @@ export function parseConfig(env: Env): Config {
     relayWebhook,
     gatewayId: gatewayIdOf(env),
     accessPolicy: policyRaw,
+    voucher: {
+      issuers: voucherIssuers.length > 0 ? voucherIssuers : null,
+      issuerBytesPerDay: int(
+        env,
+        "VOUCHER_ISSUER_BYTES_PER_DAY",
+        2 * int(env, "ANON_BYTES_PER_DAY", 2 * 1024 ** 3, 1, Number.MAX_SAFE_INTEGER),
+        1,
+        Number.MAX_SAFE_INTEGER,
+      ),
+    },
     chainRest: chainRestRaw,
     receiptForward: forwardRaw
       ? { url: forwardRaw, intervalSeconds: int(env, "RECEIPT_FORWARD_INTERVAL", 120, 10, 3600) }

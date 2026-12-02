@@ -163,7 +163,7 @@ describe("who may give out budget", () => {
   // own id and its own budget. A voucher replaces the per-client quota (and a drop room's proof of work), so one client with
   // self-made vouchers is limited only by the sponsor's whole-day cap: the quota that kept one client from taking the day
   // for everyone is gone for anyone who pays the gas of a createRoom. Nothing bounds what one issuer may hand out.
-  it.fails("one issuer's vouchers together cannot take more of the day than a client could", async () => {
+  it("one issuer's vouchers together cannot take more of the day than a client could", async () => {
     const r = rigMany(8);
     let taken = 0;
     for (const [i, e] of r.e.entries()) {

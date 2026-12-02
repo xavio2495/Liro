@@ -93,7 +93,12 @@ const issuerKp = mldsa87.keygen();
 const NOW = 1_800_000_000;
 
 function setup(
-  over: { issuerRole?: number; admin?: string | null; issuerKey?: Uint8Array | null } = {},
+  over: {
+    issuerRole?: number;
+    admin?: string | null;
+    issuerKey?: Uint8Array | null;
+    issuers?: ReadonlySet<string>;
+  } = {},
 ) {
   const w = world();
   w.roles[ISSUER_EVM] = over.issuerRole ?? 1;
@@ -114,6 +119,7 @@ function setup(
         : w.key,
     evmOf: (account) => (account === ISSUER ? ISSUER_EVM : SIGNER_EVM),
     now: () => NOW,
+    ...(over.issuers ? { voucherIssuers: over.issuers } : {}),
   });
   return { w, p };
 }
@@ -141,6 +147,7 @@ describe("a room-signed voucher", () => {
     const up = setup();
     const op = await up.p.check({ ...e.body, voucher: voucher(e.roomId) }, client);
     expect(up.p.voucherOf(op)).toEqual({
+      issuer: ISSUER,
       key: `${ISSUER}:${"01".repeat(16)}`,
       maxOps: 2,
       expiresAt: NOW + 3600,
@@ -244,5 +251,23 @@ describe("what the queue does with a voucher", () => {
     expect(s.voucherUsed("k")).toBe(2);
     expect(s.takeVoucher("k", 2, 1000, 1000 + 86_401)).toBe(true); // expired and forgotten: a fresh count
     expect(s.voucherUsed("k")).toBe(1);
+  });
+});
+
+describe("what one issuer may hand out", () => {
+  it("is bounded per day across all its vouchers, and an allowlist can limit who may issue", async () => {
+    const s = new AnchorStore(":memory:");
+    const cap = { name: "qor1issuer", perDay: 3 };
+    for (let i = 0; i < 3; i++) expect(s.takeVoucher(`v${i}`, 5, NOW + 9999, NOW, cap)).toBe(true);
+    // a fourth voucher of the same issuer the same day: the issuer's cap is spent
+    expect(s.takeVoucher("v9", 5, NOW + 9999, NOW, cap)).toBe(false);
+    // another issuer is unaffected, and the next UTC day starts afresh
+    expect(s.takeVoucher("w1", 5, NOW + 9999, NOW, { name: "qor1other", perDay: 3 })).toBe(true);
+    expect(s.takeVoucher("v9", 5, NOW + 99_999, NOW + 86_400, cap)).toBe(true);
+    const e = make();
+    const gated = setup({ issuers: new Set(["qor1someoneelse"]) }).p;
+    await expect(
+      gated.check({ ...e.body, voucher: voucher(e.roomId) }, client),
+    ).rejects.toMatchObject({ message: expect.stringContaining("does not honour") });
   });
 });

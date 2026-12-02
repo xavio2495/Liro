@@ -34,6 +34,10 @@ export interface AnchorConfig {
   perClientPerDay: number;
   /** Fees the sponsor may spend per UTC day on anchoring (uqor); 0 only in development. */
   maxSpendPerDayUqor: number;
+  /** Issuers (qor1…) whose vouchers are honoured; null: any room admin or uploader. */
+  voucherIssuers: string[] | null;
+  /** Operations all the vouchers of one issuer may pay for per UTC day. */
+  voucherIssuerPerDay: number;
   /** Leading zero bits of work an anonymous signer must show (0: none, development only). */
   anonPowBits: number;
   /** Access receipts (anchored with the same account and budget); null when switched off. */
@@ -172,6 +176,14 @@ export function parseSponsorConfig(env: Env): SponsorConfig {
       perClientPerDay: int(env, "ANCHOR_PER_CLIENT_PER_DAY", 200, 1, 100_000),
       maxSpendPerDayUqor: spendLimit,
       anonPowBits: int(env, "ANCHOR_ANON_POW_BITS", prod ? 16 : 0, 0, 28),
+      voucherIssuers: (() => {
+        const l = list(env, "ANCHOR_VOUCHER_ISSUERS");
+        for (const a of l)
+          if (!/^qor1[02-9ac-hj-np-z]{20,80}$/.test(a))
+            throw new ConfigError("ANCHOR_VOUCHER_ISSUERS is a list of qor1… addresses");
+        return l.length > 0 ? l : null;
+      })(),
+      voucherIssuerPerDay: int(env, "ANCHOR_VOUCHER_ISSUER_PER_DAY", 600, 1, 10_000_000),
       receipts:
         read(env, "RECEIPTS_ENABLED") === "false"
           ? null
