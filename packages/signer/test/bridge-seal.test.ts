@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -287,6 +287,10 @@ describe("seal/begin and seal/finish", () => {
       generations: bobKs.handle.sealKeysToTry(),
     });
     expect(opened.report.ok).toBe(true);
+    // the gateway's verifier registered at upload is the SHA-256 of the token this member's open yields
+    expect(createHash("sha256").update(opened.keys.memberFetchToken).digest("hex")).toBe(
+      (out as unknown as { memberFetchVerifier: string }).memberFetchVerifier,
+    );
     expect(opened.keys.body.encKey.length).toBe(32);
     v2.wipePageKeys(opened.keys);
     // the secrets of the seal came back sealed, not in the clear

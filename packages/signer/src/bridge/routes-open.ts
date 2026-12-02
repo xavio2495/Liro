@@ -114,11 +114,21 @@ export const openUnwrap: KeyRoute = {
         encKey: b64u(s.encKey),
         noncePrefix: b64u(s.noncePrefix),
       });
+      if (!k.memberFetchToken) {
+        // never answer without it: a page without the token cannot download, and would not know why
+        throw new SignerError(
+          "INTERNAL_ERROR",
+          "the envelope did not derive the member fetch token",
+        );
+      }
       const secret = {
         body: wireSchedule(k.body),
         ...(k.fileIndex ? { fileIndex: wireSchedule(k.fileIndex) } : {}),
         thumbs: Object.fromEntries(Object.entries(k.thumbs).map(([i, s]) => [i, wireSchedule(s)])),
         ...(k.roster ? { roster: wireSchedule(k.roster) } : {}),
+        // what the page presents to the gateway to download this document as a member (its SHA-256 is the verifier
+        // registered at upload); only the key holder can make it, so it is made here and handed over sealed
+        memberFetchToken: b64u(k.memberFetchToken as Uint8Array),
       };
       const plain = new TextEncoder().encode(JSON.stringify(secret));
       try {

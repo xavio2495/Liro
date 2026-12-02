@@ -223,7 +223,9 @@ describe("open/unwrap", () => {
     };
     expect(Object.keys(keys).sort()).toEqual(expect.arrayContaining(["body", "thumbs"]));
     expect(
-      Object.keys(keys).every((k) => ["body", "fileIndex", "thumbs", "roster"].includes(k)),
+      Object.keys(keys).every((k) =>
+        ["body", "fileIndex", "thumbs", "roster", "memberFetchToken"].includes(k),
+      ),
     ).toBe(true);
     const direct = await v2.unwrapForPage({
       envelopeBytes: w.d.envelopeBytes,
@@ -238,6 +240,9 @@ describe("open/unwrap", () => {
     expect(keys.body.encKey).toBe(b64u(direct.keys.body.encKey));
     expect(keys.body.noncePrefix).toBe(b64u(direct.keys.body.noncePrefix));
     expect(out.bodyCommit).toBe(b64u(direct.bodyCommit));
+    expect((keys as { memberFetchToken: string }).memberFetchToken).toBe(
+      b64u(direct.keys.memberFetchToken),
+    );
     expect(out.verified.passed).toBeGreaterThan(0);
     // the secret is not in the clear part of the answer
     const clear = JSON.stringify({ ...out, sealed: "…" });
