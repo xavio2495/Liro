@@ -51,6 +51,7 @@ import { safeFetch } from "./http.js";
 import { loadHandle, loadIdentity } from "./identity-source.js";
 import { deriveIdentity } from "./keys.js";
 import {
+  importSendNetworks,
   type KeysIO,
   keysAllowSend,
   keysBackup,
@@ -297,7 +298,7 @@ async function main(argv: string[]) {
           const profile = profileOrRefuse();
           const allow = p.options.get("--allow-send");
           // a testnet keystore may send on its own network by default; a mainnet one never does unless asked
-          const sendNetworks = allow ? [allow] : profile.mainnet ? [] : [profile.id];
+          const sendNetworks = importSendNetworks(allow);
           return json(await keysInit({ ...common(p), network: profile.id, sendNetworks }));
         }
         case "import-env": {

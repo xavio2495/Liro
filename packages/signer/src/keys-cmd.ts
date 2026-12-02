@@ -29,6 +29,14 @@ export interface KeysIO {
   say: (text: string) => void;
 }
 
+/**
+ * The networks an IMPORTED keystore may send on: none unless asked (`--allow-send <network>` at import, or `keys
+ * allow-send` later). Least privilege: an imported account can sign cards and anchors but cannot move funds by default.
+ */
+export function importSendNetworks(allow: string | undefined): string[] {
+  return allow ? [allow] : [];
+}
+
 export interface KeysOptions {
   io: KeysIO;
   path?: string;

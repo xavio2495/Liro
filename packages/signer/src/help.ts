@@ -13,7 +13,8 @@ nothing. Add --broadcast to send it live. Unknown or misspelled flags are an err
                         init [--allow-send <network>]  new identity: 24 recovery words shown ONCE (you type 3 back), a
                           random seal key, an encrypted keystore. Then run keys backup: the words restore your identity,
                           the backup file restores your access to documents sent to you.
-                        import-env <file>  one-time import of a persona env file (a legacy account); deletes nothing
+                        import-env <file> [--allow-send <network>]  one-time import of a persona env file (a legacy account);
+                          deletes nothing. It may NOT send on any network unless you say so here or with allow-send later.
                         status                public facts only: address, key generations, networks it may send on
                         backup <file>         a verified encrypted copy (mode 600, never over an existing file)
                         allow-send <network>  let this keystore send live transactions on that network

@@ -229,3 +229,12 @@ describe("keys status, backup, allow-send", () => {
     expect(await code(keysStatus({ ...base(dir), io: io([PASS]) }))).toBe("KEYSTORE_PERMISSIONS");
   });
 });
+
+describe("keys import-env: send permission is opt-in", () => {
+  it("an imported keystore may not send on any network unless asked", async () => {
+    const { importSendNetworks } = await import("../src/keys-cmd.js");
+    expect(importSendNetworks(undefined)).toEqual([]);
+    expect(importSendNetworks("")).toEqual([]);
+    expect(importSendNetworks("diana")).toEqual(["diana"]);
+  });
+});
