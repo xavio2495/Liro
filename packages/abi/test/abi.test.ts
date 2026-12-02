@@ -3,8 +3,9 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { keccak_256 } from "@noble/hashes/sha3.js";
+import { bytesToHex, hexToBytes } from "@noble/hashes/utils.js";
 import { describe, expect, it } from "vitest";
-import { hexToBytes, keccak256 } from "../scripts/keccak.mjs";
 import {
   COMPROMISE_WINDOW,
   CREATION_CODE_SHA256,
@@ -268,8 +269,10 @@ describe("event fixture", () => {
   });
 });
 
+const keccak256 = (b: Uint8Array) => `0x${bytesToHex(keccak_256(b))}`;
+
 describe("code pins", () => {
-  it("keccak256 answers the published test vectors", () => {
+  it("the hash used for the pins answers the published test vectors", () => {
     expect(keccak256(new Uint8Array())).toBe(
       "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
     );
@@ -295,10 +298,14 @@ describe("code pins", () => {
       const a = JSON.parse(
         readFileSync(join(repo, `contracts/out-v2/${name}.sol/${name}.json`), "utf8"),
       );
-      expect(keccak256(hexToBytes(a.deployedBytecode.object))).toBe(RUNTIME_CODE_HASHES[name]);
-      expect(createHash("sha256").update(hexToBytes(a.bytecode.object)).digest("hex")).toBe(
-        CREATION_CODE_SHA256[name],
+      expect(keccak256(hexToBytes(a.deployedBytecode.object.slice(2)))).toBe(
+        RUNTIME_CODE_HASHES[name],
       );
+      expect(
+        createHash("sha256")
+          .update(hexToBytes(a.bytecode.object.slice(2)))
+          .digest("hex"),
+      ).toBe(CREATION_CODE_SHA256[name]);
     }
   });
 });

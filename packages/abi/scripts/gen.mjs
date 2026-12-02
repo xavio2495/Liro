@@ -8,7 +8,8 @@ import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { hexToBytes, keccak256 } from "./keccak.mjs";
+import { keccak_256 } from "@noble/hashes/sha3.js";
+import { bytesToHex, hexToBytes } from "@noble/hashes/utils.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "..", "..", "..");
@@ -48,9 +49,10 @@ function render() {
     const refs = artifact.deployedBytecode?.immutableReferences ?? {};
     if (Object.keys(refs).length > 0)
       throw new Error(`${name}: immutables make the runtime hash depend on the deploy`);
-    runtime[name] = keccak256(hexToBytes(codeOf(name, artifact, "deployedBytecode")));
+    runtime[name] =
+      `0x${bytesToHex(keccak_256(hexToBytes(codeOf(name, artifact, "deployedBytecode").slice(2))))}`;
     creation[name] = createHash("sha256")
-      .update(hexToBytes(codeOf(name, artifact, "bytecode")))
+      .update(hexToBytes(codeOf(name, artifact, "bytecode").slice(2)))
       .digest("hex");
   }
   out +=

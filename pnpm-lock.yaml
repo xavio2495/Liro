@@ -64,7 +64,11 @@ importers:
         specifier: ^6.0.0
         version: 6.4.6(@types/node@22.20.7)(lightningcss@1.33.0)
 
-  packages/abi: {}
+  packages/abi:
+    devDependencies:
+      '@noble/hashes':
+        specifier: 2.4.0
+        version: 2.4.0
 
   packages/envelope:
     dependencies:
