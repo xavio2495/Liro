@@ -4,6 +4,7 @@
 // chain data (a room id, an account address, a role mask) or an operational fact about the indexer itself.
 import { type Clock, oneLine, safeMessage, scrubUrls, systemClock } from "@liro/service-kit";
 import type { IngestStatus } from "./ingest.js";
+import type { KeyStatusStatus } from "./keystatus.js";
 import { topicOf } from "./logfold.js";
 import type { IndexerStore, StoredEvent } from "./store.js";
 
@@ -293,6 +294,46 @@ export class Watcher {
           kind: "rooms_suspect",
           severity: "critical",
           message: `${s.suspectRooms.length} room(s) failed the check against the contract's log head.`,
+        },
+      ],
+    ];
+    for (const [key, bad, alert] of rules) {
+      if (bad) {
+        if (await this.operational(key, alert)) sent++;
+      } else this.cleared(key);
+    }
+    return sent;
+  }
+
+  /** The key-status stream: stopped by a mismatch or a failing read, accounts that fail the audit, ranges nobody witnessed. */
+  async checkKeyStatus(s: KeyStatusStatus): Promise<number> {
+    let sent = 0;
+    const rules: [string, boolean, Alert][] = [
+      [
+        "ks_stopped",
+        s.lastError !== null,
+        {
+          kind: "keystatus_stopped",
+          severity: "critical",
+          message: `Key-status ingestion is failing: ${oneLine(scrubUrls(s.lastError ?? ""), 120)}`,
+        },
+      ],
+      [
+        "ks_suspect",
+        s.suspect.length > 0,
+        {
+          kind: "keystatus_suspect",
+          severity: "critical",
+          message: `${s.suspect.length} account(s) failed the check against the key-status contract's watermark.`,
+        },
+      ],
+      [
+        "ks_unwitnessed",
+        s.unwitnessedRanges > 0,
+        {
+          kind: "keystatus_unwitnessed",
+          severity: "warning",
+          message: `${s.unwitnessedRanges} key-status range(s) were stored without a second node's agreement: rotation records in them are unchecked (configure two or more RPC endpoints).`,
         },
       ],
     ];

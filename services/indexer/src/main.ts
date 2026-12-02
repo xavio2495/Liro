@@ -185,6 +185,8 @@ async function start(): Promise<void> {
     } finally {
       const s = ingestor.status();
       if (watcher) await watcher.checkHealth(s).catch(() => log("watch_error"));
+      if (watcher && keyStatus)
+        await watcher.checkKeyStatus(keyStatus.status()).catch(() => log("watch_error"));
       metrics.set("indexer_head_lag_blocks", s.lagBlocks);
       metrics.set("indexer_getlogs_errors_total", s.getLogsErrors);
       metrics.set("indexer_suspect_rooms", s.suspectRooms.length);

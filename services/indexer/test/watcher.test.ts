@@ -316,3 +316,52 @@ describe("Watcher: details and flood control", () => {
     expect(sink.sent.length).toBe(expected);
   });
 });
+
+describe("the key-status stream's own alerts", () => {
+  const status = (o: Partial<import("../src/keystatus.js").KeyStatusStatus> = {}) => ({
+    cursor: 10,
+    accounts: 1,
+    suspect: [] as string[],
+    lastError: null as string | null,
+    unwitnessedRanges: 0,
+    ...o,
+  });
+  const rig = () => {
+    const store = new IndexerStore(":memory:");
+    const sent: Alert[] = [];
+    const clock = new ManualClock(1_800_000_000);
+    const w = new Watcher({
+      store,
+      sink: { send: async (a) => void sent.push(a) },
+      rooms: "all",
+      clock,
+    });
+    return { w, sent, clock };
+  };
+  it("tells a stopped ingestion once, again after the renotify period, and clears when it runs again", async () => {
+    const r = rig();
+    const bad = status({ lastError: "the raises read do not match\nthe contract's watermark" });
+    expect(await r.w.checkKeyStatus(bad)).toBe(1);
+    expect(r.sent[0]).toMatchObject({ kind: "keystatus_stopped", severity: "critical" });
+    expect(r.sent[0]?.message).not.toContain("\n");
+    expect(await r.w.checkKeyStatus(bad)).toBe(0);
+    r.clock.advance(86_401);
+    expect(await r.w.checkKeyStatus(bad)).toBe(1);
+    await r.w.checkKeyStatus(status());
+    expect(await r.w.checkKeyStatus(bad)).toBe(1); // cleared, so told again at once
+  });
+  it("tells suspect accounts as critical and unwitnessed ranges as a warning", async () => {
+    const r = rig();
+    await r.w.checkKeyStatus(status({ suspect: ["aa", "bb"], unwitnessedRanges: 3 }));
+    expect(r.sent.map((a) => [a.kind, a.severity])).toEqual([
+      ["keystatus_suspect", "critical"],
+      ["keystatus_unwitnessed", "warning"],
+    ]);
+    expect(r.sent[0]?.message).toContain("2 account(s)");
+  });
+  it("says nothing for a clean status", async () => {
+    const r = rig();
+    expect(await r.w.checkKeyStatus(status())).toBe(0);
+    expect(r.sent).toEqual([]);
+  });
+});

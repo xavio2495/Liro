@@ -71,6 +71,9 @@ const SERVICE_ALERTS = new Set([
   "upgrade_imminent",
   "pqc_key_changed",
   "chain_watch_blind",
+  "keystatus_stopped",
+  "keystatus_suspect",
+  "keystatus_unwitnessed",
   "sponsor_budget_warning",
   "sponsor_budget_stopped",
 ]);
