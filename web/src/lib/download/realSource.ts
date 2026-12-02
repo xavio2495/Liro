@@ -16,6 +16,8 @@ import {
 } from './model.ts';
 import { previewHeaderOk } from '../thumbs/header.ts';
 import { unwrapDocument } from '../bridge/documents.ts';
+import type { VaultClient } from '../vault/client.ts';
+import { vaultUnwrap } from '../vault/documents.ts';
 import type { BridgeClient } from '../bridge/client.ts';
 import { deriveLinkSecretOffThread } from '../crypto/argon.ts';
 import { memoryOutStore, type OutFile, type OutStore } from './outStore.ts';
@@ -34,8 +36,11 @@ export interface RealSourceDeps {
 	outStore?: () => Promise<OutStore>;
 	deriveSecret?: (i: Parameters<typeof v2.deriveLinkSecret>[0]) => Promise<Uint8Array> | Uint8Array;
 	now?: () => number;
-	/** Documents the person is a MEMBER of (they have no link): opened through the paired signer, which holds their key. */
-	member?: { bridge(): BridgeClient | null };
+	/**
+	 * Documents the person is a MEMBER of (they have no link): opened through their passkey vault when its window is open, else
+	 * through the paired signer. Either holds their key; the page never does.
+	 */
+	member?: { bridge(): BridgeClient | null; vault?(): Pick<VaultClient, 'request'> | null };
 	/**
 	 * The chain context, resolved at the moment of use (the live chain checks its contract and network first). When present it
 	 * replaces `reader`, `keys`, `expected` and `contract`.
@@ -256,10 +261,15 @@ export function realDocSource(deps: RealSourceDeps): DocSource {
 		manifest: v2.ManifestV2,
 		epoch: Session['epoch']
 	): Promise<Session> {
-		const bridge = deps.member?.bridge();
-		if (!bridge) throw new MemberNeedsSigner();
-		// the signer verifies the document against the chain, finds this person's entry and hands over keys for this one document
-		const un = await unwrapDocument(bridge, { docId: v2.fromHex(docId), envelope: bytes });
+		const vault = deps.member?.vault?.() ?? null;
+		const bridge = deps.member?.bridge() ?? null;
+		if (!vault && !bridge) throw new MemberNeedsSigner();
+		// the vault or the signer verifies the document against the chain, finds this person's entry and hands over keys for this
+		// one document
+		const input = { docId: v2.fromHex(docId), envelope: bytes };
+		const un = vault
+			? await vaultUnwrap(vault, input)
+			: await unwrapDocument(bridge as BridgeClient, input);
 		if (!un.keys.memberFetchToken) throw new MemberLeafMissing();
 		if (!un.memberLeaf) throw new MemberLeafMissing();
 		const token = toBase64Url(un.keys.memberFetchToken);

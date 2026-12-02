@@ -3,6 +3,8 @@
 	import { onMount } from 'svelte';
 	import DemoBanner from '#lib/components/DemoBanner.svelte';
 	import SignerConnect from '#lib/components/SignerConnect.svelte';
+	import VaultActions from '#lib/components/VaultActions.svelte';
+	import { vaultOrigin } from '#lib/vault/config.ts';
 	import ScrollRegion from '#lib/components/ScrollRegion.svelte';
 	import { downloadCopy, peopleCopy, proofCopy } from '#lib/copy/strings.ts';
 	import { DownloadFlow, verdictOf } from '#lib/download/model.ts';
@@ -33,6 +35,7 @@
 	let signer = $state<SignerSession | null>(null);
 	let signerPhase = $state<SignerState['phase']>('idle');
 	let opening = $state(false);
+	const vaultAt = vaultOrigin();
 
 	onMount(() => {
 		const session = getPeopleSetup().session;
@@ -199,6 +202,15 @@
 				{peopleCopy.openWithSigner}
 			</button>
 		</p>
+		{#if vaultAt}
+			<VaultActions
+				origin={vaultAt}
+				{signer}
+				paired={signerPhase === 'paired'}
+				busy={opening}
+				onopen={openWithSigner}
+			/>
+		{/if}
 	</section>
 {:else if s.phase === 'locked'}
 	<form class="pw" onsubmit={unlock}>

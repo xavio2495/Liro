@@ -1,6 +1,7 @@
 // The services the Send and download screens talk to. While the real gateway, sealing engine and verifier are not
 // deployed, this is a set of in-memory test doubles, and the pages say so on screen (DemoBanner). Switching to the real
 // ones is this file only: `USING_MOCK` becomes false and the three factories below return the real implementations.
+import { getVault } from './vault/session.ts';
 import { policyFetch, profileFromEnv } from '@liro/envelope';
 import { type GatewayClient, httpGateway, mockGateway } from '@liro/gateway-client';
 import { mockDocSource } from './download/mockSource.ts';
@@ -197,7 +198,7 @@ export function getDocSource(): DocSource {
 						await (liveChain() as NonNullable<ReturnType<typeof liveChain>>).verifyContext()
 				}),
 		// a document with no link opens through the person's own signer
-		member: { bridge: () => getPeopleSetup().session.bridge },
+		member: { bridge: () => getPeopleSetup().session.bridge, vault: getVault },
 		// decrypted files are written to disk as they verify, so a very large download never sits in memory
 		outStore: () => (out ??= browserOutStore())
 	});

@@ -285,3 +285,16 @@ export const payCopy = {
 	disclaimer:
 		'A payment is made from your own signer or wallet. This page only reads, and never holds a key or sends money.'
 } as const;
+
+/** The passkey vault on a document shared with the person. */
+export const vaultCopy = {
+	open: 'Open with my passkey vault',
+	setUp: 'Set up my passkey vault',
+	note: 'The vault is a separate window with its own address. It asks you there before it opens anything. It can open documents shared with you, and it cannot sign as you.',
+	setUpNeedsSigner: 'Setting it up needs your signer once: connect it above.',
+	waiting: 'Answer in the vault window.',
+	code: (c: string) =>
+		`Compare this code with your signer’s terminal before you say yes there: ${c}`,
+	done: 'The vault is set up. You can open with it now.',
+	failed: 'That did not work. Nothing was changed.'
+} as const;
