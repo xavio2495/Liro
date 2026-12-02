@@ -24,6 +24,12 @@ export class AnonAdmission {
     return this.pow.issue(this.difficulty, this.clock.now());
   }
 
+  /** Gives back the challenge a body carried (the request did not end up queuing anything new). */
+  release(body: unknown): void {
+    const p = (body as { pow?: { challenge?: unknown } } | null)?.pow;
+    if (p && typeof p.challenge === "string") this.pow.release(p.challenge.slice(0, 256));
+  }
+
   /** Throws POW_REQUIRED unless the body carries a solved, unused challenge; spends it. */
   admit(body: Record<string, unknown>, _client: ClientId): void {
     if (this.bits === 0) return;

@@ -99,3 +99,43 @@ describe("what /v1/config tells about anchoring", () => {
     expect((await mk(false).app.request("/v1/anchor/pow")).status).toBe(404);
   });
 });
+
+describe("work that bought nothing is given back", () => {
+  it("a released challenge can be used again until it expires", () => {
+    const c = clock();
+    const a = new AnonAdmission(Buffer.alloc(32, 1), 8, c);
+    const ch = a.issue();
+    const body = { pow: { challenge: ch.challenge, x: solve(ch.challenge, 8) } };
+    a.admit(body, client);
+    expect(() => a.admit(body, client)).toThrow(/already used/);
+    a.release(body);
+    expect(() => a.admit(body, client)).not.toThrow();
+    a.release({}); // nothing to give back: harmless
+    a.release(null);
+  });
+
+  it("the anchor queue gives the work back when the request is a repeat of an op it already holds", async () => {
+    const { AnchorService } = await import("../src/anchor.js");
+    const released: unknown[] = [];
+    const op = {
+      roomId: "a".repeat(64),
+      docId: "b".repeat(64),
+      epoch: "0",
+      manifestHash: "c".repeat(64),
+      prevManifestHash: "0".repeat(64),
+      formatVersion: 2,
+      memberRoot: "d".repeat(64),
+    };
+    const svc = new AnchorService({
+      store: new AnchorStore(":memory:"),
+      check: { check: async () => op, release: (b) => void released.push(b) },
+      tx: { submit: async () => ({ txHash: "T", block: 1 }), isAnchored: async () => false },
+      clock: clock(),
+    });
+    const first = await svc.enqueue({ n: 1 }, client);
+    expect(released).toEqual([]); // a new op: the work is spent
+    const again = await svc.enqueue({ n: 2 }, client);
+    expect(again.id).toBe(first.id);
+    expect(released).toEqual([{ n: 2 }]); // the repeat bought nothing
+  });
+});

@@ -90,6 +90,7 @@ async function start(): Promise<void> {
       relayerAddress: key.evmAddress,
       check: new EnvelopePrecheck({
         admitAnonymous: (body, client) => anon.admit(body, client),
+        releaseAnonymous: (body) => anon.release(body),
         chain: reader,
         expected: { chainId: net.chainId, evmChainId: a.evmChainId, contract: a.roomsAddress },
         relayer: key.evmAddress,

@@ -75,6 +75,11 @@ export class Pow {
     this.used.set(spent.challenge, spent.expiresAt);
   }
 
+  /** Gives a spent challenge back (the request that spent it queued nothing); it still expires on its own. */
+  release(challenge: string): void {
+    this.used.delete(challenge);
+  }
+
   gc(now: number): void {
     for (const [k, exp] of this.used) if (exp <= now) this.used.delete(k);
   }

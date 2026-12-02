@@ -45,6 +45,8 @@ export interface PrecheckOptions {
   evmOf(account: string): string;
   /** Admission for anonymous (bare key) signers in a drop room, e.g. proof of work. Absent: they are refused. */
   admitAnonymous?(body: Record<string, unknown>, client: ClientId): void;
+  /** Gives back what `admitAnonymous` spent when the request is refused after it (or queues nothing new). */
+  releaseAnonymous?(body: unknown): void;
 }
 
 const B64URL = /^[A-Za-z0-9_-]+$/;
@@ -64,7 +66,26 @@ const swallow = async <T>(p: Promise<T>): Promise<T> =>
 export class EnvelopePrecheck implements AnchorPrecheck {
   constructor(private readonly o: PrecheckOptions) {}
 
+  release(body: unknown): void {
+    this.o.releaseAnonymous?.(body);
+  }
+
   async check(body: unknown, client: ClientId): Promise<AnchorOp> {
+    const ctx = { admitted: false };
+    try {
+      return await this.checkInner(body, client, ctx);
+    } catch (e) {
+      // the work was spent on a request that is refused after all: it is given back
+      if (ctx.admitted) this.o.releaseAnonymous?.(body);
+      throw e;
+    }
+  }
+
+  private async checkInner(
+    body: unknown,
+    client: ClientId,
+    ctx: { admitted: boolean },
+  ): Promise<AnchorOp> {
     if (typeof body !== "object" || body === null || Array.isArray(body)) {
       throw bad("request must be an object");
     }
@@ -141,7 +162,16 @@ export class EnvelopePrecheck implements AnchorPrecheck {
       if ((flags & ROOM_FLAG_ANON_DROP) === 0 || !this.o.admitAnonymous) {
         throw new ApiError("FORBIDDEN", "this room does not accept anonymous uploads");
       }
+      // An anonymous drop is ONE version: a bare key has no account to tie a later version to, so anyone who paid the proof of
+      // work could anchor "epoch 1" over a stranger's drop and make the real one unreachable (the gateway serves only the current
+      // epoch). Whoever wants to change a document signs as an account.
+      if (manifest.epoch !== 0n)
+        throw new ApiError(
+          "FORBIDDEN",
+          "an anonymous drop cannot be changed: sign as an account to update it",
+        );
       this.o.admitAnonymous(req, client);
+      ctx.admitted = true;
     } else {
       const roles = await swallow(this.o.chain.roleOf(roomId, this.o.evmOf(ref.account)));
       if ((roles & ROLE_UPLOADER) === 0) {

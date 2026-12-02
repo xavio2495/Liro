@@ -50,6 +50,8 @@ export const DEFAULT_ANCHOR_SETTINGS: AnchorSettings = {
 export interface AnchorPrecheck {
   /** Returns the op to anchor, or throws an ApiError with the reason (never a partial answer). */
   check(body: unknown, client: ClientId): Promise<AnchorOp>;
+  /** Gives back what `check` spent (a proof of work) when the request queued nothing new: a retry of an op already held. */
+  release?(body: unknown): void;
 }
 
 export type AnchorFailure = "too_large" | "revert" | "unavailable";
@@ -167,7 +169,10 @@ export class AnchorService {
       throw e;
     }
     const existing = store.find(op);
-    if (existing && existing.state !== "failed") return publicStatus(existing);
+    if (existing && existing.state !== "failed") {
+      this.d.check.release?.(body);
+      return publicStatus(existing);
+    }
     for (const [key, max] of [
       [`ac:${client.key}`, this.s.perClientPerDay],
       ["day", this.s.maxPerDay],

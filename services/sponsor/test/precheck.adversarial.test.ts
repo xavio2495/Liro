@@ -37,7 +37,7 @@ describe("an anonymous manifest after the first version of a drop", () => {
   // public prevManifestHash. The chain then holds a stranger's version as the document's current one; readers say "sender
   // changed" (continuity, which is mandatory for anonymous documents), but the gateway serves only the current epoch, so the
   // real drop is no longer reachable. Whoever pays the proof of work can do this to any drop in the room.
-  it.fails("a stranger cannot anchor epoch 1 over an anonymous drop", async () => {
+  it("a stranger cannot anchor epoch 1 over an anonymous drop", async () => {
     const owner = mldsa87.keygen();
     const stranger = mldsa87.keygen();
     const first = signed({ epoch: 0n, anonymous: true, kp: owner });
