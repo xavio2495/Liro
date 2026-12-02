@@ -7,6 +7,7 @@ import { mockDocSource } from './download/mockSource.ts';
 import type { DocSource } from './download/model.ts';
 import { FakeChain, FLAG } from './chain/fake.ts';
 import { readerFromViews } from './chain/views.ts';
+import { browserOutStore, type OutStore } from './download/outStore.ts';
 import { realDocSource } from './download/realSource.ts';
 import { MockLibrary } from './mock/library.ts';
 import { mockEngine, type SendEngine } from './send/engine.ts';
@@ -26,6 +27,7 @@ export const USING_MOCK = !env.VITE_LIRO_GATEWAY || !HAS_ROOMS_DEPLOYMENT;
 let gateway: GatewayClient | undefined;
 const library = new MockLibrary();
 let docSource: DocSource | undefined;
+let out: Promise<OutStore> | undefined;
 let engine: SendEngine | undefined;
 
 export function getGateway(): GatewayClient {
@@ -99,7 +101,9 @@ export function getDocSource(): DocSource {
 			appId: w.ctx.appId,
 			purpose: w.ctx.purpose
 		},
-		contract: { address: w.ctx.contract, codeHash: PIN, pinnedCodeHashes: [PIN] }
+		contract: { address: w.ctx.contract, codeHash: PIN, pinnedCodeHashes: [PIN] },
+		// decrypted files are written to disk as they verify, so a very large download never sits in memory
+		outStore: () => (out ??= browserOutStore())
 	});
 	// the fixed demo ids and anything the mock engine "sent" stay on the mock; everything else is a real document
 	const isMock = (docId: string) => docId.startsWith('demo-') || library.get(docId) !== undefined;

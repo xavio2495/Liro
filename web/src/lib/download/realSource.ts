@@ -15,7 +15,8 @@ import {
 	WrongPassword
 } from './model.ts';
 import { deriveLinkSecretOffThread } from '../crypto/argon.ts';
-import { makeZip } from './zip.ts';
+import { memoryOutStore, type OutFile, type OutStore } from './outStore.ts';
+import { ZipStream } from './zipStream.ts';
 
 const CHUNK_WIRE = (1 << 20) + 16;
 
@@ -26,6 +27,8 @@ export interface RealSourceDeps {
 	expected: { chainId: string; evmChainId: number; appId: string; purpose: string };
 	contract: { address: Uint8Array; codeHash: string | null; pinnedCodeHashes: readonly string[] };
 	/** Derives a link secret; tests inject the small test profile. */
+	/** Where decrypted files are written as they are checked (OPFS in a browser). Memory by default. */
+	outStore?: () => Promise<OutStore>;
 	deriveSecret?: (i: Parameters<typeof v2.deriveLinkSecret>[0]) => Promise<Uint8Array> | Uint8Array;
 	now?: () => number;
 }
@@ -96,15 +99,13 @@ export function realDocSource(deps: RealSourceDeps): DocSource {
 		secret: Uint8Array;
 		indexRef: v2.ManifestV2['sidecars'][number] | undefined;
 		indexChunks?: Uint8Array[];
+		/** The header the index announced; the body's own header must equal it. */
+		indexHeader?: v2.OpenedDocument['header'];
 		contents?: Contents;
 		result?: Opened;
 		indexToken(): string;
 		readRange(blobId: string, start: number, end: number): Promise<Uint8Array>;
 		readAll(blobId: string, size: number, token?: string): Promise<Uint8Array>;
-		readBody(
-			onProgress?: (done: number, total: number) => void,
-			signal?: AbortSignal
-		): Promise<Uint8Array[]>;
 		close(): void;
 	}
 
@@ -216,8 +217,6 @@ export function realDocSource(deps: RealSourceDeps): DocSource {
 			indexToken: () => token,
 			readRange,
 			readAll: (blobId, size, t) => readAll(blobId, size, t),
-			readBody: async (onProgress, signal) =>
-				split(await readAll(epoch.bodyBlobId, epoch.sizePadded, token, onProgress, signal)),
 			close: () => secret.fill(0)
 		};
 		return session;
@@ -248,37 +247,135 @@ export function realDocSource(deps: RealSourceDeps): DocSource {
 		}
 	}
 
-	async function openAll(s: Session, body: Uint8Array[]): Promise<Opened> {
-		let doc: v2.OpenedDocument;
+	const sameHeader = (a: v2.OpenedDocument['header'], b: v2.OpenedDocument['header']) =>
+		a.title === b.title &&
+		a.message === b.message &&
+		a.files.length === b.files.length &&
+		a.files.every((f, k) => {
+			const g = b.files[k] as (typeof b.files)[number];
+			return f.name === g.name && f.size === g.size && v2.equalCt(f.sha3, g.sha3);
+		});
+
+	/**
+	 * Reads the body range by range, decrypts it chunk by chunk and writes each file to the output store as it verifies. A
+	 * single file is saved as itself; several are saved as one zip, written entry by entry. Nothing is released until the
+	 * whole document has verified; on any failure every temporary file is removed.
+	 */
+	async function streamOpen(
+		s: Session,
+		onProgress?: (done: number, total: number) => void,
+		signal?: AbortSignal
+	): Promise<Opened> {
+		const store = await (deps.outStore?.() ?? Promise.resolve(memoryOutStore()));
+		const made: OutFile[] = [];
+		const total = s.epoch.sizePadded;
+		const STEP = 8 * 1024 * 1024;
+		async function* chunks() {
+			let rest = new Uint8Array(0);
+			let done = 0;
+			for (let o = 0; o < total; o += STEP) {
+				if (signal?.aborted) throw signal.reason ?? new Error('cancelled');
+				const part = await s.readRange(s.epoch.bodyBlobId, o, Math.min(total, o + STEP));
+				done += part.length;
+				onProgress?.(done, total);
+				let buf = part;
+				if (rest.length) {
+					buf = new Uint8Array(rest.length + part.length);
+					buf.set(rest);
+					buf.set(part, rest.length);
+				}
+				let at = 0;
+				while (buf.length - at >= CHUNK_WIRE) {
+					yield buf.subarray(at, at + CHUNK_WIRE);
+					at += CHUNK_WIRE;
+				}
+				rest = buf.slice(at);
+			}
+			if (rest.length) yield rest;
+		}
+
+		let header: v2.OpenedDocument['header'] | undefined;
+		let single: OutFile | undefined;
+		let zip: ZipStream | undefined;
+		let zipOut: OutFile | undefined;
+		let cur = -1;
+		const beginEntry = async (k: number) => {
+			const f = (header as NonNullable<typeof header>).files[k] as {
+				name: string;
+				size: bigint;
+				mtime: bigint;
+			};
+			await (zip as ZipStream).begin(
+				f.name,
+				f.size,
+				f.mtime ? new Date(Number(f.mtime) * 1000) : undefined
+			);
+		};
+		const advanceTo = async (k: number) => {
+			if (!zip) return;
+			if (cur >= 0) await zip.end();
+			for (let n = cur + 1; n < k; n++) {
+				await beginEntry(n);
+				await zip.end();
+			}
+			await beginEntry(k);
+			cur = k;
+		};
+		const sink: v2.BodySink = {
+			async onHeader(h) {
+				header = h;
+				if (h.files.length === 1) {
+					single = await store.create((h.files[0] as { name: string }).name);
+					made.push(single);
+				} else {
+					zipOut = await store.create('liro-files.zip');
+					made.push(zipOut);
+					zip = new ZipStream((b) => (zipOut as OutFile).write(b));
+				}
+			},
+			async onData(k, piece) {
+				if (single) await single.write(piece);
+				else {
+					if (k !== cur) await advanceTo(k);
+					await (zip as ZipStream).data(piece);
+				}
+			}
+		};
 		try {
-			doc = await v2.openDocumentViaLink({
+			const r = await v2.openDocumentViaLinkStreaming({
 				...linkOpen(s),
-				bodyChunks: body,
-				...(s.indexChunks ? { fileIndexChunks: s.indexChunks } : {})
+				bodyChunks: chunks(),
+				sink
 			});
+			if (s.indexHeader && !sameHeader(s.indexHeader, r.header))
+				throw new v2.V2Error('MALFORMED', 'the file list does not match the file');
+			const h = r.header;
+			let files: Opened['files'];
+			if (single) {
+				files = [{ name: (h.files[0] as { name: string }).name, blob: await single.close() }];
+			} else {
+				if (zip) {
+					// close the last entry, then any empty files after it
+					if (cur >= 0) await zip.end();
+					for (let n = cur + 1; n < h.files.length; n++) {
+						await beginEntry(n);
+						await zip.end();
+					}
+					await zip.finish();
+				}
+				files = [{ name: 'liro-files.zip', blob: await (zipOut as OutFile).close() }];
+			}
+			return {
+				files,
+				contents: {
+					files: h.files.map((f) => ({ name: f.name, size: Number(f.size) })),
+					...(h.message ? { message: h.message } : {})
+				}
+			};
 		} catch (e) {
+			await Promise.all(made.map((f) => f.abort().catch(() => {})));
 			return wrongPassword(e);
 		}
-		const contents: Contents = {
-			files: doc.files.map((f) => ({ name: f.info.name, size: f.data.length })),
-			...(doc.header.message ? { message: doc.header.message } : {})
-		};
-		const parts = doc.files.map((f) => ({ name: f.info.name, data: f.data }));
-		const files =
-			parts.length === 1
-				? [
-						{
-							name: (parts[0] as { name: string }).name,
-							blob: new Blob([parts[0]!.data as BlobPart])
-						}
-					]
-				: [
-						{
-							name: 'liro-files.zip',
-							blob: new Blob([makeZip(parts) as BlobPart], { type: 'application/zip' })
-						}
-					];
-		return { files, contents };
 	}
 
 	return {
@@ -380,6 +477,7 @@ export function realDocSource(deps: RealSourceDeps): DocSource {
 					);
 					const list = await listFromIndex(s, idx, split(lead));
 					s.indexChunks = idx;
+					s.indexHeader = list.header;
 					s.contents = {
 						files: list.header.files.map((f) => ({ name: f.name, size: Number(f.size) })),
 						...(list.header.message ? { message: list.header.message } : {})
@@ -387,8 +485,7 @@ export function realDocSource(deps: RealSourceDeps): DocSource {
 					return s.contents;
 				}
 				// an older document without an index: the whole body has to be read to list it
-				const all = await s.readBody();
-				const opened = await openAll(s, all);
+				const opened = await streamOpen(s);
 				s.result = opened;
 				s.contents = opened.contents;
 				return opened.contents;
@@ -408,8 +505,7 @@ export function realDocSource(deps: RealSourceDeps): DocSource {
 			if (!s) throw new Error('not found');
 			try {
 				if (!s.result) {
-					const all = await s.readBody(o.onProgress, o.signal);
-					s.result = await openAll(s, all);
+					s.result = await streamOpen(s, o.onProgress, o.signal);
 				}
 				if (o.signal?.aborted) throw o.signal.reason ?? new Error('cancelled');
 				o.onProgress?.(1, 1);

@@ -5,6 +5,7 @@ import { type GatewayClient, mockGateway } from '@liro/gateway-client';
 import { expect } from 'vitest';
 import { FakeChain, FLAG } from '../../src/lib/chain/fake.ts';
 import { readerFromViews } from '../../src/lib/chain/views.ts';
+import type { OutStore } from '../../src/lib/download/outStore.ts';
 import { realDocSource } from '../../src/lib/download/realSource.ts';
 import { realEngine } from '../../src/lib/send/realEngine.ts';
 import { memoryCursor, SendFlow } from '../../src/lib/send/flow.ts';
@@ -15,7 +16,10 @@ export const noSleep = async () => {};
 export const PIN = `0x${'6d'.repeat(32)}`;
 export const text = (s: string) => new TextEncoder().encode(s);
 
-export function world(roomFlags: number = FLAG.anonDrop, o: { gateway?: GatewayClient } = {}) {
+export function world(
+	roomFlags: number = FLAG.anonDrop,
+	o: { gateway?: GatewayClient; outStore?: () => Promise<OutStore> } = {}
+) {
 	const chain = new FakeChain({ start: BigInt(Math.floor(Date.now() / 1000)) });
 	const admin = rnd(20);
 	const relayer = rnd(20);
@@ -49,7 +53,8 @@ export function world(roomFlags: number = FLAG.anonDrop, o: { gateway?: GatewayC
 			purpose: ctx.purpose
 		},
 		contract: { address: ctx.contract, codeHash: PIN, pinnedCodeHashes: [PIN] },
-		deriveSecret: deriveLinkSecretTestProfile
+		deriveSecret: deriveLinkSecretTestProfile,
+		...(o.outStore ? { outStore: o.outStore } : {})
 	});
 	return { chain, gateway, engine, source, ctx, relayer, admin };
 }

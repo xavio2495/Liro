@@ -13,10 +13,16 @@ const CRC_TABLE = (() => {
 	return t;
 })();
 
-export function crc32(data: Uint8Array): number {
-	let c = 0xffffffff;
+/** Running CRC-32: start with 0xffffffff, feed pieces, finish with `crc32Finish`. */
+export function crc32Update(state: number, data: Uint8Array): number {
+	let c = state;
 	for (const b of data) c = (CRC_TABLE[(c ^ b) & 0xff] as number) ^ (c >>> 8);
-	return (c ^ 0xffffffff) >>> 0;
+	return c;
+}
+export const crc32Finish = (state: number): number => (state ^ 0xffffffff) >>> 0;
+
+export function crc32(data: Uint8Array): number {
+	return crc32Finish(crc32Update(0xffffffff, data));
 }
 
 export function safeName(name: string): string {
