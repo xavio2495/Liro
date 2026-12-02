@@ -170,7 +170,19 @@ export function realDocSource(deps: RealSourceDeps): DocSource {
 			});
 		})();
 		if (!secret) throw new WrongPassword();
-		const token = toBase64Url(v2.linkFetchToken(secret, rec.linkId));
+		const fetchToken = v2.linkFetchToken(secret, rec.linkId);
+		const token = toBase64Url(fetchToken);
+		// what the gateway needs to grant this link a blob when it checks the chain: the link's own leaf in the manifest's tree
+		// (its expiry is not checked there, it is hidden in the salted leaf, so the client keeps checking it), the link's id so
+		// its public expiry can be read, and the epoch and document as hints
+		const proof = {
+			leaf: v2.toHex(
+				v2.leafHash(v2.LEAF_KIND.link, v2.linkCommit(rec.linkId, fetchToken), rec.expiresAt)
+			),
+			linkId: v2.toHex(rec.linkId),
+			epoch: epoch.epoch,
+			docId
+		};
 		const signerKey = await signerKeyFor(manifest, env.trailer);
 
 		// one download session per blob, so a download limit counts a person once however many ranges they read
@@ -181,6 +193,7 @@ export function realDocSource(deps: RealSourceDeps): DocSource {
 			const r = await deps.gateway.mintToken(blobId, {
 				kind: 'link',
 				token,
+				proof,
 				...(sid ? { session: sid } : {})
 			});
 			sessionIds.set(blobId, r.session);
