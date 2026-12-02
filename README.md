@@ -1,52 +1,59 @@
+<div align="center">
+<img width="120" alt="Liro" src="./web/static/favicon.svg" />
+
 # Liro
+
+### **A post-quantum confidential document room on QoreChain: sealed to named people, checkable by anyone, with no secret**
+
+<br>
+
+[![License: MIT](https://img.shields.io/badge/License-MIT-3fcfaa?style=flat-square)](./LICENSE)
+[![Network: qorechain-diana 9800](https://img.shields.io/badge/Network-qorechain--diana_9800-222222?style=flat-square)](#where-it-lives)
+[![ML-KEM-1024](https://img.shields.io/badge/KEM-ML--KEM--1024-222222?style=flat-square)](#qorechain-integration)
+[![ML-DSA-87](https://img.shields.io/badge/Signatures-ML--DSA--87-222222?style=flat-square)](#qorechain-integration)
+[![Node 24](https://img.shields.io/badge/Node-24-5FA04E?style=flat-square&logo=nodedotjs&logoColor=white)](#development)
+[![Foundry](https://img.shields.io/badge/Contracts-Foundry-222222?style=flat-square)](#repository-layout)
+
+<br>
+
+**[QoreChain integration](#qorechain-integration)** · **[Background](#the-background)** · **[What it does](#what-it-does)** · **[Use it](#use-it)** · **[Architecture](#architecture)** · **[Document flow](#document-flow)** · **[What is verified](#what-is-verified)** · **[Where it lives](#where-it-lives)** · **[Develop](#development)** · **[Limitations](#honest-limitations)** · **[License](#license)**
 
 **Live page:** <https://liro.xavio.dev> · **Source:** <https://github.com/xavio2495/Liro> (MIT)
 
-A confidential, post-quantum document room for [QoreChain](https://qorechain.io). An owner seals a file to a set of people so that only those people can read it, and anyone can check, with no secret, **who** signed it, **for which members** and **at which epoch**. Keys are ML-KEM-1024 (hybridised with X25519) and ML-DSA-87; the room, its members and every document's anchor live in smart contracts on QoreChain's EVM lane.
+<br>
+</div>
+
+**Liro** is a confidential, post-quantum document room for [QoreChain](https://qorechain.io). An owner seals a file to a set of people so that only those people can read it, and anyone can check, with no secret, **who** signed it, **for which members** and **at which epoch**. Keys are ML-KEM-1024 (hybridised with X25519) and ML-DSA-87; the room, its members and every document's anchor live in smart contracts on QoreChain's EVM lane.
+
+> ### ⚠️ testnet · prototype · unaudited
+> Hackathon prototype on the QoreChain testnet `qorechain-diana` (EVM chain id 9800) only. The v2 cryptography has been reviewed internally by the team; an external review is pending. Nothing here has been audited by a third party, and nothing runs on mainnet.
+
+---
+
+## QoreChain integration
+
+| Kit | Version | Used for | In Liro |
+| --- | --- | --- | --- |
+| `@qorechain/pqc` | 0.2.3 | ML-DSA-87 signing and verification | [`packages/envelope`](./packages/envelope), [`packages/signer`](./packages/signer), [`web`](./web), [`web-vault`](./web-vault), [`services/gateway`](./services/gateway), [`services/sponsor`](./services/sponsor) |
+| `@qorechain/qoreseal` | 0.1.0 | ML-KEM-1024 + X25519 hybrid sealing, seal keys and recipient cards | [`packages/envelope/src/v2/entries.ts`](./packages/envelope/src/v2/entries.ts), [`packages/signer/src/card-v2.ts`](./packages/signer/src/card-v2.ts), [`packages/signer/src/pay-request.ts`](./packages/signer/src/pay-request.ts) |
+| `@qorechain/sdk` | 0.14.0 | account derivation, key registration and rotation messages, EVM windows, broadcast | [`packages/signer/src/keys.ts`](./packages/signer/src/keys.ts), [`flow.ts`](./packages/signer/src/flow.ts), [`window.ts`](./packages/signer/src/window.ts) |
+| `@qorechain/qoresign` | 0.1.0 | `qor1` address parsing | [`packages/envelope/src/encoding.ts`](./packages/envelope/src/encoding.ts) |
+| `@qorechain/evm` | not a direct dependency | contract calls are made with viem | [`packages/signer/src/evm-call.ts`](./packages/signer/src/evm-call.ts) |
+
+| Network feature | Used for | In Liro |
+| --- | --- | --- |
+| Hybrid ML-DSA-87 transactions | once an account has its PQC key, its Cosmos transactions (opening a window, sending) are hybrid-signed | [`packages/signer/src/flow.ts`](./packages/signer/src/flow.ts) |
+| `x/pqc` key registration | the ML-DSA key is registered with a proof of possession; the ML-KEM key is registered next, and both can be rotated | [`flow.ts`](./packages/signer/src/flow.ts), [`rotate-mldsa.ts`](./packages/signer/src/rotate-mldsa.ts), [`rotate-kem.ts`](./packages/signer/src/rotate-kem.ts) |
+| Scoped EVM windows | classical EVM transactions are admitted only inside a short window opened by a PQC-signed one, sized and scoped per operation | [`window.ts`](./packages/signer/src/window.ts), [`window-plan.ts`](./packages/signer/src/window-plan.ts) |
+| QoreSeal and the on-chain KEM registry | senders seal to the key the chain holds for an account (`/qorechain/pqc/v1/kem/{address}`), never to one a server hands out | [`resolver.ts`](./packages/signer/src/resolver.ts), [`card-v2.ts`](./packages/signer/src/card-v2.ts) |
+
+---
+
+## The background
 
 Why post-quantum matters here: a document copied today can be decrypted later by whoever has a quantum computer. Liro is built so that without ML-KEM and ML-DSA there would be no product. It is a hardened layer over QoreSeal and the chain's key registry. It does not invent any primitive and hand-rolls no key derivation.
 
-> **Status: hackathon prototype on the QoreChain testnet `qorechain-diana` (EVM chain id 9800) only.** The v2 cryptography has been reviewed internally by the team; an external review is pending. Nothing here has been audited by a third party, and nothing runs on mainnet.
-
-## What is in the repository
-
-| Part | Where | What it does |
-| --- | --- | --- |
-| Envelope library | `packages/envelope` | Seal and open (format v2): a signed canonical manifest, a transcript bound into every key wrap, member leaves in a Merkle root, and the attack demo. |
-| Signer | `packages/signer` (`liro-signer`) | The only place secrets live: an encrypted keystore, key registration and rotation, recipient cards, contract deployment, and a localhost **bridge** (`liro-signer serve`) the web page talks to. Dry-run by default. |
-| Contracts | `contracts` (Foundry) | `LiroRooms` (rooms, roles, document anchors, an event log), `LiroKeyStatus` (key and card status), `LiroCouncil` (a multi-owner guard), `LiroEscrow` (payment-gated access; not deployed). |
-| Web app | `web` (SvelteKit, static) | The page to send, open and verify documents. It never holds a key: it asks the local signer (or the passkey vault, for opening). |
-| Passkey vault | `web-vault` | A separate static app on its own origin that can open documents with a passkey; it cannot sign as you. |
-| Light client | `packages/lightproof` | Reads chain state and checks it against block headers from a pinned checkpoint. |
-| Services | `services/*` | `gateway` (stores encrypted blobs and serves them only to members the chain names), `relay` (mailboxes for delivery), `sponsor` (pays gas within a budget), `indexer` (follows the contracts), plus shared libraries. All read the chain; none holds user keys. |
-| ABI and addresses | `packages/abi` | Generated ABIs and the pinned code hashes of the deployed contracts. |
-
-## What works today
-
-| What | State (2026-12-02) |
-| --- | --- |
-| Sealing, opening and the five attacks it refuses | Works; the attack demo runs offline (`pnpm run demo`). |
-| V2 contracts on diana | Deployed, with a demo room and a real anchored document (below). |
-| A recipient opening that document end to end | Done on diana: the recipient paired the web page (served locally) with their own signer, the local gateway released the file only after checking their member token against the chain, and the file opened with 12 checks passing. Two things were reported as not checked: the member list and whether it is the current version. |
-| Checking a document | `verify-document` in the signer works against diana, read only; with `--light` against block headers. The web app's verify page checks a real version-2 envelope against the live chain and labels demo files as demo; the anchored demo document came out authentic (member list hidden, so not checked) in a read-only run of that code, not yet through the hosted page itself. The web page does not verify block headers. |
-| The hosted web page | Served as a static site at <https://liro.xavio.dev>. No storage or mail service is hosted behind it yet, so sending a file there is the built-in demo, and it says so. To send and open for real, run the whole system yourself (path 2 below). |
-| Removing someone | Built in the signer (revoke, then record a re-keyed version) and tested; not yet run on diana, and the web app has no dialog for it. |
-| Paid access | The `LiroEscrow` contract is built, was attacked by our own tests and fixed, and is **not deployed**: two facts about payments on this chain need test transactions first. The signer's bridge can offer, pay, deliver, confirm, dispute, claim, refund and withdraw, tested against a local chain only. The web page only reads (it says payments are not available yet) and has no buttons that pay. There is no service yet that lets buyers in automatically. |
-| Passkey vault | The vault app, the signer's one-time enrolment and "open with the vault" on the document page are in the repository. They show only in a build that names a vault (`VITE_LIRO_VAULT_ORIGIN`; the vault build names the app with `VITE_LIRO_APP_ORIGIN`; the signer needs `--vault-origin`). Tested with a stand-in for the passkey only, never with a real authenticator in a browser. No vault is hosted. |
-| Not in the web app yet | Removing people, previewing a bundle file by file, and sending by link (it needs a room that accepts anonymous drops). |
-| Services on Google Cloud | The deploy scripts are written and fixed after a first attempt; **the live deployment is pending**. |
-
-## Deployed on diana
-
-| Contract | Address |
-| --- | --- |
-| `LiroRooms` | `0xad586c2d03d6e077483e208228511a9c1e0a2c7c` |
-| `LiroKeyStatus` | `0x1cd2ff669be522e7594c3bae6a1ea89764bd2500` |
-| `LiroCouncil` (2 of 3 owners, 48 h) | `0x9198aa824f59a5db0ed31aacbd522882706067f2` |
-
-`LiroEscrow` has no address: it is not deployed. A first demo room (`liro-demo-room-1`, id `0xa668280a5700cc958d8a146ae8747c4682ce53ad90c2fe8ff7d81f74bb17f062`) holds a real anchored document: transaction `0x016e736d764f2077062a79d7951a7f199d995492bd7440934c7f52a79a31a764`, block 11150973. The signer checks each contract's runtime code hash against a pin before it trusts it.
-
-## Why not raw QoreSeal
+### Why not raw QoreSeal
 
 A QoreSeal envelope encrypts one data key to every recipient. Anyone who opens it holds that key. These are real attacks, most by a legitimate member, reproduced offline by `pnpm run demo`:
 
@@ -58,7 +65,30 @@ A QoreSeal envelope encrypts one data key to every recipient. Anyone who opens i
 | 4. Outsider | a non-member tries | not a recipient (unsigned hint) | refused, and a key mismatch if posing as a member |
 | 5. Replay | a removed member shows the old envelope | opens, with no signal it is stale | `MANIFEST_NOT_ANCHORED` |
 
-## Run it yourself
+---
+
+## What it does
+
+| What | State (2026-12-02) |
+| --- | --- |
+| Sealing, opening and the five attacks it refuses | Works; the attack demo runs offline (`pnpm run demo`). |
+| V2 contracts on diana | Deployed, with a demo room and a real anchored document (below). |
+| A recipient opening that document end to end | Done on diana: the recipient paired the web page (served locally) with their own signer, the local gateway released the file only after checking their member token against the chain, and the file opened with 12 checks passing. Two things were reported as not checked: the member list and whether it is the current version. |
+| Checking a document | `verify-document` in the signer works against diana, read only; with `--light` against block headers. The web app's verify page checks a real version-2 envelope against the live chain and labels demo files as demo; the anchored demo document came out authentic (member list hidden, so not checked) in a read-only run of that code, not yet through the hosted page itself. For a real file the verify page also has a "Check against block headers" button (validator signatures are Ed25519, so this is not post-quantum, and there is no independent witness). It is deployed on <https://liro.xavio.dev> and was checked read only under Node against live diana (authentic, verified against headers); it has not yet been run in a real browser. |
+| The hosted web page | Served as a static site at <https://liro.xavio.dev>. No storage or mail service is hosted behind it yet, so sending a file there is the built-in demo, and it says so. To send and open for real, run the whole system yourself (path 2 below). |
+| Removing someone | Built in the signer (revoke, then record a re-keyed version) and tested; not yet run on diana, and the web app has no dialog for it. |
+| Paid access | The `LiroEscrow` contract is built, was attacked by our own tests and fixed, and is **not deployed**: two facts about payments on this chain need test transactions first. The signer's bridge can offer, pay, deliver, confirm, dispute, claim, refund and withdraw, tested against a local chain only. The web page only reads (it says payments are not available yet) and has no buttons that pay. There is no service yet that lets buyers in automatically. |
+| Passkey vault | The vault app, the signer's one-time enrolment and "open with the vault" on the document page are in the repository. They show only in a build that names a vault (`VITE_LIRO_VAULT_ORIGIN`; the vault build names the app with `VITE_LIRO_APP_ORIGIN`; the signer needs `--vault-origin`). Tested with a stand-in for the passkey only, never with a real authenticator in a browser. No vault is hosted. |
+| Not in the web app yet | Removing people, previewing a bundle file by file, and sending by link (it needs a room that accepts anonymous drops). |
+| Services on Google Cloud | The deploy scripts are written and fixed after a first attempt; **the live deployment is pending**. |
+
+### Paid access, plainly
+
+An owner offers access for a price; the payer pays into `LiroEscrow`, which holds the money until access is delivered and confirmed. The chain enforces the money rules (a refund if nothing is delivered by the deadline, release on confirmation or after a window, a dispute with a named arbiter or a 50/50 split). It cannot check that a delivered document opens, and a buyer who has read it can still dispute. The payment itself is public (who paid whom how much, not which document), and the keys that move money are classical, not post-quantum. In this repository: the contract and its Foundry suite (`contracts/src/v2/LiroEscrow.sol`), the signer's `/v2/pay/*` bridge routes with a sealed access request, and a read-only page. With no escrow pinned in the network profile, every one of those routes answers that payments are not available. To try the routes against a local chain (needs Foundry): `pnpm install && pnpm setup:contracts && (cd contracts && FOUNDRY_PROFILE=v2 forge build)`, then `pnpm vitest run packages/signer/test/pay-anvil.test.ts` (it starts its own `anvil`).
+
+---
+
+## Use it
 
 You need **Node 24**, **pnpm 11**, and about 1.5 GB of free memory for installing. Optional: [Foundry](https://getfoundry.sh) (only to build or test the contracts), `gcloud` (only for the cloud path). Linux, macOS or WSL.
 
@@ -76,15 +106,6 @@ pnpm test           # the core suites (envelope, chain readers), no Foundry need
 ```bash
 node packages/signer/dist/cli.js status --address qor1lgwn74jvwlqymec04gk2myzqmyl989fz84zx94   # alice, our demo account: which keys it has on chain, read-only
 ```
-
-**Check a document without trusting the gateway.** `verify-document` checks a published V2 document with no key and decrypts nothing:
-
-```bash
-node packages/signer/dist/cli.js verify-document my.envelope           # chain facts from the gateway; the report says so
-node packages/signer/dist/cli.js verify-document my.envelope --light   # each fact checked against block headers
-```
-
-With `--light` the signer reads the chain's state and checks every value against a block header that more than two thirds of the validators signed, starting from a pinned checkpoint. It proves the contract's code hash, the room, the document's record and anchor history, the uploader's role, the signer's and recipients' registered keys, the card watermark, and key-rotation transactions that are not too far behind the checkpoint (an older rotation is reported as "unverifiable", never as confirmed). The report lists each fact as proven, from the gateway, or not checked, and a failed proof, an expired checkpoint or an unanswering `--witness` is a failure (exit 1), never a quiet fall back. What it does **not** give: the validators sign with classical keys, so this is not post-quantum; events and logs are not in a header; the checkpoint itself is taken on trust (see the release checklist); and without a `--witness <rpc>` (a node you run) one public operator is the only source. `verify-envelope` is for V1 documents only.
 
 ### Path 2: the whole system on your machine (about 5 minutes, about 300 MB of memory, no docker)
 
@@ -146,11 +167,143 @@ node packages/signer/dist/cli.js deploy --contract LiroKeyStatus    # a dry run 
 
 Deploying needs an unscoped EVM window on your account, which the dry run explains. The signer accepts a deployment only if its runtime code hash matches the pin, and refuses a second `LiroRooms` on the same network. Make your own room afterwards with `create-room --label <text> --admin <qor1>`. To point the services at your contracts, put `CHAIN_RPC_URLS`, `ROOMS_ADDRESS`, `ROOMS_CODE_HASHES` and `START_BLOCK` (and the `KEYSTATUS_*` ones) in the config file, or in the environment for `pnpm liro:up`.
 
-## Paid access, plainly
+---
 
-An owner offers access for a price; the payer pays into `LiroEscrow`, which holds the money until access is delivered and confirmed. The chain enforces the money rules (a refund if nothing is delivered by the deadline, release on confirmation or after a window, a dispute with a named arbiter or a 50/50 split). It cannot check that a delivered document opens, and a buyer who has read it can still dispute. The payment itself is public (who paid whom how much, not which document), and the keys that move money are classical, not post-quantum. In this repository: the contract and its Foundry suite (`contracts/src/v2/LiroEscrow.sol`), the signer's `/v2/pay/*` bridge routes with a sealed access request, and a read-only page. With no escrow pinned in the network profile, every one of those routes answers that payments are not available. To try the routes against a local chain (needs Foundry): `pnpm install && pnpm setup:contracts && (cd contracts && FOUNDRY_PROFILE=v2 forge build)`, then `pnpm vitest run packages/signer/test/pay-anvil.test.ts` (it starts its own `anvil`).
+## Architecture
 
-## Release checklist
+```mermaid
+flowchart TB
+    subgraph User["The user's machine"]
+        Page["Web page (static)<br/>holds no key"]
+        Signer["liro-signer bridge on 127.0.0.1<br/>encrypted keystore, one terminal prompt per operation"]
+        Vault["Passkey vault (separate origin)<br/>opens only; none hosted yet"]
+    end
+    subgraph Services["Services (run them yourself; none hosted yet)"]
+        Gateway["gateway<br/>encrypted files, chain-gated access"]
+        Indexer["indexer"]
+        Relay["relay"]
+        Sponsor["sponsor"]
+    end
+    subgraph Chain["qorechain-diana"]
+        PQC["x/pqc key registry"]
+        Rooms["LiroRooms · LiroKeyStatus · LiroCouncil"]
+        Escrow["LiroEscrow<br/>not deployed"]
+    end
+    Page <-->|"paired session"| Signer
+    Page <-.->|"build that names a vault"| Vault
+    Page <-->|"encrypted files"| Gateway
+    Page -->|"reads"| Chain
+    Signer -->|"reads; sends only after a yes"| Chain
+    Gateway -->|"reads: who may fetch"| Rooms
+    Indexer -->|"reads events"| Rooms
+```
+
+## Document flow
+
+```mermaid
+sequenceDiagram
+    actor S as Sender
+    participant P as Web page
+    participant K as Sender's signer
+    participant G as Gateway
+    participant C as diana
+    participant R as Recipient's page and signer
+
+    S->>P: Drop a file, add recipient cards
+    P->>K: Seal (cards)
+    K->>C: Check every card against the registered keys
+    K-->>P: After a yes: signed manifest and body keys
+    P->>G: Upload the encrypted body
+    P->>K: Anchor
+    K->>C: After a yes: record the manifest hash in LiroRooms
+    R->>G: Fetch the envelope
+    R->>C: Verify signer, members commitment and current record
+    R->>G: Fetch the encrypted body with a member token from the recipient's signer
+    G->>C: Is this version current, the member listed and not revoked?
+    G-->>R: Encrypted body, decrypted in the page
+```
+
+---
+
+## What is verified
+
+**Check a document without trusting the gateway.** `verify-document` checks a published V2 document with no key and decrypts nothing:
+
+```bash
+node packages/signer/dist/cli.js verify-document my.envelope           # chain facts from the gateway; the report says so
+node packages/signer/dist/cli.js verify-document my.envelope --light   # each fact checked against block headers
+```
+
+With `--light` the signer reads the chain's state and checks every value against a block header that more than two thirds of the validators signed, starting from a pinned checkpoint. It proves the contract's code hash, the room, the document's record and anchor history, the uploader's role, the signer's and recipients' registered keys, the card watermark, and key-rotation transactions that are not too far behind the checkpoint (an older rotation is reported as "unverifiable", never as confirmed). The report lists each fact as proven, from the gateway, or not checked, and a failed proof, an expired checkpoint or an unanswering `--witness` is a failure (exit 1), never a quiet fall back. What it does **not** give: the validators sign with classical keys, so this is not post-quantum; events and logs are not in a header; the checkpoint itself is taken on trust (see the release checklist); and without a `--witness <rpc>` (a node you run) one public operator is the only source. `verify-envelope` is for V1 documents only.
+
+---
+
+## Where it lives
+
+### Deployed on diana
+
+| Contract | Address |
+| --- | --- |
+| `LiroRooms` | `0xad586c2d03d6e077483e208228511a9c1e0a2c7c` |
+| `LiroKeyStatus` | `0x1cd2ff669be522e7594c3bae6a1ea89764bd2500` |
+| `LiroCouncil` (2 of 3 owners, 48 h) | `0x9198aa824f59a5db0ed31aacbd522882706067f2` |
+
+`LiroEscrow` has no address: it is not deployed. A first demo room (`liro-demo-room-1`, id `0xa668280a5700cc958d8a146ae8747c4682ce53ad90c2fe8ff7d81f74bb17f062`) holds a real anchored document: transaction `0x016e736d764f2077062a79d7951a7f199d995492bd7440934c7f52a79a31a764`, block 11150973. The signer checks each contract's runtime code hash against a pin before it trusts it.
+
+### In the code
+
+| Capability | Code |
+| --- | --- |
+| Envelope format v2 and the five-attack demo | [`packages/envelope`](./packages/envelope) |
+| The signer's bridge: pairing, seal, open, anchor, remove | [`packages/signer/src/bridge`](./packages/signer/src/bridge) |
+| Checking a published document (`verify-document`) | [`packages/signer/src/verify-document.ts`](./packages/signer/src/verify-document.ts) |
+| Light client: state proofs against block headers | [`packages/lightproof`](./packages/lightproof), [`web/src/lib/light`](./web/src/lib/light) |
+| Contracts V2, including the escrow | [`contracts/src/v2`](./contracts/src/v2) |
+| Paid access: signer routes, access request, read-only page | [`routes-pay.ts`](./packages/signer/src/bridge/routes-pay.ts), [`pay-request.ts`](./packages/signer/src/pay-request.ts), [`web/src/lib/pay`](./web/src/lib/pay) |
+| Passkey vault and its enrolment | [`web-vault`](./web-vault), [`routes-vault.ts`](./packages/signer/src/bridge/routes-vault.ts) |
+| Chain-gated file access | [`services/gateway`](./services/gateway) |
+| Google Cloud deployment | [`deploy/gcp`](./deploy/gcp) |
+
+---
+
+## Repository layout
+
+| Part | Where | What it does |
+| --- | --- | --- |
+| Envelope library | `packages/envelope` | Seal and open (format v2): a signed canonical manifest, a transcript bound into every key wrap, member leaves in a Merkle root, and the attack demo. |
+| Signer | `packages/signer` (`liro-signer`) | The only place secrets live: an encrypted keystore, key registration and rotation, recipient cards, contract deployment, and a localhost **bridge** (`liro-signer serve`) the web page talks to. Dry-run by default. |
+| Contracts | `contracts` (Foundry) | `LiroRooms` (rooms, roles, document anchors, an event log), `LiroKeyStatus` (key and card status), `LiroCouncil` (a multi-owner guard), `LiroEscrow` (payment-gated access; not deployed). |
+| Web app | `web` (SvelteKit, static) | The page to send, open and verify documents. It never holds a key: it asks the local signer (or the passkey vault, for opening). |
+| Passkey vault | `web-vault` | A separate static app on its own origin that can open documents with a passkey; it cannot sign as you. |
+| Light client | `packages/lightproof` | Reads chain state and checks it against block headers from a pinned checkpoint. |
+| Services | `services/*` | `gateway` (stores encrypted blobs and serves them only to members the chain names), `relay` (mailboxes for delivery), `sponsor` (pays gas within a budget), `indexer` (follows the contracts), plus shared libraries. All read the chain; none holds user keys. |
+| ABI and addresses | `packages/abi` | Generated ABIs and the pinned code hashes of the deployed contracts. |
+
+```
+packages/   envelope (format v2), signer (CLI and bridge), lightproof (light client), abi (ABIs and pins)
+services/   gateway, relay, sponsor, indexer; chain-reader, gateway-client, receipt-check, service-kit
+contracts/  Foundry: the frozen V1 contract and the V2 contracts
+web/        the static web app (SvelteKit)
+web-vault/  the passkey vault, a separate static app
+deploy/     the Google Cloud scripts
+scripts/    local run, CI helpers
+```
+
+---
+
+## Development
+
+**Prerequisites:** Node 24, pnpm 11 and about 1.5 GB of free memory; [Foundry](https://getfoundry.sh) for the contracts.
+
+```bash
+pnpm install
+pnpm build            # every package
+pnpm test             # core suites, no Foundry needed
+pnpm test:all         # every suite (about 3 GB; builds the V2 contract artifacts, so it needs Foundry)
+pnpm run demo         # the five attacks, offline
+```
+
+### Release checklist
 
 Before a release, refresh the light-client checkpoints (the one thing the light client takes on trust):
 
@@ -160,7 +313,11 @@ node packages/lightproof/scripts/capture-checkpoint.mjs --network diana --rpc <c
 
 Copy the four values it prints (height, block hash, block time, chain id) into the network's profile in `packages/envelope/src/profiles.ts`. Today every public endpoint is run by the same operator, so `--compare` against a second public node is not an independent check: **a person must compare the pinned block hash with a second channel** (a node you run, a block explorer, or the QoreChain team) before shipping. CI refuses a release whose pin is older than 10 days, and the nightly job opens a "refresh the pinned checkpoints" issue once a pin is older than 7 days.
 
+---
+
 ## Honest limitations
+
+Newer than the list below (item 9): the Verify page can now check a real file's chain records against block headers when asked (not yet run in a real browser; validator signatures are classical; no independent witness). The other pages still read through one gateway.
 
 <!-- limits:start -->
 Liro makes a room's members and documents unforgeable and attributable. It does not do the following. These are the same 17 items the web app's Limits page shows, taken from one source (`web/src/lib/data/limits.ts`; regenerate this list with `pnpm docs:limits`).
@@ -201,6 +358,10 @@ Liro makes a room's members and documents unforgeable and attributable. It does 
 17. **Testnet only.** Liro runs on the QoreChain test network until an outside audit is done. Nothing here has been reviewed for the main network, where some of the chain’s features do not exist.
 <!-- limits:end -->
 
+---
+
 ## License
 
 MIT, see [LICENSE](LICENSE).
+
+> **Prototype software:** provided "as is", without warranty of any kind. Liro has not been audited by a third party.
