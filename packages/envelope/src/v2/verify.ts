@@ -3,6 +3,7 @@
 // A check that could not run is `skip` and makes the verdict partial, never authentic; a failure is never softened.
 import { equalCt, toHex } from "./bytes.js";
 import { chunkLeaf, merkleRoot } from "./chunkTree.js";
+import { memberKeyHash } from "./entries.js";
 import { decodeEnvelopeV2, TRAILER_TYPE } from "./envelope.js";
 import { V2Error } from "./errors.js";
 import {
@@ -13,6 +14,7 @@ import {
 } from "./handover.js";
 import { hashPure } from "./hash.js";
 import { docIdEpoch0 } from "./ids.js";
+import { cardV2Hash, decodeCardV2, judgeCardV2 } from "./keys/card.js";
 import {
   CAPS,
   decodeDeviceCard,
@@ -39,8 +41,9 @@ import {
   type SignerRef,
 } from "./manifest.js";
 import { verifyManifestSignature } from "./manifestSign.js";
+import { leafHash, memberCommit } from "./members.js";
 import { isPaddedSize } from "./padding.js";
-import { decodeRoster, rosterRoot } from "./roster.js";
+import { decodeRoster, type RosterRecord, rosterRoot } from "./roster.js";
 
 export const ROOM_FLAGS = { ANON_DROP: 32, TEAM_EDIT: 64 } as const;
 
@@ -124,6 +127,11 @@ export interface VerifyInputV2 {
   bodyChunks?: readonly Uint8Array[];
   /** A clear (open) roster's plain bytes, when the caller has them. */
   rosterPlain?: Uint8Array;
+  /**
+   * The roster records a member opened with the room's roster key (hidden roster) or read from a clear roster. Their cards are
+   * checked against the chain at the anchor time, and each leaf is recomputed.
+   */
+  rosterRecords?: readonly RosterRecord[];
 }
 
 export interface VerifyReportV2 {
@@ -789,6 +797,19 @@ export async function verifyV2(i: VerifyInputV2): Promise<VerifyReportV2> {
       ok ? "open roster" : "the member list does not match",
     );
   }
+  const records =
+    i.rosterRecords ??
+    (i.rosterPlain && manifest.roster.kind === 1 ? safeDecodeRoster(i.rosterPlain) : null);
+  if (records) {
+    const r = await checkRosterCards(
+      i,
+      manifest,
+      records,
+      anchored && anchored.status !== 0 ? anchored : null,
+    );
+    add("cards", "The listed members' cards check out", r.status, r.detail);
+    notes.push(...r.notes);
+  }
   add(
     "members",
     "Who it was sent to",
@@ -806,4 +827,111 @@ export async function verifyV2(i: VerifyInputV2): Promise<VerifyReportV2> {
       ? { registeredAt: record.registeredAt, registeredBlock: record.registeredBlock }
       : {}),
   });
+}
+
+const safeDecodeRoster = (b: Uint8Array): RosterRecord[] | null => {
+  try {
+    return decodeRoster(b);
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * A member's check of the roster (SPEC-ENVELOPE-V2 §9): the records hash to the signed roster root; every record's card is
+ * valid at the anchor time against the chain's keys; the leaf recomputed from the card, the salt and the chain's KEM key
+ * equals the record's leaf and is one of the sender's signed commitments. It cannot prove the list is complete.
+ */
+async function checkRosterCards(
+  i: VerifyInputV2,
+  manifest: ManifestV2,
+  records: readonly RosterRecord[],
+  at: { anchoredAt: bigint } | null,
+): Promise<{ status: CheckStatus; detail: string; notes: string[] }> {
+  const notes: string[] = [];
+  const fail = (detail: string) => ({ status: "fail" as const, detail, notes });
+  if (records.length === 0) return fail("the member list is empty");
+  try {
+    if (!equalCt(rosterRoot(records), manifest.rosterRoot))
+      return fail("the member list does not match the signed record");
+  } catch {
+    return fail("the member list is not in order");
+  }
+  if (!at || !i.reader.kemKeyOf)
+    return {
+      status: "skip",
+      detail:
+        "the cards were not checked: the time of recording or the chain's keys were not available",
+      notes,
+    };
+  const committed = new Set(manifest.leaves.map(toHex));
+  let unverifiable = 0;
+  for (const rec of records) {
+    let card: ReturnType<typeof decodeCardV2>;
+    try {
+      card = decodeCardV2(rec.cardBytes);
+    } catch (e) {
+      return fail(e instanceof V2Error ? e.message : "a member's card is unreadable");
+    }
+    if (card.chainId !== i.expected.chainId || card.evmChainId !== i.expected.evmChainId)
+      return fail("a member's card is for another chain");
+    let account20: Uint8Array;
+    let key: Uint8Array | null;
+    let kem: Awaited<ReturnType<NonNullable<ChainReaderV2["kemKeyOf"]>>>;
+    try {
+      account20 = i.keys.account20(card.account);
+      key = await i.keys.resolve({ kind: 1, account: card.account });
+      kem = await i.reader.kemKeyOf(account20);
+    } catch {
+      return fail("a member's keys could not be read from the chain");
+    }
+    if (!key || !kem) return fail("a listed member has no keys registered on the chain");
+    const watermark = i.reader.cardsNotBefore
+      ? await i.reader.cardsNotBefore(account20).catch(() => null)
+      : null;
+    const j = judgeCardV2(card, {
+      accountKeys: [key],
+      kem,
+      anchoredAt: at.anchoredAt,
+      watermark,
+    });
+    if (!j.ok) {
+      if (j.unverifiable) {
+        unverifiable++;
+        continue;
+      }
+      return fail(j.reason);
+    }
+    notes.push(...j.notes);
+    const leaf = leafHash(
+      1,
+      memberCommit(
+        rec.salt,
+        card.account,
+        memberKeyHash(j.kemPublicKey, j.x25519PublicKey),
+        cardV2Hash(rec.cardBytes),
+      ),
+      rec.expiresAt,
+      account20,
+    );
+    if (!equalCt(leaf, rec.leafHash))
+      return fail("a member's card does not match the commitment the sender signed");
+    if (!committed.has(toHex(leaf)))
+      return fail("a listed member is not among the sender's signed commitments");
+  }
+  const hidden = manifest.privacyMode === 1;
+  const total = hidden
+    ? `${manifest.bucket} signed commitments`
+    : `${manifest.leaves.length} commitments`;
+  if (unverifiable > 0)
+    return {
+      status: "skip",
+      detail: `${records.length - unverifiable} of ${records.length} listed members' cards checked; ${unverifiable} replaced their encryption key since`,
+      notes,
+    };
+  return {
+    status: "pass",
+    detail: `${records.length} members listed, all cards valid when recorded; the sender signed ${total}`,
+    notes,
+  };
 }

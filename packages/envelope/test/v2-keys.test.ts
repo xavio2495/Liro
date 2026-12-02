@@ -633,3 +633,233 @@ describe("verifyV2 with a device signer", () => {
     expect(st(await run({ watermark: T0 - 1000n }), "signature")?.status).toBe("pass"); // the card was issued after the watermark
   });
 });
+
+// ---- card v2 and the member-side roster check -----------------------------------------------------------------------------
+import { sha3_256 } from "@noble/hashes/sha3.js";
+import { generateSealKeys, recipientCardText, recipientOf } from "@qorechain/qoreseal";
+import { openDocumentAsMember, type Recipient } from "../src/v2/document.js";
+import {
+  type CardV2,
+  cardV2Hash,
+  decodeCardV2,
+  encodeCardV2,
+  parseCardText,
+  signCardV2,
+} from "../src/v2/keys/card.js";
+
+describe("card v2", () => {
+  const kp = mldsa87.keygen();
+  const acct = account();
+  const seal = generateSealKeys();
+  const mk = (over: Partial<CardV2> = {}, text?: string): CardV2 => {
+    const kemKeyId = sha3_256(seal.mlkemPublicKey);
+    const cardText =
+      text ??
+      recipientCardText({
+        chainId: "qorechain-diana",
+        address: acct.address,
+        mlkemKeySha3: toHex(kemKeyId),
+        x25519PublicKey: toHex(seal.x25519PublicKey),
+        issuedAt: "2026-12-01T00:00:00Z",
+      });
+    return signCardV2(kp.secretKey, {
+      account: acct.address,
+      chainId: "qorechain-diana",
+      evmChainId: 9800,
+      cardText,
+      kemKeyId,
+      kemRegisteredHeight: 100n,
+      issuedAt: T0 - 100n,
+      expiresAt: T0 + 7n * 86_400n,
+      seq: 1n,
+      displayName: "Alice",
+      ...over,
+    });
+  };
+
+  it("round trips canonically and hashes", () => {
+    const c = mk();
+    const bytes = encodeCardV2(c);
+    expect(decodeCardV2(bytes).displayName).toBe("Alice");
+    expect(cardV2Hash(bytes).length).toBe(32);
+    expect(parseCardText(c.cardText).address).toBe(acct.address);
+  });
+
+  it("refuses a card whose text names another account, another key, a longer life or a bad name", () => {
+    expect(code(() => mk({ account: account().address }))).toBe("CARD_INVALID");
+    expect(code(() => mk({ kemKeyId: rnd(32) }))).toBe("CARD_INVALID");
+    expect(code(() => mk({ expiresAt: T0 + 31n * 86_400n }))).toBe("CARD_INVALID");
+    expect(code(() => mk({ displayName: " x" }))).toBe("CARD_INVALID");
+    expect(code(() => mk({}, "not a card"))).toBe("CARD_INVALID");
+    expect(code(() => mk({}, `${mk().cardText}\n`))).toBe("CARD_INVALID");
+  });
+
+  it("a trailing byte or a flipped bit does not decode as the same card", () => {
+    const bytes = encodeCardV2(mk());
+    expect(["MALFORMED", "NON_CANONICAL", "CARD_INVALID"]).toContain(
+      code(() => decodeCardV2(new Uint8Array([...bytes, 0]))),
+    );
+    const flipped = bytes.slice();
+    flipped[40] = (flipped[40] as number) ^ 1;
+    expect(code(() => decodeCardV2(flipped))).not.toBe("no error");
+  });
+});
+
+describe("verifyV2: the member-side check of the roster cards", () => {
+  const signerAcct = account();
+  const signerKp = mldsa87.keygen();
+  const ref: SignerRef = { kind: 1, account: signerAcct.address };
+  type M = ReturnType<typeof makeMember>;
+  function makeMember(
+    over: {
+      kemHeight?: bigint;
+      expiresAt?: bigint;
+      issuedAt?: bigint;
+      forgeWith?: Uint8Array;
+      cardHashOverride?: boolean;
+    } = {},
+  ) {
+    const a = account();
+    const kp = mldsa87.keygen();
+    const seal = generateSealKeys();
+    const kemKeyId = sha3_256(seal.mlkemPublicKey);
+    const card = signCardV2(over.forgeWith ?? kp.secretKey, {
+      account: a.address,
+      chainId: "qorechain-diana",
+      evmChainId: 9800,
+      cardText: recipientCardText({
+        chainId: "qorechain-diana",
+        address: a.address,
+        mlkemKeySha3: toHex(kemKeyId),
+        x25519PublicKey: toHex(seal.x25519PublicKey),
+        issuedAt: "2026-12-01T00:00:00Z",
+      }),
+      kemKeyId,
+      kemRegisteredHeight: over.kemHeight ?? 100n,
+      issuedAt: over.issuedAt ?? T0 - 100n,
+      expiresAt: over.expiresAt ?? T0 + 7n * 86_400n,
+      seq: 1n,
+      displayName: "m",
+    });
+    const cardBytes = encodeCardV2(card);
+    const r: Recipient = {
+      address: a.address,
+      recipient: recipientOf(seal),
+      cardHash: over.cardHashOverride ? rnd(32) : cardV2Hash(cardBytes),
+      cardBytes,
+      expiresAt: 0n,
+    };
+    return { ...a, kp, seal, r };
+  }
+
+  async function run(
+    members: M[],
+    o: { chainHeight?: (m: M) => bigint; watermark?: bigint; at?: bigint; noKem?: boolean } = {},
+  ) {
+    const sealed = await sealDocumentV2({
+      ctx,
+      signer: { ref, secretKey: signerKp.secretKey },
+      privacy: 1,
+      bundle,
+      recipients: members.map((m) => m.r),
+      bodyUris: [],
+    });
+    const opened = await openDocumentAsMember({
+      envelopeBytes: sealed.envelopeBytes,
+      expected: { ...ctx },
+      signerKey: () => signerKp.publicKey,
+      bodyChunks: sealed.bodyChunks,
+      ...(sealed.rosterBlob && "chunks" in sealed.rosterBlob
+        ? { rosterChunks: sealed.rosterBlob.chunks }
+        : {}),
+      address: (members[0] as M).address,
+      generations: [(members[0] as M).seal],
+    });
+    const byAcct = new Map(members.map((m) => [toHex(m.a20), m]));
+    const reader: ChainReaderV2 = {
+      ...chainFor(
+        sealed,
+        signerAcct.a20,
+        o.at ?? T0,
+        o.watermark !== undefined ? { watermark: o.watermark } : {},
+      ),
+      ...(o.noKem
+        ? {}
+        : {
+            kemKeyOf: async (a20) => {
+              const m = byAcct.get(toHex(a20));
+              return m
+                ? {
+                    publicKey: m.seal.mlkemPublicKey,
+                    registeredHeight: o.chainHeight ? o.chainHeight(m) : 100n,
+                  }
+                : null;
+            },
+          }),
+      ...(o.watermark !== undefined ? { cardsNotBefore: async () => o.watermark as bigint } : {}),
+    };
+    const input = verifyInput(
+      sealed.envelopeBytes,
+      sealed.docId,
+      reader,
+      signerKp.publicKey,
+      signerAcct.a20,
+    );
+    const addrOf = new Map(members.map((m) => [m.address, m]));
+    input.keys = {
+      resolve: async (r2) =>
+        r2.kind === 1 && addrOf.has(r2.account)
+          ? (addrOf.get(r2.account) as M).kp.publicKey
+          : signerKp.publicKey,
+      account20: (a) => addrOf.get(a)?.a20 ?? signerAcct.a20,
+    };
+    return verifyV2({
+      ...input,
+      rosterRecords: opened.roster as NonNullable<typeof opened.roster>,
+    });
+  }
+
+  it("all cards valid at the anchor time, and every leaf recomputed from the card and the chain's key: pass", async () => {
+    const r = await run([makeMember(), makeMember()]);
+    expect(st(r, "cards")?.status).toBe("pass");
+    expect(st(r, "cards")?.detail).toMatch(/2 members listed/);
+    expect(r.ok).toBe(true);
+  });
+
+  it("a card signed by someone else's key fails", async () => {
+    const r = await run([makeMember({ forgeWith: mldsa87.keygen().secretKey })]);
+    expect(st(r, "cards")?.status).toBe("fail");
+    expect(st(r, "cards")?.detail).toMatch(/not signed by this account/);
+    expect(r.ok).toBe(false);
+  });
+
+  it("a card whose hash is not the one the sender committed to fails", async () => {
+    const r = await run([makeMember({ cardHashOverride: true })]);
+    expect(st(r, "cards")?.status).toBe("fail");
+  });
+
+  it("expired before the anchor, issued after it, or revoked by the watermark: fail; a later watermark raise does not", async () => {
+    expect(
+      st(await run([makeMember({ expiresAt: T0 - 10n, issuedAt: T0 - 1000n })]), "cards")?.detail,
+    ).toMatch(/expired/);
+    expect(
+      st(await run([makeMember({ issuedAt: T0 + 1000n, expiresAt: T0 + 2000n })]), "cards")?.detail,
+    ).toMatch(/issued after/);
+    expect(st(await run([makeMember()], { watermark: T0 }), "cards")?.detail).toMatch(/revoked/);
+    expect(st(await run([makeMember()], { watermark: T0 + 100_000n }), "cards")?.status).toBe(
+      "pass",
+    );
+  });
+
+  it("a member who replaced their encryption key later is 'not checked', never a forgery; a claim of a newer registration than the chain has is a failure", async () => {
+    const later = await run([makeMember()], { chainHeight: () => 900n });
+    expect(st(later, "cards")?.status).toBe("skip");
+    expect(st(later, "cards")?.detail).toMatch(/replaced their encryption key/);
+    expect(st(await run([makeMember({ kemHeight: 500n })]), "cards")?.status).toBe("fail");
+  });
+
+  it("without the chain's keys the cards are skipped, not passed", async () => {
+    const r = await run([makeMember()], { noKem: true });
+    expect(st(r, "cards")?.status).toBe("skip");
+  });
+});

@@ -61,6 +61,19 @@ export {
 } from "./handover.js";
 export { bodyCtx, docIdEpoch0 } from "./ids.js";
 export {
+  type CardChainFacts,
+  type CardJudgement,
+  type CardV2,
+  cardV2Hash,
+  decodeCardV2,
+  encodeCardV2,
+  judgeCardV2,
+  parseCardText,
+  signCardV2,
+  validateCardV2,
+  verifyCardV2Signature,
+} from "./keys/card.js";
+export {
   CAPS,
   type DeviceCard,
   type DeviceList,
