@@ -8,16 +8,20 @@
 # released-commit, built as the deploy builds it) works against it: upload, download, its ops tick, and reading what the new
 # code wrote. Needs docker; builds two images; nothing leaves this machine except image pulls.
 #   deploy/gcp/test-migrations.sh                 exit 0 = the released gateway works on the new schema
+# Then the same for the indexer: the NEW job fills a database (it reads the diana testnet: needs the internet) and the
+# RELEASED read API serves from it.
+#   deploy/gcp/test-migrations.sh --no-indexer    offline: the gateway only
 #   deploy/gcp/test-migrations.sh --prove         break the schema on purpose and require the released gateway to fail
 #   deploy/gcp/test-migrations.sh --released REF  another commit as the released one
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-PROVE=0; REL=""
+PROVE=0; REL=""; INDEXER=1
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --prove) PROVE=1; shift ;;
     --released) REL="${2:?--released needs a commit}"; shift 2 ;;
-    *) echo "usage: test-migrations.sh [--prove] [--released REF]" >&2; exit 2 ;;
+    --no-indexer) INDEXER=0; shift ;;
+    *) echo "usage: test-migrations.sh [--prove] [--no-indexer] [--released REF]" >&2; exit 2 ;;
   esac
 done
 REL="${REL:-$(grep -v '^#' "$ROOT/deploy/gcp/released-commit" | head -1)}"
@@ -26,7 +30,7 @@ command -v docker >/dev/null 2>&1 || { echo "docker is needed" >&2; exit 2; }
 ID="liro-mig-$$"; PORT="${LIRO_MIG_PORT:-18787}"; OPS_PORT=$((PORT + 1))
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/liro-mig.XXXXXX")"
 cleanup() {
-  docker rm -f "$ID-pg" "$ID-gw" "$ID-ops" >/dev/null 2>&1 || true
+  docker rm -f "$ID-pg" "$ID-gw" "$ID-ops" "$ID-job" "$ID-api" >/dev/null 2>&1 || true
   docker network rm "$ID" >/dev/null 2>&1 || true
   docker volume rm "$ID-data" >/dev/null 2>&1 || true
   rm -rf "$TMP"
@@ -114,4 +118,27 @@ start liro-mig-released
 use "RELEASED code on the new schema"
 start liro-mig-new
 use "new code again, reading what the released code wrote"
+docker rm -f "$ID-gw" "$ID-ops" >/dev/null 2>&1 || true
+if [[ $INDEXER == 1 ]]; then
+  docker exec "$ID-pg" psql -q -U postgres -c "CREATE DATABASE liro_indexer" >/dev/null
+  chain=(-e CHAIN_RPC_URLS=https://evm-testnet.qore.host -e CHAIN_ID=9800 -e NETWORK_ID=qorechain-diana
+    -e ROOMS_ADDRESS=0xad586c2d03d6e077483e208228511a9c1e0a2c7c
+    -e ROOMS_CODE_HASHES=0x5ba947bfa8e26f8a53a1351a0a67d923fee248d8380c4c056b586e6ba20efdd3 -e START_BLOCK=11146424
+    -e KEYSTATUS_ADDRESS=0x1cd2ff669be522e7594c3bae6a1ea89764bd2500 -e KEYSTATUS_START_BLOCK=11146406
+    -e KEYSTATUS_CODE_HASHES=0x409ac3d1834d2dd15a10f205764f4bbee4ae2dfd22112b6be20ffb7e3e6f109a
+    -e QORE_REST=https://api-testnet.qore.host -e LIRO_PROFILE=dev -e DATA_DIR=/tmp
+    -e "DATABASE_URL=postgres://postgres:mig@$ID-pg:5432/liro_indexer")
+  docker run --name "$ID-job" --network "$ID" --memory 450m "${chain[@]}" -e INDEXER_MODE=job -e JOB_SECONDS=40 \
+    liro-mig-new node ../indexer/dist/main.js >"$TMP/job.log" 2>&1 || { echo "FAIL  the new indexer job:"; tail -5 "$TMP/job.log"; exit 1; }
+  room="$(docker exec "$ID-pg" psql -At -U postgres -d liro_indexer -c "SELECT room FROM rooms LIMIT 1")"
+  [[ -n "$room" ]] || { echo "FAIL  the new indexer job stored no room (is the testnet reachable?)"; tail -5 "$TMP/job.log"; exit 1; }
+  docker run -d --name "$ID-api" --network "$ID" --memory 450m "${chain[@]}" -e INDEXER_MODE=api -e HOST=0.0.0.0 -e "PORT=$PORT" \
+    -p "127.0.0.1:$PORT:$PORT" liro-mig-released node ../indexer/dist/main.js >/dev/null
+  ready "http://127.0.0.1:$PORT/readyz" "$ID-api" || exit 1
+  for path in "/v1/rooms/0x${room#0x}/head" "/v1/rooms/${room}/events"; do
+    node -e "fetch('http://127.0.0.1:$PORT$path').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))" && got=1 && break || got=0
+  done
+  [[ "$got" == 1 ]] || { echo "FAIL  the released read API cannot serve what the new job stored"; docker logs "$ID-api" 2>&1 | tail -5; exit 1; }
+  echo "ok    the RELEASED indexer read API serves what the new job stored"
+fi
 echo "all checks passed"
