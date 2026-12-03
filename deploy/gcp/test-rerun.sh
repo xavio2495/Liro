@@ -175,7 +175,8 @@ check "re-run, public: nothing to learn about the proxy range, no second gateway
 run FAKE_FULL=1 FAKE_PUBLIC="$PUB" FAKE_DOCTOR_RC=1
 check "re-run, doctor fails: no traffic moves and nothing is made private" "$([[ $RC != 0 ]] && hasnt 'update-traffic|^gcloud run deploy (liro-gateway|liro-indexer) .*--no-allow-unauthenticated' "$LOG" || echo no)"
 run FAKE_FULL=1
-check "first publish: deployed private, no traffic flag, opened only after the doctor" "$(d="$(line '^gcloud run jobs execute liro-doctor')"; p="$(line 'add-iam-policy-binding liro-gateway .*allUsers')"; [[ $RC == 0 && -n "$d" && -n "$p" && $p -gt $d ]] && hasnt '--no-traffic|update-traffic' "$LOG" || echo no)"
+check "first publish: deployed private, no traffic flag, opened only after the doctor" "$(d="$(line '^gcloud run jobs execute liro-doctor')"; p="$(line 'add-iam-policy-binding liro-gateway .*allUsers')"; [[ $RC == 0 && -n "$d" && -n "$p" && $p -gt $d ]] && hasnt '--no-traffic' "$LOG" || echo no)"
+check "publish of a service that is not public yet: traffic goes to the checked revision before it is opened" "$(for s in liro-gateway liro-indexer; do u="$(line "^gcloud run services update-traffic $s .*--to-latest")"; p="$(line "add-iam-policy-binding $s .*allUsers")"; d="$(line '^gcloud run jobs execute liro-doctor')"; [[ -n "$u" && -n "$p" && $u -gt $d && $p -gt $u ]] || echo bad; done | grep -q bad && echo no || echo ok)"
 run FAKE_FULL=1 FAKE_PUBLIC="$PUB" FAKE_503='run services get-iam-policy'
 check "who may call it cannot be read: stops before deploying the gateway" "$([[ $RC != 0 ]] && hasnt '^gcloud run deploy liro-gateway ' "$LOG" || echo no)"
 

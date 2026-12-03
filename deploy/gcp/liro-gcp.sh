@@ -771,7 +771,7 @@ do_publish() {
   say "[publish] open the public services: only after the doctor passed on THIS image and the proxy range is set on the live service"
   if [[ $DRY_RUN == 1 ]]; then
     local d; for d in "$SVC_GATEWAY" $(step_on indexer && echo "$SVC_INDEXER"); do
-      if is_public "$d"; then g run services update-traffic "$d" --region="$REGION" --to-latest; fi
+      g run services update-traffic "$d" --region="$REGION" --to-latest
       g run services add-iam-policy-binding "$d" --region="$REGION" --member=allUsers --role=roles/run.invoker
     done
     say "  (dry run) would add allUsers as invoker of $SVC_GATEWAY$(step_on indexer && echo " and $SVC_INDEXER")"; return 0
@@ -782,10 +782,9 @@ do_publish() {
   [[ -n "$(live_env "$SVC_GATEWAY" TRUSTED_PROXIES)" ]] || { say "  refused: the gateway has no TRUSTED_PROXIES (run the proxies step)"; exit 1; }
   local svcs=("$SVC_GATEWAY"); step_on indexer && svcs+=("$SVC_INDEXER")
   for svc in "${svcs[@]}"; do
-    if is_public "$svc"; then
-      g run services update-traffic "$svc" --region="$REGION" --to-latest >/dev/null
-      say "  $svc: traffic moved to the new revision"
-    fi
+    # ALWAYS: a service can be pinned to an older revision without being public (an earlier run deployed with no traffic, and
+    # someone closed the service since); opening it must open the revision the doctor passed, never the old one
+    g run services update-traffic "$svc" --region="$REGION" --to-latest >/dev/null
     g run services add-iam-policy-binding "$svc" --region="$REGION" --member=allUsers --role=roles/run.invoker >/dev/null
     say "  $svc is public: $(service_url "$svc")"
   done
