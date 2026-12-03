@@ -1,6 +1,7 @@
 // A held send is published only for the people and the room it names, and only while the screen shows exactly those; and
 // the signer is asked only once the browser has noted that the send may come to be recorded.
 import { mockGateway } from '@liro/gateway-client';
+import { readFileSync } from 'node:fs';
 import { v2 } from '@liro/envelope';
 import { describe, expect, it } from 'vitest';
 import { BridgeClient } from '../src/lib/bridge/client.ts';
@@ -127,6 +128,29 @@ describe('a held send', () => {
 			[[], 0xab]
 		] as Array<[string[], number | null]>)
 			expect(sameAsSealed(setup(accounts, room), sealedFor), `${accounts} ${room}`).toBe(false);
+	});
+});
+
+describe('a finished send', () => {
+	it('names as its recipients the accounts it was sealed for, whatever else the screen held', async () => {
+		const t = await make();
+		t.flow.addFiles([{ name: 'a.txt', size: 3, read: async () => text('abc') }]);
+		t.flow.setMode('people');
+		t.flow.addPerson('Member');
+		// a name left over on the screen, for which nothing was sealed
+		t.flow.addPerson('qor1leftover');
+		await t.flow.send();
+		expect(t.flow.state.phase).toBe('done');
+		expect(t.flow.state.result?.sentTo).toEqual([v2.decodeCardV2(t.w.card).account]);
+	});
+
+	it('the share dialog is given that list, not the screen’s', () => {
+		const screen = readFileSync(
+			new URL('../src/lib/components/SendScreen.svelte', import.meta.url),
+			'utf8'
+		);
+		expect(screen).toContain('people: s.result.sentTo.map(');
+		expect(screen).not.toMatch(/people: s\.people\.map\(/);
 	});
 });
 

@@ -180,7 +180,7 @@
 			ttlChoices: s.config?.ttlDays ?? [7],
 			initial: {
 				link: { on: true, ttlDays: s.ttlDays, limit: s.downloadLimit },
-				people: s.people.map((id) => ({ id, expiresInDays: null }))
+				people: s.result.sentTo.map((id) => ({ id, expiresInDays: null }))
 			}
 		});
 	}

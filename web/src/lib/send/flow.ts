@@ -38,6 +38,8 @@ export interface SendResult {
 	deleteToken: string;
 	/** The sender's key for download notices from the relay; never leaves this device except to the relay. */
 	watchToken: string;
+	/** The accounts this send was sealed for (none for a link). */
+	sentTo: string[];
 	/** The body blob, which the relay watches. */
 	bodyBlobId: string;
 	blobIds: string[];
@@ -802,10 +804,12 @@ export class SendFlow {
 			this.published = false;
 			this.deps.cursor?.clear();
 			await this.dropKept();
+			const sentTo = this.s.sealedFor?.people.map((p) => p.account) ?? [];
 			this.set({
 				sealedFor: null,
 				phase: 'done',
 				result: {
+					sentTo,
 					path: `/d/${sealed.docId}${sealed.fragment}`,
 					...(this.passphrase ? { passphrase: this.passphrase } : {}),
 					availableUntil: this.completedAt ?? expiresAt,
