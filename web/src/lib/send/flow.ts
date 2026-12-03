@@ -19,6 +19,7 @@ import {
 	type SealedTransfer,
 	type SendEngine
 } from './engine.ts';
+import { sealedPeople } from './sealedFor.ts';
 import { generatePassphrase } from './passphrase.ts';
 import type { ResumedSend, ResumeStore } from './resumeStore.ts';
 
@@ -62,11 +63,36 @@ export interface FlowState {
 		savedAt: number;
 		files: Array<{ name: string; size: number }>;
 		bytes: number;
+		sealedFor: SealedFor | null;
 	} | null;
 	/** False when this browser cannot keep the send safe if the page closes: the page then asks to keep it open. */
 	canResume: boolean;
 	/** Sends given up after someone may have been asked to publish them. */
 	earlier: EarlierSend[];
+	/** Whom, and which room, the send to people now held was sealed for. */
+	sealedFor: SealedFor | null;
+}
+
+export interface SealedFor {
+	people: Array<{ account: string; name: string | null }>;
+	room: string | null;
+}
+
+/** What a sealed send to people names; a send kept before the names were written down lists its accounts only. */
+function sealedForOf(
+	sealed: SealedTransfer,
+	mode: 'link' | 'people',
+	people: readonly string[]
+): SealedFor | null {
+	if (mode !== 'people') return null;
+	const named = sealedPeople(sealed);
+	const room = sealed.record?.roomId;
+	return {
+		people: named
+			? named.map(([account, name]) => ({ account, name: name || null }))
+			: people.map((account) => ({ account, name: null })),
+		room: typeof room === 'string' ? room : null
+	};
 }
 
 export interface EarlierSend {
@@ -151,7 +177,8 @@ export class SendFlow {
 		config: null,
 		resumable: null,
 		canResume: true,
-		earlier: []
+		earlier: [],
+		sealedFor: null
 	};
 	private listeners = new Set<() => void>();
 	private ctl: AbortController | null = null;
@@ -169,6 +196,12 @@ export class SendFlow {
 	/** The blobs a continued send had uploaded before, in case its upload can no longer be named. */
 	private savedBlobIds: string[] = [];
 	private readonly given = new Map<string, Attempt>();
+	/** Whether what the screen has set up is exactly what the held send names; absent where nothing is set up beside it. */
+	private asSealed: (() => boolean) | null = null;
+	/** The screen's setup says how to tell; a send to people is not published while this answers no. */
+	requireAsSealed(check: (() => boolean) | null) {
+		this.asSealed = check;
+	}
 	/** Writes to the browser's store, one after another: a clear never overtakes an earlier write. */
 	private stored: Promise<void> = Promise.resolve();
 	private readonly deps: Required<Omit<FlowDeps, 'cursor' | 'resume'>> & {
@@ -221,7 +254,8 @@ export class SendFlow {
 				resumable: {
 					savedAt: saved.savedAt,
 					files: saved.request.files,
-					bytes: saved.sealed.blobs.reduce((n, b) => n + b.size, 0)
+					bytes: saved.sealed.blobs.reduce((n, b) => n + b.size, 0),
+					sealedFor: sealedForOf(saved.sealed, saved.request.mode, saved.request.people)
 				}
 			});
 		}
@@ -295,6 +329,7 @@ export class SendFlow {
 		this.completedAt = null;
 		this.published = false;
 		this.savedBlobIds = [];
+		if (this.s.sealedFor) this.set({ sealedFor: null });
 		if (!attempt) return Promise.resolve();
 		this.deps.cursor?.clear();
 		void this.dropKept();
@@ -356,6 +391,7 @@ export class SendFlow {
 			canResume: true,
 			error: null,
 			fileError: null,
+			sealedFor: sealedForOf(saved.sealed, saved.request.mode, saved.request.people),
 			phase: 'sending'
 		});
 		let upload: SendFlow['upload'] = null;
@@ -587,6 +623,7 @@ export class SendFlow {
 				if (stopped()) return;
 				this.sealed = made;
 				this.published = false;
+				this.set({ sealedFor: sealedForOf(made, this.s.mode, this.s.people) });
 				if (keep && store) {
 					// saved before the first byte is uploaded, so a closed page loses nothing already encrypted
 					await this.keep((s) =>
@@ -710,15 +747,32 @@ export class SendFlow {
 			this.set({ phase: 'recording' });
 			let recorded: Awaited<ReturnType<SendEngine['record']>>;
 			const before = this.published;
+			// nothing is published for people or a room that are not the ones on the screen
+			if (this.s.sealedFor && this.asSealed && !this.asSealed())
+				throw Object.assign(new Error('not as sealed'), {
+					notRecorded: true,
+					userMessage: sendErrors.notAsSealed
+				});
 			try {
 				recorded = await this.deps.engine.record(sealed, ctl.signal, {
 					blobIds: Object.fromEntries(up.blobs.map((b) => [b.role, b.blobId])),
 					blobList: up.blobs.map((b) => ({ role: b.role, blobId: b.blobId })),
 					uploadCap: up.uploadCap,
+					recipients: [...this.s.people],
 					publishing: async () => {
 						if (stopped()) throw ctl.signal.reason;
+						// the mark goes to disk first: a page closed from here on must know the send may be recorded
+						if (this.s.canResume)
+							try {
+								await this.keep((s) => s.setPublished?.(true));
+							} catch {
+								throw Object.assign(new Error('not marked'), {
+									notSent: true,
+									userMessage: sendErrors.notMarked
+								});
+							}
+						if (stopped()) throw ctl.signal.reason;
 						this.published = true;
-						if (this.s.canResume) await this.keep((s) => s.setPublished?.(true)).catch(() => {});
 					}
 				});
 			} catch (e) {
@@ -732,13 +786,18 @@ export class SendFlow {
 					this.startOver({ phase: 'error', message: said.userMessage ?? sendErrors.generic });
 					return;
 				}
-				throw Object.assign(new Error('not recorded'), { notRecorded: true });
+				// where nothing was asked, the reason is the person's to act on and is said as it is
+				throw Object.assign(new Error('not recorded'), {
+					notRecorded: true,
+					...(said.notSent && said.userMessage ? { userMessage: said.userMessage } : {})
+				});
 			}
 			if (stopped()) return;
 			this.published = false;
 			this.deps.cursor?.clear();
 			await this.dropKept();
 			this.set({
+				sealedFor: null,
 				phase: 'done',
 				result: {
 					path: `/d/${sealed.docId}${sealed.fragment}`,
@@ -828,7 +887,8 @@ export class SendFlow {
 			startedAtMs: null,
 			error: null,
 			fileError: null,
-			result: null
+			result: null,
+			sealedFor: null
 		});
 	}
 

@@ -11,7 +11,7 @@
 	import { ShareModel } from '#lib/share/model.ts';
 	import { NotifyModel } from '#lib/share/notify.ts';
 	import { peopleCopy, sendCopy } from '#lib/copy/strings.ts';
-	import { fmtDate, fmtDateTime, fmtSize } from '#lib/format.ts';
+	import { fmtDate, fmtDateTime, fmtSize, shortAddress } from '#lib/format.ts';
 	import type { PeopleSetup } from '#lib/send/peopleSetup.ts';
 	import {
 		CAN_TRY_DEMO,
@@ -27,7 +27,7 @@
 	} from '#lib/services.ts';
 	import { canSend, disabledReason, memoryCursor, SendFlow } from '#lib/send/flow.ts';
 	import { filePieces } from '#lib/send/filePieces.ts';
-	import { followSetup } from '#lib/send/followSetup.ts';
+	import { followSetup, sameAsSealed } from '#lib/send/followSetup.ts';
 	import { browserPlatform, makePreview } from '#lib/thumbs/make.ts';
 	import { browserResumeStore } from '#lib/send/resumeStore.ts';
 
@@ -47,6 +47,7 @@
 	// the signer session, the room and the cards exist only in the browser: made when the page mounts
 	let setup = $state<PeopleSetup | null>(null);
 	let setupVersion = $state(0);
+	let follow: ReturnType<typeof followSetup> | null = null;
 	let copied = $state<'link' | 'password' | null>(null);
 	let origin = $state('');
 	let left = $state<number | null>(null);
@@ -80,7 +81,7 @@
 		const people = getPeopleSetup();
 		setup = people;
 		// the cards chosen are the people of the send, and what changes them or the room after a failure starts it over
-		const offSetup = followSetup(people, flow, () => setupVersion++);
+		follow = followSetup(people, flow, () => setupVersion++);
 		const off = flow.subscribe(() => {
 			s = flow.state;
 			left = flow.secondsLeft();
@@ -93,15 +94,27 @@
 			});
 		return () => {
 			off();
-			offSetup();
+			follow?.stop();
 		};
 	});
 
 	// what is missing before a real send can start, and whether this send is real
 	const peopleMissing = $derived.by(() => {
 		void setupVersion;
-		return s.mode === 'people' && setup ? (setup.blockers()[0] ?? null) : null;
+		if (s.mode !== 'people' || !setup) return null;
+		const blocker = setup.blockers()[0];
+		if (blocker) return blocker;
+		// a held send goes only to what the screen shows: until the cards and the room are exactly its own, Send stays off
+		return s.sealedFor && !sameAsSealed(setup, s.sealedFor) ? sendCopy.asSealedBlocker : null;
 	});
+	const named = (people: Array<{ account: string; name: string | null }>) =>
+		people
+			.map((p) => (p.name ? `${p.name} (${shortAddress(p.account)})` : shortAddress(p.account)))
+			.join(', ');
+	function startOver() {
+		flow.revise();
+		follow?.matchPeople();
+	}
 	const waiting = $derived.by(() => {
 		void setupVersion;
 		return setup?.waiting ?? null;
@@ -316,12 +329,35 @@
 	{#if s.error}
 		<div class="callout warn" role="alert"><p>{s.error.message}</p></div>
 	{/if}
+	{#if s.phase === 'error' && s.sealedFor}
+		<section class="callout" aria-label={sendCopy.resumeTitle}>
+			<p>{sendCopy.sealedFor(named(s.sealedFor.people))}</p>
+			{#if s.sealedFor.room}<p class="room">{sendCopy.sealedRoom(s.sealedFor.room)}</p>{/if}
+			<p class="actions">
+				<button
+					type="button"
+					class="btn primary"
+					disabled={!canSend(s) || peopleMissing !== null}
+					onclick={() => flow.send()}
+				>
+					{sendCopy.resumeContinue}
+				</button>
+				<button type="button" class="btn" onclick={startOver}>{sendCopy.resumeDiscard}</button>
+			</p>
+		</section>
+	{/if}
 	{#if s.resumable}
 		<section class="callout" aria-labelledby="resume-h">
 			<h2 id="resume-h">{sendCopy.resumeTitle}</h2>
 			<p>
 				{sendCopy.resumeBody(s.resumable.files.length, fmtSize(s.resumable.bytes))}
 			</p>
+			{#if s.resumable.sealedFor}
+				<p>{sendCopy.sealedFor(named(s.resumable.sealedFor.people))}</p>
+				{#if s.resumable.sealedFor.room}
+					<p class="room">{sendCopy.sealedRoom(s.resumable.sealedFor.room)}</p>
+				{/if}
+			{/if}
 			<p class="actions">
 				<button type="button" class="btn primary" onclick={() => flow.continueSaved()}>
 					{sendCopy.resumeContinue}
@@ -480,6 +516,12 @@
 {/if}
 
 <style>
+	/* a room id is 64 characters, to be read and typed in full */
+	.room {
+		overflow-wrap: anywhere;
+		font-family: var(--font-mono);
+		font-size: 0.82rem;
+	}
 	h2:focus {
 		outline: none;
 	}

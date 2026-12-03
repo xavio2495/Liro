@@ -85,6 +85,10 @@ export const LIMITS: ReadonlyArray<Limit> = [
 		body: 'A second copy of the encrypted files is kept by the mirror’s provider. Liro deletes it at the same time as the main copy, but the provider may keep encrypted remnants for a period it does not publish. Removing a member re-encrypts files from then on, and the older encrypted copy on a mirror can still be opened by anyone who held the old key.'
 	},
 	{
+		title: 'A warning about an earlier send lasts only as long as the page',
+		body: 'If a send to people fails after your signer may have been asked to record it, and you then change it, the page says that the earlier send may still be recorded for the earlier recipients, and offers to check QoreChain and to delete its files. The warning is held only in the open page: after a reload it is gone, although the earlier send may still be recorded and its files stay in storage until they expire.'
+	},
+	{
 		title: 'Testnet only',
 		body: 'Liro runs on the QoreChain test network until an outside audit is done. Nothing here has been reviewed for the main network, where some of the chain’s features do not exist.'
 	}

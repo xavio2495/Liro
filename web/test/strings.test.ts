@@ -19,6 +19,8 @@ const SAMPLE: Record<string, unknown[]> = {
 	timeLeft: [40],
 	recordedOn: ['3 Dec 2026, 14:02'],
 	recordedDemo: ['3 Dec 2026, 14:02'],
+	sealedFor: ['Alice (qor1abcd…wxyz)'],
+	sealedRoom: ['abababab'],
 	availableUntil: ['10 Dec 2026'],
 	tooLarge: ['50 GB'],
 	paused: [58],

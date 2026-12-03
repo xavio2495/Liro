@@ -60,8 +60,11 @@ export const sendCopy = {
 	resumeTitle: 'Finish an earlier send',
 	resumeBody: (n: number, size: string) =>
 		`You started sending ${plural(n, 'file', 'files')} (${size}) and it did not finish. It is already encrypted on this device.`,
-	resumeContinue: 'Continue sending',
-	resumeDiscard: 'Discard it',
+	resumeContinue: 'Continue as sent',
+	resumeDiscard: 'Start over',
+	sealedFor: (names: string) => `This send was sealed for: ${names}`,
+	sealedRoom: (room: string) => `Room ${room}`,
+	asSealedBlocker: 'Load exactly the cards named above and enter that room, or start over.',
 	cancel: 'Cancel',
 	recording: 'Recording on QoreChain…',
 	ready: 'Ready to share',
@@ -120,6 +123,10 @@ export const sendErrors = {
 	unreachable:
 		"We couldn't reach the upload service. Your files haven't left this device. Try again.",
 	paused: (pct: number) => `Upload paused at ${pct} %. Reopen this page to continue.`,
+	notAsSealed:
+		'This send was sealed for other people or another room than what is set up here, so nothing was asked. Load exactly its cards and enter its room, or start over.',
+	notMarked:
+		'This browser could not note that the send was about to be recorded, so your signer was not asked. Press Send to try again.',
 	notRecorded:
 		'Your files are uploaded but not recorded on QoreChain yet. Press Send to try again. Changing anything first starts a new send.',
 	signerForgot:

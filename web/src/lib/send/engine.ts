@@ -114,6 +114,8 @@ export interface RecordContext {
 	blobList?: Array<{ role: string; blobId: string }>;
 	/** The upload's capability, which registers the document with the gateway. */
 	uploadCap?: string;
+	/** The people of the send as the screen lists them, for a sealed send that does not name them itself. */
+	recipients?: string[];
 	/**
 	 * Called just before anyone is asked to publish the send. From then on the send may come to be recorded, unless the
 	 * engine fails with an error marked `notSent`.

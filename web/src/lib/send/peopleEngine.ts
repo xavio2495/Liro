@@ -20,6 +20,7 @@ import {
 	type SendEngine,
 	type SendRequest
 } from './engine.ts';
+import { sealedPeople } from './sealedFor.ts';
 
 const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
 const rnd = (n: number) => crypto.getRandomValues(new Uint8Array(n));
@@ -85,6 +86,21 @@ export class SignerForgot extends Error {
 		this.name = 'SignerForgot';
 	}
 }
+
+/** Publishing would name people or a room other than the ones this send was sealed for. */
+export class NotAsSealed extends Error {
+	readonly notSent = true;
+	get userMessage(): string {
+		return this.message;
+	}
+	constructor() {
+		super(sendErrors.notAsSealed);
+		this.name = 'NotAsSealed';
+	}
+}
+
+const sameSet = (a: readonly string[], b: readonly string[]) =>
+	a.length === b.length && [...a].sort().join('\n') === [...b].sort().join('\n');
 
 /** Whether the chain holds exactly the version this send sealed. */
 export async function sendOnChain(
@@ -231,7 +247,14 @@ export function peopleEngine(deps: PeopleEngineDeps): SendEngine {
 					roomId: hex(deps.room),
 					manifestHash: hex(done.manifestHash),
 					epoch: Number(done.epoch),
-					sizePadded: body.size
+					sizePadded: body.size,
+					// who it is sealed for, so a send finished later can show them and refuse to publish for any others
+					sealedFor: JSON.stringify(
+						deps.recipients.map((c) => {
+							const card = v2.decodeCardV2(c);
+							return [card.account, card.displayName];
+						})
+					)
 				},
 				blobs: [
 					body,
@@ -289,9 +312,15 @@ export function peopleEngine(deps: PeopleEngineDeps): SendEngine {
 			// a retry after a closed tab or a lost answer: the chain may already hold exactly this document
 			const already = check(await read());
 			if (already) return already;
+			// what the screen has set up must be what was sealed: nothing is published for people the person cannot see there
+			const sealedFor = sealedPeople(sealed)?.map(([account]) => account) ?? ctx.recipients;
+			const setUp = deps.recipients.map((c) => v2.decodeCardV2(c).account);
+			if (!v2.equalCt(room, deps.room) || (sealedFor && !sameSet(sealedFor, setUp)))
+				throw new NotAsSealed();
 			deps.onWaiting?.('anchor');
 			if (signal?.aborted) throw signal.reason ?? new Error('cancelled');
 			await ctx.publishing?.();
+			if (signal?.aborted) throw signal.reason ?? new Error('cancelled');
 			let a: Awaited<ReturnType<typeof anchorManifests>>;
 			try {
 				a = await anchorManifests(deps.bridge, [manifestHash]);

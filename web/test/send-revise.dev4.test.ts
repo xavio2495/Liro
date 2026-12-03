@@ -348,82 +348,76 @@ describe('the flow around a failure', () => {
 describe('what is on the screen is what goes out', () => {
 	// The screen lists the cards that are loaded, not the people held in a kept send. After a reload the cards are gone; a
 	// person who then loads only Alice's card, meaning to leave Bob out, and presses Send, sends the kept data to both.
-	it.fails(
-		'a kept send to two people is not recorded while only one of them is on screen',
-		async () => {
-			const bob = person();
-			const k = await keptSend(false, [alice.address, bob.address]);
-			const w = await screen(k);
-			await w.flow.continueSaved();
-			expect(w.flow.state.error?.kind).toBe('notRecorded');
-			w.session.pair();
-			w.people.setRoom(ROOM);
-			w.people.addCard(alice.card(1n));
-			expect(w.people.cards.map((c) => c.account)).toEqual([alice.address]);
-			await w.flow.send();
-			const sentTheKeptOne = w.flow.state.phase === 'done' && w.sealed.length === 0;
-			expect(sentTheKeptOne).toBe(false);
-		}
-	);
+	it('a kept send to two people is not recorded while only one of them is on screen', async () => {
+		const bob = person();
+		const k = await keptSend(false, [alice.address, bob.address]);
+		const w = await screen(k);
+		await w.flow.continueSaved();
+		expect(w.flow.state.error?.kind).toBe('notRecorded');
+		w.session.pair();
+		w.people.setRoom(ROOM);
+		w.people.addCard(alice.card(1n));
+		expect(w.people.cards.map((c) => c.account)).toEqual([alice.address]);
+		await w.flow.send();
+		const sentTheKeptOne = w.flow.state.phase === 'done' && w.sealed.length === 0;
+		expect(sentTheKeptOne).toBe(false);
+	});
 
 	// the mark "someone may be asked to publish this" is written first; a cancel during that write does not stop the asking
-	it.fails(
-		'a cancel while the send is being marked as published asks the signer nothing',
-		async () => {
-			const signer = signerWorld();
-			let asked = 0;
-			const anchor = signer.routes['/v2/anchor'] as Route;
-			signer.routes['/v2/anchor'] = (b, m) => {
-				asked++;
-				return anchor(b, m);
-			};
-			const double = bridgeDouble({ address: signer.senderAddr, routes: signer.routes });
-			const bridge = new BridgeClient({
-				base: 'http://127.0.0.1:7777',
-				origin: double.origin,
-				fetch: double.f
-			});
-			await bridge.pair(CODE);
-			const gateway = mockGateway({ config: { partSize: 64 * 1024 } });
-			let release!: () => void;
-			let marking!: () => void;
-			const reached = new Promise<void>((r) => (marking = r));
-			const store = kvResumeStore(memoryKV());
-			const resume: ResumeStore = {
-				...store,
-				canHold: async () => true,
-				setPublished: async (published) => {
-					marking();
-					await new Promise<void>((r) => (release = r));
-					await store.setPublished?.(published);
-				}
-			};
-			const flow = new SendFlow({
+	it('a cancel while the send is being marked as published asks the signer nothing', async () => {
+		const signer = signerWorld();
+		let asked = 0;
+		const anchor = signer.routes['/v2/anchor'] as Route;
+		signer.routes['/v2/anchor'] = (b, m) => {
+			asked++;
+			return anchor(b, m);
+		};
+		const double = bridgeDouble({ address: signer.senderAddr, routes: signer.routes });
+		const bridge = new BridgeClient({
+			base: 'http://127.0.0.1:7777',
+			origin: double.origin,
+			fetch: double.f
+		});
+		await bridge.pair(CODE);
+		const gateway = mockGateway({ config: { partSize: 64 * 1024 } });
+		let release!: () => void;
+		let marking!: () => void;
+		const reached = new Promise<void>((r) => (marking = r));
+		const store = kvResumeStore(memoryKV());
+		const resume: ResumeStore = {
+			...store,
+			canHold: async () => true,
+			setPublished: async (published) => {
+				marking();
+				await new Promise<void>((r) => (release = r));
+				await store.setPublished?.(published);
+			}
+		};
+		const flow = new SendFlow({
+			gateway,
+			engine: peopleEngine({
+				bridge,
+				room: signer.room,
+				recipients: [signer.card],
 				gateway,
-				engine: peopleEngine({
-					bridge,
-					room: signer.room,
-					recipients: [signer.card],
-					gateway,
-					views: signer.chain,
-					sleep: noSleep,
-					pollMs: 1,
-					maxPolls: 2
-				}),
-				cursor: memoryCursor(),
+				views: signer.chain,
 				sleep: noSleep,
-				resume
-			});
-			await flow.init();
-			flow.addFiles([{ name: 'a.txt', size: 3, read: async () => text('abc') }]);
-			flow.setMode('people');
-			flow.addPerson('Member');
-			const going = flow.send();
-			await reached;
-			const cancelled = flow.cancel();
-			release();
-			await Promise.all([going, cancelled]);
-			expect(asked).toBe(0);
-		}
-	);
+				pollMs: 1,
+				maxPolls: 2
+			}),
+			cursor: memoryCursor(),
+			sleep: noSleep,
+			resume
+		});
+		await flow.init();
+		flow.addFiles([{ name: 'a.txt', size: 3, read: async () => text('abc') }]);
+		flow.setMode('people');
+		flow.addPerson('Member');
+		const going = flow.send();
+		await reached;
+		const cancelled = flow.cancel();
+		release();
+		await Promise.all([going, cancelled]);
+		expect(asked).toBe(0);
+	});
 });
