@@ -1,4 +1,10 @@
-import { GatewayError, mockGateway, toBase64Url, verifierOf } from '@liro/gateway-client';
+import {
+	GatewayError,
+	mockGateway,
+	startUpload,
+	toBase64Url,
+	verifierOf
+} from '@liro/gateway-client';
 import { describe, expect, it } from 'vitest';
 import { ShareModel, type Person } from '../src/lib/share/model.ts';
 
@@ -13,7 +19,7 @@ async function shared(opts: { hook?: (op: string) => void } = {}) {
 	});
 	const link = rnd(32);
 	const del = rnd(32);
-	const init = await gateway.initUpload({
+	const init = await startUpload(gateway, {
 		blobs: [
 			{
 				role: 'body',

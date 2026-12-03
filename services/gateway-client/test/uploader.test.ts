@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { GatewayError } from "../src/client.js";
+import { startUpload } from "../src/flows.js";
 import { mockGateway } from "../src/mock.js";
 import { uploadBlob } from "../src/uploader.js";
 
@@ -7,7 +8,7 @@ const rnd = (n: number) => crypto.getRandomValues(new Uint8Array(n));
 const noSleep = async () => {};
 
 async function init(gw: ReturnType<typeof mockGateway>, size: number) {
-  const r = await gw.initUpload({ blobs: [{ role: "body", size, deleteVerifier: "x" }] });
+  const r = await startUpload(gw, { blobs: [{ role: "body", size, deleteVerifier: "x" }] });
   return { r, blob: r.blobs[0]! };
 }
 

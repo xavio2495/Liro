@@ -98,7 +98,8 @@ export function mockGateway(opts: MockOptions = {}): MockGateway {
     defaultTtlDays: 7,
     downloadSessionTtl: 86_400,
     storageOrigins: ["mock://storage"],
-    powRequired: false,
+    // as the hosted service: a client that forgets the proof of work must fail here too
+    powRequired: true,
     enforcePaddedSizes: false,
     ...opts.config,
   };

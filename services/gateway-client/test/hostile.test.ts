@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { MAX_ENVELOPE_BYTES, MAX_ERROR_BYTES, MAX_ROSTER_BYTES } from "../src/bounded.js";
 import { GatewayError, httpGateway } from "../src/client.js";
+import { startUpload } from "../src/flows.js";
 import { mockGateway } from "../src/mock.js";
 import { uploadBlob } from "../src/uploader.js";
 
@@ -221,7 +222,7 @@ describe("presigned links from the gateway are not trusted blindly", () => {
 describe("retries", () => {
   it("does not retry a plain 4xx (a proxy's 400 or 404 page), re-signs on 403, and does retry a 502 or 429", async () => {
     const gw = mockGateway({ config: { partSize: 1000 } });
-    const init = await gw.initUpload({
+    const init = await startUpload(gw, {
       blobs: [{ role: "body", size: 10, deleteVerifier: "a".repeat(64) }],
     });
     const b = init.blobs[0] as (typeof init.blobs)[number];

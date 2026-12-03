@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { GatewayError } from "../src/client.js";
+import { startUpload } from "../src/flows.js";
 import { mockGateway, toB64url, verifierHash } from "../src/mock.js";
 
 const rnd = (n: number) => crypto.getRandomValues(new Uint8Array(n));
@@ -20,7 +21,7 @@ async function send(
 ) {
   const link = rnd(32);
   const del = rnd(32);
-  const init = await gw.initUpload({
+  const init = await startUpload(gw, {
     blobs: [
       {
         role: "body",
@@ -73,7 +74,7 @@ describe("upload, complete and download round trip", () => {
   it("refuses a part of the wrong size, a bad ETag and an incomplete upload", async () => {
     const gw = mockGateway({ config: { partSize: 1000 } });
     const data = rnd(2500);
-    const init = await gw.initUpload({
+    const init = await startUpload(gw, {
       blobs: [{ role: "body", size: 2500, deleteVerifier: "x" }],
     });
     const b = init.blobs[0]!;
@@ -97,7 +98,7 @@ describe("upload, complete and download round trip", () => {
 
   it("a declared SHA-256 that does not match deletes the blob (HASH_MISMATCH)", async () => {
     const gw = mockGateway({ config: { partSize: 1000 } });
-    const init = await gw.initUpload({
+    const init = await startUpload(gw, {
       blobs: [{ role: "body", size: 10, sha256: "00".repeat(32), deleteVerifier: "x" }],
     });
     await gw.putPart(init.blobs[0]!.partUrls[0]!, rnd(10));
@@ -230,14 +231,14 @@ describe("init validation and failure injection", () => {
   it("refuses a blob over the cap, a bad ttl and an empty request", async () => {
     const gw = mockGateway({ config: { maxBlobBytes: 100 } });
     expect(
-      await code(gw.initUpload({ blobs: [{ role: "body", size: 101, deleteVerifier: "x" }] })),
+      await code(startUpload(gw, { blobs: [{ role: "body", size: 101, deleteVerifier: "x" }] })),
     ).toBe("TOO_LARGE");
     expect(
       await code(
-        gw.initUpload({ blobs: [{ role: "body", size: 5, ttlDays: 2, deleteVerifier: "x" }] }),
+        startUpload(gw, { blobs: [{ role: "body", size: 5, ttlDays: 2, deleteVerifier: "x" }] }),
       ),
     ).toBe("BAD_REQUEST");
-    expect(await code(gw.initUpload({ blobs: [] }))).toBe("BAD_REQUEST");
+    expect(await code(startUpload(gw, { blobs: [] }))).toBe("BAD_REQUEST");
   });
 
   it("the hook can add failures: an unreachable service surfaces as the error the page will show", async () => {
@@ -247,9 +248,9 @@ describe("init validation and failure injection", () => {
           throw new GatewayError("UNAVAILABLE", "service unavailable", 503, 30);
       },
     });
-    const e = await gw
-      .initUpload({ blobs: [{ role: "body", size: 1, deleteVerifier: "x" }] })
-      .catch((x) => x as GatewayError);
+    const e = await startUpload(gw, {
+      blobs: [{ role: "body", size: 1, deleteVerifier: "x" }],
+    }).catch((x) => x as GatewayError);
     expect(e).toBeInstanceOf(GatewayError);
     expect(e).toMatchObject({ code: "UNAVAILABLE", status: 503, retryAfter: 30 });
   });
@@ -275,7 +276,9 @@ describe("behaviours confirmed against the real service", () => {
   it("a single-request URL lives 10 minutes and can be re-signed through the parts call", async () => {
     const t = { v: 1_800_000_000 };
     const gw = mockGateway({ config: { partSize: 1000 }, now: () => t.v });
-    const init = await gw.initUpload({ blobs: [{ role: "body", size: 20, deleteVerifier: "x" }] });
+    const init = await startUpload(gw, {
+      blobs: [{ role: "body", size: 20, deleteVerifier: "x" }],
+    });
     const b = init.blobs[0]!;
     expect(b.partUrls[0]!.expiresAt - t.v).toBe(600);
     t.v += 601;

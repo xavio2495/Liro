@@ -8,6 +8,7 @@ import {
 	toBase64Url,
 	type GatewayClient,
 	GatewayError,
+	startUpload,
 	uploadBlob,
 	verifierOf
 } from '@liro/gateway-client';
@@ -652,18 +653,23 @@ export class SendFlow {
 				const watchH = await verifierOf(sealed.watchToken);
 				const kind = this.s.mode === 'link' ? 'link' : 'member';
 				if (stopped()) return;
-				const opened = await this.deps.gateway.initUpload({
-					blobs: sealed.blobs.map((b) => ({
-						role: b.role,
-						size: b.size,
-						ttlDays: this.s.ttlDays,
-						...(b.role === 'body'
-							? { downloadLimit: this.s.downloadLimit, watchVerifier: watchH }
-							: {}),
-						fetchVerifiers: [{ kind, id: kind === 'link' ? 'l' : 'm', h: fetchH }],
-						deleteVerifier: delH
-					}))
-				});
+				// an anonymous upload pays with proof of work, where the service asks for it
+				const opened = await startUpload(
+					this.deps.gateway,
+					{
+						blobs: sealed.blobs.map((b) => ({
+							role: b.role,
+							size: b.size,
+							ttlDays: this.s.ttlDays,
+							...(b.role === 'body'
+								? { downloadLimit: this.s.downloadLimit, watchVerifier: watchH }
+								: {}),
+							fetchVerifiers: [{ kind, id: kind === 'link' ? 'l' : 'm', h: fetchH }],
+							deleteVerifier: delH
+						}))
+					},
+					{ signal: ctl.signal }
+				);
 				if (stopped()) {
 					void this.deps.gateway.abortUpload(opened.uploadId, opened.uploadCap).catch(() => {});
 					return;

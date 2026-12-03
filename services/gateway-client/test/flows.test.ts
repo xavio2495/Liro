@@ -195,7 +195,7 @@ describe("against the real gateway service (conformance of the HTTP client)", ()
 describe("part sources", () => {
   it("refuses a part of the wrong length and a source with no total size", async () => {
     const gw = mockGateway({ config: { partSize: 1000 } });
-    const init = await gw.initUpload({
+    const init = await startUpload(gw, {
       blobs: [{ role: "body", size: 2500, deleteVerifier: newToken().h }],
     });
     const b = init.blobs[0] as (typeof init.blobs)[number];
@@ -225,9 +225,12 @@ describe("part sources", () => {
 
 describe("proof of work flow", () => {
   it("is skipped when the gateway does not ask, solved when it does, and cancellable", async () => {
-    const off = mockGateway();
+    const off = mockGateway({ config: { powRequired: false } });
     const seen: string[] = [];
-    const hooked = mockGateway({ hook: (op) => void seen.push(op) });
+    const hooked = mockGateway({
+      config: { powRequired: false },
+      hook: (op) => void seen.push(op),
+    });
     await startUpload(off, { blobs: [{ role: "body", size: 10, deleteVerifier: newToken().h }] });
     await startUpload(hooked, {
       blobs: [{ role: "body", size: 10, deleteVerifier: newToken().h }],
@@ -263,7 +266,7 @@ describe("documents in the mock behave like the service", () => {
     let t = 1_000;
     const gw = mockGateway({ now: () => t });
     const make = async (envBytes: Uint8Array) => {
-      const init = await gw.initUpload({
+      const init = await startUpload(gw, {
         blobs: [
           { role: "envelope", size: envBytes.length, deleteVerifier: newToken().h },
           { role: "body", size: 50, deleteVerifier: newToken().h },
