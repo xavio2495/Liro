@@ -79,8 +79,15 @@
 		const people = getPeopleSetup();
 		setup = people;
 		// the cards chosen are the people of the send
+		// the room and the cards themselves go into what is sealed, not only who is on the list
+		const goesIn = () => [people.room, ...people.cards.map((c) => c.bytes)].join('|');
+		let sealedFrom = goesIn();
 		const syncPeople = () => {
 			setupVersion++;
+			if (goesIn() !== sealedFrom) {
+				sealedFrom = goesIn();
+				flow.revise();
+			}
 			const accounts = people.cards.map((c) => c.account);
 			for (const a of accounts) if (!flow.state.people.includes(a)) flow.addPerson(a);
 			for (const p of flow.state.people) if (!accounts.includes(p)) flow.removePerson(p);

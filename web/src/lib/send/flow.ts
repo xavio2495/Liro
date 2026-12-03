@@ -201,6 +201,8 @@ export class SendFlow {
 	}
 
 	private saved: ResumedSend | null = null;
+	/** The files listed are those of a send continued from the browser: their names and sizes, not their contents. */
+	private fromSaved = false;
 
 	/** Gives the flow the browser's store (found asynchronously); call before `init()`. */
 	attachResume(store: ResumeStore | null) {
@@ -213,6 +215,7 @@ export class SendFlow {
 		const saved = this.saved;
 		if (!saved) return;
 		this.saved = null;
+		this.fromSaved = true;
 		this.sealed = saved.sealed;
 		this.passphrase = saved.request.passphrase;
 		this.upload = null;
@@ -280,10 +283,13 @@ export class SendFlow {
 
 	addFiles(list: PickedFile[]) {
 		if (this.s.phase !== 'empty' && this.s.phase !== 'ready' && this.s.phase !== 'error') return;
+		if (list.length === 0) return;
 		// names are held to the sealer's rule here, so the person hears which file and why while choosing; some systems
 		// hand over a name with its accents taken apart, which is the same name put together
 		const added = list.map((f) => ({ ...f, name: f.name.normalize('NFC') }));
-		const seen = new Set(this.s.files.map((f) => fileNameKey(f.name)));
+		// a continued send lists files whose contents are gone: choosing again starts from nothing
+		const kept = this.fromSaved && this.s.phase === 'error' ? [] : this.s.files;
+		const seen = new Set(kept.map((f) => fileNameKey(f.name)));
 		for (const f of added) {
 			const taken = seen.has(fileNameKey(f.name));
 			try {
@@ -294,13 +300,14 @@ export class SendFlow {
 				return;
 			}
 		}
-		const files = [...this.s.files, ...added];
+		const files = [...kept, ...added];
 		const total = files.reduce((n, f) => n + f.size, 0);
 		const max = this.s.config?.maxBlobBytes ?? Number.POSITIVE_INFINITY;
 		if (total > max) {
 			this.set({ fileError: sendErrors.tooLarge(fmtGb(max)) });
 			return;
 		}
+		this.revise();
 		this.set({
 			files,
 			fileError: null,
@@ -309,32 +316,83 @@ export class SendFlow {
 		});
 	}
 	removeFile(i: number) {
+		if (!this.s.files[i]) return;
+		const lost = this.fromSaved && this.s.phase === 'error';
+		this.revise();
+		if (lost) return;
 		const files = this.s.files.filter((_, j) => j !== i);
 		this.set({ files, fileError: null, phase: files.length ? 'ready' : 'empty' });
 	}
 	setMode(mode: 'link' | 'people') {
+		if (mode === this.s.mode) return;
+		this.revise();
 		this.set({ mode });
 	}
 	addPerson(id: string) {
 		const v = id.trim();
 		if (!v || this.s.people.includes(v)) return;
+		this.revise();
 		this.set({ people: [...this.s.people, v] });
 	}
 	removePerson(id: string) {
+		if (!this.s.people.includes(id)) return;
+		this.revise();
 		this.set({ people: this.s.people.filter((p) => p !== id) });
 	}
 	setTtl(days: number) {
-		if (this.s.config?.ttlDays.includes(days)) this.set({ ttlDays: days });
+		if (days === this.s.ttlDays || !this.s.config?.ttlDays.includes(days)) return;
+		this.revise();
+		this.set({ ttlDays: days });
 	}
 	setPassword(on: boolean) {
+		if (on === this.s.passwordOn) return;
+		this.revise();
 		this.set({ passwordOn: on });
 		this.passphrase = on ? generatePassphrase() : undefined;
 	}
 	setLimit(n: number | null) {
+		if (n === this.s.downloadLimit) return;
+		this.revise();
 		this.set({ downloadLimit: n });
 	}
 	setMessage(m: string) {
-		this.set({ message: m.slice(0, 2000) });
+		const message = m.slice(0, 2000);
+		if (message === this.s.message) return;
+		this.revise();
+		this.set({ message });
+	}
+
+	/**
+	 * What is to be sent changed after an attempt failed. What that attempt sealed (and may have uploaded) was made for the
+	 * earlier choices, so it is dropped with the failure's message, and the next Send seals what is chosen now. Something
+	 * outside this screen's own choices that goes into a send (the room) calls it too.
+	 */
+	revise() {
+		if (this.s.phase !== 'error') return;
+		const sealed = this.sealed;
+		const up = this.upload;
+		this.sealed = null;
+		this.upload = null;
+		if (sealed) {
+			this.deps.cursor?.clear();
+			void this.deps.resume?.clear().catch(() => {});
+		}
+		// an unfinished upload is withdrawn; a finished one may already be recorded, so it is left to expire
+		if (up && this.completedAt === null)
+			void this.deps.gateway.abortUpload(up.uploadId, up.uploadCap).catch(() => {});
+		this.completedAt = null;
+		const lost = this.fromSaved;
+		this.fromSaved = false;
+		const files = lost ? [] : this.s.files;
+		this.set({
+			files,
+			...(lost ? { fileError: sendErrors.chooseAgain } : {}),
+			phase: files.length ? 'ready' : 'empty',
+			error: null,
+			uploadedBytes: 0,
+			totalBytes: 0,
+			startedAtMs: null
+		});
 	}
 
 	/** Start, or continue after an error from where it stopped. */
@@ -532,9 +590,13 @@ export class SendFlow {
 		const up = this.upload;
 		this.upload = null;
 		this.sealed = null;
+		this.completedAt = null;
+		const lost = this.fromSaved;
+		this.fromSaved = false;
 		this.deps.cursor?.clear();
 		this.set({
-			phase: this.s.files.length ? 'ready' : 'empty',
+			...(lost ? { files: [], fileError: sendErrors.chooseAgain } : {}),
+			phase: !lost && this.s.files.length ? 'ready' : 'empty',
 			uploadedBytes: 0,
 			totalBytes: 0,
 			startedAtMs: null,
@@ -549,6 +611,7 @@ export class SendFlow {
 	}
 
 	reset() {
+		this.fromSaved = false;
 		this.sealed = null;
 		this.upload = null;
 		this.passphrase = undefined;

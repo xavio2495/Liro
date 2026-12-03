@@ -117,6 +117,7 @@ export const sendErrors = {
 	sameName: (name: string) =>
 		`Two of these files would look like they have the same name: “${name}”. Rename one and choose it again.`,
 	generic: 'Something went wrong. Nothing was sent. Try again.',
+	chooseAgain: 'The earlier send was set aside. Choose the files again to send them.',
 	resumeStale:
 		'An earlier send from an older version of this page could not be finished, so it was removed. Choose the files again to send them.'
 } as const;
