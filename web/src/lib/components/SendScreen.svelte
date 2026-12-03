@@ -27,6 +27,7 @@
 	} from '#lib/services.ts';
 	import { canSend, disabledReason, memoryCursor, SendFlow } from '#lib/send/flow.ts';
 	import { filePieces } from '#lib/send/filePieces.ts';
+	import { followSetup } from '#lib/send/followSetup.ts';
 	import { browserPlatform, makePreview } from '#lib/thumbs/make.ts';
 	import { browserResumeStore } from '#lib/send/resumeStore.ts';
 
@@ -78,21 +79,8 @@
 		}
 		const people = getPeopleSetup();
 		setup = people;
-		// the cards chosen are the people of the send
-		// the room and the cards themselves go into what is sealed, not only who is on the list
-		const goesIn = () => [people.room, ...people.cards.map((c) => c.bytes)].join('|');
-		let sealedFrom = goesIn();
-		const syncPeople = () => {
-			setupVersion++;
-			if (goesIn() !== sealedFrom) {
-				sealedFrom = goesIn();
-				flow.revise();
-			}
-			const accounts = people.cards.map((c) => c.account);
-			for (const a of accounts) if (!flow.state.people.includes(a)) flow.addPerson(a);
-			for (const p of flow.state.people) if (!accounts.includes(p)) flow.removePerson(p);
-		};
-		const offSetup = people.subscribe(syncPeople);
+		// the cards chosen are the people of the send, and what changes them or the room after a failure starts it over
+		const offSetup = followSetup(people, flow, () => setupVersion++);
 		const off = flow.subscribe(() => {
 			s = flow.state;
 			left = flow.secondsLeft();
@@ -192,6 +180,36 @@
 <h1>{sendCopy.title}</h1>
 <p class="lede">{sendCopy.lede}</p>
 <DemoBanner real={realSend} demo={standIn} />
+{#each s.earlier as e (e.docId)}
+	<div class="callout warn" role="alert">
+		<p><strong>{sendCopy.earlierMaybe}</strong></p>
+		{#if e.chain === 'recorded'}<p>{sendCopy.earlierRecorded}</p>
+		{:else if e.chain === 'absent'}<p>{sendCopy.earlierAbsent}</p>
+		{:else if e.chain === 'unread'}<p>{sendCopy.earlierUnread}</p>{/if}
+		{#if e.files === 'deleted'}<p>{sendCopy.earlierDeleted}</p>
+		{:else if e.files === 'failed'}<p>{sendCopy.earlierDeleteFailed}</p>{/if}
+		<p class="actions">
+			<button
+				type="button"
+				class="btn"
+				disabled={e.chain === 'checking'}
+				onclick={() => flow.checkEarlier(e.docId)}
+			>
+				{e.chain === 'checking' ? sendCopy.earlierChecking : sendCopy.earlierCheck}
+			</button>
+			{#if e.files !== 'deleted'}
+				<button
+					type="button"
+					class="btn"
+					disabled={e.files === 'deleting'}
+					onclick={() => flow.deleteEarlier(e.docId)}
+				>
+					{e.files === 'deleting' ? sendCopy.earlierDeleting : sendCopy.earlierDelete}
+				</button>
+			{/if}
+		</p>
+	</div>
+{/each}
 {#if inDemo && CAN_TRY_DEMO}
 	<p class="note"><a href="/send/">{sendCopy.sendForReal}</a></p>
 {:else if CAN_TRY_DEMO && s.phase !== 'sending' && s.phase !== 'recording' && s.phase !== 'done'}

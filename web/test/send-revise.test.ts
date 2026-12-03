@@ -1,6 +1,6 @@
 // What a failed attempt sealed was made for the choices of that moment. A change after the failure must reach what is sent.
 import { GatewayError, mockGateway } from '@liro/gateway-client';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { sendErrors } from '../src/lib/copy/strings.ts';
 import { mockEngine, type SendEngine, type SendRequest } from '../src/lib/send/engine.ts';
 import { memoryCursor, SendFlow } from '../src/lib/send/flow.ts';
@@ -10,7 +10,12 @@ const file = (name: string) => ({ name, size: 10 });
 
 async function make(o: { refuseLink?: boolean; resume?: ResumeStore } = {}) {
 	const gateway = mockGateway({ config: { partSize: 64 * 1024 } });
-	const net = { down: false, aborted: [] as string[] };
+	const net = { down: false, aborted: [] as string[], deleted: [] as string[] };
+	const del = gateway.deleteBlob.bind(gateway);
+	gateway.deleteBlob = async (id, token) => {
+		net.deleted.push(id);
+		return del(id, token);
+	};
 	const put = gateway.putPart.bind(gateway);
 	gateway.putPart = async (req, bytes) => {
 		if (net.down) throw new GatewayError('STORAGE_PUT_FAILED', 'down', 503);
@@ -121,7 +126,7 @@ describe('after a failed send', () => {
 		expect(w.flow.state.phase).toBe('ready');
 	});
 
-	it('a finished upload that was only not recorded is left to expire, not withdrawn', async () => {
+	it('a finished upload nobody was asked to publish is deleted from storage', async () => {
 		const w = await make();
 		w.flow.addFiles([file('a.txt')]);
 		w.rec.fail = true;
@@ -130,6 +135,8 @@ describe('after a failed send', () => {
 		w.flow.setMessage('another');
 		expect(w.flow.state.phase).toBe('ready');
 		expect(w.net.aborted).toEqual([]);
+		await vi.waitFor(() => expect(w.net.deleted.length).toBeGreaterThan(0));
+		expect(w.flow.state.earlier).toEqual([]);
 	});
 
 	it('a continued send whose files are no longer here asks for them again', async () => {
@@ -166,7 +173,7 @@ describe('after a failed send', () => {
 		expect(w.flow.state.files).toEqual([]);
 		expect(w.flow.state.phase).toBe('empty');
 		expect(w.flow.state.fileError).toBe(sendErrors.chooseAgain);
-		expect(kept).toBeNull();
+		await vi.waitFor(() => expect(kept).toBeNull());
 		w.flow.addFiles([file('a.txt')]);
 		expect(w.flow.state.fileError).toBeNull();
 		expect(first.flow.state.phase).toBe('error');

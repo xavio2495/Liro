@@ -1,8 +1,8 @@
 // dev-4's probes of "a change after a failed send reaches what is sent". A test marked `it.fails` pins a gap: it states
 // what should hold and does not yet; flip it to `it` when it is fixed.
 //
-// The room-and-card hook lives inside SendScreen.svelte. It is run here as it is written: its block is cut out of the
-// component's source and given a real PeopleSetup and a real SendFlow, so a change to the block is what gets tested.
+// The room-and-card hook is `followSetup`, which SendScreen calls: it is run here with a real PeopleSetup and a real
+// SendFlow.
 import { v2 } from '@liro/envelope';
 import { mockGateway } from '@liro/gateway-client';
 import { mldsa87 } from '@qorechain/pqc';
@@ -12,6 +12,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { mockEngine, type SendEngine, type SendRequest } from '../src/lib/send/engine.ts';
+import { followSetup } from '../src/lib/send/followSetup.ts';
 import { memoryCursor, SendFlow } from '../src/lib/send/flow.ts';
 import { PeopleSetup } from '../src/lib/send/peopleSetup.ts';
 import type { ResumedSend, ResumeStore } from '../src/lib/send/resumeStore.ts';
@@ -74,18 +75,15 @@ function signer() {
 	return s;
 }
 
-/** The component's hook, cut from its source and run over a real setup and a real flow. */
+/** The screen's hook (it lives in its own module, which the component calls) over a real setup and a real flow. */
 function attachScreenHook(people: PeopleSetup, flow: SendFlow) {
 	const source = readFileSync(
 		new URL('../src/lib/components/SendScreen.svelte', import.meta.url),
 		'utf8'
 	);
-	const from = source.indexOf('// the cards chosen are the people of the send');
-	const end = 'const offSetup = people.subscribe(syncPeople);';
-	const to = source.indexOf(end);
-	if (from < 0 || to < from) throw new Error('the room and card hook has moved: update this test');
-	const block = source.slice(from, to + end.length);
-	new Function('people', 'flow', `let setupVersion = 0;\n${block}`)(people, flow);
+	if (!source.includes('followSetup(people, flow,'))
+		throw new Error('the screen no longer follows the setup: update this test');
+	followSetup(people, flow);
 }
 
 const file = (name: string) => ({ name, size: 10 });
@@ -238,7 +236,7 @@ describe('a send the browser kept', () => {
 
 	// "Continue" is offered before anything is connected. It uploads, cannot record without the signer, and the moment the
 	// signer connects the hook removes the saved people (no card is loaded yet), which now throws the kept send away.
-	it.fails('continued first and set up afterwards, is still there to be finished', async () => {
+	it('continued first and set up afterwards, is still there to be finished', async () => {
 		const k = await keptSend(false);
 		const w = await screen(k);
 		await w.flow.continueSaved();
@@ -293,55 +291,46 @@ describe('the flow around a failure', () => {
 
 	// cancelled while the upload was being opened: the answer arrives afterwards and is kept, so the next send, of whatever
 	// is chosen then, goes into the upload that was opened for the cancelled one (its verifiers, delete token and limits)
-	it.fails(
-		'after a cancel while the upload was being opened, the next send opens its own',
-		async () => {
-			const gateway = mockGateway({ config: { partSize: 64 * 1024 } });
-			const g = gate(gateway, 'initUpload');
-			const w = await screen({ gateway });
-			w.flow.addFiles([file('a.txt')]);
-			const first = w.flow.send();
-			await g.seen;
-			const cancelled = w.flow.cancel();
-			g.release();
-			await Promise.all([first, cancelled]);
-			w.flow.setMessage('something else');
-			await w.flow.send();
-			expect(g.calls.n).toBe(2);
-		}
-	);
+	it('after a cancel while the upload was being opened, the next send opens its own', async () => {
+		const gateway = mockGateway({ config: { partSize: 64 * 1024 } });
+		const g = gate(gateway, 'initUpload');
+		const w = await screen({ gateway });
+		w.flow.addFiles([file('a.txt')]);
+		const first = w.flow.send();
+		await g.seen;
+		const cancelled = w.flow.cancel();
+		g.release();
+		await Promise.all([first, cancelled]);
+		w.flow.setMessage('something else');
+		await w.flow.send();
+		expect(g.calls.n).toBe(2);
+	});
 
-	it.fails(
-		'a cancel while the upload is being closed leaves the page ready, and records nothing',
-		async () => {
-			const gateway = mockGateway({ config: { partSize: 64 * 1024 } });
-			const g = gate(gateway, 'completeUpload');
-			const w = await screen({ gateway });
-			w.flow.addFiles([file('a.txt')]);
-			w.net.recordFails = true;
-			const first = w.flow.send();
-			await g.seen;
-			const cancelled = w.flow.cancel();
-			g.release();
-			await Promise.all([first, cancelled]);
-			expect(w.flow.state.phase).toBe('ready');
-		}
-	);
+	it('a cancel while the upload is being closed leaves the page ready, and records nothing', async () => {
+		const gateway = mockGateway({ config: { partSize: 64 * 1024 } });
+		const g = gate(gateway, 'completeUpload');
+		const w = await screen({ gateway });
+		w.flow.addFiles([file('a.txt')]);
+		w.net.recordFails = true;
+		const first = w.flow.send();
+		await g.seen;
+		const cancelled = w.flow.cancel();
+		g.release();
+		await Promise.all([first, cancelled]);
+		expect(w.flow.state.phase).toBe('ready');
+	});
 
 	// continuing asks the service about the old upload first; a file chosen during that wait is overwritten without a word
-	it.fails(
-		'a file chosen while a kept send is being picked up is not silently dropped',
-		async () => {
-			const k = await keptSend(true);
-			const g = gate(k.gateway, 'uploadStatus');
-			const w = await screen(k);
-			const going = w.flow.continueSaved();
-			await g.seen;
-			w.flow.addFiles([file('new.txt')]);
-			g.release();
-			await going;
-			const listed = w.flow.state.files.map((f) => f.name);
-			expect(listed.includes('new.txt') || w.flow.state.fileError !== null).toBe(true);
-		}
-	);
+	it('a file chosen while a kept send is being picked up is not silently dropped', async () => {
+		const k = await keptSend(true);
+		const g = gate(k.gateway, 'uploadStatus');
+		const w = await screen(k);
+		const going = w.flow.continueSaved();
+		await g.seen;
+		w.flow.addFiles([file('new.txt')]);
+		g.release();
+		await going;
+		const listed = w.flow.state.files.map((f) => f.name);
+		expect(listed.includes('new.txt') || w.flow.state.fileError !== null).toBe(true);
+	});
 });

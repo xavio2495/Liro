@@ -16,7 +16,7 @@ import { MockLibrary } from './mock/library.ts';
 import { mockEngine, type SendEngine } from './send/engine.ts';
 import { realEngine } from './send/realEngine.ts';
 import { liveChain, type LiveChain } from './chain/live.ts';
-import { peopleEngine } from './send/peopleEngine.ts';
+import { peopleEngine, sendOnChain } from './send/peopleEngine.ts';
 import { PeopleSetup } from './send/peopleSetup.ts';
 import { SignerSession } from './send/signerSession.ts';
 
@@ -200,6 +200,12 @@ export function getEngine(): SendEngine {
 			return req.mode === 'link'
 				? real.seal(req, signal, spool)
 				: toPeople().seal(req, signal, spool);
+		},
+		// only a send to people is ever published on the real chain, and reading it needs no signer
+		onChain: async (sealed) => {
+			const views = liveChain()?.views;
+			if (!views) throw new Error('this build reads no chain');
+			return sendOnChain(views, sealed);
 		},
 		// the mock's links carry `#k=` only; the real engine's carry `#l=`; a send to people has no fragment
 		record: (sealed, signal, ctx) =>

@@ -146,6 +146,8 @@ export interface ResumedSend {
 	sealed: SealedTransfer;
 	request: SavedRequest;
 	upload: SavedUpload | null;
+	/** Someone may have been asked to publish it, so it may be recorded. */
+	published?: boolean;
 	savedAt: number;
 }
 
@@ -156,6 +158,7 @@ export interface ResumeStore {
 	spool(): BlobSpool;
 	save(s: { sealed: SealedTransfer; request: SavedRequest }): Promise<void>;
 	setUpload(u: SavedUpload): Promise<void>;
+	setPublished?(published: boolean): Promise<void>;
 	load(): Promise<ResumedSend | null>;
 	clear(): Promise<void>;
 }
@@ -173,6 +176,8 @@ interface Meta {
 	blobs: Array<{ role: SealedBlob['role']; size: number; pieces: number[] }>;
 	request: SavedRequest;
 	upload: SavedUpload | null;
+	/** Absent in a send kept before this was noted. */
+	published?: boolean;
 }
 const META = 'send.json';
 const pieceKey = (blob: number, piece: number) => `blob.${blob}.${piece}`;
@@ -300,12 +305,17 @@ export function kvResumeStore(kv: KV, o: ResumeStoreOptions = {}): ResumeStore {
 				...(sealed.record ? { record: sealed.record } : {}),
 				blobs,
 				request,
-				upload: null
+				upload: null,
+				published: false
 			});
 		},
 		async setUpload(u) {
 			const m = await readMeta();
 			if (m) await writeMeta({ ...m, upload: u });
+		},
+		async setPublished(published) {
+			const m = await readMeta();
+			if (m) await writeMeta({ ...m, published });
 		},
 		async load() {
 			const m = await readMeta();
@@ -339,6 +349,8 @@ export function kvResumeStore(kv: KV, o: ResumeStoreOptions = {}): ResumeStore {
 				},
 				request: m.request,
 				upload: m.upload,
+				// an older record did not say: with an upload begun, it may have gone further
+				published: m.published ?? m.upload !== null,
 				savedAt: m.savedAt
 			};
 		},

@@ -98,6 +98,17 @@ export const sendCopy = {
 		'The demo sends by link. Sending to named people is a real send and needs your signer.',
 	recordedDemo: (date: string) => `Recorded by the demo’s stand-in, not on QoreChain · ${date}`,
 	openDemoLink: 'Open the demo link',
+	earlierMaybe: 'Your earlier send may still be recorded for the earlier recipients.',
+	earlierCheck: 'Check QoreChain',
+	earlierChecking: 'Checking…',
+	earlierRecorded: 'It is recorded on QoreChain for the earlier recipients.',
+	earlierAbsent: 'It is not on QoreChain now. It can still appear later.',
+	earlierUnread: 'QoreChain could not be read. Try again.',
+	earlierDelete: 'Delete its files from storage',
+	earlierDeleting: 'Deleting…',
+	earlierDeleted:
+		'Its files are deleted from storage. Anyone who already downloaded them keeps them.',
+	earlierDeleteFailed: 'Its files could not all be deleted. Try again.',
 	demoLinkNote: 'This link works only in this tab, until you reload.',
 	createId: 'Create your Liro ID',
 	createIdNote: 'Optional. It lets people see who sent this.'
@@ -110,7 +121,10 @@ export const sendErrors = {
 		"We couldn't reach the upload service. Your files haven't left this device. Try again.",
 	paused: (pct: number) => `Upload paused at ${pct} %. Reopen this page to continue.`,
 	notRecorded:
-		"Your files are uploaded but not recorded on QoreChain yet. We'll keep trying. You can share the link once it says Ready.",
+		'Your files are uploaded but not recorded on QoreChain yet. Press Send to try again. Changing anything first starts a new send.',
+	signerForgot:
+		'Your signer no longer holds this send: it was restarted, or another one is connected. Press Send to seal it again.',
+	busy: 'A send is in progress. Choose files again when it is over.',
 	tooMany: 'Too many sends from this network. Try again later.',
 	badName: (name: string) =>
 		`“${name}” can’t be sent under that name. A name may not hold invisible or direction-changing characters. Rename the file and choose it again.`,

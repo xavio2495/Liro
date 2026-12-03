@@ -114,6 +114,11 @@ export interface RecordContext {
 	blobList?: Array<{ role: string; blobId: string }>;
 	/** The upload's capability, which registers the document with the gateway. */
 	uploadCap?: string;
+	/**
+	 * Called just before anyone is asked to publish the send. From then on the send may come to be recorded, unless the
+	 * engine fails with an error marked `notSent`.
+	 */
+	publishing?: () => Promise<void>;
 }
 
 export interface SendEngine {
@@ -122,6 +127,8 @@ export interface SendEngine {
 	/** Whether this engine may finish a send the browser kept; absent means any. */
 	canResume?(sealed: SealedTransfer): boolean;
 	seal(req: SendRequest, signal?: AbortSignal, spool?: BlobSpool): Promise<SealedTransfer>;
+	/** Whether the chain holds exactly this send; absent where there is no chain to ask. */
+	onChain?(sealed: SealedTransfer): Promise<boolean>;
 	/** Anchor the document on chain (through the sponsor) and wait until the page can read it back. */
 	record(sealed: SealedTransfer, signal?: AbortSignal, ctx?: RecordContext): Promise<Recorded>;
 }

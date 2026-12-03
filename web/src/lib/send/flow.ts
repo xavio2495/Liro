@@ -65,6 +65,25 @@ export interface FlowState {
 	} | null;
 	/** False when this browser cannot keep the send safe if the page closes: the page then asks to keep it open. */
 	canResume: boolean;
+	/** Sends given up after someone may have been asked to publish them. */
+	earlier: EarlierSend[];
+}
+
+export interface EarlierSend {
+	docId: string;
+	/** What the chain was last seen to hold of it. */
+	chain: 'unchecked' | 'checking' | 'recorded' | 'absent' | 'unread';
+	files: 'kept' | 'deleting' | 'deleted' | 'failed';
+}
+
+/** What one attempt left behind, for giving it up. */
+interface Attempt {
+	sealed: SealedTransfer;
+	upload: { uploadId: string; uploadCap: string } | null;
+	blobIds: string[];
+	/** the upload was closed, so there is nothing to stop and the files must be deleted one by one */
+	finished: boolean;
+	published: boolean;
 }
 
 export interface CursorStore {
@@ -131,7 +150,8 @@ export class SendFlow {
 		result: null,
 		config: null,
 		resumable: null,
-		canResume: true
+		canResume: true,
+		earlier: []
 	};
 	private listeners = new Set<() => void>();
 	private ctl: AbortController | null = null;
@@ -144,6 +164,13 @@ export class SendFlow {
 	} | null = null;
 	private passphrase: string | undefined;
 	private completedAt: number | null = null;
+	/** Someone may have been asked to publish what is sealed now. */
+	private published = false;
+	/** The blobs a continued send had uploaded before, in case its upload can no longer be named. */
+	private savedBlobIds: string[] = [];
+	private readonly given = new Map<string, Attempt>();
+	/** Writes to the browser's store, one after another: a clear never overtakes an earlier write. */
+	private stored: Promise<void> = Promise.resolve();
 	private readonly deps: Required<Omit<FlowDeps, 'cursor' | 'resume'>> & {
 		cursor?: CursorStore;
 		resume?: ResumeStore;
@@ -210,6 +237,99 @@ export class SendFlow {
 		else delete this.deps.resume;
 	}
 
+	private keep(write: (store: ResumeStore) => Promise<unknown> | undefined): Promise<void> {
+		const store = this.deps.resume;
+		this.stored = this.stored.then(async () => {
+			if (store) await write(store);
+		});
+		const done = this.stored;
+		this.stored = done.catch(() => {});
+		return done;
+	}
+	private dropKept(): Promise<void> {
+		return this.keep((s) => s.clear()).catch(() => {});
+	}
+
+	private deleteBlobs(a: Attempt): Promise<unknown> {
+		const token = toBase64Url(a.sealed.deleteToken);
+		return Promise.all(a.blobIds.map((id) => this.deps.gateway.deleteBlob(id, token)));
+	}
+
+	/**
+	 * Gives an attempt up. Nobody asked to publish it: its upload is stopped, or its files deleted from storage. Someone may
+	 * have been: the files are left and the person is told, because the earlier recipients may yet see it.
+	 */
+	private release(a: Attempt): Promise<unknown> {
+		if (a.published) {
+			this.given.set(a.sealed.docId, a);
+			this.set({
+				earlier: [
+					...this.s.earlier.filter((e) => e.docId !== a.sealed.docId),
+					{ docId: a.sealed.docId, chain: 'unchecked', files: 'kept' }
+				]
+			});
+			return Promise.resolve();
+		}
+		const drop = () => this.deleteBlobs(a).catch(() => {});
+		if (!a.upload || a.finished) return drop();
+		// a kept send does not say whether its upload was closed: stop it, then delete whatever of it is stored
+		return this.deps.gateway
+			.abortUpload(a.upload.uploadId, a.upload.uploadCap)
+			.catch(() => {})
+			.then(drop);
+	}
+
+	/** Gives up what is sealed for the present attempt, if anything is. */
+	private setAside(): Promise<unknown> {
+		const sealed = this.sealed;
+		const upload = this.upload;
+		const attempt: Attempt | null = sealed && {
+			sealed,
+			upload,
+			blobIds: upload ? upload.blobs.map((b) => b.blobId) : this.savedBlobIds,
+			finished: this.completedAt !== null,
+			published: this.published
+		};
+		this.sealed = null;
+		this.upload = null;
+		this.completedAt = null;
+		this.published = false;
+		this.savedBlobIds = [];
+		if (!attempt) return Promise.resolve();
+		this.deps.cursor?.clear();
+		void this.dropKept();
+		return this.release(attempt);
+	}
+
+	private note(docId: string, patch: Partial<EarlierSend>) {
+		this.set({ earlier: this.s.earlier.map((e) => (e.docId === docId ? { ...e, ...patch } : e)) });
+	}
+	/** Asks the chain whether an earlier send was recorded after all. */
+	async checkEarlier(docId: string) {
+		const a = this.given.get(docId);
+		if (!a) return;
+		this.note(docId, { chain: 'checking' });
+		try {
+			if (!this.deps.engine.onChain) throw new Error('no chain to ask');
+			const there = await this.deps.engine.onChain(a.sealed);
+			this.note(docId, { chain: there ? 'recorded' : 'absent' });
+		} catch {
+			this.note(docId, { chain: 'unread' });
+		}
+	}
+	/** Deletes an earlier send's files from storage, when the person asks. */
+	async deleteEarlier(docId: string) {
+		const a = this.given.get(docId);
+		if (!a) return;
+		this.note(docId, { files: 'deleting' });
+		try {
+			await this.deleteBlobs(a);
+			this.note(docId, { files: 'deleted' });
+		} catch {
+			this.note(docId, { files: 'failed' });
+		}
+	}
+
 	/** Finish the send this browser kept: the encrypted data is uploaded from where the service left off. */
 	async continueSaved() {
 		const saved = this.saved;
@@ -219,6 +339,26 @@ export class SendFlow {
 		this.sealed = saved.sealed;
 		this.passphrase = saved.request.passphrase;
 		this.upload = null;
+		this.published = saved.published ?? saved.upload !== null;
+		this.savedBlobIds = saved.upload?.blobs.map((b) => b.blobId) ?? [];
+		const ctl = new AbortController();
+		this.ctl = ctl;
+		// busy from the first moment, with the kept choices on screen: nothing chosen now could be taken, so nothing is
+		this.set({
+			files: saved.request.files.map((f) => ({ name: f.name, size: f.size })),
+			mode: saved.request.mode,
+			people: saved.request.people,
+			ttlDays: saved.request.ttlDays,
+			downloadLimit: saved.request.downloadLimit,
+			message: saved.request.message,
+			passwordOn: saved.request.passphrase !== undefined,
+			resumable: null,
+			canResume: true,
+			error: null,
+			fileError: null,
+			phase: 'sending'
+		});
+		let upload: SendFlow['upload'] = null;
 		if (saved.upload) {
 			try {
 				const st = await this.deps.gateway.uploadStatus(
@@ -226,7 +366,7 @@ export class SendFlow {
 					saved.upload.uploadCap
 				);
 				if (st.state !== 'open') throw new Error('upload closed');
-				this.upload = {
+				upload = {
 					uploadId: saved.upload.uploadId,
 					uploadCap: saved.upload.uploadCap,
 					expiresAt: st.expiresAt,
@@ -245,20 +385,12 @@ export class SendFlow {
 				};
 			} catch {
 				// the service no longer holds that upload: the saved data is uploaded afresh
-				this.upload = null;
+				upload = null;
 			}
 		}
-		this.set({
-			files: saved.request.files.map((f) => ({ name: f.name, size: f.size })),
-			mode: saved.request.mode,
-			people: saved.request.people,
-			ttlDays: saved.request.ttlDays,
-			downloadLimit: saved.request.downloadLimit,
-			message: saved.request.message,
-			passwordOn: saved.request.passphrase !== undefined,
-			resumable: null,
-			phase: 'ready'
-		});
+		if (ctl.signal.aborted) return;
+		this.upload = upload;
+		this.set({ phase: 'ready' });
 		await this.send();
 	}
 
@@ -267,11 +399,18 @@ export class SendFlow {
 		const saved = this.saved;
 		this.saved = null;
 		this.set({ resumable: null });
-		await this.deps.resume?.clear().catch(() => {});
-		if (saved?.upload)
-			await this.deps.gateway
-				.abortUpload(saved.upload.uploadId, saved.upload.uploadCap)
-				.catch(() => {});
+		await this.dropKept();
+		if (saved) await this.releaseSaved(saved);
+	}
+
+	private releaseSaved(saved: ResumedSend): Promise<unknown> {
+		return this.release({
+			sealed: saved.sealed,
+			upload: saved.upload,
+			blobIds: saved.upload?.blobs.map((b) => b.blobId) ?? [],
+			finished: false,
+			published: saved.published ?? saved.upload !== null
+		});
 	}
 
 	get canSend(): boolean {
@@ -281,9 +420,16 @@ export class SendFlow {
 		return disabledReason(this.s);
 	}
 
+	private choosable(): boolean {
+		return this.s.phase === 'empty' || this.s.phase === 'ready' || this.s.phase === 'error';
+	}
+
 	addFiles(list: PickedFile[]) {
-		if (this.s.phase !== 'empty' && this.s.phase !== 'ready' && this.s.phase !== 'error') return;
 		if (list.length === 0) return;
+		if (!this.choosable()) {
+			this.set({ fileError: sendErrors.busy });
+			return;
+		}
 		// names are held to the sealer's rule here, so the person hears which file and why while choosing; some systems
 		// hand over a name with its accents taken apart, which is the same name put together
 		const added = list.map((f) => ({ ...f, name: f.name.normalize('NFC') }));
@@ -316,7 +462,7 @@ export class SendFlow {
 		});
 	}
 	removeFile(i: number) {
-		if (!this.s.files[i]) return;
+		if (!this.choosable() || !this.s.files[i]) return;
 		const lost = this.fromSaved && this.s.phase === 'error';
 		this.revise();
 		if (lost) return;
@@ -324,71 +470,76 @@ export class SendFlow {
 		this.set({ files, fileError: null, phase: files.length ? 'ready' : 'empty' });
 	}
 	setMode(mode: 'link' | 'people') {
-		if (mode === this.s.mode) return;
+		if (!this.choosable() || mode === this.s.mode) return;
 		this.revise();
 		this.set({ mode });
 	}
 	addPerson(id: string) {
 		const v = id.trim();
-		if (!v || this.s.people.includes(v)) return;
+		if (!this.choosable() || !v || this.s.people.includes(v)) return;
 		this.revise();
 		this.set({ people: [...this.s.people, v] });
 	}
 	removePerson(id: string) {
-		if (!this.s.people.includes(id)) return;
+		if (!this.choosable() || !this.s.people.includes(id)) return;
 		this.revise();
 		this.set({ people: this.s.people.filter((p) => p !== id) });
 	}
 	setTtl(days: number) {
-		if (days === this.s.ttlDays || !this.s.config?.ttlDays.includes(days)) return;
+		if (!this.choosable() || days === this.s.ttlDays) return;
+		if (!this.s.config?.ttlDays.includes(days)) return;
 		this.revise();
 		this.set({ ttlDays: days });
 	}
 	setPassword(on: boolean) {
-		if (on === this.s.passwordOn) return;
+		if (!this.choosable() || on === this.s.passwordOn) return;
 		this.revise();
 		this.set({ passwordOn: on });
 		this.passphrase = on ? generatePassphrase() : undefined;
 	}
 	setLimit(n: number | null) {
-		if (n === this.s.downloadLimit) return;
+		if (!this.choosable() || n === this.s.downloadLimit) return;
 		this.revise();
 		this.set({ downloadLimit: n });
 	}
 	setMessage(m: string) {
 		const message = m.slice(0, 2000);
-		if (message === this.s.message) return;
+		if (!this.choosable() || message === this.s.message) return;
 		this.revise();
 		this.set({ message });
 	}
 
+	/** Something is sealed for the present attempt. */
+	get holdsSealed(): boolean {
+		return this.sealed !== null;
+	}
+	/** The room what is sealed now was made for, when it was made for one. */
+	get sealedRoom(): string | null {
+		const room = this.sealed?.record?.roomId;
+		return typeof room === 'string' ? room : null;
+	}
+
 	/**
 	 * What is to be sent changed after an attempt failed. What that attempt sealed (and may have uploaded) was made for the
-	 * earlier choices, so it is dropped with the failure's message, and the next Send seals what is chosen now. Something
-	 * outside this screen's own choices that goes into a send (the room) calls it too.
+	 * earlier choices, so it is given up with the failure's message, and the next Send seals what is chosen now. Something
+	 * outside this screen's own choices that goes into a send (the room, a card) calls it too.
 	 */
 	revise() {
 		if (this.s.phase !== 'error') return;
-		const sealed = this.sealed;
-		const up = this.upload;
-		this.sealed = null;
-		this.upload = null;
-		if (sealed) {
-			this.deps.cursor?.clear();
-			void this.deps.resume?.clear().catch(() => {});
-		}
-		// an unfinished upload is withdrawn; a finished one may already be recorded, so it is left to expire
-		if (up && this.completedAt === null)
-			void this.deps.gateway.abortUpload(up.uploadId, up.uploadCap).catch(() => {});
-		this.completedAt = null;
+		this.startOver({ phase: 'choose' });
+	}
+
+	/** Gives the attempt up and returns to choosing, or to a failure that only a new seal can get past. */
+	private startOver(to: { phase: 'choose' } | { phase: 'error'; message: string }) {
 		const lost = this.fromSaved;
 		this.fromSaved = false;
+		void this.setAside();
 		const files = lost ? [] : this.s.files;
 		this.set({
 			files,
-			...(lost ? { fileError: sendErrors.chooseAgain } : {}),
-			phase: files.length ? 'ready' : 'empty',
-			error: null,
+			fileError: lost ? sendErrors.chooseAgain : null,
+			phase: to.phase === 'error' ? 'error' : files.length ? 'ready' : 'empty',
+			error: to.phase === 'error' ? { kind: 'generic', message: to.message } : null,
 			uploadedBytes: 0,
 			totalBytes: 0,
 			startedAtMs: null
@@ -400,14 +551,26 @@ export class SendFlow {
 		if (!this.canSend) return;
 		const ctl = new AbortController();
 		this.ctl = ctl;
+		// a cancel can come while any step is waiting: what that step then brings back is given up, never kept
+		const stopped = () => ctl.signal.aborted;
 		this.set({ phase: 'sending', error: null, startedAtMs: this.s.startedAtMs ?? Date.now() });
 		try {
+			await this.stored;
+			if (stopped()) return;
 			if (!this.sealed) {
 				const store = this.deps.resume;
 				const need = this.s.files.reduce((n, f) => n + f.size, 0) * 1.1 + 1024 * 1024;
 				const keep = store ? await store.canHold(need).catch(() => false) : false;
+				if (stopped()) return;
 				this.set({ canResume: keep });
-				this.sealed = await this.deps.engine.seal(
+				const waiting = this.saved;
+				if (keep && waiting) {
+					// the new send takes the store's place: the one still on offer is given up, not just forgotten
+					this.saved = null;
+					this.set({ resumable: null });
+					void this.releaseSaved(waiting);
+				}
+				const made = await this.deps.engine.seal(
 					{
 						files: this.s.files,
 						mode: this.s.mode,
@@ -421,11 +584,14 @@ export class SendFlow {
 					// with room to keep it, the encrypted data is written to disk as it is made, never held whole
 					keep && store ? store.spool() : memorySpool()
 				);
+				if (stopped()) return;
+				this.sealed = made;
+				this.published = false;
 				if (keep && store) {
 					// saved before the first byte is uploaded, so a closed page loses nothing already encrypted
-					await store
-						.save({
-							sealed: this.sealed,
+					await this.keep((s) =>
+						s.save({
+							sealed: made,
 							request: {
 								mode: this.s.mode,
 								ttlDays: this.s.ttlDays,
@@ -436,7 +602,8 @@ export class SendFlow {
 								files: this.s.files.map((f) => ({ name: f.name, size: f.size }))
 							}
 						})
-						.catch(() => this.set({ canResume: false }));
+					).catch(() => this.set({ canResume: false }));
+					if (stopped()) return;
 				}
 			}
 			const sealed = this.sealed;
@@ -447,7 +614,8 @@ export class SendFlow {
 				const delH = await verifierOf(sealed.deleteToken);
 				const watchH = await verifierOf(sealed.watchToken);
 				const kind = this.s.mode === 'link' ? 'link' : 'member';
-				this.upload = await this.deps.gateway.initUpload({
+				if (stopped()) return;
+				const opened = await this.deps.gateway.initUpload({
 					blobs: sealed.blobs.map((b) => ({
 						role: b.role,
 						size: b.size,
@@ -459,18 +627,24 @@ export class SendFlow {
 						deleteVerifier: delH
 					}))
 				});
+				if (stopped()) {
+					void this.deps.gateway.abortUpload(opened.uploadId, opened.uploadCap).catch(() => {});
+					return;
+				}
+				this.upload = opened;
 				this.deps.cursor?.save({
-					uploadId: this.upload.uploadId,
-					uploadCap: this.upload.uploadCap
+					uploadId: opened.uploadId,
+					uploadCap: opened.uploadCap
 				});
 				if (this.s.canResume)
-					await this.deps.resume
-						?.setUpload({
-							uploadId: this.upload.uploadId,
-							uploadCap: this.upload.uploadCap,
-							blobs: this.upload.blobs.map((b) => ({ blobId: b.blobId, role: b.role }))
+					await this.keep((s) =>
+						s.setUpload({
+							uploadId: opened.uploadId,
+							uploadCap: opened.uploadCap,
+							blobs: opened.blobs.map((b) => ({ blobId: b.blobId, role: b.role }))
 						})
-						.catch(() => {});
+					).catch(() => {});
+				if (stopped()) return;
 			}
 			const up = this.upload;
 			const doneBytes = new Map<string, number>();
@@ -494,6 +668,7 @@ export class SendFlow {
 						signal: ctl.signal,
 						sleep: this.deps.sleep,
 						onProgress: (n) => {
+							if (stopped()) return;
 							doneBytes.set(blob.blobId, n);
 							let sum = 0;
 							for (const v of doneBytes.values()) sum += v;
@@ -501,6 +676,7 @@ export class SendFlow {
 						}
 					}
 				);
+				if (stopped()) return;
 				uploadedParts.push(r);
 			}
 			let complete = await this.deps.gateway.completeUpload(up.uploadId, up.uploadCap, {
@@ -518,22 +694,50 @@ export class SendFlow {
 					blobs: uploadedParts
 				});
 			}
+			if (stopped()) {
+				// closed after the cancel had asked to stop it: the files are there, so they are deleted
+				void this.deleteBlobs({
+					sealed,
+					upload: up,
+					blobIds: up.blobs.map((b) => b.blobId),
+					finished: true,
+					published: false
+				}).catch(() => {});
+				return;
+			}
 			const expiresAt = Math.min(...complete.blobs.map((b) => b.expiresAt));
 			this.completedAt = expiresAt;
 			this.set({ phase: 'recording' });
 			let recorded: Awaited<ReturnType<SendEngine['record']>>;
+			const before = this.published;
 			try {
 				recorded = await this.deps.engine.record(sealed, ctl.signal, {
 					blobIds: Object.fromEntries(up.blobs.map((b) => [b.role, b.blobId])),
 					blobList: up.blobs.map((b) => ({ role: b.role, blobId: b.blobId })),
-					uploadCap: up.uploadCap
+					uploadCap: up.uploadCap,
+					publishing: async () => {
+						if (stopped()) throw ctl.signal.reason;
+						this.published = true;
+						if (this.s.canResume) await this.keep((s) => s.setPublished?.(true)).catch(() => {});
+					}
 				});
 			} catch (e) {
-				if (ctl.signal.aborted) throw e;
+				if (stopped()) return;
+				const said = e as { notSent?: boolean; sealAgain?: boolean; userMessage?: string };
+				if (said.notSent && this.published !== before) {
+					this.published = before;
+					if (this.s.canResume) await this.keep((s) => s.setPublished?.(before)).catch(() => {});
+				}
+				if (said.sealAgain) {
+					this.startOver({ phase: 'error', message: said.userMessage ?? sendErrors.generic });
+					return;
+				}
 				throw Object.assign(new Error('not recorded'), { notRecorded: true });
 			}
+			if (stopped()) return;
+			this.published = false;
 			this.deps.cursor?.clear();
-			await this.deps.resume?.clear().catch(() => {});
+			await this.dropKept();
 			this.set({
 				phase: 'done',
 				result: {
@@ -587,13 +791,11 @@ export class SendFlow {
 	/** Stop an upload in progress and remove what was uploaded. */
 	async cancel() {
 		this.ctl?.abort(new Error('cancelled'));
-		const up = this.upload;
-		this.upload = null;
-		this.sealed = null;
-		this.completedAt = null;
 		const lost = this.fromSaved;
 		this.fromSaved = false;
 		this.deps.cursor?.clear();
+		// the service is told first and without waiting: an upload part still in flight must not outlive the cancel
+		const given = this.setAside();
 		this.set({
 			...(lost ? { files: [], fileError: sendErrors.chooseAgain } : {}),
 			phase: !lost && this.s.files.length ? 'ready' : 'empty',
@@ -602,12 +804,8 @@ export class SendFlow {
 			startedAtMs: null,
 			error: null
 		});
-		// the service is told first and without waiting: an upload part still in flight must not outlive the cancel
-		const aborted = up
-			? this.deps.gateway.abortUpload(up.uploadId, up.uploadCap).catch(() => {})
-			: undefined;
-		await this.deps.resume?.clear().catch(() => {});
-		await aborted;
+		await this.dropKept();
+		await given;
 	}
 
 	reset() {
@@ -616,6 +814,8 @@ export class SendFlow {
 		this.upload = null;
 		this.passphrase = undefined;
 		this.completedAt = null;
+		this.published = false;
+		this.savedBlobIds = [];
 		this.set({
 			phase: 'empty',
 			files: [],

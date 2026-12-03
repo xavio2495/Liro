@@ -4,8 +4,9 @@
 // against what it encrypted (documents.ts) and confirms the anchor on the chain itself before it says "recorded".
 import { v2 } from '@liro/envelope';
 import { type GatewayClient } from '@liro/gateway-client';
+import { sendErrors } from '../copy/strings.ts';
 import { anchorManifests } from '../bridge/removal.ts';
-import { type BridgeClient } from '../bridge/client.ts';
+import { type BridgeClient, BridgeError } from '../bridge/client.ts';
 import { sealBegin, sealFinish } from '../bridge/documents.ts';
 import type { RoomsViews } from '../chain/views.ts';
 import {
@@ -59,7 +60,46 @@ export interface PeopleEngineDeps {
 	maxPolls?: number;
 }
 
+// Refusals the signer, or this page, can only give before anything is broadcast. Any other failure of the anchor request (a
+// lost answer, a node that cannot be reached, a refusal the signer can also give after a first attempt) leaves that open.
+const BEFORE_ANY_SEND = new Set([
+	'NOT_PAIRED',
+	'BAD_PARAMS',
+	'CONFIRM_REFUSED',
+	'CONFIRM_TIMEOUT',
+	'NOT_SIGNED_HERE',
+	'NOT_CONFIGURED',
+	'SEND_NOT_ALLOWED',
+	'RATE_LIMITED'
+]);
+
+/** The signer publishes only what it signed in the present session: after a restart or another signer, it must seal again. */
+export class SignerForgot extends Error {
+	readonly sealAgain = true;
+	readonly notSent = true;
+	get userMessage(): string {
+		return this.message;
+	}
+	constructor() {
+		super(sendErrors.signerForgot);
+		this.name = 'SignerForgot';
+	}
+}
+
+/** Whether the chain holds exactly the version this send sealed. */
+export async function sendOnChain(
+	views: Pick<RoomsViews, 'getDocument'>,
+	sealed: SealedTransfer
+): Promise<boolean> {
+	const r = sealed.record;
+	if (!r) return false;
+	const d = await views.getDocument(v2.fromHex(String(r.roomId)), v2.fromHex(sealed.docId));
+	return (d.status & 0x0f) !== 0 && v2.equalCt(d.manifestHash, v2.fromHex(String(r.manifestHash)));
+}
+
 export class DifferentVersionRecorded extends Error {
+	/** what is recorded is not this send, and this one can no longer be */
+	readonly notSent = true;
 	get userMessage(): string {
 		return this.message;
 	}
@@ -93,6 +133,7 @@ export function peopleEngine(deps: PeopleEngineDeps): SendEngine {
 	const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
 	return {
 		needsRecord: true,
+		onChain: (sealed) => sendOnChain(deps.views, sealed),
 		async seal(
 			req: SendRequest,
 			signal?: AbortSignal,
@@ -249,7 +290,16 @@ export function peopleEngine(deps: PeopleEngineDeps): SendEngine {
 			const already = check(await read());
 			if (already) return already;
 			deps.onWaiting?.('anchor');
-			const a = await anchorManifests(deps.bridge, [manifestHash]);
+			if (signal?.aborted) throw signal.reason ?? new Error('cancelled');
+			await ctx.publishing?.();
+			let a: Awaited<ReturnType<typeof anchorManifests>>;
+			try {
+				a = await anchorManifests(deps.bridge, [manifestHash]);
+			} catch (e) {
+				if (!(e instanceof BridgeError) || !BEFORE_ANY_SEND.has(e.code)) throw e;
+				if (e.code === 'NOT_SIGNED_HERE') throw new SignerForgot();
+				throw Object.assign(e, { notSent: true });
+			}
 			if (a.anchoredMatches === false) throw new DifferentVersionRecorded();
 			const polls = deps.maxPolls ?? 10;
 			for (let n = 0; n < polls; n++) {
