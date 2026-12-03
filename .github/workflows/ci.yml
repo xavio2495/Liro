@@ -55,6 +55,12 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # the tests build the V2 contract artifacts they read (and stop, saying so, without Foundry)
+      - uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
+        with:
+          version: ${{ env.FOUNDRY_VERSION }}
+      - name: forge-std at the pinned commit (hash-checked)
+        run: scripts/forge-std.sh install
       - run: pnpm lint
       # build first: some packages type-check against the built types of others, and tests that run the built CLI need dist/
       - run: pnpm build
