@@ -3,40 +3,52 @@
 // the last code that used it: list that migration here, with the release that stopped using it.
 import { STATE_MIGRATION } from "@liro/service-kit";
 import { describe, expect, it } from "vitest";
+import { offences } from "../../service-kit/test/support/expand-only.js";
 import { PG_MIGRATIONS } from "../src/store-pg.js";
 
 const CONTRACT_STEPS: Record<number, string> = {};
-const FORBIDDEN =
-  /\b(DROP\s+(TABLE|COLUMN|CONSTRAINT|SCHEMA)|RENAME\b|ALTER\s+COLUMN|ADD\s+CONSTRAINT|TRUNCATE)\b/i;
-const NEEDS_DEFAULT = /ADD\s+COLUMN(?:(?!;)[\s\S])*?NOT\s+NULL(?![^;]*DEFAULT)/i;
-
-const offence = (sql: string): string | null =>
-  FORBIDDEN.exec(sql)?.[0] ??
-  (NEEDS_DEFAULT.test(sql) && !/ADD\s+COLUMN[^;]*DEFAULT/i.test(sql)
-    ? "ADD COLUMN NOT NULL without DEFAULT"
-    : null);
 
 describe("gateway migrations only expand", () => {
-  it("drop, rename and tighten nothing (unless listed as a contract step)", () => {
+  it("contain nothing but allowed statements (unless listed as a contract step)", () => {
     for (const [i, m] of [...PG_MIGRATIONS, STATE_MIGRATION].entries())
-      if (!CONTRACT_STEPS[i]) expect(offence(m), `migration ${i + 1}`).toBeNull();
+      if (!CONTRACT_STEPS[i]) expect(offences(m), `migration ${i + 1}`).toEqual([]);
   });
 
   it("the check sees what it should", () => {
     for (const bad of [
       "ALTER TABLE blobs DROP COLUMN size",
+      "ALTER TABLE blobs DROP size",
+      "ALTER TABLE blobs DROP /* x */ COLUMN size",
       "ALTER TABLE blobs RENAME COLUMN size TO s",
-      "DROP TABLE uploads",
       "ALTER TABLE blobs ALTER COLUMN size SET NOT NULL",
+      "ALTER TABLE blobs ALTER size SET NOT NULL",
+      "ALTER TABLE blobs ALTER size TYPE TEXT",
       "ALTER TABLE blobs ADD COLUMN x TEXT NOT NULL",
+      "ALTER TABLE blobs ADD x TEXT NOT NULL",
+      "ALTER TABLE blobs ADD COLUMN a INT DEFAULT 0; ALTER TABLE blobs ADD COLUMN b TEXT NOT NULL",
+      "ALTER TABLE blobs ADD COLUMN a INT DEFAULT 0, ADD COLUMN b TEXT NOT NULL",
+      "ALTER TABLE blobs ADD UNIQUE (size)",
+      "ALTER TABLE blobs ADD CHECK (size > 0)",
+      "ALTER TABLE blobs ADD CONSTRAINT c CHECK (size > 0)",
+      "ALTER TABLE blobs ADD COLUMN u TEXT UNIQUE",
+      "CREATE UNIQUE INDEX u ON blobs(size)",
+      "DROP TABLE uploads",
+      "DROP INDEX blobs_upload",
+      "DELETE FROM uploads",
+      "UPDATE blobs SET size = 0",
+      "TRUNCATE uploads",
+      "CREATE TABLE n(a TEXT); ALTER TABLE blobs DROP size",
     ])
-      expect(offence(bad), bad).not.toBeNull();
+      expect(offences(bad), bad).not.toEqual([]);
     for (const ok of [
-      "CREATE TABLE t(a TEXT NOT NULL)",
+      "CREATE TABLE t(a TEXT NOT NULL, b BIGINT NOT NULL CHECK (b > 0), UNIQUE(a, b))",
+      "CREATE TABLE IF NOT EXISTS t(a TEXT)",
+      "CREATE TABLE t(a TEXT); CREATE UNIQUE INDEX t_a ON t(a)",
+      "CREATE INDEX i ON blobs(size, state)",
       "ALTER TABLE blobs ADD COLUMN x TEXT",
-      "ALTER TABLE blobs ADD COLUMN y BIGINT NOT NULL DEFAULT 0",
-      "CREATE INDEX i ON blobs(size)",
+      "ALTER TABLE blobs ADD y BIGINT NOT NULL DEFAULT 0",
+      "ALTER TABLE blobs ADD COLUMN IF NOT EXISTS z TEXT DEFAULT 'a;b'; -- DROP TABLE no\n",
     ])
-      expect(offence(ok), ok).toBeNull();
+      expect(offences(ok), ok).toEqual([]);
   });
 });
