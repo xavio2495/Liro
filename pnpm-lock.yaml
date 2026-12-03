@@ -4,6 +4,10 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+overrides:
+  '@cosmjs/socket>ws': 7.5.14
+  viem>ws: 8.23.0
+
 importers:
 
   .:
@@ -1940,8 +1944,8 @@ packages:
     engines: {node: '>=8'}
     hasBin: true
 
-  ws@7.5.13:
-    resolution: {integrity: sha512-rsKI6xDBFVf4r/x8XyChGK04QR/XHroxs/jUcoWvtEZM8TPU/X/uIY9B1CsSzYws9ZJb/6bbBu7dPhFW00CAoA==}
+  ws@7.5.14:
+    resolution: {integrity: sha512-u9Oi2nQ8SZnTUAf6spLLKF5TyqoG3Nbbrd4ai6Sjo4P24bycDewhQqtNMIg4bFpnpH/TD4qk4IuAVhT0HIIqug==}
     engines: {node: '>=8.3.0'}
     peerDependencies:
       bufferutil: ^4.0.1
@@ -1952,8 +1956,8 @@ packages:
       utf-8-validate:
         optional: true
 
-  ws@8.21.0:
-    resolution: {integrity: sha512-Vsp28b7DRcimFQvrqu2Wek3z1iYxDCWqHYB8Qsnk/S4RfaCQzPGPyBNuVjJV3cd6UiKtUtp6sNM77gWvzcCH+g==}
+  ws@8.23.0:
+    resolution: {integrity: sha512-wCkmX8QMOrKjgO8HW2WyDbTSGeqkocxgDzS9iR79rEAexty6/2qzilx3Ag8Tqf9ykop3irLKle0MtVn5qjVnoQ==}
     engines: {node: '>=10.0.0'}
     peerDependencies:
       bufferutil: ^4.0.1
@@ -2238,8 +2242,8 @@ snapshots:
   '@cosmjs/socket@0.38.1':
     dependencies:
       '@cosmjs/stream': 0.38.1
-      isomorphic-ws: 4.0.1(ws@7.5.13)
-      ws: 7.5.13
+      isomorphic-ws: 4.0.1(ws@7.5.14)
+      ws: 7.5.14
       xstream: 11.14.0
     transitivePeerDependencies:
       - bufferutil
@@ -2248,8 +2252,8 @@ snapshots:
   '@cosmjs/socket@0.39.0':
     dependencies:
       '@cosmjs/stream': 0.39.0
-      isomorphic-ws: 4.0.1(ws@7.5.13)
-      ws: 7.5.13
+      isomorphic-ws: 4.0.1(ws@7.5.14)
+      ws: 7.5.14
       xstream: 11.14.0
     transitivePeerDependencies:
       - bufferutil
@@ -2996,13 +3000,13 @@ snapshots:
     dependencies:
       '@types/estree': 1.0.11
 
-  isomorphic-ws@4.0.1(ws@7.5.13):
+  isomorphic-ws@4.0.1(ws@7.5.14):
     dependencies:
-      ws: 7.5.13
+      ws: 7.5.14
 
-  isows@1.0.7(ws@8.21.0):
+  isows@1.0.7(ws@8.23.0):
     dependencies:
-      ws: 8.21.0
+      ws: 8.23.0
 
   js-tokens@4.0.0: {}
 
@@ -3356,9 +3360,9 @@ snapshots:
       '@scure/bip32': 1.7.0
       '@scure/bip39': 1.6.0
       abitype: 1.2.3(typescript@5.9.3)
-      isows: 1.0.7(ws@8.21.0)
+      isows: 1.0.7(ws@8.23.0)
       ox: 0.14.67(typescript@5.9.3)
-      ws: 8.21.0
+      ws: 8.23.0
     optionalDependencies:
       typescript: 5.9.3
     transitivePeerDependencies:
@@ -3373,9 +3377,9 @@ snapshots:
       '@scure/bip32': 1.7.0
       '@scure/bip39': 1.6.0
       abitype: 1.2.3(typescript@6.0.3)
-      isows: 1.0.7(ws@8.21.0)
+      isows: 1.0.7(ws@8.23.0)
       ox: 0.14.67(typescript@6.0.3)
-      ws: 8.21.0
+      ws: 8.23.0
     optionalDependencies:
       typescript: 6.0.3
     transitivePeerDependencies:
@@ -3444,9 +3448,9 @@ snapshots:
       siginfo: 2.0.0
       stackback: 0.0.2
 
-  ws@7.5.13: {}
+  ws@7.5.14: {}
 
-  ws@8.21.0: {}
+  ws@8.23.0: {}
 
   xstream@11.14.0:
     dependencies:

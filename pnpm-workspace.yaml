@@ -7,3 +7,9 @@ packages:
 
 allowBuilds:
   esbuild: true
+
+# GHSA-37g9-w4hg-h9qr: older ws can be made to use up memory by unanswered pongs. Named by dependent, so that the
+# packages that only peer-depend on ws keep their own wording; the audit step fails on any other path to an old release.
+overrides:
+  "@cosmjs/socket>ws": "7.5.14"
+  "viem>ws": "8.23.0"
