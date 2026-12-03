@@ -12,11 +12,21 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { mockEngine, type SendEngine, type SendRequest } from '../src/lib/send/engine.ts';
+import { BridgeClient } from '../src/lib/bridge/client.ts';
 import { followSetup } from '../src/lib/send/followSetup.ts';
 import { memoryCursor, SendFlow } from '../src/lib/send/flow.ts';
+import { peopleEngine } from '../src/lib/send/peopleEngine.ts';
 import { PeopleSetup } from '../src/lib/send/peopleSetup.ts';
-import type { ResumedSend, ResumeStore } from '../src/lib/send/resumeStore.ts';
+import {
+	kvResumeStore,
+	memoryKV,
+	type ResumedSend,
+	type ResumeStore
+} from '../src/lib/send/resumeStore.ts';
 import type { SignerSession } from '../src/lib/send/signerSession.ts';
+import { bridgeDouble, CODE, type Route } from './support/bridgeDouble.ts';
+import { signerWorld } from './support/signerWorld.ts';
+import { noSleep, text } from './support/world.ts';
 
 const rnd = (n: number) => crypto.getRandomValues(new Uint8Array(n));
 const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
@@ -189,13 +199,13 @@ describe('the screen’s room and card hook', () => {
 	});
 });
 
-/** A send to Alice that the browser kept, sealed and not yet uploaded. */
-async function keptSend(upload: boolean) {
+/** A send the browser kept, to Alice unless told otherwise, sealed and not yet uploaded. */
+async function keptSend(upload: boolean, people: string[] = [alice.address]) {
 	const gateway = mockGateway({ config: { partSize: 64 * 1024 } });
 	const sealed = await mockEngine({ maxMockBytes: 1000 }).seal({
 		files: [file('a.txt')],
 		mode: 'people',
-		people: [alice.address],
+		people,
 		ttlDays: 7,
 		downloadLimit: null
 	});
@@ -204,7 +214,7 @@ async function keptSend(upload: boolean) {
 		sealed: { ...sealed, record: { epoch: 0 } },
 		request: {
 			mode: 'people',
-			people: [alice.address],
+			people,
 			ttlDays: 7,
 			downloadLimit: null,
 			message: '',
@@ -333,4 +343,87 @@ describe('the flow around a failure', () => {
 		const listed = w.flow.state.files.map((f) => f.name);
 		expect(listed.includes('new.txt') || w.flow.state.fileError !== null).toBe(true);
 	});
+});
+
+describe('what is on the screen is what goes out', () => {
+	// The screen lists the cards that are loaded, not the people held in a kept send. After a reload the cards are gone; a
+	// person who then loads only Alice's card, meaning to leave Bob out, and presses Send, sends the kept data to both.
+	it.fails(
+		'a kept send to two people is not recorded while only one of them is on screen',
+		async () => {
+			const bob = person();
+			const k = await keptSend(false, [alice.address, bob.address]);
+			const w = await screen(k);
+			await w.flow.continueSaved();
+			expect(w.flow.state.error?.kind).toBe('notRecorded');
+			w.session.pair();
+			w.people.setRoom(ROOM);
+			w.people.addCard(alice.card(1n));
+			expect(w.people.cards.map((c) => c.account)).toEqual([alice.address]);
+			await w.flow.send();
+			const sentTheKeptOne = w.flow.state.phase === 'done' && w.sealed.length === 0;
+			expect(sentTheKeptOne).toBe(false);
+		}
+	);
+
+	// the mark "someone may be asked to publish this" is written first; a cancel during that write does not stop the asking
+	it.fails(
+		'a cancel while the send is being marked as published asks the signer nothing',
+		async () => {
+			const signer = signerWorld();
+			let asked = 0;
+			const anchor = signer.routes['/v2/anchor'] as Route;
+			signer.routes['/v2/anchor'] = (b, m) => {
+				asked++;
+				return anchor(b, m);
+			};
+			const double = bridgeDouble({ address: signer.senderAddr, routes: signer.routes });
+			const bridge = new BridgeClient({
+				base: 'http://127.0.0.1:7777',
+				origin: double.origin,
+				fetch: double.f
+			});
+			await bridge.pair(CODE);
+			const gateway = mockGateway({ config: { partSize: 64 * 1024 } });
+			let release!: () => void;
+			let marking!: () => void;
+			const reached = new Promise<void>((r) => (marking = r));
+			const store = kvResumeStore(memoryKV());
+			const resume: ResumeStore = {
+				...store,
+				canHold: async () => true,
+				setPublished: async (published) => {
+					marking();
+					await new Promise<void>((r) => (release = r));
+					await store.setPublished?.(published);
+				}
+			};
+			const flow = new SendFlow({
+				gateway,
+				engine: peopleEngine({
+					bridge,
+					room: signer.room,
+					recipients: [signer.card],
+					gateway,
+					views: signer.chain,
+					sleep: noSleep,
+					pollMs: 1,
+					maxPolls: 2
+				}),
+				cursor: memoryCursor(),
+				sleep: noSleep,
+				resume
+			});
+			await flow.init();
+			flow.addFiles([{ name: 'a.txt', size: 3, read: async () => text('abc') }]);
+			flow.setMode('people');
+			flow.addPerson('Member');
+			const going = flow.send();
+			await reached;
+			const cancelled = flow.cancel();
+			release();
+			await Promise.all([going, cancelled]);
+			expect(asked).toBe(0);
+		}
+	);
 });
