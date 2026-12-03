@@ -3,7 +3,12 @@
 import { describe, expect, it } from "vitest";
 import { decodeBundle, encodeBundle, encodeHeader } from "../src/v2/bundle.js";
 import { concat, u32 } from "../src/v2/crypto.js";
-import { checkFileName, fileNameKey } from "../src/v2/fileName.js";
+import {
+  checkFileName,
+  checkStoredFileName,
+  fileNameKey,
+  takeStoredFileName,
+} from "../src/v2/fileName.js";
 import { padme } from "../src/v2/padding.js";
 
 const accepts = (name: string) => {
@@ -91,12 +96,81 @@ describe("documents sealed before the rule", () => {
   it("the helper builds a bundle this version opens when the names pass", () => {
     expect(decodeBundle(sealedEarlier(["a.txt", "b.txt"])).files).toHaveLength(2);
   });
-  // The rule runs on open too: a recipient of an earlier document with such a name gets nothing at all, not even the
-  // other files. (Names with a zero-width space are common in text copied from web pages.)
+  // Opening keeps the older rule: an earlier document with such a name still opens, with all its files. (Names with a
+  // zero-width space are common in text copied from web pages.)
   it("a document holding a name with a zero-width space still opens", () => {
     expect(decodeBundle(sealedEarlier(["report​.pdf", "b.txt"])).files).toHaveLength(2);
   });
   it("a document holding two names that differ only by their spacing still opens", () => {
     expect(decodeBundle(sealedEarlier(["a b.txt", "a  b.txt"])).files).toHaveLength(2);
+  });
+});
+
+describe("opening accepts exactly what was accepted before the rule", () => {
+  /** The check as it stood before any of the new rules, copied here so it cannot drift with the code under test. */
+  const before = (name: string): boolean => {
+    const bytes = new TextEncoder().encode(name).length;
+    if (name !== name.normalize("NFC")) return false;
+    if (bytes < 1 || bytes > 255) return false;
+    return !(/[\\/\0]/.test(name) || /[\x00-\x1f\x7f]/.test(name) || name === "." || name === "..");
+  };
+  const now = (name: string): boolean => {
+    try {
+      checkStoredFileName(name);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const alphabet = [
+    ..."aZ9 ._-/\\\u0000\u0009\u001f\u007f\u0085 ­́͏​‌‍ ‮⠀",
+    ..."ㅤ️﻿￾র্م 　é",
+    "é",
+    "\u{1F3F4}",
+    "\u{E0067}",
+    "\u{E0100}",
+    "\u{16FE4}",
+    "\u{1D159}",
+    "\ud800",
+  ];
+  it("the same names, over random mixtures of the awkward characters", () => {
+    let seed = 7;
+    const rand = (n: number) => {
+      seed = (seed * 48271) % 2147483647;
+      return seed % n;
+    };
+    let accepted = 0;
+    for (let i = 0; i < 40_000; i++) {
+      let name = "";
+      const length = i % 500 === 0 ? 90 + rand(60) : rand(6);
+      for (let j = 0; j < length; j++) name += alphabet[rand(alphabet.length)] as string;
+      expect(now(name), JSON.stringify(name)).toBe(before(name));
+      if (now(name)) accepted++;
+    }
+    expect(accepted).toBeGreaterThan(1000);
+  });
+  it("and a pair of names is refused only when they are the very same", () => {
+    for (const [a, b] of [
+      ["a.txt", "a﻿.txt"],
+      ["a b", "a  b"],
+      [" a", "a"],
+      ["\u{1F3F4}\u{E0067}", "\u{1F3F4}"],
+    ] as const) {
+      const seen = new Set<string>();
+      takeStoredFileName(seen, a);
+      expect(() => takeStoredFileName(seen, b)).not.toThrow();
+      expect(() => takeStoredFileName(seen, b)).toThrow();
+    }
+  });
+});
+
+describe("the sealer's joiner rule", () => {
+  it("a joiner outside a joining script, doubled, or between two different scripts is refused", () => {
+    for (const n of ["a‍b", "a‌b", "ক‍‍খ", "ক‍م", "‍ক", "ক‍.pdf"])
+      expect(accepts(n), JSON.stringify(n)).toBe(false);
+  });
+  it("a joiner inside a word of a joining script is accepted, and cannot make a second name in a bundle", () => {
+    expect(accepts("ক‍খ.pdf")).toBe(true);
+    expect(bundles("কখ.pdf", "ক‍খ.pdf")).toThrow();
   });
 });
