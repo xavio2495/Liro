@@ -223,6 +223,22 @@ listed() {
   printf '%s' "$out"
 }
 secret_exists() { found secrets describe "$1"; }
+# Is a Cloud Run service open to everyone already? A re-run must not take such a service away from its users while it checks
+# the new build, so an open service gets the new revision with NO traffic and keeps serving the old one until publish. Called
+# once per service and remembered: later steps of the same run see the same answer. Any doubt stops the run.
+declare -A PUBLIC_NOW=()
+is_public() { # service
+  if [[ -z "${PUBLIC_NOW[$1]:-}" ]]; then
+    local answer=no
+    if found run services describe "$1" --region="$REGION"; then
+      local policy; policy="$(listed run services get-iam-policy "$1" --region="$REGION" --format=json)" || exit 1
+      if [[ $DRY_RUN == 1 ]]; then policy="$([[ "${LIRO_DRY_EXISTS:-0}" == 1 ]] && echo '"allUsers"' || true)"; fi
+      if grep -q '"allUsers"' <<<"$policy"; then answer=yes; fi
+    fi
+    PUBLIC_NOW[$1]=$answer
+  fi
+  [[ "${PUBLIC_NOW[$1]}" == yes ]]
+}
 # creates a secret holding $2 if it does not exist yet (never rotates one that does)
 ensure_secret() {
   if secret_exists "$1"; then say "  secret $1: exists"; return 0; fi
@@ -568,13 +584,19 @@ trusted_env() { # the proxy range being set now, or the one already on the live 
 gateway_secrets() { echo "S3_ACCESS_KEY_ID=$PREFIX-hmac-access-id:latest,S3_SECRET_ACCESS_KEY=$PREFIX-hmac-secret:latest,DATABASE_URL=$(db_secret gateway):latest,ABUSE_SECRET=$PREFIX-abuse-secret:latest"; }
 
 do_gateway() {
-  say "[gateway] request-based, scales to zero, deployed PRIVATE (no allUsers until the publish step)"
+  local exposure=(--no-allow-unauthenticated)
+  if is_public "$SVC_GATEWAY"; then
+    exposure=(--no-traffic) # who may call it is left as it is; the old revision serves until publish moves the traffic
+    say "[gateway] already public: the new revision gets NO traffic until the doctor has passed (publish moves it)"
+  else
+    say "[gateway] request-based, scales to zero, deployed PRIVATE (no allUsers until the publish step)"
+  fi
   local self; self="$(service_url "$SVC_GATEWAY")"
   # TRUSTED_PROXIES: Cloud Run's front end sets X-Forwarded-For; the peer addresses it connects from are not documented. LOG_PEERS=5
   # makes the gateway log the peer of its first requests; the proxies step reads them and sets the range.
   # shellcheck disable=SC2046
   g run deploy "$SVC_GATEWAY" --region="$REGION" --image="$(image)" --service-account="$(sa_email "$SA_GATEWAY")" \
-    --no-allow-unauthenticated --ingress=all --port=8080 --cpu=1 --memory=512Mi --cpu-throttling \
+    "${exposure[@]}" --ingress=all --port=8080 --cpu=1 --memory=512Mi --cpu-throttling \
     --min-instances=0 --max-instances=3 --concurrency=80 --timeout=300 \
     $(cloudsql_flag) \
     --set-env-vars="^@^$(common_env)@HOST=0.0.0.0@PUBLIC_BASE_URL=$self@ALLOWED_ORIGINS=$(web_origin)@$(storage_env)@BACKGROUND=tick@METRICS_ADDR=127.0.0.1:9464@LOG_PEERS=5$(db_env gateway)$(trusted_env)" \
@@ -606,9 +628,11 @@ do_ops() {
 do_indexer() {
   say "[indexer] the read API (scales to zero; private until publish) and the catch-up job"
   local env; env="$(common_env)@START_BLOCK=$START_BLOCK@KEYSTATUS_ADDRESS=$KEYSTATUS_ADDRESS@KEYSTATUS_CODE_HASHES=$KEYSTATUS_CODE_HASHES@KEYSTATUS_START_BLOCK=$KEYSTATUS_START_BLOCK@QORE_REST=$QORE_REST@DATA_DIR=/tmp$(db_env indexer)"
+  local exposure=(--no-allow-unauthenticated)
+  if is_public "$SVC_INDEXER"; then exposure=(--no-traffic); say "  the read API is already public: no traffic to the new revision until publish"; fi
   # shellcheck disable=SC2046
   g run deploy "$SVC_INDEXER" --region="$REGION" --image="$(image)" --service-account="$(sa_email "$SA_INDEXER")" \
-    --no-allow-unauthenticated --ingress=all --port=8080 --cpu=1 --memory=512Mi --cpu-throttling \
+    "${exposure[@]}" --ingress=all --port=8080 --cpu=1 --memory=512Mi --cpu-throttling \
     --min-instances=0 --max-instances=2 --concurrency=80 --timeout=60 \
     --command=node --args=../indexer/dist/main.js \
     $(cloudsql_flag) \
@@ -682,6 +706,11 @@ do_doctor() {
 }
 
 do_proxies() {
+  if is_public "$SVC_GATEWAY" && [[ -n "$(live_env "$SVC_GATEWAY" TRUSTED_PROXIES)" ]]; then
+    # the new revision has no traffic, so there is nothing to learn from it; it was deployed with the range already set
+    say "[proxies] the gateway is public and its trusted range is set and carried over: nothing to learn"
+    return 0
+  fi
   say "[proxies] learn Cloud Run's front-end address range from a few requests, set TRUSTED_PROXIES, redeploy"
   if [[ $DRY_RUN == 1 ]]; then say "  (dry run) would make 5 requests with an identity token, read the logged peers, trust their /24 (IPv6 /64), redeploy"; return 0; fi
   local url; url="$(service_url "$SVC_GATEWAY")"
@@ -737,13 +766,23 @@ EOF
 
 do_publish() {
   say "[publish] open the public services: only after the doctor passed on THIS image and the proxy range is set on the live service"
-  if [[ $DRY_RUN == 1 ]]; then say "  (dry run) would add allUsers as invoker of $SVC_GATEWAY$(step_on indexer && echo " and $SVC_INDEXER")"; return 0; fi
+  if [[ $DRY_RUN == 1 ]]; then
+    local d; for d in "$SVC_GATEWAY" $(step_on indexer && echo "$SVC_INDEXER"); do
+      if is_public "$d"; then g run services update-traffic "$d" --region="$REGION" --to-latest; fi
+      g run services add-iam-policy-binding "$d" --region="$REGION" --member=allUsers --role=roles/run.invoker
+    done
+    say "  (dry run) would add allUsers as invoker of $SVC_GATEWAY$(step_on indexer && echo " and $SVC_INDEXER")"; return 0
+  fi
   local live; live="$(live_image "$SVC_GATEWAY")"
   [[ -s "$STATE/doctor.ok" ]] || { say "  refused: the doctor has not passed (run the doctor step)"; exit 1; }
   [[ "$(cat "$STATE/doctor.ok")" == "$(image)" && "$live" == "$(image)" ]] || { say "  refused: the doctor passed on a different image than the one deployed (run the doctor step again)"; exit 1; }
   [[ -n "$(live_env "$SVC_GATEWAY" TRUSTED_PROXIES)" ]] || { say "  refused: the gateway has no TRUSTED_PROXIES (run the proxies step)"; exit 1; }
   local svcs=("$SVC_GATEWAY"); step_on indexer && svcs+=("$SVC_INDEXER")
   for svc in "${svcs[@]}"; do
+    if is_public "$svc"; then
+      g run services update-traffic "$svc" --region="$REGION" --to-latest >/dev/null
+      say "  $svc: traffic moved to the new revision"
+    fi
     g run services add-iam-policy-binding "$svc" --region="$REGION" --member=allUsers --role=roles/run.invoker >/dev/null
     say "  $svc is public: $(service_url "$svc")"
   done

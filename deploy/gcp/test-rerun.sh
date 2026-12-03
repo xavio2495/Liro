@@ -22,7 +22,14 @@ case "$args" in
   "auth print-access-token"*) echo fake-token; exit 0 ;;
   "billing projects describe"*) echo True; exit 0 ;;
   "projects describe"*) echo 123456789012; exit 0 ;;
-  "builds submit"*) echo "fake: stop the run here" >&2; exit 1 ;;
+  "builds submit"*) [[ "${FAKE_FULL:-0}" == 1 ]] && exit 0; echo "fake: stop the run here" >&2; exit 1 ;;
+  "artifacts docker images describe"*) echo "sha256:$(printf 'a%.0s' {1..64})"; exit 0 ;;
+  "run deploy "*) for a in "$@"; do [[ "$a" == --image=* ]] && printf '%s' "${a#--image=}" >"$FAKE_LOG.img"; done; exit 0 ;;
+  "run services describe"*"--format=value(spec.template"*) cat "$FAKE_LOG.img" 2>/dev/null; exit 0 ;;
+  "run services describe"*"--format=json"*) echo '{"spec":{"template":{"spec":{"containers":[{"env":[{"name":"TRUSTED_PROXIES","value":"169.254.169.0/24"}]}]}}}}'; exit 0 ;;
+  "run services get-iam-policy"*) if [[ -n "${FAKE_503:-}" ]] && grep -Eq "$FAKE_503" <<<"$args"; then echo "ERROR: (gcloud.run.services.get-iam-policy) HTTPError 503: unavailable" >&2; exit 1; fi; if [[ -n "${FAKE_PUBLIC:-}" ]] && grep -Eq "$FAKE_PUBLIC" <<<"$args"; then echo '{"bindings":[{"members":["allUsers"],"role":"roles/run.invoker"}]}'; else echo '{}'; fi; exit 0 ;;
+  "run jobs execute"*) exit "${FAKE_DOCTOR_RC:-0}" ;;
+  "logging read"*"jsonPayload.peer)"*) echo 169.254.169.126; exit 0 ;;
   "secrets versions add"*) cat >>"$FAKE_LOG.stdin"; exit "${FAKE_VERSION_ADD_RC:-0}" ;;
 esac
 verb=""; case " $args " in *" describe "*) verb=describe ;; *" list "*) verb=list ;; esac
@@ -154,5 +161,22 @@ rotate gateway FAKE_VERSION_ADD_RC=1
 check "rotate when the secret cannot be written: fails and says to run again" "$([[ $RC != 0 ]] && has 'Run this command again' "$OUT" || echo no)"
 rotate relay
 check "rotate an unknown service: refused, nothing called" "$([[ $RC != 0 ]] && hasnt 'curl|versions add' "$LOG" || echo no)"
+
+# 11. a re-run over a live deployment: public services keep serving the old revision until the doctor has passed
+PUB='get-iam-policy (liro-gateway|liro-indexer) '
+line() { grep -nE -- "$1" <<<"$LOG" | head -1 | cut -d: -f1; }
+run FAKE_FULL=1 FAKE_PUBLIC="$PUB"
+check "re-run, public: the run finishes" "$([[ $RC == 0 ]] && echo ok || echo no)"
+check "re-run, public: gateway and read API get the new revision with no traffic" "$([[ "$(grep -cE '^gcloud run deploy (liro-gateway|liro-indexer) .*--no-traffic' <<<"$LOG")" == 2 ]] && echo ok || echo no)"
+check "re-run, public: neither is made private" "$(hasnt '^gcloud run deploy (liro-gateway|liro-indexer) .*--no-allow-unauthenticated' "$LOG")"
+check "re-run, public: the ops door stays private" "$(has '^gcloud run deploy liro-gateway-ops .*--no-allow-unauthenticated' "$LOG")"
+check "re-run, public: traffic moves for both, only after the doctor ran" "$(d="$(line '^gcloud run jobs execute liro-doctor')"; a="$(line '^gcloud run services update-traffic liro-gateway .*--to-latest')"; b="$(line '^gcloud run services update-traffic liro-indexer .*--to-latest')"; [[ -n "$d" && -n "$a" && -n "$b" && $a -gt $d && $b -gt $d ]] && echo ok || echo no)"
+check "re-run, public: nothing to learn about the proxy range, no second gateway deploy" "$([[ "$(grep -cE '^gcloud run deploy liro-gateway ' <<<"$LOG")" == 1 ]] && has 'nothing to learn' "$OUT" || echo no)"
+run FAKE_FULL=1 FAKE_PUBLIC="$PUB" FAKE_DOCTOR_RC=1
+check "re-run, doctor fails: no traffic moves and nothing is made private" "$([[ $RC != 0 ]] && hasnt 'update-traffic|^gcloud run deploy (liro-gateway|liro-indexer) .*--no-allow-unauthenticated' "$LOG" || echo no)"
+run FAKE_FULL=1
+check "first publish: deployed private, no traffic flag, opened only after the doctor" "$(d="$(line '^gcloud run jobs execute liro-doctor')"; p="$(line 'add-iam-policy-binding liro-gateway .*allUsers')"; [[ $RC == 0 && -n "$d" && -n "$p" && $p -gt $d ]] && hasnt '--no-traffic|update-traffic' "$LOG" || echo no)"
+run FAKE_FULL=1 FAKE_PUBLIC="$PUB" FAKE_503='run services get-iam-policy'
+check "who may call it cannot be read: stops before deploying the gateway" "$([[ $RC != 0 ]] && hasnt '^gcloud run deploy liro-gateway ' "$LOG" || echo no)"
 
 [[ $fail == 0 ]] && echo "all checks passed" || { echo "some checks FAILED"; exit 1; }
