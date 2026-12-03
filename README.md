@@ -74,19 +74,19 @@ A QoreSeal envelope encrypts one data key to every recipient. Anyone who opens i
 
 ## What it does
 
-| What | State (2026-12-02) |
+| What | State (2026-12-03) |
 | --- | --- |
 | Sealing, opening and the five attacks it refuses | Works; the attack demo runs offline (`pnpm run demo`). |
 | V2 contracts on diana | Deployed, with a demo room and a real anchored document (below). |
 | A recipient opening that document end to end | Done on diana: the recipient paired the web page (served locally) with their own signer, the local gateway released the file only after checking their member token against the chain, and the file opened with 12 checks passing. Two things were reported as not checked: the member list and whether it is the current version. |
 | Checking a document | `verify-document` in the signer works against diana, read only; with `--light` against block headers. The web app's verify page checks a real version-2 envelope against the live chain and labels demo files as demo. Checked on <https://liro.xavio.dev> in Chrome on 2026-12-02 with the anchored demo document: **authentic** (signed by `qor14nmulrthfhgzslrk49z2v6wyf7yny8tl5mthwu`, version 0; the member list is hidden, so not checked), with the page's requests going only to diana's public endpoints. Its "Check against block headers" button then answered authentic with the chain's records proven from block headers at height 11169387 (21:47:21 UTC), signed by more than two thirds of the validator voting power. What that does not give, as the page says itself: validator signatures are classical Ed25519, so it is not post-quantum; the pinned checkpoint is taken on trust and goes stale; events and logs are not covered; and there is no independent witness. |
-| The hosted web page | Served as a static site at <https://liro.xavio.dev>. No storage or mail service is hosted behind it yet, so sending a file there is the built-in demo, and it says so. To send and open for real, run the whole system yourself (path 2 below). |
+| The hosted web page | Static site at <https://liro.xavio.dev>. It is built to send through the hosted gateway with your own signer, but **sending from the page to that gateway is pending one fix** (the gateway asks for a proof of work that the page's send flow does not yet do). The labelled demo at [`/send/demo/`](https://liro.xavio.dev/send/demo/) sends and opens a file inside the tab and uploads nothing. Sending by link answers "not set up on this network yet". To send and open for real today, run the whole system yourself (path 2 below). |
 | Removing someone | Built in the signer (revoke, then record a re-keyed version) and tested; not yet run on diana, and the web app has no dialog for it. |
-| Paid access | The `LiroEscrow` contract is built, was attacked by our own tests and fixed, and is **not deployed**: two facts about payments on this chain need test transactions first. The signer's bridge can offer, pay, deliver, confirm, dispute, claim, refund and withdraw, tested against a local chain only. The web page only reads (it says payments are not available yet) and has no buttons that pay. There is no service yet that lets buyers in automatically. The relay can carry a sealed access request to the seller, but nothing in the page or a service calls it yet, the relay is not hosted, and it does not yet check the order on chain. |
+| Paid access | The `LiroEscrow` contract is built, was attacked by our own tests and fixed, and is **not deployed**: two facts about payments on this chain need test transactions first. The signer's bridge can offer, pay, deliver, confirm, dispute, claim, refund and withdraw, tested against a local chain only. The web page only reads (it says payments are not available yet) and has no buttons that pay. There is no service yet that lets buyers in automatically. The relay has a mailbox that can carry a sealed access request to the seller, but nothing in the page or a service calls it yet; it is off by default, the relay is not hosted, and a production relay refuses to switch the mailbox on until it checks orders on chain. |
 | Passkey vault | The vault app, the signer's one-time enrolment and "open with the vault" on the document page are in the repository. They show only in a build that names a vault (`VITE_LIRO_VAULT_ORIGIN`; the vault build names the app with `VITE_LIRO_APP_ORIGIN`; the signer needs `--vault-origin`). Tested with a stand-in for the passkey only, never with a real authenticator in a browser. No vault is hosted. |
 | Not in the web app yet | Removing people, previewing a bundle file by file, and sending by link (it needs a room that accepts anonymous drops). |
-| Services | `gateway` and `indexer` run locally (`pnpm liro:up`, reading diana only); the gateway's Postgres store passes its suite on a real PostgreSQL 15. `relay` and `sponsor` run from source with tests, are not part of the hosted deployment, and no mail provider is set up. |
-| Services on Google Cloud | The deploy scripts are written and fixed after a first attempt that stopped at the image build; **the live deployment is pending**, and real Cloud Storage, Cloud SQL and Scheduler are untested. |
+| Services | `gateway` and `indexer` run locally (`pnpm liro:up`, reading diana only) and are hosted on Google Cloud (next row); the gateway's Postgres store passes its suite on a real PostgreSQL 15. `relay` and `sponsor` run from source with tests, are not hosted, and no mail provider is set up. |
+| Services on Google Cloud | **Live.** The [gateway](https://liro-gateway-177420827020.europe-west1.run.app/v1/config) and the indexer (`https://liro-indexer-177420827020.europe-west1.run.app`) are public on Cloud Run in europe-west1, scaling to zero; the operations service is private. The deployment's own check passed against real Cloud Storage, multipart upload included, and a hand-written script run from the web page's origin took a small random test file through proof of work, upload, completion and deletion. That was not a send by a person: no real send between people has gone through the hosted gateway yet, and no document has been downloaded from it. The monthly export step is pending a fix. |
 
 ### Paid access, plainly
 
@@ -96,7 +96,7 @@ An owner offers access for a price; the payer pays into `LiroEscrow`, which hold
 
 ## How to use Liro
 
-The four things a person does with Liro, in order. On the hosted page, sending is a demo until the storage service is hosted; checking a document works there today. To do every step for real, run the whole system yourself ([Run it yourself](#run-it-yourself), path 2).
+The four things a person does with Liro, in order. On the hosted page today, checking a document works and sending can be tried in the labelled demo; sending for real through the hosted gateway is pending one fix. To do every step for real now, run the whole system yourself ([Run it yourself](#run-it-yourself), path 2).
 
 **1. Seal a file to named people.** Open **Send**, drop the files and choose who may open them. The page encrypts the files in your browser and asks your own signer (a small program on your computer that holds your keys) to approve. You confirm in its window; the page never sees a key or a recovery phrase. The document's record is then written to QoreChain, and the encrypted file goes to the storage service.
 
@@ -106,11 +106,11 @@ The four things a person does with Liro, in order. On the hosted page, sending i
 
 **3. A member opens it.** The member opens the link, connects their own signer and approves. Their signer unwraps their copy of the key and the page checks the document before it is saved: who signed it and that it matches the record on the chain.
 
-**4. Anyone can check it.** Under **Advanced → check a file**, drop the document. Without opening it, the page shows who signed it, for which room and version, and whether the chain's record agrees. **Check against block headers** proves those facts from the chain's own signed blocks, in your browser, without trusting our servers.
+**4. Anyone can check it.** Under **Advanced → check a file**, drop the document. Without opening it, the page shows who signed it, for which room and version, and whether the chain's record agrees. **Check against block headers** proves the chain's records from the validators' signed block headers, in your browser, instead of taking a node's word for them (those signatures are classical, and the starting checkpoint is pinned in the page).
 
 <p align="center"><img src="docs/screenshots/verify.png" alt="Verify: drop a file to check who signed it" width="760"></p>
 
-**And the room's history.** **Rooms** reads the room contract straight from the chain: each document, its version, and who could open it at each version.
+**And a room's history.** **Rooms** reads the first-version demo room contract straight from the chain: each document, its current version, the grants made on it, and an audit log. The v2 rooms described above keep their members hidden by default, and this page does not list them.
 
 <p align="center"><img src="docs/screenshots/rooms.png" alt="Rooms: documents and members per version, read from the chain" width="760"></p>
 
@@ -172,7 +172,7 @@ To pair your signer with the hosted page instead, start it with `serve --origin 
 
 ### Path 3: on Google Cloud (about 15 minutes, about 14 to 22 USD a month; about 4 to 12 with your own Postgres)
 
-Our own hosting is split: the website is a static site on Vercel, and the services are meant for Google Cloud Run. The Cloud Run deployment of ours is **not live yet**.
+Our own hosting is split: the website is a static site on Vercel, and the gateway and indexer run on Google Cloud Run ([where it lives](#where-it-lives)).
 
 You need the gcloud CLI logged in (`gcloud auth login`) and a project with billing linked. No local docker.
 
@@ -213,7 +213,7 @@ flowchart TB
         Signer["liro-signer bridge on 127.0.0.1<br/>encrypted keystore, one terminal prompt per operation"]
         Vault["Passkey vault (separate origin)<br/>opens only; none hosted yet"]
     end
-    subgraph Services["Services (run them yourself; none hosted yet)"]
+    subgraph Services["Services (gateway and indexer also hosted; relay and sponsor not)"]
         Gateway["gateway<br/>encrypted files, chain-gated access"]
         Indexer["indexer"]
         Relay["relay"]
@@ -274,6 +274,14 @@ With `--light` the signer reads the chain's state and checks every value against
 ---
 
 ## Where it lives
+
+### Hosted
+
+| What | Where |
+| --- | --- |
+| Web page (static, Vercel) | <https://liro.xavio.dev> |
+| Gateway (Cloud Run, europe-west1) | `https://liro-gateway-177420827020.europe-west1.run.app` |
+| Indexer read API (Cloud Run, europe-west1) | `https://liro-indexer-177420827020.europe-west1.run.app` |
 
 ### Deployed on diana
 
