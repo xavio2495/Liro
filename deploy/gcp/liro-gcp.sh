@@ -7,17 +7,19 @@
 #   deploy/gcp/liro-gcp.sh status --project my-project
 #   deploy/gcp/liro-gcp.sh down --project my-project            removes EVERYTHING it created, after you type the project id
 # Our own deployment: deploy/gcp/liro-gcp.sh up --config deploy/gcp/liro-testnet.env
+# Probes on Cloud Run use /readyz: the front end reserves /healthz and answers 404 itself (/healthz is for docker and others).
 set -euo pipefail
 
 usage() {
   cat <<'EOF'
-usage: liro-gcp.sh <plan|up|status|down|gate-hash|rotate-db-password SERVICE> [options]
+usage: liro-gcp.sh <plan|up|status|down|exports|gate-hash|rotate-db-password SERVICE> [options]
 
   gate-hash  print the hash of the source the image is built from (HEAD); exit 1 if any built file is changed or untracked
   plan     print every resource and the monthly cost; makes no call at all
   up       create what is missing (idempotent), then run the checks and publish: apis, registry, accounts, bucket, hmac,
            [sql], secrets, build, gateway, ops, [indexer], scheduler, cors, doctor, proxies, [web], publish, [exports]
   rotate-db-password SERVICE   a new password for the database user of gateway or indexer, stored as a new secret version
+  exports  only the monthly export bucket, role and schedule (nothing is built or redeployed)
   status   read-only: which resources exist
   down     delete everything `up` created in the project (prints the list first; you type the project id)
 
@@ -170,7 +172,12 @@ STATE="${LIRO_GCP_STATE:-$ROOT/deploy/gcp/.state/$PROJECT-$PREFIX}"
 g() {
   if [[ $DRY_RUN == 1 ]]; then
     printf '+ gcloud %s --project %s\n' "$*" "$PROJECT" >&2
-    if [[ " $* " == *" describe "* || " $* " == *" list "* ]]; then return 1; fi
+    # test-gcloud-args.sh takes the exact arguments from here (NUL-separated, a record separator after each command)
+    if [[ -n "${LIRO_ARGV_LOG:-}" ]]; then printf '%s\0' "$@" --project "$PROJECT" $'\x1e' >>"$LIRO_ARGV_LOG"; fi
+    if [[ -p /dev/stdin ]]; then cat >/dev/null; fi # drain a pipe, or its writer fails under pipefail
+    # LIRO_DRY_EXISTS=1 walks the other path: everything is already there (updates instead of creates)
+    if [[ " $* " == *" describe "* ]]; then [[ "${LIRO_DRY_EXISTS:-0}" == 1 ]]; return; fi
+    if [[ " $* " == *" list "* ]]; then return 1; fi
     return 0
   fi
   gcloud "$@" --project "$PROJECT"
@@ -219,7 +226,11 @@ secret_exists() { found secrets describe "$1"; }
 # creates a secret holding $2 if it does not exist yet (never rotates one that does)
 ensure_secret() {
   if secret_exists "$1"; then say "  secret $1: exists"; return 0; fi
-  if [[ $DRY_RUN == 1 ]]; then say "  (dry run) would create secret $1"; return 0; fi
+  if [[ $DRY_RUN == 1 ]]; then
+    say "  (dry run) would create secret $1"
+    g secrets create "$1" --replication-policy=user-managed --locations="$REGION" --data-file=- </dev/null >/dev/null
+    return 0
+  fi
   printf '%s' "$2" | g secrets create "$1" --replication-policy=user-managed --locations="$REGION" --data-file=- >/dev/null
   say "  secret $1: created"
 }
@@ -384,7 +395,11 @@ do_hmac() {
     say "  only one of the two HMAC secrets exists (an earlier run stopped half way): remove both secrets and the key, then run again"
     exit 1
   fi
-  if [[ $DRY_RUN == 1 ]]; then say "  (dry run) would create an HMAC key for $SA_GATEWAY and store it in two secrets"; return 0; fi
+  if [[ $DRY_RUN == 1 ]]; then
+    say "  (dry run) would create an HMAC key for $SA_GATEWAY and store it in two secrets"
+    g storage hmac create "$(sa_email "$SA_GATEWAY")" --format=json >/dev/null
+    return 0
+  fi
   local out
   out="$(g storage hmac create "$(sa_email "$SA_GATEWAY")" --format=json)"
   ensure_secret "$PREFIX-hmac-access-id" "$(printf '%s' "$out" | python3 -c 'import json,sys; print(json.load(sys.stdin)["metadata"]["accessId"], end="")')"
@@ -613,8 +628,12 @@ do_indexer() {
 upsert_scheduler() { # name schedule url [flags]
   local name="$1" sched="$2" url="$3"; shift 3
   local action=create
-  if found scheduler jobs describe "$name" --location="$REGION"; then action=update; fi
-  g scheduler jobs "$action" http "$name" --location="$REGION" --schedule="$sched" --time-zone=UTC --uri="$url" --http-method=POST "$@"
+  local args=("$@")
+  if found scheduler jobs describe "$name" --location="$REGION"; then
+    action=update
+    args=("${args[@]/#--headers=/--update-headers=}") # `update` takes the headers under another flag than `create`
+  fi
+  g scheduler jobs "$action" http "$name" --location="$REGION" --schedule="$sched" --time-zone=UTC --uri="$url" --http-method=POST "${args[@]}"
 }
 
 do_scheduler() {
@@ -733,14 +752,21 @@ do_publish() {
 do_exports() {
   say "[exports] a monthly copy of the indexer's tables to a private bucket"
   if ! found storage buckets describe "gs://$EXPORT_BUCKET"; then
-    g storage buckets create "gs://$EXPORT_BUCKET" --location="$REGION" --uniform-bucket-level-access --public-access-prevention --no-versioning
+    g storage buckets create "gs://$EXPORT_BUCKET" --location="$REGION" --uniform-bucket-level-access --public-access-prevention
   fi
   local lc; lc="$(mktemp)"
   trap 'rm -f "${lc:-}"; trap - RETURN' RETURN
   echo '{"rule":[{"action":{"type":"Delete"},"condition":{"age":365}}]}' >"$lc"
-  g storage buckets update "gs://$EXPORT_BUCKET" --lifecycle-file="$lc"
+  g storage buckets update "gs://$EXPORT_BUCKET" --no-versioning --lifecycle-file="$lc" # `create` has no versioning flag
   # the database's own service account writes the export
-  local sqlsa; sqlsa="$(g sql instances describe "$SQL_INSTANCE" --format='value(serviceAccountEmailAddress)')"
+  local sqlsa=""
+  if [[ $DRY_RUN == 1 ]]; then
+    g sql instances describe "$SQL_INSTANCE" --format='value(serviceAccountEmailAddress)' >/dev/null || true
+    sqlsa="dry-run@liro-fake.iam.gserviceaccount.com"
+  else
+    sqlsa="$(g sql instances describe "$SQL_INSTANCE" --format='value(serviceAccountEmailAddress)')"
+  fi
+  [[ -n "$sqlsa" ]] || { say "  stopped: the database instance reports no service account to give the bucket to"; exit 1; }
   g storage buckets add-iam-policy-binding "gs://$EXPORT_BUCKET" --member="serviceAccount:$sqlsa" --role=roles/storage.objectCreator >/dev/null
   # least privilege: a role with the one permission an export needs
   found iam roles describe "$EXPORT_ROLE" \
@@ -825,6 +851,17 @@ rotate_db_password() {
   say "  revision: run  up  again (it redeploys the services and the job). Older secret versions hold only the dead password."
 }
 
+# ---- exports on their own ------------------------------------------------------------------------------------------------------
+# Only the export bucket, role and schedule: nothing is built or redeployed, so running services are not touched.
+exports_only() {
+  step_on exports || { say "exports are off in this configuration (EXPORTS=on turns them on)"; exit 2; }
+  prereqs
+  say "exports creates or updates, in project $PROJECT: the bucket gs://$EXPORT_BUCKET, the role $EXPORT_ROLE and the monthly job $SCH_EXPORT"
+  confirm exports
+  do_exports
+  say "done. nothing else was changed."
+}
+
 # ---- down -----------------------------------------------------------------------------------------------------------------------
 exists() { found "$@"; }
 down() {
@@ -870,5 +907,6 @@ case "$cmd" in
   up) up ;;
   down) down ;;
   rotate-db-password) rotate_db_password ;;
+  exports) exports_only ;;
   *) usage; exit 2 ;;
 esac
