@@ -8,6 +8,9 @@
 #   deploy/gcp/liro-gcp.sh down --project my-project            removes EVERYTHING it created, after you type the project id
 # Our own deployment: deploy/gcp/liro-gcp.sh up --config deploy/gcp/liro-testnet.env
 # Probes on Cloud Run use /readyz: the front end reserves /healthz and answers 404 itself (/healthz is for docker and others).
+# DATABASE CHANGES are expand-then-contract only: add tables and columns; never drop, rename or tighten in the release that
+# stops using them. A re-run migrates the shared database while the previous public revision still serves (and keeps serving if
+# the new build fails). Checked by deploy/gcp/test-migrations.sh, which runs the released gateway against the new schema.
 set -euo pipefail
 
 usage() {

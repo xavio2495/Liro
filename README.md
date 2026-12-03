@@ -178,12 +178,16 @@ You need the gcloud CLI logged in (`gcloud auth login`) and a project with billi
 
 ```bash
 deploy/gcp/liro-gcp.sh plan   --project YOUR_PROJECT   # what it creates and what it costs; calls nothing
-deploy/gcp/liro-gcp.sh up     --project YOUR_PROJECT   # builds in the cloud, deploys, checks, then publishes
+deploy/gcp/liro-gcp.sh up     --project YOUR_PROJECT --web-origin https://app.example.com   # builds, deploys, checks, publishes
 deploy/gcp/liro-gcp.sh status --project YOUR_PROJECT
 deploy/gcp/liro-gcp.sh down   --project YOUR_PROJECT   # removes everything it created, after you type the project id
 ```
 
-`up` deploys everything private, runs a check against the real storage bucket, learns the proxy range, and only then makes the gateway and the indexer's read API public; if the check fails nothing is public. Options (see `--help`): `--database external` to use your own Postgres (set `LIRO_DATABASE_URL`) and skip Cloud SQL, the main cost; `--indexer off`; `--exports on`; `--web-image REF`; `--region`; `--prefix`; `--dry-run` prints every gcloud call without making it. Our own settings are in `deploy/gcp/liro-testnet.env` (`--config`).
+`up` deploys everything private, runs a check against the real storage bucket, learns the proxy range, and only then makes the gateway and the indexer's read API public; if the check fails nothing is public. Options (see `--help`): `--database external` to use your own Postgres (set `LIRO_DATABASE_URL`) and skip Cloud SQL, the main cost; `--indexer off`; `--exports on` (or only that step: `liro-gcp.sh exports`); `--web-origin` (where your web app is served from: the only origin the gateway and the bucket accept; required unless `--web-image REF` is given); `--region`; `--prefix`; `--dry-run` prints every gcloud call without making it. Our own settings are in `deploy/gcp/liro-testnet.env` (`--config`).
+
+**Running `up` again over a live deployment** keeps the public services serving the old revision: the new one gets no traffic until the storage check has passed on it, and if the check fails nothing moves.
+
+**Database rule: expand, then contract.** Because the old revision serves while the new code has already migrated the shared database, a release may only add tables and columns (nullable, or with a default). Dropping, renaming or tightening something waits one release after the last code that used it. `deploy/gcp/test-migrations.sh` (needs docker) runs the released gateway against the new schema.
 
 **What it does not include:** no mail relay and no gas sponsor are hosted by this setup. The first request after idle takes a few seconds (scale to zero). Prices are estimates.
 

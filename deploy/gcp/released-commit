@@ -1,0 +1,3 @@
+# The release that is serving now: test-migrations.sh runs ITS gateway against the schema of the code about to be released.
+# Move this forward after each release. (Its gateway, indexer and service-kit source is that of the live image.)
+2385b0bbc25fab9f2fe16ad3817ebb5988a5aeb5
