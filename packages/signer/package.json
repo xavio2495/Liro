@@ -24,7 +24,7 @@
     "viem": "2.58.8"
   },
   "devDependencies": {
-    "esbuild": "^0.25.12"
+    "esbuild": "^0.28.2"
   },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
